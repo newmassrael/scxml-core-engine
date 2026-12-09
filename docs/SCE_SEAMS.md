@@ -752,10 +752,10 @@ bool badge_invariant(const badge_t *self);
 - A handle is a pointer to an incomplete `struct` (`link_tx`'s `link_tx_frame_buffer_t`). A text is held in the
   buffer of its bound and the byte of its terminator, `sce_static_string_<N>_t`, and passed by a pointer; a byte string
   in `sce_static_bytes_<N>_t`; a named bound in `<seam>_bytes_<limit>_t`, filled by `<seam>_bytes_<limit>_of`.
-- A seam that holds a byte string includes the C forge runtime's `sce/forge/bytes.h`, whose view
+- A seam that holds a byte string includes the C forge runtime's `sce/c/forge/bytes.h`, whose view
   `sce_forge_bytes_view_t` the fill functions read; a seam of texts and integers alone includes nothing of SCE's. The
   build entry links that runtime (section 4.3).
-- An `optional<T>` is the struct of `present` and `value` that the C forge runtime's `sce/forge/optional.h` declares,
+- An `optional<T>` is the struct of `present` and `value` that the C forge runtime's `sce/c/forge/optional.h` declares,
   `sce_optional_<elem>_t`, which the header includes where the seam holds one and declares itself for an enumeration
   and, over the buffer of its bound, for a byte string or a text (`sce_optional_bytes_<N>_t`,
   `sce_optional_string_<N>_t`, each under the guard every unit that holds one shares); it is passed and returned as a
@@ -885,7 +885,7 @@ sce_add_forge(
 
 and compiles `c11/cup_dispenser.c` and `c11/receipt_printer.c`, the bodies, and `c11/main.c`, the worlds and the
 calls, against the headers with warnings as errors. The second seam, `documents/receipt.scxml`, holds a byte string,
-`bytes[code_max=8]`, so its header includes the C forge runtime's `sce/forge/bytes.h`. For `LANGUAGE c11`,
+`bytes[code_max=8]`, so its header includes the C forge runtime's `sce/c/forge/bytes.h`. For `LANGUAGE c11`,
 `sce_add_forge` links the target with the C forge runtime and the C seam runtime (`SCE::forge_runtime_c`,
 `SCE::seam_runtime_c`), which an install ships as exported targets of their own, each under an include root of its
 own below `include/sce-c`: the C forge runtime's headers have the names of the C++ runtime's under `include/sce/forge`,

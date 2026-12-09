@@ -44,6 +44,8 @@
 - Amended 2026-12-08: a seam takes a value that may be absent, `optional<T>`, and a list of a count, `list<T>[N]`, read
   by a contract as a statechart reads them, for mass-licensing claim 28 (section "Amended 2026-12-08: a seam takes a
   value that may be absent and a list of a count").
+- Amended 2026-12-09: a seam's C11 header names the C forge runtime as `sce/c/forge/*.h` under the guard
+  `SCE_C_GENERATED_<NAME>_H`, so a C++ unit includes it beside the C++ runtime's headers (ADR 0111, order step 4).
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
