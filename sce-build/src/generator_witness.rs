@@ -26,8 +26,10 @@ use std::path::{Path, PathBuf};
 /// so an edit to one changes what it emits: the harnesses and base classes
 /// `w3c_suite.rs` writes beside the W3C machines, the runtimes' policy
 /// sources and the script helpers a backend embeds, the SCXML content model
-/// the Interpreter's parser reads as well (`crate::scxml_content_model`), and
-/// the default formatting style. They are named one by one because the directories that
+/// the Interpreter's parser reads as well (`crate::scxml_content_model`), the
+/// modules and configurations of the connectors whose promises a binding of a
+/// deployment names (`crate::formal::requires`), and the default formatting
+/// style. They are named one by one because the directories that
 /// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
@@ -67,13 +69,27 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/AppendixD.tla",
     "docs/formal/AppendixDTimed.tla",
     "docs/formal/CausalGroup.tla",
+    "docs/formal/CausalLayer.cfg",
+    "docs/formal/CausalLayer.tla",
+    "docs/formal/CausalLayer_live.cfg",
     "docs/formal/Checked.tla",
     "docs/formal/Clock.tla",
     "docs/formal/DocumentTables.tla",
+    "docs/formal/DurableReceipt.cfg",
+    "docs/formal/DurableReceipt.tla",
+    "docs/formal/DurableReceipt_live.cfg",
+    "docs/formal/DurableReceipt_window.cfg",
     "docs/formal/Effects.tla",
     "docs/formal/JournalService.tla",
     "docs/formal/LinkChannel.tla",
     "docs/formal/Map.tla",
+    "docs/formal/OrderService.tla",
+    "docs/formal/OrderingBuffer.cfg",
+    "docs/formal/OrderingBuffer.tla",
+    "docs/formal/OrderingBuffer_durable.cfg",
+    "docs/formal/OrderingBuffer_live.cfg",
+    "docs/formal/OrderingBuffer_live_durable.cfg",
+    "docs/formal/ReceiptService.tla",
     "docs/formal/Values.tla",
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",

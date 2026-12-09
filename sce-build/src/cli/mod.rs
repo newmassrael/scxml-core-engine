@@ -18295,16 +18295,19 @@ enum FormalCommand {
     /// of a deployment given with an exploration that composes the same
     /// deployment, each discharge and each guarantee of several machines the
     /// module of the discharges states, a discharge that can stand by nothing
-    /// as `FALSE` and why (docs/adr/0214, D15). Any other document of another
-    /// kind is listed with its source hash, and derives none yet; the kinds of
-    /// obligation not derived yet are listed apart. A person reads one
-    /// line per obligation; with `--error-format=json` the manifest is one line
+    /// as `FALSE` and why (docs/adr/0214, D15). Of a deployment (a `.yaml`
+    /// file), the promise of each connector a binding names by
+    /// `delivery: causal`, `ordering: required` or `receipt: durable`, at
+    /// each configuration TLC checks it at (docs/adr/0169, D3). Any other
+    /// document of another kind is listed with its source hash, and derives
+    /// none yet; the kinds of obligation not derived yet are listed apart. A
+    /// person reads one line per obligation; with `--error-format=json` the manifest is one line
     /// of JSON (`schemas/sce-obligations.v1.schema.json`), a build output never
     /// committed. A document with no model is `formal/no-translation` (exit
     /// 7), and one its parser refuses leaves with its own diagnostic. No tool
     /// is run.
     Obligations {
-        /// The documents, each by its path.
+        /// The documents and the deployments, each by its path.
         #[arg(required = true)]
         documents: Vec<PathBuf>,
         /// An event that may come from outside, one flag per event, as
