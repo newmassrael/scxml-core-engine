@@ -1300,15 +1300,28 @@ bounds and asserts the measured operation count is at most the declared term. St
    whose hashes start at one cell cost about `n^2 / 2` probes in that remove. The keyed hash makes such keys
    improbable, and D2.5 bounds the worst case, never the expected one. What hashing and comparing a key costs, which
    grows with a text key's length, is in no contract either.
-5. **Decided by the record's owner before R4 holds on a lane that keeps the index**, since every keyed term and the
-   budgets of the standard library read the contract: (a) the contract raised to the index's worst case, a lookup
-   `1 + 2n` and the rebuild of a remove a term of its own; (b) a map whose calls are judged against a budget kept with
-   no index, which meets `1 + n`; or (c) an index whose remove leaves no tombstone, the cells after the key moved
-   back instead (Knuth 1998, section 6.4, Algorithm R), which bounds a lookup by `1 + n` and needs no rebuild, for a
-   remove that also walks the run of cells after the key. A lane's test of the keyed operations lands with that
-   decision; it is not written to pass before it.
-6. **Owed.** The build that measures on every lane (Rust's `ticks` feature counts the rules' ticks and no
-   operation's steps), each lane's list of the primitives it names, and the test of each lane.
+5. **Decided 2026-12-09: (c).** Raising the contract, or keeping no index, would state the defect of an
+   implementation as the cost of the operation. An index that deletes by Knuth's Algorithm R (Knuth 1998, section
+   6.4) holds `1 + n` for a lookup, a put and a remove: ADR 0108 D8, as amended 2026-12-09, gives the proof. The
+   options set aside were (a), the contract raised to `1 + 2n` and the rebuild of a remove a term of its own, and
+   (b), a map judged against a budget kept with no index.
+6. **Measured on Rust.** The portable crate's `count-steps` feature (`sce_portable_bytes::steps`, turned on by the
+   forge runtime's `count-steps`) counts a step for each cell of an index a map reads, each key a map with no index
+   compares, each comparison a put makes to place a key in a named order and each position of that order it scans or
+   moves, and each cell and slot a clear lets go. `sce-build/tests/a_keyed_access_costs_no_more_than_its_contract.rs`
+   runs a lookup, a put and a remove of a map of the put order in each storage whose index does not grow, at its
+   bound, over keys whose probes start at one cell and with removes between, and holds each count to the term of
+   `KeyedAccess` the table declares; `a_map_operation_reads_at_most_one_cell_past_its_entries` in the portable
+   crate holds the same runs to ADR 0108 D8's bound. C11's map is changed alike, with its own test of the bound
+   (`backends/c/tests/unit/forge_map_test.c`). No other lane keeps the index: Kotlin, Go, Python, Swift and C++
+   lower no map in an algorithm (`ALGORITHM_MAP_BACKENDS`).
+7. **Found past their contracts, and owed to the owner's decision.** A clear reads every cell of the index, `2n`, and
+   each slot taken, against `KeyedClear`'s `1 + n`; an index that grows on the heap (Rust `Heap`) is built again
+   whole on the put that doubles it; and a map whose type names its order (ADR 0207) scans and moves up to `n`
+   positions on a put and a remove beside its lookup. Each is counted by the build that measures, and none is held
+   by a test yet.
+8. **Owed.** C11's count held to the table (its test holds ADR 0108 D8's bound), each lane's list of the primitives
+   it names, the operations other than the keyed ones, and the build that measures on every other lane.
 
 ## Amended 2026-12-09: a machine's state with no bound is refused
 

@@ -363,16 +363,47 @@ size of the table. Each type is therefore:
 - **a doubly linked order through the slots** (a previous and a next slot index in each, a head and a tail), which
   is D2's order: a put links its slot at the tail, a replace leaves the links alone, and a remove unlinks its slot;
 - **an open-addressing index** from a hash of the key to a slot, of exactly twice the bound's cells, its first cell
-  chosen by multiplying the hash into that range, with tombstones that a put reuses and a rebuild clears when they
-  outnumber the live entries. The load is at most one half whatever the bound. A power-of-two size would let a mask
+  chosen by multiplying the hash into that range, probed linearly, a remove leaving no tombstone (amended 2026-12-09,
+  below). The load is at most one half whatever the bound. A power-of-two size would let a mask
   choose the cell, but a lane without a heap holds the index inline, and its size must then be a constant expression
   of the bound, which twice the bound is and the next power of two at or above it is not on every lane's compiler.
 
-Lookup, put and remove take expected constant time, and no operation moves an entry. (Amended 2026-11-22.) A Rust map
+Lookup, put and remove take expected constant time, and at most one cell past the entries held in the worst case
+(amended 2026-12-09, below); no operation moves an entry. (Amended 2026-11-22.) A Rust map
 in `Linear` storage (D4, "Storage") keeps the slots and the order and no index, its lookup a scan of at most the
 bound's keys. Iteration follows the links, so the observable order, the saved form and the snapshot are D2's whatever
 slots the entries sit in. A table of thousands of faces cannot be scanned linearly on every packet, which rules out
 the `bounded-collection` kind's `find_by_index`.
+
+(Amended 2026-12-09.) **A remove leaves no tombstone, so an operation reads at most one cell past the entries held.**
+The index first marked a removed key's cell as a tombstone, which a probe passed and a put reused, and rebuilt itself
+once the tombstones outnumbered the live entries. A probe then passed live and dead cells alike: with `B` live
+entries and `B - 1` tombstones a lookup of an absent key read up to `2B` cells, and the remove that set off a
+rebuild probed again for every entry, about `B^2 / 2` cells where the keys' hashes start at one cell. ADR 0169's cost
+of a keyed operation, `1 + B` (D2 item 5, `KeyedAccess`), bounds neither. A remove now deletes by Knuth's Algorithm
+R for linear probing (*The Art of Computer Programming*, vol. 3, section 6.4): it empties the key's cell `i` and walks
+the cells after it to the next empty one; a cell `j` whose key's probe starts at `k` stays where `k` lies cyclically
+in `(i, j]`, since its probe reaches it without passing `i`, and is otherwise moved back into `i`, and `j` becomes
+the cell emptied in turn. What it keeps, and the bound:
+
+1. **Every cell that names a slot names a live entry, and each key is reached from its first cell with no empty cell
+   between.** The walk moves a key only back toward its first cell, never past it, and empties only a cell no later
+   key's probe has to pass (Knuth's proof of Algorithm R).
+2. **A lookup reads at most `live + 1` cells.** Its probe passes only occupied cells, which are the live entries, and
+   stops at the key or at the first empty cell, which an index of `2B` cells always holds. A put of an absent key
+   takes the empty cell its search stopped at, carried from the search to the insert (Rust's `MapFound`), reading
+   it once more and probing nothing again: at most `live + 2` with `live < B`, so `B + 1`.
+3. **A remove reads at most `live + 1` cells**: its search reads the run of occupied cells from the key's first cell
+   to the key, and the walk the cells of that run after it and the empty cell that ends it, each once.
+4. **No lookup, put or remove rebuilds an index whose length is twice the bound from the start**: one held in the map
+   (Rust `Inline`, C11's map) or in a host's run (`LentIndexed`, C11's `init_over_indexed`). There each of them
+   holds `1 + B` whatever keys a peer chose, and a map with no index (`Linear`, `Lent`) compares at most `B`
+   keys.
+
+What this does not bound, each named in ADR 0169's R4 (its amendment of 2026-12-09): an index that grows on the heap
+(Rust `Heap`) is built again whole when it doubles, each entry probing once; a clear empties every cell of the index,
+twice the bound, beside the slots it frees; and a map whose type names its order (ADR 0207) moves the positions of
+that order on a put and a remove.
 
 **The hash is keyed per map, because a peer chooses the keys.** A zid or a wire id is chosen by the other end of a
 connection. With a fixed unkeyed hash, a peer can send keys that all land in one chain of the index and turn every
