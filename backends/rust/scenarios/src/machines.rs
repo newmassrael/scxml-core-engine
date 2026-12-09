@@ -58,6 +58,21 @@ macro_rules! policy {
         )
         .expect("the replay's session id is an Nmtoken")
     };
+    // A machine opened with values (docs/adr/0206, D3) is opened, never built: it
+    // takes them, and the runs its maps are held over, made for the replay's life
+    // at the lengths the values need, new for each machine the row opens.
+    ($slot:ident, $policy:ident, opened $open:ident, $opened:ident) => {
+        $policy::open_in_place(
+            $slot,
+            ::sce_rust_runtime::helpers::session_id::SessionId::new(REPLAY_SESSION_ID),
+            $opened,
+            $opened
+                .needs()
+                .expect("the scenario's `open` is in the range its machine declares")
+                .for_life(),
+        )
+        .expect("the machine opens over runs of the lengths its values need")
+    };
 }
 
 /// The values a row's machine is built from: for a row marked `^ <Values>`, the
@@ -69,6 +84,18 @@ macro_rules! read_deployment {
     };
     ($deployment:ident, $text:expr, $values:ident) => {
         let $deployment = crate::deployment_of($text, $values::read);
+    };
+}
+
+/// The values a row's machine is opened with: for a row marked `% <Open>`, the
+/// scenario's `open` read by `<Open>::read` and bound to `$opened`; for every
+/// other row, a scenario that gives none.
+macro_rules! read_open {
+    ($opened:ident, $text:expr) => {
+        crate::no_open($text)
+    };
+    ($opened:ident, $text:expr, $open:ident) => {
+        let $opened = crate::open_of($text, $open::read);
     };
 }
 
@@ -187,10 +214,16 @@ fn in_a_frame_of_its_own(row: impl FnOnce()) {
 /// file, and the machine and the one its restore builds are each built from them.
 /// A row with no mark replays a scenario that gives no `deployment`.
 ///
+/// A row marked `% <Open>` is a machine opened with values (docs/adr/0206, D3):
+/// `<Open>` is the type its build wrote for them, whose reader reads the
+/// scenario's `open`, and the machine and the one its restore opens are each
+/// opened with them, over runs made for the replay's life at the lengths they
+/// need. A row without it replays a scenario that gives no `open`.
+///
 /// What a machine sends its Mesh peers needs no mark: the replay records it for
 /// every machine, and a scenario's `sent` is held to what was recorded.
 macro_rules! scenarios {
-    ($($name:literal => $module:ident::{$policy:ident, $persist:ident} $(@ $manual:ident)? $(+ $host:ident => $calls:ident)? $(~ $shost:ident => $scalls:ident)? $(& $builder:ident)? $(< $inputs:ident)? $(^ $values:ident)?;)*) => {
+    ($($name:literal => $module:ident::{$policy:ident, $persist:ident} $(@ $manual:ident)? $(+ $host:ident => $calls:ident)? $(~ $shost:ident => $scalls:ident)? $(& $builder:ident)? $(< $inputs:ident)? $(^ $values:ident)? $(% $open:ident)?;)*) => {
         /// The scenarios this crate can replay, by file name.
         pub const NAMES: &[&str] = &[$($name),*];
 
@@ -224,16 +257,17 @@ macro_rules! scenarios {
         pub fn run(name: &str) {
             match name {
                 $($name => in_a_frame_of_its_own(|| {
-                    use crate::integration::static_datamodel::$module::{$persist, $policy $(, $host)? $(, $shost)? $(, $values)?};
+                    use crate::integration::static_datamodel::$module::{$persist, $policy $(, $host)? $(, $shost)? $(, $values)? $(, $open)?};
                     #[allow(unused_variables)]
                     let book = ChildHosts::default();
                     let text = scenario_text($name).expect("the table names its own scenario");
                     read_deployment!(deployment, text $(, $values)?);
+                    read_open!(opened, text $(, $open)?);
                     // docs/adr/0175, D6: the machine is built in its box, its policy
                     // written there, so no frame holds a copy of it.
                     #[allow(unused_mut)]
                     let mut engine = Engine::new_boxed_with(|slot| {
-                        Ok::<_, std::convert::Infallible>(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)? $(, deployed $values, deployment)?))
+                        Ok::<_, std::convert::Infallible>(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)? $(, deployed $values, deployment)? $(, opened $open, opened)?))
                     })
                     .unwrap_or_else(|never| match never {});
                     $(engine.set_clock(SceClock::$manual(0));)?
@@ -242,7 +276,7 @@ macro_rules! scenarios {
                     // of its own.
                     let restore = |saved: &SavedState| {
                         <Engine<_> as $persist>::restore_boxed(
-                            |slot| Ok(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)? $(, deployed $values, deployment)?)),
+                            |slot| Ok(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)? $(, deployed $values, deployment)? $(, opened $open, opened)?)),
                             saved,
                             restore_clock!($($manual)?),
                             0,

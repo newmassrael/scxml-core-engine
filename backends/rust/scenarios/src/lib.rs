@@ -532,21 +532,84 @@ pub fn deployment_of<D, R: core::fmt::Debug>(
     text: &str,
     read: impl FnOnce(&str) -> Result<D, R>,
 ) -> D {
-    let scenario: Value = serde_json::from_str(text).expect("a scenario is JSON");
-    let deployment = scenario.get("deployment").expect(
-        "the machine is built from the values its deployment supplies, and the scenario gives no `deployment`",
-    );
-    read(&deployment.to_string())
-        .unwrap_or_else(|refusal| panic!("the scenario's `deployment` is refused: {refusal:?}"))
+    supplied(text, Supplier::Deployment, read)
 }
 
 /// Fails the replay when the scenario `text` gives a `deployment`: the machine is
 /// built from none, so the values would be read by nothing.
 pub fn no_deployment(text: &str) {
+    supplied_to_none(text, Supplier::Deployment);
+}
+
+/// The values a machine reads when it is opened (docs/adr/0206, D3), read from
+/// the scenario `text`'s `open` by `read`, the reader the machine's build wrote
+/// (`<Machine>Open::read`): an `open` the reader refuses fails the replay with
+/// the refusal, and a scenario that gives none fails it too. The range of each
+/// value is held where the machine is opened, which the row does with them.
+pub fn open_of<O, R: core::fmt::Debug>(text: &str, read: impl FnOnce(&str) -> Result<O, R>) -> O {
+    supplied(text, Supplier::Open, read)
+}
+
+/// Fails the replay when the scenario `text` gives an `open`: the machine
+/// declares no value it is opened with, so the values would be read by nothing.
+pub fn no_open(text: &str) {
+    supplied_to_none(text, Supplier::Open);
+}
+
+/// Who gives a machine values from outside its document, each under the member
+/// of a scenario that states them: its deployment (docs/adr/0109, D12), as a
+/// configuration file, and its opener (docs/adr/0206, D3), once, where it is
+/// opened.
+#[derive(Clone, Copy)]
+enum Supplier {
+    Deployment,
+    Open,
+}
+
+impl Supplier {
+    /// The scenario's member that states the values.
+    fn member(self) -> &'static str {
+        match self {
+            Self::Deployment => "deployment",
+            Self::Open => "open",
+        }
+    }
+
+    /// Who gives them, as a reader of a replay's failure is told.
+    fn giver(self) -> &'static str {
+        match self {
+            Self::Deployment => "its deployment supplies",
+            Self::Open => "it is opened with",
+        }
+    }
+}
+
+/// The values `supplier` gives, read from the scenario `text`'s member of them
+/// by `read`, handed the member's JSON text as a host would hand it a file of
+/// them. A member the reader refuses, and a scenario that gives none, fail the
+/// replay.
+fn supplied<V, R: core::fmt::Debug>(
+    text: &str,
+    supplier: Supplier,
+    read: impl FnOnce(&str) -> Result<V, R>,
+) -> V {
+    let (member, giver) = (supplier.member(), supplier.giver());
+    let scenario: Value = serde_json::from_str(text).expect("a scenario is JSON");
+    let given = scenario.get(member).unwrap_or_else(|| {
+        panic!("the machine is built from the values {giver}, and the scenario gives no `{member}`")
+    });
+    read(&given.to_string())
+        .unwrap_or_else(|refusal| panic!("the scenario's `{member}` is refused: {refusal:?}"))
+}
+
+/// Fails the replay when the scenario `text` gives the member `supplier` states
+/// its values in, to a machine that declares none.
+fn supplied_to_none(text: &str, supplier: Supplier) {
+    let (member, giver) = (supplier.member(), supplier.giver());
     let scenario: Value = serde_json::from_str(text).expect("a scenario is JSON");
     assert!(
-        scenario.get("deployment").is_none(),
-        "the scenario gives a `deployment`, and its machine declares no value its deployment supplies"
+        scenario.get(member).is_none(),
+        "the scenario gives `{member}`, and its machine declares no value {giver}"
     );
 }
 
@@ -659,5 +722,32 @@ mod tests {
             unread.is_err(),
             "a deployment nothing reads fails the replay"
         );
+    }
+
+    /// A machine opened with values is given the scenario's `open` as the text
+    /// its opener reads them from, apart from a `deployment` the same scenario
+    /// gives; and a scenario that gives none, or gives one a machine reads
+    /// nothing of, fails the replay (docs/adr/0206, D3).
+    #[test]
+    fn the_open_is_handed_to_the_reader_apart_from_the_deployment() {
+        let read = |text: &str| -> Result<String, ()> { Ok(text.to_string()) };
+        let given = r#"{"machine": "m", "open": {"rooms": 3}, "deployment": {"hosts": ["a"]},
+            "steps": []}"#;
+        assert_eq!(open_of(given, read), r#"{"rooms":3}"#);
+        assert_eq!(deployment_of(given, read), r#"{"hosts":["a"]}"#);
+        no_open(r#"{"machine": "m", "deployment": {"hosts": ["a"]}, "steps": []}"#);
+        let none = std::panic::catch_unwind(|| {
+            open_of(r#"{"deployment": {"hosts": ["a"]}, "steps": []}"#, read)
+        });
+        assert!(none.is_err(), "a scenario that gives no open opens nothing");
+        let refused = std::panic::catch_unwind(|| {
+            open_of(given, |_: &str| -> Result<(), &str> { Err("too many") })
+        });
+        assert!(
+            refused.is_err(),
+            "an open the reader refuses fails the replay"
+        );
+        let unread = std::panic::catch_unwind(|| no_open(given));
+        assert!(unread.is_err(), "an open nothing reads fails the replay");
     }
 }

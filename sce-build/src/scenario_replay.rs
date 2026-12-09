@@ -62,6 +62,16 @@
 //! are held to the values the document declares ([`MachineFacts::deployment`]). A
 //! machine is built once, so scenarios that differ only in the deployment are one
 //! file for each.
+//!
+//! # The open
+//!
+//! A machine that declares values it reads when it is opened
+//! (`<data sce:from="open">`, docs/adr/0206, D1) is given them in `open`: the JSON
+//! object of them, which a driver hands as its text to the machine's own
+//! `<Machine>Open::read`, and opens the machine with them over the runs they say it
+//! needs. With the document in hand, its members are held to the values the document
+//! declares and each to its range ([`MachineFacts::open`]). A machine is opened once,
+//! so scenarios that differ only in what it is opened with are one file for each.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,13 +84,16 @@ use serde_json::{Map, Value};
 /// `inputs` is what the machine's host holds for each of its inputs as the machine
 /// starts, by the input's name (docs/adr/0172, D4), which the start's turn reads.
 /// `deployment` is the configuration the machine is built from, the values its
-/// deployment supplies by their ids (docs/adr/0109, D12).
+/// deployment supplies by their ids (docs/adr/0109, D12). `open` is what the
+/// machine is opened with, the values it reads when it is opened by their ids
+/// (docs/adr/0206, D3).
 pub const TOP: &[&str] = &[
     "machine",
     "about",
     "router",
     "inputs",
     "deployment",
+    "open",
     "steps",
 ];
 
@@ -286,6 +299,11 @@ pub const PROBLEM_CODES: &[&str] = &[
     "unknown-deployment-value",
     "missing-deployment-value",
     "deployment-value-type",
+    "no-open",
+    "open-not-read",
+    "unknown-open-value",
+    "missing-open-value",
+    "open-value-range",
 ];
 
 /// One thing wrong with a scenario: where it is (a JSON pointer into the
@@ -505,6 +523,13 @@ pub fn problems(scenario: &Value) -> Vec<Problem> {
             "deployment",
             "",
             "an object of each value the machine's deployment supplies, by the value's id",
+            Value::is_object,
+        );
+        found.typed(
+            top,
+            "open",
+            "",
+            "an object of each value the machine is opened with, by the value's id",
             Value::is_object,
         );
     }
@@ -1371,6 +1396,58 @@ pub struct MachineFacts {
     pub deployment: Vec<(String, Result<crate::forge::value_type::ValueType, String>)>,
     /// The scope the values of [`Self::deployment`] are read in: the statechart's.
     pub deployment_scope: crate::forge::value_type::TypeScope,
+    /// The values the machine reads when it is opened (`<data sce:from="open">`,
+    /// docs/adr/0206, D1), in declaration order, each by its id with the least and
+    /// the most its range admits: what a scenario's `open` gives ([`open_facts`]).
+    pub open: Vec<OpenFact>,
+}
+
+/// One value a machine reads when it is opened, as a scenario's `open` is held to
+/// it ([`MachineFacts::open`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFact {
+    /// The `<data id>`.
+    pub id: String,
+    /// The least value its range admits.
+    pub least: u64,
+    /// The most value its range admits, its type's own where the range states none.
+    pub most: u64,
+}
+
+/// Each value `model` declares it reads when it is opened (docs/adr/0206, D1), with
+/// its range: the one `sce:range-min` and `sce:range-max` state, each end left out
+/// at its type's own. A value whose type is none the judge admits is held to the
+/// widest one, a `uint32`, and refused where the document is judged.
+pub fn open_facts(model: &crate::model::SCXMLModel) -> Vec<OpenFact> {
+    use crate::forge::model::{AlgorithmValueType, SceType};
+    model
+        .variables
+        .iter()
+        .filter(|variable| variable.from_open)
+        .map(|variable| {
+            let most_of_type = match variable
+                .value_type
+                .as_ref()
+                .and_then(AlgorithmValueType::scalar)
+            {
+                Some(SceType::Uint8) => u64::from(u8::MAX),
+                Some(SceType::Uint16) => u64::from(u16::MAX),
+                _ => u64::from(u32::MAX),
+            };
+            let (least, most) = match variable.open_range {
+                Some(range) => (
+                    u64::try_from(range.min).unwrap_or(0),
+                    u64::try_from(range.max).unwrap_or(most_of_type),
+                ),
+                None => (0, most_of_type),
+            };
+            OpenFact {
+                id: variable.id.clone(),
+                least,
+                most,
+            }
+        })
+        .collect()
 }
 
 impl MachineFacts {
@@ -1452,6 +1529,7 @@ impl MachineFacts {
                 .collect(),
             deployment: crate::mesh::deploy_config::declared_values(model),
             deployment_scope: scope,
+            open: open_facts(model),
         })
     }
 
@@ -1481,8 +1559,10 @@ impl MachineFacts {
 /// matches (unless the step expects it `dropped`, or one it matches that the step
 /// expects dropped), a state or a variable the document does not declare, a
 /// `null` where the document declares no optional value, a value written in a
-/// spelling its type does not have (`stated_values`), and a `deployment` that is
-/// not the values the machine's deployment supplies (`deployment_problems`).
+/// spelling its type does not have (`stated_values`), a `deployment` that is
+/// not the values the machine's deployment supplies (`deployment_problems`), and
+/// an `open` that is not the values the machine is opened with
+/// (`open_problems`).
 /// The shape of the scenario is [`problems`]'s, and a member of the wrong kind is
 /// passed over here.
 pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem> {
@@ -1507,6 +1587,7 @@ pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem
         .map(Vec::as_slice)
         .unwrap_or_default();
     deployment_problems(&mut found, scenario, machine);
+    open_problems(&mut found, scenario, machine);
     unknown_inputs(&mut found, scenario, "", machine);
     for (n, step) in steps.iter().enumerate() {
         let path = format!("/steps/{n}");
@@ -1688,6 +1769,86 @@ fn deployment_problems(found: &mut Found, scenario: &Value, machine: &MachineFac
                 format!(
                     "the value `{id}` the deployment supplies, at `{}`, {}",
                     fault.pointer, fault.reason
+                ),
+            );
+        }
+    }
+}
+
+/// What `scenario`'s `open` gives `machine` held to the values its document
+/// declares it reads when it is opened (docs/adr/0206, D1 and D3): a scenario of a
+/// machine that declares some gives each of them (`no-open`, `missing-open-value`),
+/// as an integer within the range its declaration admits (`open-value-range`), as
+/// the machine's open holds it, and no other (`unknown-open-value`); a scenario of
+/// one that declares none gives none (`open-not-read`). An `open` that is no object
+/// is [`problems`]'s.
+fn open_problems(found: &mut Found, scenario: &Value, machine: &MachineFacts) {
+    let given = scenario.get("open");
+    let declared: Vec<&str> = machine.open.iter().map(|fact| fact.id.as_str()).collect();
+    if declared.is_empty() {
+        if given.is_some() {
+            found.push(
+                "/open",
+                "open-not-read",
+                format!(
+                    "`{}` declares no value it reads when it is opened \
+                     (<data sce:from=\"open\">), so no driver opens it with an `open`",
+                    machine.name
+                ),
+            );
+        }
+        return;
+    }
+    let Some(given) = given else {
+        found.push(
+            "",
+            "no-open",
+            format!(
+                "`{}` is opened with the values it declares ({}), and the scenario gives no \
+                 `open` to open it with",
+                machine.name,
+                declared.join(", ")
+            ),
+        );
+        return;
+    };
+    let Some(given) = given.as_object() else {
+        return;
+    };
+    for key in given.keys().filter(|key| !declared.contains(&key.as_str())) {
+        found.push(
+            &format!("/open/{}", pointer_token(key)),
+            "unknown-open-value",
+            format!(
+                "`{}` declares no value `{key}` it is opened with (the values are: {})",
+                machine.name,
+                declared.join(", ")
+            ),
+        );
+    }
+    for fact in &machine.open {
+        let Some(value) = given.get(&fact.id) else {
+            found.push(
+                "/open",
+                "missing-open-value",
+                format!(
+                    "`{}` is opened with the value `{}`, and the `open` gives none",
+                    machine.name, fact.id
+                ),
+            );
+            continue;
+        };
+        if !value
+            .as_u64()
+            .is_some_and(|given| (fact.least..=fact.most).contains(&given))
+        {
+            found.push(
+                &format!("/open/{}", pointer_token(&fact.id)),
+                "open-value-range",
+                format!(
+                    "the value `{}` the machine is opened with is an integer from {} to {}, \
+                     and the `open` gives {value}",
+                    fact.id, fact.least, fact.most
                 ),
             );
         }
@@ -2400,6 +2561,14 @@ mod tests {
             deployment: vec![("limit".to_string(), Ok(uint32))],
             ..machine.clone()
         };
+        let opened = MachineFacts {
+            open: vec![OpenFact {
+                id: "room".to_string(),
+                least: 4,
+                most: 64,
+            }],
+            ..machine.clone()
+        };
         let inputs = [
             json!(1),
             json!({"machine": "m", "steps": [{"expect": {}}], "x": 1}),
@@ -2434,6 +2603,13 @@ mod tests {
             json!({"machine": "m", "steps": [{"expect": {"variables": {"frame": "ab"}}}]}),
             json!({"machine": "m", "steps": [{"expect": {"variables": {"count": {"hex": "01"}}}}]}),
             json!({"machine": "m", "deployment": {}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "open": {}, "steps": [{"expect": {}}]}),
+        ];
+        let against_opened = [
+            json!({"machine": "m", "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "open": {"room": 4, "cells": 2}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "open": {}, "steps": [{"expect": {}}]}),
+            json!({"machine": "m", "open": {"room": 65}, "steps": [{"expect": {}}]}),
         ];
         let against_deployed = [
             json!({"machine": "m", "steps": [{"expect": {}}]}),
@@ -2453,6 +2629,11 @@ mod tests {
                 against_deployed
                     .iter()
                     .flat_map(|s| machine_problems(s, &deployed)),
+            )
+            .chain(
+                against_opened
+                    .iter()
+                    .flat_map(|s| machine_problems(s, &opened)),
             )
             .map(|p| p.code)
             .collect();
