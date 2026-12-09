@@ -589,11 +589,11 @@ SCE_SM_FN static SCE_C_UNUSED bool scratch_reserve({{ csym_prefix }}{{ model.nam
    SCE_FORGE.md §3.4.1 that leave a failure in `sce_forge_algorithm_failure_t`.
    Header-only and freestanding, like the rest of the tier a machine with no
    script engine is built from. */
-#include <sce/forge/algorithm.h>
+#include <sce/c/forge/algorithm.h>
 /* §scxml-5.5 + §scxml-6.2: the pairs of a `<donedata>` or of a `<send>`'s
    `<param>`s are the JSON object of an event's data, written from the machine's
    own fields by the wire writer. */
-#include <sce/forge/wire.h>
+#include <sce/c/forge/wire.h>
 {% if model.test_component and model.test_component.module_parameters %}
 /* docs/SCE_TEST_PROFILE.md §11.5, §11.8: a test component reads each of its
    module parameters as a saved value of its type is read back, whether or not

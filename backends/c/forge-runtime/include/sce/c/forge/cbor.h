@@ -30,15 +30,15 @@
  * <math.h> is called, so no build links a math library for it.
  */
 
-#ifndef SCE_FORGE_CBOR_H
-#define SCE_FORGE_CBOR_H
+#ifndef SCE_C_FORGE_CBOR_H
+#define SCE_C_FORGE_CBOR_H
 
 #include <float.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 #include "sce/text.h"
 
 #ifdef __cplusplus
@@ -745,4 +745,4 @@ static inline sce_forge_codec_status_t sce_forge_cbor_skip(sce_forge_cursor_t *c
 }
 #endif
 
-#endif /* SCE_FORGE_CBOR_H */
+#endif /* SCE_C_FORGE_CBOR_H */

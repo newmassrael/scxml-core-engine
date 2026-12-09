@@ -25,14 +25,14 @@
  * then not declared.
  */
 
-#ifndef SCE_FORGE_QUEUE_IRQ_H
-#define SCE_FORGE_QUEUE_IRQ_H
+#ifndef SCE_C_FORGE_QUEUE_IRQ_H
+#define SCE_C_FORGE_QUEUE_IRQ_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_ring.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_ring.h>
 #include <sce/text.h>
 
 #ifndef SCE_IRQ_STATE_T_DEFINED
@@ -159,7 +159,7 @@ static inline int sce_queue_irq_try_pop(sce_queue_irq_t *q, unsigned char *slots
     return popped;
 }
 
-/* The intrusive list (sce/forge/queue.h, sce_queue_intrusive_*) for the same
+/* The intrusive list (sce/c/forge/queue.h, sce_queue_intrusive_*) for the same
  * target: a plain singly linked list whose every operation runs in the critical
  * section. The links are the same `uint32_t` node indices, in the same place:
  * the `next` of the generated `<element>_node_t`, after the value (ADR 0088), so
@@ -230,7 +230,7 @@ static inline int sce_queue_intrusive_irq_try_pop(sce_queue_intrusive_irq_t *q, 
 }
 
 /* The locked ring of ADR 0157 D3 for the same target: the table of
- * sce/forge/queue_ring.h with the critical section as its lock, which is the
+ * sce/c/forge/queue_ring.h with the critical section as its lock, which is the
  * RFC's rule for every row here (ADR 0157 D3, "A core without compare-and-swap").
  * An interrupt handler cannot preempt the section on the single core the row is
  * supported on, so either side may be one. The drain takes no section: it is the
@@ -273,4 +273,4 @@ static inline uint64_t sce_queue_locked_irq_lost(sce_queue_ring_t *q) {
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_QUEUE_IRQ_H */
+#endif /* SCE_C_FORGE_QUEUE_IRQ_H */

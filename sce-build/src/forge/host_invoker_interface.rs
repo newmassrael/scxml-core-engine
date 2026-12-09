@@ -1682,8 +1682,8 @@ pub fn c11_request_checks(model: &SCXMLModel) -> BTreeMap<String, BTreeMap<Strin
 /// Both empty when the document has no typed host-run invoke.
 ///
 /// A result whose field may be absent (docs/adr/0055, section 4) holds it in the
-/// struct `sce/forge/optional.h` declares for its element and writes it with the
-/// wire writer of `sce/forge/wire.h`: the two includes a machine of any data
+/// struct `sce/c/forge/optional.h` declares for its element and writes it with the
+/// wire writer of `sce/c/forge/wire.h`: the two includes a machine of any data
 /// model needs for it are named in `header_includes` and `source_includes`, empty
 /// where no field is optional.
 pub struct C11HostInvokerInterface {
@@ -1707,7 +1707,7 @@ pub struct C11HostInvokerInterface {
 
 /// The line that includes the wire writer a C11 result's field that may be
 /// absent is written through (docs/adr/0055, section 4).
-const C11_WIRE_INCLUDE: &str = "#include <sce/forge/wire.h>";
+const C11_WIRE_INCLUDE: &str = "#include <sce/c/forge/wire.h>";
 
 /// The names of the completion record of the call of a seam the invocation
 /// `field_suffix` of the C11 machine `sm` makes, and of the function that
@@ -1807,7 +1807,7 @@ pub fn render_c11(
         if invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE {
             if let Some(schema) = invoke.result {
                 // A field that may be absent is held in the struct
-                // `sce/forge/optional.h` declares for its element and written
+                // `sce/c/forge/optional.h` declares for its element and written
                 // through the wire writer, as a typed result's is; a text's is
                 // over the buffer of its bound, which the build derived the
                 // record with (`crate::forge::seam_call::carried`).

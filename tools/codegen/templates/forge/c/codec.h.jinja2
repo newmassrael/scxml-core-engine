@@ -125,14 +125,14 @@
    that includes it. #}
 #include <sce/portability.h>
 {% endif %}
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 {% if c_borrowed %}
-#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
+#include "sce/c/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
 {% endif %}
 {% if fields | selectattr('c_gated_optional') | list %}
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 {% elif c11_source %}
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 {% endif %}
 {% if all_imports %}
 {% for imp in all_imports %}
@@ -210,7 +210,7 @@ typedef struct {
 } {{ variant.c_body_typedef }};
 
 {% endif %}
-{# A field gated by `sce:present-if` is held in the struct `sce/forge/optional.h`
+{# A field gated by `sce:present-if` is held in the struct `sce/c/forge/optional.h`
    declares for its element (docs/adr/0055, step 14), so a machine that includes
    this codec and holds a value of the same type declares it once. A number or a
    `bool` is declared by the runtime and asks for nothing here. #}

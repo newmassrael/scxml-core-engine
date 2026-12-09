@@ -20,7 +20,7 @@
 // A full inbox refuses a post and says so: the post returns false and the
 // refusal is counted. Nothing is dropped silently.
 //
-// The queue is the forge runtime's (sce/forge/queue.h), on the row the target's
+// The queue is the forge runtime's (sce/c/forge/queue.h), on the row the target's
 // atomics allow. The deployment states which, as the forge deploy's
 // `platform.atomic_rmw_width` does (`-DSCE_INBOX_ATOMIC_RMW_WIDTH=W`):
 //
@@ -30,12 +30,12 @@
 //   32                the same SCQ over 32-bit entries, for a target whose
 //                     atomics reach 32 bits only.
 //   0                 one ring under an interrupt-masked critical section
-//                     (sce/forge/queue_irq.h), for a single-core target with no
+//                     (sce/c/forge/queue_irq.h), for a single-core target with no
 //                     read-modify-write atomic: every post and every take masks
 //                     interrupts for the length of one copy.
 //
 // The platform supplies what the row calls: the `sce_atomic_*` symbols
-// (sce/forge/atomics.h) for 64 and 32, `sce_irq_save` and `sce_irq_restore`
+// (sce/c/forge/atomics.h) for 64 and 32, `sce_irq_save` and `sce_irq_restore`
 // for 0. An SCQ row may refuse a post while other posts, or the owner's take,
 // hold slots (at most one each), as the queue it is built on says; that is a
 // refusal for room like any other, and the door's promise admits it: a post
@@ -69,10 +69,10 @@
 #endif
 
 #include "sce/portability.h"
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 
 #if SCE_INBOX_ATOMIC_RMW_WIDTH == 0
-#include <sce/forge/queue_irq.h>
+#include <sce/c/forge/queue_irq.h>
 #elif SCE_INBOX_ATOMIC_RMW_WIDTH != 64 && SCE_INBOX_ATOMIC_RMW_WIDTH != 32
 #error "SCE_INBOX_ATOMIC_RMW_WIDTH is the target's widest read-modify-write atomic: 64, 32 or 0"
 #endif

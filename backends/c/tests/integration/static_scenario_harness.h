@@ -22,7 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <sce/forge/wire.h>
+#include <sce/c/forge/wire.h>
 #include <sce/host_processor.h>
 #include <sce/types.h>
 

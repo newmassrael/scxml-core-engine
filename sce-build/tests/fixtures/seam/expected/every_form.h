@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 #include "sce/seam_call.h"
 #include "tx_result.h"
 #include "init_outcome.h"

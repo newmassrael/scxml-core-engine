@@ -9,7 +9,7 @@
 // integer type fits the bound the generator computes, a join never ends in a
 // truncated text, and a part is read where it stands.
 
-#include <sce/forge/wire.h>
+#include <sce/c/forge/wire.h>
 
 #include <stdint.h>
 #include <stdio.h>

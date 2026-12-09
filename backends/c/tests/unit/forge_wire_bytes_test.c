@@ -12,8 +12,8 @@
 // with, so the two halves are held to each other: the JSON text, the text a request
 // carries (which cannot hold a 0x00 and is refused, not cut short), and what does not fit.
 
+#include <sce/c/forge/wire.h>
 #include <sce/event_payload.h>
-#include <sce/forge/wire.h>
 
 #include <stdint.h>
 #include <stdio.h>

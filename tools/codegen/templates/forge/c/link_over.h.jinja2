@@ -39,7 +39,7 @@
 {{ events.rx_pool.c_over_include }}
 {% endif %}
 {% if events.batching %}
-#include "sce/forge/link_batch.h"
+#include "sce/c/forge/link_batch.h"
 {% endif %}
 
 #ifdef __cplusplus
@@ -206,7 +206,7 @@ static inline void {{ prefix }}_close_over({{ self_type }} *self, {{ rp }}_over_
  *
  * The instances of `{{ name }}` gather their frames in slots of a pool of the
  * receive pool's lending type, `{{ rp }}_over_t`, through the runtime's
- * reader (sce/forge/link_gather.h): the table of the pool's operations below
+ * reader (sce/c/forge/link_gather.h): the table of the pool's operations below
  * is the reader's way to it. A slot is armed at the pool's slot length and
  * filled by the world's calls, and the two edges of the context that writes a
  * receive slot, `dma_start_rx` and `rx_complete`, are run once its frame is
@@ -362,7 +362,7 @@ static inline bool {{ snake_name }}_over_gathered(void *ctx, const sce_link_gath
  *
  * The instances of `{{ name }}` build their batches in slots of a pool of the
  * transmit pool's lending type, `{{ bp }}_over_t`, through the runtime's
- * channel (sce/forge/link_batch.h): the table of the pool's operations below
+ * channel (sce/c/forge/link_batch.h): the table of the pool's operations below
  * is the channel's way to it, the stages and the headroom are the link's,
  * and the events its instances are posted are named by
  * `{{ snake_name }}_event_name`. */

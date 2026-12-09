@@ -2345,7 +2345,7 @@ fn a_lamport_ring_emits_a_c_header_over_the_spsc_runtime_with_no_deploy() {
     );
     let code = c_compile(&ForgeCompileOptions::default(), &xml, "frame_queue.scxml")
         .expect("a Lamport ring needs no statement about the target");
-    assert!(code.contains("#include <sce/forge/queue.h>"), "{code}");
+    assert!(code.contains("#include <sce/c/forge/queue.h>"), "{code}");
     assert!(code.contains("#include \"rx_event.h\""), "{code}");
     assert!(
         code.contains("#define FRAME_QUEUE_CAPACITY ((uint32_t)8)"),
@@ -2520,7 +2520,10 @@ fn a_target_with_no_read_modify_write_atomic_gets_the_interrupt_masked_ring() {
         let options = c_options("work_queue", Some(0), Some(1), None);
         let code = c_compile(&options, &xml, "work_queue.scxml")
             .unwrap_or_else(|e| panic!("{producers}/{consumers} blocking queue emits: {e:?}"));
-        assert!(code.contains("#include <sce/forge/queue_irq.h>"), "{code}");
+        assert!(
+            code.contains("#include <sce/c/forge/queue_irq.h>"),
+            "{code}"
+        );
         assert!(code.contains("sce_queue_irq_t core;"), "{code}");
         let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
@@ -2641,7 +2644,7 @@ fn a_c11_queue_that_evicts_and_closes_runs_its_table_inside_the_deployments_sect
         .expect("a locked ring emits on C11");
     let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
     for line in [
-        "#include <sce/forge/queue_locked.h>",
+        "#include <sce/c/forge/queue_locked.h>",
         "#define FRAME_QUEUE_CAPACITY ((uint32_t)4)",
         "#define FRAME_QUEUE_ON_FULL SCE_QUEUE_ON_FULL_EVICT_OLDEST",
         "#define FRAME_QUEUE_ON_FULL_WORD \"evict-oldest\"",
@@ -2699,7 +2702,7 @@ fn a_c11_owner_queue_drops_in_one_context_even_on_a_core_without_atomics() {
         .unwrap_or_else(|e| panic!("{width:?}: a sequential ring emits: {e:?}"));
         let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
         for line in [
-            "#include <sce/forge/queue_ring.h>",
+            "#include <sce/c/forge/queue_ring.h>",
             "#define FRAME_QUEUE_PUSH_PROGRESS \"wait-free\"",
             "#define FRAME_QUEUE_POP_PROGRESS \"wait-free\"",
             "#define FRAME_QUEUE_ALGORITHM \"sequential ring\"",
@@ -2801,7 +2804,7 @@ fn one_producer_and_one_consumer_over_segments_emit_linked_lamport_rings_in_c() 
         )
         .unwrap_or_else(|e| panic!("width {width}: a segmented queue emits on C11: {e:?}"));
         assert!(
-            code.contains("#include <sce/forge/queue_segmented.h>"),
+            code.contains("#include <sce/c/forge/queue_segmented.h>"),
             "{code}"
         );
         assert!(
@@ -3124,7 +3127,7 @@ fn an_intrusive_queue_emits_the_list_for_the_target_c11_runs_on() {
         .expect("an intrusive queue emits on a target with no atomic");
     assert!(
         masked.contains("sce_queue_intrusive_irq_t core;")
-            && masked.contains("#include <sce/forge/queue_irq.h>"),
+            && masked.contains("#include <sce/c/forge/queue_irq.h>"),
         "{masked}"
     );
     assert!(

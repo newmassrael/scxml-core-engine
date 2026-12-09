@@ -11,7 +11,7 @@
    reject upstream in `render_codec_test_vector_sidecar` so the
    author sees a precise gate error rather than a broken sidecar).
 
-   A failed row is reported through `sce/forge/test_vector.h`, the log
+   A failed row is reported through `sce/c/forge/test_vector.h`, the log
    seam the algorithm sidecar reports through too, labelled by the codec's
    name: the sidecar includes no hosted header and calls no `printf`
    (docs/adr/0110, D1), so a target's image runs the same rows.
@@ -30,7 +30,7 @@
 
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "{{ name }}.h"
 
 static inline int test_vector_{{ name }}(void) {

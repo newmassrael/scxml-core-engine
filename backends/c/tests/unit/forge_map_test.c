@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // A map and a set (docs/adr/0108, D1 to D8) as a `sce-static` machine generated as C holds
-// them (`sce/forge/map.h`): entry slots with a free list, a doubly linked order through
+// them (`sce/c/forge/map.h`): entry slots with a free list, a doubly linked order through
 // them, and an open-addressing index of twice the bound, hashed by SipHash-1-3 under a seed
 // each map is started with. The checks are the Rust runtime's
 // (`backends/rust/portable-bytes/src/map.rs`), held of the C one: SipHash meets the
@@ -22,7 +22,7 @@
 // Each check names what it holds; the line that breaks it is the one in the header that
 // spells what the check names.
 
-#include <sce/forge/map.h>
+#include <sce/c/forge/map.h>
 
 #include <stdbool.h>
 #include <stdint.h>

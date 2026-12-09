@@ -77,7 +77,7 @@ static void host_hears_show_attempts(void *user_data, uint32_t count, bool exhau
     host_hears(call);
 }
 
-/* An argument that may be absent is the struct `sce/forge/optional.h` declares for its
+/* An argument that may be absent is the struct `sce/c/forge/optional.h` declares for its
  * element (docs/adr/0055, step 10), which a scenario states as `null` when it is not
  * present and as its value when it is. */
 static void host_hears_show_due(void *user_data, sce_optional_int32_t day, sce_optional_bool_t urgent) {

@@ -4,7 +4,7 @@
 /*
  * The C11 arm of the `broadcast-log` kind's layer 1 (RFC §synth-5-S, ADR 0062): the unit tests of
  * the Rust row (backends/rust/forge-runtime/src/broadcast_log.rs) run against
- * sce/forge/broadcast_log.h, the refusals of the constructor, and real threads:
+ * sce/c/forge/broadcast_log.h, the refusals of the constructor, and real threads:
  * one publisher and several readers, where every entry a reader is handed must be
  * whole and the entries it is handed and the entries it is told it missed must
  * add up to every entry published.
@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <sce/forge/broadcast_log.h>
+#include <sce/c/forge/broadcast_log.h>
 
 /* ---- The harness ---- */
 

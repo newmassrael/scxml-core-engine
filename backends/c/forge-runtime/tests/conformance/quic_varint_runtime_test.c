@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/codec.h - the cursor's and the writer's QUIC variable-length
+ * sce/c/forge/codec.h - the cursor's and the writer's QUIC variable-length
  * integers on their own (RFC 9000 section 16, docs/adr/0198). The two highest
  * bits of the first byte name a length of 1, 2, 4 or 8 bytes; a read takes
  * every length and holds the value to its width, and a write takes the
@@ -11,7 +11,7 @@
  * harness's (codec_quic_varint_positions), which this file does not repeat.
  */
 
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 
 #include <stddef.h>
 #include <stdint.h>

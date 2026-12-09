@@ -69,8 +69,8 @@ void *memcpy(void *destination, const void *source, size_t bytes) {
     return destination;
 }
 
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_segmented.h>
 
 #include <genmc.h>
 

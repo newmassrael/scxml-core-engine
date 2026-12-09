@@ -43,18 +43,18 @@
  * What it costs a notifier when nobody waits is a fence and one load.
  *
  * The count and the registrations are words of the `sce_atomic_*` family
- * (sce/forge/atomics.h), which a target without a read-modify-write instruction
+ * (sce/c/forge/atomics.h), which a target without a read-modify-write instruction
  * implements in an interrupt-masked section.
  */
 
-#ifndef SCE_FORGE_QUEUE_WAIT_H
-#define SCE_FORGE_QUEUE_WAIT_H
+#ifndef SCE_C_FORGE_QUEUE_WAIT_H
+#define SCE_C_FORGE_QUEUE_WAIT_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -180,4 +180,4 @@ static inline bool sce_queue_eventcount_wait_for(sce_queue_eventcount_t *ec, sce
 }
 #endif
 
-#endif /* SCE_FORGE_QUEUE_WAIT_H */
+#endif /* SCE_C_FORGE_QUEUE_WAIT_H */

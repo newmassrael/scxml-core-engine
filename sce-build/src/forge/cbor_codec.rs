@@ -1046,7 +1046,7 @@ fn render_c(
     // protocol and one past the capacity as one this node cannot hold
     // (docs/adr/0077 §7), so the bound is written apart, `SIZE_MAX` for an
     // exact byte string, whose length is its bound. An entry that may be
-    // absent is the struct `sce/forge/optional.h` declares for its element
+    // absent is the struct `sce/c/forge/optional.h` declares for its element
     // (docs/adr/0055, section 5), the one a statechart's variable of the same
     // type is held in: its value is the member `value`, a text the buffer of
     // its bound and a byte string that buffer and its length. The template

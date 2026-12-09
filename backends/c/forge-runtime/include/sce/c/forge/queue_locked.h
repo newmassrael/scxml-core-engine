@@ -3,7 +3,7 @@
 
 /*
  * SCE Forge -- the locked ring (ADR 0157, D3) for C11: the table of
- * sce/forge/queue_ring.h, every operation but the drain inside the deployment's
+ * sce/c/forge/queue_ring.h, every operation but the drain inside the deployment's
  * critical section.
  *
  * The section is the deployment's `_sce_critical_enter` and `_sce_critical_exit`,
@@ -11,7 +11,7 @@
  * deployment, interrupts masked on a single core. The deployment defines them, and
  * this header, which only a generated locked ring includes, declares them. A
  * target with no read-modify-write atomic takes the interrupt-masked section
- * instead (`sce_queue_locked_irq_*`, sce/forge/queue_irq.h), the RFC's rule for
+ * instead (`sce_queue_locked_irq_*`, sce/c/forge/queue_irq.h), the RFC's rule for
  * every row there.
  *
  * Nothing but the table runs inside the section: a copy of one element and a few
@@ -21,13 +21,13 @@
  * the others, so where the section is a mutex no side may be an interrupt handler.
  */
 
-#ifndef SCE_FORGE_QUEUE_LOCKED_H
-#define SCE_FORGE_QUEUE_LOCKED_H
+#ifndef SCE_C_FORGE_QUEUE_LOCKED_H
+#define SCE_C_FORGE_QUEUE_LOCKED_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/queue_ring.h>
+#include <sce/c/forge/queue_ring.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -78,4 +78,4 @@ static inline uint64_t sce_queue_locked_lost(sce_queue_ring_t *q) {
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_QUEUE_LOCKED_H */
+#endif /* SCE_C_FORGE_QUEUE_LOCKED_H */

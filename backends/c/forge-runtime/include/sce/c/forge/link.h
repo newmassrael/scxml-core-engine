@@ -26,8 +26,8 @@
  *   by backing the slice with a slot reference instead of a `Vec`.
  */
 
-#ifndef SCE_FORGE_LINK_H
-#define SCE_FORGE_LINK_H
+#ifndef SCE_C_FORGE_LINK_H
+#define SCE_C_FORGE_LINK_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -129,4 +129,4 @@ typedef struct {
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_LINK_H */
+#endif /* SCE_C_FORGE_LINK_H */

@@ -11,7 +11,7 @@
  * the world wrote it. Three parties meet here:
  *
  *  - the world below the link, which writes the bytes it is asked for into the
- *    room it is handed (sce_forge_link_fill_fn of sce/forge/link.h), where the
+ *    room it is handed (sce_forge_link_fill_fn of sce/c/forge/link.h), where the
  *    `rx` of its ops table hands out a piece of its own;
  *  - the pool, by the operations a generated link supplies over its rx-pool's
  *    lending form (sce_link_rx_pool_ops_t): a slot armed, its room, the slot
@@ -38,8 +38,8 @@
  * event.
  */
 
-#ifndef SCE_FORGE_LINK_GATHER_H
-#define SCE_FORGE_LINK_GATHER_H
+#ifndef SCE_C_FORGE_LINK_GATHER_H
+#define SCE_C_FORGE_LINK_GATHER_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -48,8 +48,8 @@
 #include <sce/sample.h>
 #include <sce/slot_index.h>
 
-#include "sce/forge/link.h"
-#include "sce/forge/link_stream.h"
+#include "sce/c/forge/link.h"
+#include "sce/c/forge/link_stream.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -434,4 +434,4 @@ static inline void sce_link_gather_close(sce_link_gather_t *gather, const sce_li
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_LINK_GATHER_H */
+#endif /* SCE_C_FORGE_LINK_GATHER_H */

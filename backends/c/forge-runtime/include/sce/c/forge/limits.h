@@ -18,9 +18,9 @@
  * `sce:max-size` per slot.
  */
 
-#ifndef SCE_FORGE_LIMITS_H
-#define SCE_FORGE_LIMITS_H
+#ifndef SCE_C_FORGE_LIMITS_H
+#define SCE_C_FORGE_LIMITS_H
 
 #define SCE_FORGE_BYTES_DEFAULT_MAX 256u
 
-#endif /* SCE_FORGE_LIMITS_H */
+#endif /* SCE_C_FORGE_LIMITS_H */

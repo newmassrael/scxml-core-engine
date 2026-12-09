@@ -281,7 +281,7 @@ struct HeldTypes {
     /// not declare (a text over its buffer, a value of an enum).
     optional_defs: BTreeSet<String>,
     /// Whether one is an optional value of one entry, of the runtime's
-    /// `sce/forge/optional.h`.
+    /// `sce/c/forge/optional.h`.
     optional: bool,
 }
 
@@ -343,7 +343,7 @@ struct CSpelling {
     /// [`TEXT_LENGTH_HEADER`] declares.
     counts_characters: Cell<bool>,
     /// Whether a matcher compares two byte strings, each read through the
-    /// runtime's view of bytes (`sce/forge/bytes.h`).
+    /// runtime's view of bytes (`sce/c/forge/bytes.h`).
     compares_bytes: Cell<bool>,
     /// The first refusal a spelling met where the walk asks for a text and not
     /// for a result, which the unit is refused by once the walk is done.

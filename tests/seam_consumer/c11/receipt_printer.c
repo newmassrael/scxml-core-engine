@@ -3,7 +3,7 @@
 //
 // The C11 body of the seam ../documents/receipt.scxml: it keeps nothing between
 // two calls, and `issue` hands the printer below the seam the code it was given,
-// a byte string held in the C forge runtime's representation (`sce/forge/bytes.h`,
+// a byte string held in the C forge runtime's representation (`sce/c/forge/bytes.h`,
 // which the generated header includes).
 
 #include "receipt_printer.h"

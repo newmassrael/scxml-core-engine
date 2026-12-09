@@ -10,7 +10,7 @@
  * names in it are the names the narrow runtime and the codecs have, or whether the
  * 32-bit words it packs read back. Here the headers the generator writes for two logs
  * are compiled over the element headers they include and the runtime's real narrow log
- * (sce/forge/broadcast_log_narrow.h, at the 32-bit stamp a row keeps), and the typed
+ * (sce/c/forge/broadcast_log_narrow.h, at the 32-bit stamp a row keeps), and the typed
  * functions are used on one thread. The runtime's own properties are
  * broadcast_log_narrow_runtime_test.c's and broadcast_log_narrow_runtime_32_test.c's;
  * this file holds what a generated header adds.

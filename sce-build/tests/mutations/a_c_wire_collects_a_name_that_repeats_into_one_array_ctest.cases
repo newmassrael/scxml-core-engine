@@ -24,35 +24,35 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_(unit_forge_wire_repeat|integration_static_param_repeat)$'
-mutation_targets backends/c/forge-runtime/include/sce/forge/wire.h
+mutation_targets backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/unit/forge_wire_repeat_test.c backends/c/tests/unit/shared_table.h tests/json_text/object_key_order.json backends/c/tests/integration/test_static_param_repeat.c backends/c/tests/integration_resources/static_param_repeat/static_param_repeat.scxml
 
 mutation_case "a key that repeats is a pair of its own" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    if (w->any && w->last_key != NULL && sce_text_compare(w->last_key, key) == 0) {",
      "    if (false && w->any && w->last_key != NULL && sce_text_compare(w->last_key, key) == 0) {")
 PY
 
 mutation_case "the open bracket is not written where the first value was" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "            w->buf[w->last_value_at] = '[';\n",
      "            w->buf[w->last_value_at] = ' ';\n")
 PY
 
 mutation_case "the array is not closed before the next key" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    if (w->any) {\n        sce_forge_wire_close_array(w);\n        sce_forge_wire_put(w, \",\", 1u);\n    }",
      "    if (w->any) {\n        sce_forge_wire_put(w, \",\", 1u);\n    }")
 PY
 
 mutation_case "the array is not closed at the end of the object" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    sce_forge_wire_close_array(w);\n    if (!w->overflow) {\n        sce_forge_wire_put(w, \"}\", 1u);",
      "    if (!w->overflow) {\n        sce_forge_wire_put(w, \"}\", 1u);")
 PY
 
 mutation_case "a key with one value is an array of one" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    if (w->last_count > 1u) {\n        sce_forge_wire_put(w, \"]\", 1u);\n    }",
      "    if (w->last_count > 0u) {\n        sce_forge_wire_put(w, \"]\", 1u);\n    }")
 PY

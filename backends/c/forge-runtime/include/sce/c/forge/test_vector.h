@@ -15,8 +15,8 @@
  * target's seam writes it wherever that target writes its log. A program that
  * runs a sidecar links a definition of the seam.
  */
-#ifndef SCE_FORGE_TEST_VECTOR_H
-#define SCE_FORGE_TEST_VECTOR_H
+#ifndef SCE_C_FORGE_TEST_VECTOR_H
+#define SCE_C_FORGE_TEST_VECTOR_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -54,4 +54,4 @@ static inline void sce_forge_test_vector_failed(const char *unit, const sce_text
 }
 #endif
 
-#endif /* SCE_FORGE_TEST_VECTOR_H */
+#endif /* SCE_C_FORGE_TEST_VECTOR_H */

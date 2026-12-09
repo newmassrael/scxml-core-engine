@@ -179,7 +179,7 @@ static void test_{{ f.name }}(void) {
                 }
             }
 {% elif m.enum_document and m.optional %}
-{#- A parameter that may be absent is the struct `sce/forge/optional.h` declares
+{#- A parameter that may be absent is the struct `sce/c/forge/optional.h` declares
     for its element (docs/adr/0055, section 8): `present` says whether it is, and
     `value` is the value. #}
             if (round_tripped.{{ fn }}[k].{{ mn }}.present != want->{{ mn }}_present) {
@@ -297,7 +297,7 @@ static void test_{{ f.name }}(void) {
             val.{{ fn }}[k].{{ mn }}_count = want->{{ mn }}_count;
 {% elif m.enum_document %}
 {#- A carrier number taken to the enum's own type (docs/adr/0015). A parameter
-    that may be absent is the struct `sce/forge/optional.h` declares for its
+    that may be absent is the struct `sce/c/forge/optional.h` declares for its
     element (docs/adr/0055, section 8), its value the `value` member. #}
 {% set held = (fn ~ "[k]." ~ mn ~ ".value") if m.optional else (fn ~ "[k]." ~ mn) %}
 {% if m.optional %}

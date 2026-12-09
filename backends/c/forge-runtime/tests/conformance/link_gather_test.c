@@ -3,7 +3,7 @@
 
 /*
  * Frames gathered in the slots of a link's receive pool
- * (sce/forge/link_gather.h; docs/adr/0111, D2 and D4, amendment of
+ * (sce/c/forge/link_gather.h; docs/adr/0111, D2 and D4, amendment of
  * 2026-12-08): a pool and a world of the test's own, as the tests of
  * backends/rust/link-runtime/src/gather.rs have, and the delivery that stops
  * at an event its consumer does not take, which the C11 reader alone has.
@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "sce/forge/link_gather.h"
+#include "sce/c/forge/link_gather.h"
 
 static int failures = 0;
 

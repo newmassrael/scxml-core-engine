@@ -3,7 +3,7 @@
 
 /*
  * The C11 arm of the broadcast-log kind's narrow row (ADR 0062, "Stamp width"), at
- * the width a row keeps: sce/forge/broadcast_log_narrow.h with its own
+ * the width a row keeps: sce/c/forge/broadcast_log_narrow.h with its own
  * SCE_BLOGN_STAMP_BITS, 32. The wrap cases are broadcast_log_narrow_runtime_test.c's,
  * which sets a stamp of 3 bits because a stamp of 32 cannot reach them; this file
  * holds what only the full width shows (the arithmetic at the top of a 32-bit space,
@@ -23,7 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <sce/forge/broadcast_log_narrow.h>
+#include <sce/c/forge/broadcast_log_narrow.h>
 
 /* ---- The harness ---- */
 
