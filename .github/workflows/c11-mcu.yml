@@ -103,11 +103,10 @@ jobs:
   c11-mcu:
     name: C11 machines on a Cortex-M4
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 50
 
     steps:

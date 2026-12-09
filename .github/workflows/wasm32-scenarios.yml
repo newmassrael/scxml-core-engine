@@ -135,11 +135,10 @@ jobs:
   wasm32-scenarios:
     name: Scenarios replayed in the wasm32 module (part ${{ matrix.shard }} of 2)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 50
     strategy:
       fail-fast: false

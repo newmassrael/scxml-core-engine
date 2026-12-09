@@ -219,12 +219,12 @@ jobs:
 
     # `actions: read` lists this workflow's earlier runs to find the last one
     # that reached a verdict; `contents: read` is what checkout needs;
-    # `packages: write` lets the image action push an image this push built
+    # `packages: read` pulls the gate's image
     # (.github/actions/gate-image).
     permissions:
       contents: read
       actions: read
-      packages: write
+      packages: read
 
     outputs:
       count: ${{ steps.select.outputs.count }}
@@ -541,11 +541,11 @@ jobs:
     needs: select
     if: needs.select.outputs.count != '0'
     runs-on: ubuntu-24.04
-    # `packages: write` lets the image action push an image this push built
+    # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
 
     # Declared rather than inherited. GitHub's default is 360 minutes, and a
     # job that crosses it is `cancelled` — which this workflow's own header

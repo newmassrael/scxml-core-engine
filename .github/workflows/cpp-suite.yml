@@ -225,12 +225,11 @@ jobs:
     name: C++ ctest Suite (engine + mesh, shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
     # actions: write deletes the lane's older plans (keep-one-cache); packages:
-    # write pulls the gate's image, and pushes it when this run built it
-    # (.github/actions/gate-image).
+    # read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
       actions: write
-      packages: write
+      packages: read
     timeout-minutes: 160
     strategy:
       fail-fast: false
@@ -432,11 +431,10 @@ jobs:
   cpp-suite-wasm:
     name: C++ ctest Suite (WASM, under Node, shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     # The whole suite's allowance until a sharded run is measured.
     timeout-minutes: 170
     strategy:

@@ -43,12 +43,11 @@ jobs:
 
     # `actions: read` lists this workflow's earlier runs to find the last one
     # that published; `contents: read` is what checkout needs; `packages:
-    # write` is for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why it cannot follow the event).
+    # read` pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
       actions: read
-      packages: write
+      packages: read
 
     steps:
     # Full history: the base is a commit the lane checks out a worktree of.

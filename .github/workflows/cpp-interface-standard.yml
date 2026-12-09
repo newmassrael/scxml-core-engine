@@ -286,12 +286,11 @@ jobs:
       max-parallel: 6
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    # `packages: write` for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why the permission cannot follow the
-    # event); `contents: read` is what checkout needs.
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
     # No `container:` here. The image the gate runs in is
     # `tools/interface-standard/Containerfile` (gcc:15.3.0 and what the
     # configure and the generator need), and the runner pulls it by the digest

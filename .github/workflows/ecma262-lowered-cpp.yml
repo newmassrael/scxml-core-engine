@@ -194,11 +194,10 @@ jobs:
   ecma262-lowered-cpp:
     name: A Lua-lowered C++ artifact, compiled and run
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 100
 
     steps:

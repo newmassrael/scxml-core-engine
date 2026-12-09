@@ -29,7 +29,9 @@ name: Gate Images
 # its SBOM are attestations beside the image and leave its bytes alone, and
 # gate-images-reproduce.yml rebuilds every week and compares.
 #
-# No other workflow asks for an identity token or writes an attestation.
+# This is the only workflow that may write packages, ask for an identity token
+# or write attestations (`only-the-builder-writes-packages` in the registry's
+# self-test); every lane that runs a gate in an image reads (docs/adr/0215).
 #
 # Its row in sce-build/tests/ci_supersession_policy.rs is a stand-in of
 # 45.0 min median, against a 17.6 min median gap between pushes to `main`; no
