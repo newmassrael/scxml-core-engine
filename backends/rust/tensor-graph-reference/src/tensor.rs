@@ -77,6 +77,29 @@ impl DType {
     pub fn holds(self, value: i64) -> bool {
         (self.minimum_s()..=self.maximum_s()).contains(&value)
     }
+
+    /// The type's name in the specification.
+    pub const fn name(self) -> &'static str {
+        match self {
+            DType::Bool => "bool_t",
+            DType::I4 => "i4_t",
+            DType::I8 => "i8_t",
+            DType::I16 => "i16_t",
+            DType::I32 => "i32_t",
+            DType::I48 => "i48_t",
+        }
+    }
+
+    /// The number of bytes an element of the type takes where a tensor is
+    /// written as bytes ([`Tensor::from_bytes`]); `i4_t` takes half of one.
+    const fn bytes_per_element(self) -> usize {
+        match self {
+            DType::Bool | DType::I4 | DType::I8 => 1,
+            DType::I16 => 2,
+            DType::I32 => 4,
+            DType::I48 => 6,
+        }
+    }
 }
 
 /// The kind of condition that does not hold.
@@ -236,6 +259,89 @@ impl Tensor {
         &self.values
     }
 
+    /// The tensor of `dtype` and `shape` written as `bytes`: its elements in
+    /// row-major order, the linear packed layout of §tosa-1.12.2, each the
+    /// little-endian two's complement of its bits in as many bytes as its
+    /// width takes; a `bool_t` is one byte, 0 or 1, and two `i4_t` share a
+    /// byte, the first in its low four bits, the high four bits of a last odd
+    /// one 0. Refused as [`Self::new`] refuses its values, and where `bytes`
+    /// is not the length the type and the shape take.
+    pub fn from_bytes(dtype: DType, shape: &[usize], bytes: &[u8]) -> Result<Tensor, Invalid> {
+        let refused = |clause, condition| Invalid {
+            operator: None,
+            clause,
+            condition,
+        };
+        let Some(size) = tensor_size(shape) else {
+            return Err(refused(
+                Clause::LevelCheck,
+                "tensor_size(shape) < (1 << MAX_LOG2_SIZE)",
+            ));
+        };
+        let length = match dtype {
+            DType::I4 => size.div_ceil(2),
+            _ => match size.checked_mul(dtype.bytes_per_element()) {
+                Some(length) => length,
+                None => {
+                    return Err(refused(
+                        Clause::LevelCheck,
+                        "tensor_size(shape) < (1 << MAX_LOG2_SIZE)",
+                    ))
+                }
+            },
+        };
+        if bytes.len() != length {
+            return Err(refused(
+                Clause::Signature,
+                "the bytes are as many as the type and the shape take",
+            ));
+        }
+        let values: Vec<i64> = match dtype {
+            DType::I4 => {
+                if size % 2 == 1 && bytes[length - 1] >> 4 != 0 {
+                    return Err(refused(
+                        Clause::Signature,
+                        "the four bits after the last i4_t are 0",
+                    ));
+                }
+                (0..size)
+                    .map(|at| {
+                        let nibble = i64::from((bytes[at / 2] >> (4 * (at % 2))) & 0x0f);
+                        if nibble >= 8 {
+                            nibble - 16
+                        } else {
+                            nibble
+                        }
+                    })
+                    .collect()
+            }
+            DType::Bool => bytes.iter().map(|&byte| i64::from(byte)).collect(),
+            _ => {
+                let width = dtype.bytes_per_element();
+                bytes
+                    .chunks_exact(width)
+                    .map(|element| {
+                        let mut wide = [0u8; 8];
+                        wide[..width].copy_from_slice(element);
+                        if element[width - 1] & 0x80 != 0 {
+                            wide[width..].fill(0xff);
+                        }
+                        i64::from_le_bytes(wide)
+                    })
+                    .collect()
+            }
+        };
+        Tensor::new(dtype, shape, values)
+    }
+
+    /// The type of the tensor: its data type and its shape.
+    pub fn tensor_type(&self) -> TensorType<'_> {
+        TensorType {
+            dtype: self.dtype,
+            shape: &self.shape,
+        }
+    }
+
     /// The one element of a tensor of shape `[1]` of `dtype` (a zero point),
     /// or `None` for any other tensor.
     pub(crate) fn scalar_of(&self, dtype: DType) -> Option<i64> {
@@ -245,6 +351,15 @@ impl Tensor {
             None
         }
     }
+}
+
+/// The type of a tensor, what a graph declares of a value before any of it is
+/// computed: its data type and its static shape. An operator's check reads
+/// its arguments' types and the values of its compile time constants alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TensorType<'a> {
+    pub dtype: DType,
+    pub shape: &'a [usize],
 }
 
 /// The number of elements of a tensor of `shape`, or `None` where it is not
