@@ -1,0 +1,160 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "swift", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="tensor-graph")
+// Runtime: {{ runtime_dep }}
+// Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0177, D9 and the order of work, step 6: the Swift spelling of the
+   unit `forge::tensor_graph::lowering` lowers, which decides what each step
+   computes. The unit is a caseless enum of the module, as an algorithm's is:
+   its outputs a nested struct of arrays, each CONST a private static array,
+   and the function a static function of arrays, whose length it checks at its
+   entry since the type does not state it. A step's array is filled element by
+   element at `sce_o`, each argument read at the sum of its offset's terms.
+   Arithmetic is in `Int64` where a step needs more than its elements' type,
+   each value held in a typed constant so no expression mixes widths; Swift's
+   `>>` of a signed value is the arithmetic shift TOSA's is, and
+   `init(truncatingIfNeeded:)` keeps the low bits, as TOSA's truncation does.
+   Swift traps on an overflow, which the lowering proved none of these
+   operations has on the domain. The body calls `precondition` bare, which no
+   local and no function of the unit is spelled as. #}
+{% macro swtype(held) %}{{ {"bool": "Bool", "i8": "Int8", "i16": "Int16", "i32": "Int32", "i64": "Int64"}[held] }}{% endmacro %}
+{% macro lit64(v) %}{% if v < -9223372036854775807 %}Int64.min{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
+{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro wide(r) %}Int64({{ at(r) }}){% endmacro %}
+{% macro to(held, v) %}{{ swtype(held) }}(truncatingIfNeeded: {{ v }}){% endmacro %}
+{% macro pick(c) %}{% if c.one is not none %}{{ lit64(c.one) }}{% else %}([{% for v in c.each %}{{ lit64(v) }}{% if not loop.last %}, {% endif %}{% endfor %}] as [Int64])[sce_channel]{% endif %}{% endmacro %}
+{% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
+{% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
+{% macro operand(o, acc) %}({{ swtype(acc) }}({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
+{% macro clip(v, least, most) %}{{ v }} < {{ lit64(least) }} ? {{ lit64(least) }} : ({{ v }} > {{ lit64(most) }} ? {{ lit64(most) }} : {{ v }}){% endmacro %}
+{% if unit.fails %}
+import SceForgeRuntime
+
+{% endif %}
+/// The tensor graph `{{ unit.graph }}`, a caseless enum of the module, as an
+/// algorithm's is: a call is qualified by it
+/// (`{{ struct_name }}.{{ unit.function }}(…)`).
+public enum {{ struct_name }} {
+    /// The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
+    /// elements in row-major order.
+    public struct {{ unit.outputs_type }}: Equatable, Sendable {
+{% for f in unit.fields %}
+        /// `{{ f.name }}`, {{ f.dtype }} of shape {{ f.shape }}.
+        public let {{ f.ident }}: [{{ swtype(f.held) }}]
+{% endfor %}
+    }
+{% for group in [unit.bounds, unit.constants] %}
+{% for t in group %}
+
+    /// {{ t.doc }}
+    private static let {{ t.ident }}: [{{ swtype(t.held) }}] = [{% for v in t.values %}{{ lit(t.held, v) }}{% if not loop.last %}, {% endif %}{% endfor %}]
+{% endfor %}
+{% endfor %}
+
+    /// The tensor graph `{{ unit.graph }}`: the function TOSA 1.1.0's integer
+    /// profile defines for its operators, on each graph input's elements in
+    /// row-major order.
+{% if unit.params %}
+    ///
+{% for p in unit.params %}
+    /// - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}, {{ p.size }} elements{% if p.check and p.check.kind == "each" %}, each from {{ p.check.least }} to {{ p.check.most }}{% elif p.check %}, each from its value in `{{ p.check.least_ident }}` to its value in `{{ p.check.most_ident }}`{% endif %}.
+{% endfor %}
+{% endif %}
+{% if unit.fails %}
+    ///
+    /// Throws `AlgorithmError.precondition` where an element of an input is
+    /// outside its domain.
+{% endif %}
+    public static func {{ unit.function }}({% for p in unit.params %}_ {{ p.ident }}: [{{ swtype(p.held) }}]{% if not loop.last %}, {% endif %}{% endfor %}){% if unit.fails %} throws(AlgorithmError){% endif %} -> {{ unit.outputs_type }} {
+{% for p in unit.params %}
+        precondition({{ p.ident }}.count == {{ p.size }}, "the input {{ p.name }} holds {{ p.size }} elements")
+{% endfor %}
+{% for p in unit.params if p.check %}
+        for sce_e in 0..<{{ p.size }} {
+{% if p.check.kind == "each" %}
+            if {% if p.check.least_narrows %}{{ p.ident }}[sce_e] < {{ lit64(p.check.least) }}{% endif %}{% if p.check.least_narrows and p.check.most_narrows %} || {% endif %}{% if p.check.most_narrows %}{{ p.ident }}[sce_e] > {{ lit64(p.check.most) }}{% endif %} {
+{% else %}
+            if {{ p.ident }}[sce_e] < {{ p.check.least_ident }}[sce_e] || {{ p.ident }}[sce_e] > {{ p.check.most_ident }}[sce_e] {
+{% endif %}
+                throw AlgorithmError.precondition
+            }
+        }
+{% endfor %}
+{% for s in unit.steps %}
+{% set c = s.compute %}
+        // {{ s.operator }} `{{ s.name }}`
+{% if c.kind == "fill" %}
+        let {{ s.ident }} = [{{ swtype(s.held) }}](repeating: {{ lit(s.held, c.value) }}, count: {{ s.size }})
+{% elif c.kind == "copy" %}
+        let {{ s.ident }} = {{ c.from.ident }}
+{% else %}
+        var {{ s.ident }} = [{{ swtype(s.held) }}](repeating: {{ lit(s.held, 0) }}, count: {{ s.size }})
+        for {% if c.reads_offset %}sce_o{% else %}_{% endif %} in 0..<{{ s.size }} {
+{% if c.kind == "add" %}
+            let sce_sum: Int64 = {{ wide(c.first) }} + {{ wide(c.second) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_sum") }}
+{% elif c.kind == "clamp" %}
+            let sce_value = {{ wide(c.input) }}
+            let sce_clipped: Int64 = {{ clip("sce_value", c.least, c.most) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_clipped") }}
+{% elif c.kind == "matmul" %}
+            var sce_sum: {{ swtype(c.accumulator) }} = 0
+            for sce_c in 0..<{{ c.inner }} {
+                sce_sum += {{ operand(c.first, c.accumulator) }} * {{ operand(c.second, c.accumulator) }}
+            }
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_sum") }}
+{% elif c.kind == "argmax" %}
+{# The first greatest element: the index moves only to an element above
+   every element before it, from the least of the type. #}
+            var sce_at = 0
+            var sce_most: Int64 = {{ lit64(c.least) }}
+            for sce_i in 0..<{{ c.length }} {
+                let sce_value = {{ wide(c.input) }}
+                if sce_value > sce_most {
+                    sce_at = sce_i
+                    sce_most = sce_value
+                }
+            }
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_at") }}
+{% elif c.kind == "rescale" %}
+{% set r = c.rescale %}
+            let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}
+{% if r.per_channel %}
+            let sce_channel = sce_o{% if r.channels is not none %} % {{ r.channels }}{% endif %}
+
+{% endif %}
+{% if r.round_below is not none %}
+            let sce_round: Int64 = sce_value >= 0 ? {{ pick(r.round) }} : {{ pick(r.round_below) }}
+{% else %}
+            let sce_round: Int64 = {{ pick(r.round) }}
+{% endif %}
+            let sce_scaled: Int64 = sce_value * {{ pick(r.multiplier) }} + sce_round
+            let sce_result: Int64 = (sce_scaled >> {{ pick(r.shift) }}){{ plus(r.output.zero_point) }}
+{% if r.output.kind == "unsigned" %}
+            let sce_kept: Int64 = (sce_result & {{ lit64(r.output.low_bits) }}) < {{ lit64(r.output.most) }} ? sce_result : {{ lit64(r.output.most) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_kept") }}
+{% elif r.output.clip %}
+            let sce_clipped: Int64 = {{ clip("sce_result", r.output.least, r.output.most) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_clipped") }}
+{% else %}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_result") }}
+{% endif %}
+{% endif %}
+        }
+{% endif %}
+{% endfor %}
+        return {{ unit.outputs_type }}(
+{% for f in unit.fields %}
+            {{ f.ident }}: {{ f.value.ident }}{% if not loop.last %},{% endif %}
+
+{% endfor %}
+        )
+    }
+}

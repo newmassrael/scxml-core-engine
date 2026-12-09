@@ -1,0 +1,64 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, compared as 64-bit
+   integers, or the failure the function reports for an input outside its
+   domain, which it throws. Every element is written as the integer TOSA reads
+   it, a bool_t as 0 or 1, and read at the width the parameter declares. A
+   case that gives an input of another length is recorded and skipped, since
+   the function traps on it. #}
+{% set g = f.signature %}
+{% set call %}{{ f.name | to_pascal_case }}.{{ g.function }}({% for p in g.inputs %}input{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
+{% macro swtype(held) %}{{ {"bool": "Bool", "i8": "Int8", "i16": "Int16", "i32": "Int32", "i64": "Int64"}[held] }}{% endmacro %}
+    let cases = try oracleCases("{{ f.ref_section }}", "{{ f.name }}")
+    #expect(!cases.isEmpty, "{{ f.name }}: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+{% for p in g.inputs %}
+{% if p.element == "bool" %}
+        let input{{ loop.index0 }}: [Bool] = try oracleArray(given?.member("{{ p.name }}")).map { try oracleInteger($0, as: Int64.self) != 0 }
+{% else %}
+        let input{{ loop.index0 }}: [{{ swtype(p.element) }}] = try oracleArray(given?.member("{{ p.name }}")).map { try oracleInteger($0, as: {{ swtype(p.element) }}.self) }
+{% endif %}
+        guard input{{ loop.index0 }}.count == {{ p.size }} else {
+            Issue.record("{{ f.name }} case \(at): the input {{ p.name }} is given \(input{{ loop.index0 }}.count) elements, and its shape holds {{ p.size }}")
+            continue
+        }
+{% endfor %}
+{% if g.fails %}
+        let outcome = Result { try {{ call }} }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "{{ f.name }} case \(at): the failure")
+            case .failure(let error):
+                Issue.record("{{ f.name }} case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("{{ f.name }} case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("{{ f.name }} case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+{% else %}
+        if case .text(let fails)? = testCase.member("fails") {
+            Issue.record("{{ f.name }} case \(at): the function checks no input, so no case fails, and the oracle states \(fails)")
+            continue
+        }
+        let outputs = {{ call }}
+{% endif %}
+        let expected = testCase.member("outputs")
+{% for p in g.outputs %}
+        let expected{{ loop.index0 }} = try oracleArray(expected?.member("{{ p.name }}")).map { try oracleInteger($0, as: Int64.self) }
+{% if p.element == "bool" %}
+        let actual{{ loop.index0 }} = outputs.{{ p.ident }}.map { $0 ? Int64(1) : Int64(0) }
+{% else %}
+        let actual{{ loop.index0 }} = outputs.{{ p.ident }}.map { Int64($0) }
+{% endif %}
+        #expect(actual{{ loop.index0 }} == expected{{ loop.index0 }}, "{{ f.name }} case \(at): the output {{ p.name }}")
+{% endfor %}
+    }
