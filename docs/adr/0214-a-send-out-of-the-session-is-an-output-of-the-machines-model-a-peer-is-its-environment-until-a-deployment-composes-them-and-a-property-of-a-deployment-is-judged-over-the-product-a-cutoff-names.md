@@ -168,6 +168,14 @@ other id, a location whose percent-decoded id is empty or is no UTF-8 text (RFC 
   `static_target_may_be_unreachable`), so the lanes generate the parent route and the error's handlers for it.
   `integration_resources/a_session_is_reached_by_its_id_written_or_computed/` asks every channel each reach and
   each refusal, written and computed.
+- **The reach is the one W3C SCXML asks for.** C.1 leaves the set of sessions a processor can reach by id to the
+  platform, and 6.2.4 asks only that a target it cannot dispatch to raise `error.communication`. Of the IRP
+  tests this repository runs, those that send by session id or location name the sender itself: 190 and 350
+  (`#_scxml_` and its own id, computed), 501 (its own location), 336 and 349 (the origin of an event it sent
+  itself). 496 and 521 name a session that does not exist and pass on `error.communication`. A parent and a
+  child are reached by `#_parent` (187, 191, 192, 207, 226, 229, 230, 232, 233, 234, 236, 240, 241, 243, 244, 245,
+  252, 253, 276, 338, 347, 422) and by `#_<invokeid>` (192, 253, 347), which this amendment leaves as they were. No test sends to a
+  session that is neither the sender, its parent nor its child, so none relied on the reach the Interpreter had.
 
 **A processor the host serves.** Which Event I/O Processors a machine has beside SCE's own is said by neither the
 document nor the deployment: the build says it (`generate --host-processor T`, `host_processor_types` of the
