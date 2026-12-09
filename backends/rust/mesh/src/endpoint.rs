@@ -815,6 +815,17 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.held_over_store(machine)
     }
 
+    /// Whether the machine `machine` is bound over the store ([`Router::binds_over_store`]).
+    pub fn binds_over_store(&self, machine: &str) -> bool {
+        self.router.binds_over_store(machine)
+    }
+
+    /// Whether the machine is checkpointed ([`Router::is_checkpointed`]): what it produces is held
+    /// until the host reports durable a checkpoint that holds it ([`Self::durable`]).
+    pub fn is_checkpointed(&self) -> bool {
+        self.router.is_checkpointed()
+    }
+
     /// An envelope the machine sent `peer` was kept in `peer`'s outbox for
     /// `age_ms`, longer than the binding's `retain_ms`, without `peer`
     /// acknowledging it, and the outbox let it go (docs/adr/0109, D10): the

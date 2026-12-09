@@ -37,6 +37,16 @@
 //! binding is the world's: it starts the layer ([`World::start_causal`]), commits each
 //! change the layer accepts, and wakes for the vector a layer with work is owed.
 //!
+//! Machines whose sessions are kept in one store send to each other through it
+//! (docs/adr/0182), and the store is no link. A session of a keyed pool is an actor named as the
+//! store names it ([`World::add_session`]); the world keeps its checkpoint after each drive, and
+//! the write appends what it sent a machine bound over the store to the queue of the two, from
+//! which the session the envelope names takes it in. A queue loses, repeats and reorders nothing,
+//! and no partition reaches it: when each envelope is taken in is drawn from the seed
+//! ([`World::store_delay`]), and that is all the promise of the binding leaves the store
+//! (docs/formal/ReceiptService.tla, and docs/formal/OrderService.tla durable). A monitor is shown
+//! each envelope appended and each taken in, as [`Fate::Queued`] and [`Fate::Taken`].
+//!
 //! A machine's host may also stand in front of what the machine sends ([`World::set_host`],
 //! a [`Host`]): every `<send>` the machine makes to a Mesh route is shown to it first, and a
 //! route the host serves itself is answered there and never reaches the network. That is
@@ -100,11 +110,13 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sce_rust_mesh::causal::{CausalLayer, Start};
+use sce_rust_mesh::checkpoint::Append;
 use sce_rust_mesh::endpoint::{
     self, Admission, CausalVerdict, Endpoint, EngineCall, Environment, Sealer, SharedEndpoint,
     Transport, TransportFailure,
 };
 use sce_rust_mesh::outbound::Attempts;
+use sce_rust_mesh::peers::{store_session, store_session_of};
 use sce_rust_mesh::router::Router;
 use sce_rust_runtime::{Engine, HostSendRequest, HostSendResponse, SceClock, StatePolicy};
 
@@ -187,6 +199,12 @@ pub enum Fate {
     Cut,
     /// Delivered a second time by the link.
     Duplicated { due_ms: i64 },
+    /// Appended by the write that kept the checkpoint of the session `from` to the queue of a
+    /// binding over the store, for the session `to`, which takes it in at `due_ms`
+    /// (docs/adr/0182, D2). A queue loses, repeats and reorders nothing.
+    Queued { due_ms: i64 },
+    /// Taken in from its queue by the session `to` (docs/adr/0182, D3).
+    Taken,
 }
 
 /// One line of a run's record.
@@ -322,6 +340,38 @@ struct Link {
     duplicate_pct: u64,
 }
 
+/// An envelope in the queue of a binding over the store (docs/adr/0182): appended by the write
+/// that kept the checkpoint of the session `from`, and taken in by the session `to` at `due_ms`.
+/// The sessions are named as the world names their actors, `<machine>/<key>`.
+struct Row {
+    from: String,
+    to: String,
+    /// The machine and the key of the sending session, which the receiving session is told the
+    /// envelope is from (docs/adr/0182, D4).
+    machine: String,
+    key: String,
+    due_ms: i64,
+    seq: u64,
+    bytes: Vec<u8>,
+}
+
+/// How long an envelope waits in a queue of the store before it is taken in
+/// ([`World::store_delay`]).
+#[derive(Debug, Clone, Copy)]
+struct StoreDelay {
+    latency_ms: i64,
+    jitter_ms: i64,
+}
+
+impl Default for StoreDelay {
+    fn default() -> Self {
+        Self {
+            latency_ms: 1,
+            jitter_ms: 0,
+        }
+    }
+}
+
 impl Default for Link {
     fn default() -> Self {
         Self {
@@ -346,6 +396,12 @@ struct NetState {
     /// The groups, by name: their members, each of which sends to the group and
     /// reads it ([`World::group`]).
     groups: BTreeMap<String, Vec<String>>,
+    /// The envelopes in the queues of the store that no session has taken in yet.
+    rows: Vec<Row>,
+    /// When the last envelope of each stream of the store, by its sending and its receiving
+    /// session, is taken in, so the next one of the stream is taken in no earlier.
+    last_taken: BTreeMap<(String, String), i64>,
+    store_delay: StoreDelay,
     rng: Rng,
     next_seq: u64,
     /// The monitors, in the order they were set.
@@ -364,6 +420,9 @@ impl Network {
             last_due: BTreeMap::new(),
             topics: BTreeMap::new(),
             groups: BTreeMap::new(),
+            rows: Vec::new(),
+            last_taken: BTreeMap::new(),
+            store_delay: StoreDelay::default(),
             rng: Rng::new(seed),
             next_seq: 0,
             monitors: Vec::new(),
@@ -460,6 +519,53 @@ impl NetState {
             };
             self.emit(now, from, to, &fate, bytes);
         }
+    }
+
+    /// Append to the queues of the store what the write that kept the checkpoint of the session
+    /// `from` appends, `appends` (docs/adr/0182, D2), each to be taken in by the session it names
+    /// after the store's delay and a jitter drawn from the seed, and no earlier than what the same
+    /// stream holds before it (D8). When each envelope is taken in is what the promise of the
+    /// binding leaves the store (docs/formal/ReceiptService.tla, and docs/formal/OrderService.tla
+    /// durable): every envelope committed is taken in once, in the order its stream was sent, and
+    /// none is lost. That is all the world draws. Refused, with nothing appended, when `from` is
+    /// not named as a session is.
+    fn append(&mut self, now: i64, from: &str, appends: Vec<Append>) -> Result<(), String> {
+        if appends.is_empty() {
+            return Ok(());
+        }
+        let Some((machine, key)) = store_session_of(from) else {
+            return Err(
+                "it sent over the store and is no session of a pool (add it with add_session), \
+                 so the envelopes it sent are lost"
+                    .to_string(),
+            );
+        };
+        let delay = self.store_delay;
+        for append in appends {
+            let to = store_session(&append.receiver, &append.key);
+            let jitter = i64::try_from(
+                self.rng
+                    .below(u64::try_from(delay.jitter_ms + 1).unwrap_or(1)),
+            )
+            .unwrap_or(0);
+            let stream = (from.to_string(), to.clone());
+            let due_ms = (now + delay.latency_ms + jitter)
+                .max(self.last_taken.get(&stream).copied().unwrap_or(0));
+            self.last_taken.insert(stream, due_ms);
+            let seq = self.next_seq;
+            self.next_seq += 1;
+            self.emit(now, from, &to, &Fate::Queued { due_ms }, &append.envelope);
+            self.rows.push(Row {
+                from: from.to_string(),
+                to,
+                machine: machine.to_string(),
+                key: key.clone(),
+                due_ms,
+                seq,
+                bytes: append.envelope,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -919,6 +1025,29 @@ trait Participant {
         refused
     }
 
+    /// Envelope `bytes` the session `key` of the machine `machine` sent the actor's session
+    /// over the store, taken in from their queue (docs/adr/0182, D3).
+    fn receive_stored(&mut self, machine: &str, key: &str, bytes: Vec<u8>) {
+        self.lock_endpoint().receive_stored(machine, key, bytes);
+    }
+
+    /// Keep the machine's checkpoint, when its endpoint checkpoints, as a host that keeps a
+    /// session after each drive does, and make it durable at once: what the machine sent the
+    /// sessions of a machine bound over the store is taken out as the appends of that write
+    /// (docs/adr/0182, D2), and the rest is released to the network. Nothing for an endpoint that
+    /// does not checkpoint.
+    fn keep(&mut self) -> Result<Vec<Append>, String> {
+        let mut endpoint = self.lock_endpoint();
+        if !endpoint.is_checkpointed() {
+            return Ok(Vec::new());
+        }
+        let sequence = endpoint.sealed_through() + 1;
+        let mut section = endpoint.seal(sequence).map_err(|error| error.to_string())?;
+        let appends = section.take_appends(|machine| endpoint.binds_over_store(machine));
+        endpoint.durable(sequence);
+        Ok(appends)
+    }
+
     fn transmit_failed(&mut self, peer: &str, bytes: Vec<u8>, attempts: Attempts) {
         self.lock_endpoint().transmit_failed(
             peer,
@@ -1038,6 +1167,45 @@ impl World {
     /// The world's time.
     pub fn now_ms(&self) -> i64 {
         self.clock.now_ms()
+    }
+
+    /// Add the session `key` of the keyed pool `machine` as [`add`](Self::add) adds a machine,
+    /// under the name the store gives it, `<machine>/<key>` ([`store_session`]), which it is
+    /// answered as. A machine that sends to a machine bound over the store
+    /// ([`Router::store_machine`]), or is sent to by one, is a session of this kind
+    /// (docs/adr/0182, D4): the world keeps its checkpoint after each drive and makes it durable
+    /// at once, the write that appends what it sent over the store to the queue of the two
+    /// machines, and the session the envelope names takes it in after the store's delay
+    /// ([`store_delay`](Self::store_delay)). Answers the name. Every session an envelope names is
+    /// one the world holds: an envelope for one it does not is a fault of the test, and stops the
+    /// run.
+    pub fn add_session<P: StatePolicy + 'static>(
+        &mut self,
+        machine: &str,
+        key: &str,
+        policy: P,
+        router: Router,
+    ) -> String {
+        let name = store_session(machine, key);
+        self.add(&name, policy, router);
+        name
+    }
+
+    /// How long an envelope waits in a queue of the store before the session it names takes it
+    /// in: `latency_ms`, and up to `jitter_ms` more drawn from the seed for each, though never
+    /// before what its sending session sent the same session before it (docs/adr/0182, D8). A
+    /// queue loses, repeats and reorders nothing, whatever this is. Every queue has 1 ms and no
+    /// jitter until this is called.
+    pub fn store_delay(&mut self, latency_ms: i64, jitter_ms: i64) {
+        self.net.lock().store_delay = StoreDelay {
+            latency_ms,
+            jitter_ms,
+        };
+    }
+
+    /// How many envelopes the queues of the store hold that no session has taken in yet.
+    pub fn queued(&self) -> usize {
+        self.net.lock().rows.len()
     }
 
     /// Add the machine `policy` under `name`, served by an endpoint that holds
@@ -1677,10 +1845,27 @@ impl World {
             }
             due
         };
-        let delivered = due.len();
+        let taken: Vec<Row> = {
+            let mut net = self.net.lock();
+            let (taken, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut net.rows)
+                .into_iter()
+                .partition(|row| row.due_ms <= now);
+            net.rows = waiting;
+            let mut taken = taken;
+            taken.sort_by_key(|row| (row.due_ms, row.seq));
+            for row in &taken {
+                net.emit(now, &row.from, &row.to, &Fate::Taken, &row.bytes);
+            }
+            taken
+        };
+        let delivered = due.len() + taken.len();
         for flight in due {
             let (via, to, bytes) = (flight.via, flight.to, flight.bytes);
             self.with_actor(&to, |actor| actor.receive(&via, bytes));
+        }
+        for row in taken {
+            let (machine, key, to, bytes) = (row.machine, row.key, row.to, row.bytes);
+            self.with_actor(&to, |actor| actor.receive_stored(&machine, &key, bytes));
         }
         delivered
     }
@@ -1696,6 +1881,12 @@ impl World {
                 let name = actor.name().to_string();
                 self.refused
                     .extend(refused.into_iter().map(|why| format!("{name}: {why}")));
+                let appended = actor.keep().and_then(|appends| {
+                    self.net.lock().append(self.clock.now_ms(), &name, appends)
+                });
+                if let Err(why) = appended {
+                    self.refused.push(format!("{name}: {why}"));
+                }
             }
             if self.deliver_due() == 0 {
                 return;
@@ -1706,11 +1897,18 @@ impl World {
     /// The earliest time at which something is due.
     fn next_due_ms(&self) -> Option<i64> {
         let now = self.clock.now_ms();
-        let flight = self.net.lock().flights.iter().map(|f| f.due_ms).min();
+        let (flight, row) = {
+            let net = self.net.lock();
+            (
+                net.flights.iter().map(|f| f.due_ms).min(),
+                net.rows.iter().map(|row| row.due_ms).min(),
+            )
+        };
         self.actors
             .iter()
             .filter_map(|actor| actor.next_due_ms(now))
             .chain(flight)
+            .chain(row)
             .min()
     }
 

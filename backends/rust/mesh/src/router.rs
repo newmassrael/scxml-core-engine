@@ -488,6 +488,11 @@ impl Router {
             .then_some((machine, Some(segment)))
     }
 
+    /// Whether the machine `machine` is bound over the store ([`Self::store_machine`]).
+    pub fn binds_over_store(&self, machine: &str) -> bool {
+        self.stores.contains_key(machine)
+    }
+
     /// Whether `name`, which an envelope was held for, is a session of a machine bound over the
     /// store ([`store_session`]), which the write that keeps the checkpoint appends it for.
     pub fn is_store_session(&self, name: &str) -> bool {
@@ -5840,6 +5845,56 @@ mod tests {
         assert_eq!(lobby.held_over_store("rooms"), 2, "sealed, not yet durable");
         lobby.durable(1, 1).unwrap();
         assert_eq!(lobby.held_over_store("rooms"), 0);
+    }
+
+    /// docs/adr/0182, D2: a section sealed for a checkpoint gives up what it holds for the
+    /// sessions of the machines bound over the store, in the order they were sent, as the appends
+    /// of the write that keeps it, and keeps what it holds for any other peer, which the
+    /// checkpoint's durability releases. Red if an envelope for another peer is taken, or one for
+    /// a session is left in the section.
+    #[test]
+    fn a_sealed_section_gives_up_what_it_holds_for_the_sessions_over_the_store() {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby.add_peer(
+            "audit",
+            PeerConfig {
+                buffer: None,
+                ..UNORDERED
+            },
+        );
+        for (target, data, id) in [
+            ("#rooms", r#"{"room":"r1"}"#, 1),
+            ("#audit", "{}", 2),
+            ("mesh://rooms/r2", "{}", 3),
+        ] {
+            lobby
+                .send(&request(target, "book", data), [id; 16], 0)
+                .unwrap();
+        }
+        let mut section = crate::checkpoint::EndpointSection {
+            machine: "lobby".to_string(),
+            router: lobby.seal(1, CLOCKS).unwrap(),
+            retries: Vec::new(),
+            calls: Vec::new(),
+        };
+        let appends = section.take_appends(|machine| lobby.binds_over_store(machine));
+        assert_eq!(
+            appends
+                .iter()
+                .map(|append| (append.receiver.as_str(), append.key.as_str()))
+                .collect::<Vec<_>>(),
+            [("rooms", "r1"), ("rooms", "r2")]
+        );
+        assert_eq!(
+            section
+                .router
+                .unreleased
+                .iter()
+                .map(|unreleased| unreleased.peer.as_str())
+                .collect::<Vec<_>>(),
+            ["audit"]
+        );
+        assert!(!lobby.binds_over_store("audit"));
     }
 
     /// docs/adr/0182, D2 and D4: under `client` the key is the sending machine's name; a send to a
