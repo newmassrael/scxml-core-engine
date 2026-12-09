@@ -3792,11 +3792,49 @@ impl TypeEnv for MemberEnv<'_> {
     }
 }
 
-/// An enum, as a size reads it: the name of its document, its variants, its
-/// underlying type, and whether it is closed. Its JSON value is the name of a
-/// variant; its CBOR value is a number (docs/adr/0086, section 9.2).
+/// Whether two declared types, an enum, a record or a union, each named by
+/// the identity of the document that declares it and the name that document
+/// gives itself, are one type: a declared type is its document, whatever alias
+/// a document imports it under (SCE_FORGE.md section 4.12; docs/adr/0086,
+/// section 5.1; docs/adr/0092, section 6.1, item 7). Two read from files are
+/// told apart by their identities; where either was read from no file (a table
+/// of one set of aliases, a machine's own model), by the names the documents
+/// give themselves. The one rule every judge of a lane and the formal model
+/// hold an enum, a record and a union to.
+pub fn same_declaration(
+    identity: &str,
+    name: &str,
+    other_identity: &str,
+    other_name: &str,
+) -> bool {
+    if identity.is_empty() || other_identity.is_empty() {
+        name == other_name
+    } else {
+        identity == other_identity
+    }
+}
+
+/// What a set of declared types read alike names the document of `identity`
+/// and `name` by ([`same_declaration`] of two read alike): its identity, or
+/// its name where it was read from no file.
+pub fn declaration_key<'a>(identity: &'a str, name: &'a str) -> &'a str {
+    if identity.is_empty() {
+        name
+    } else {
+        identity
+    }
+}
+
+/// An enum, as a size reads it: the document it is (its identity), the name of
+/// its document, its variants, its underlying type, and whether it is closed.
+/// Its JSON value is the name of a variant; its CBOR value is a number
+/// (docs/adr/0086, section 9.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedEnum {
+    /// The identity of the document that declares it
+    /// (`ImportSource::identity`), which every alias of that document names
+    /// alike; empty for an enum read from no file.
+    pub identity: String,
     /// The document's name, which its unit is named by on every backend: what
     /// a unit that holds a value of the enum through a record of another
     /// document names the enum's type by.
@@ -3812,10 +3850,21 @@ pub struct ScopedEnum {
 }
 
 impl ScopedEnum {
+    /// Whether `other` is this enum: one document ([`same_declaration`]),
+    /// holding the values this enum holds. One file holds one set of values,
+    /// so the values tell apart only two enums read from no file that share
+    /// a name. An enum of the same variants declared by another document is
+    /// another enum, whatever alias it is imported under (docs/adr/0086,
+    /// section 5.1).
+    pub fn is(&self, other: &ScopedEnum) -> bool {
+        same_declaration(&self.identity, &self.name, &other.identity, &other.name)
+            && self.holds_the_values_of(other)
+    }
+
     /// Whether `other` holds the values this enum holds: the same variants
-    /// with the same numbers, the same underlying type, closed alike. Two such
-    /// enums are one type whatever documents declare them (docs/adr/0086,
-    /// section 5.1), so the name of a document tells none apart.
+    /// with the same numbers, the same underlying type, closed alike: what a
+    /// value of one crosses into a place of the other as, since a value crosses
+    /// as the name of its variant.
     pub fn holds_the_values_of(&self, other: &ScopedEnum) -> bool {
         self.variants == other.variants
             && self.underlying == other.underlying
@@ -3913,6 +3962,11 @@ pub struct ScopedCase {
 }
 
 impl ScopedUnion {
+    /// What tells this union from every other ([`declaration_key`]).
+    pub fn document_key(&self) -> &str {
+        declaration_key(&self.identity, &self.name)
+    }
+
     /// What tells this union from every other record and union, across the
     /// documents its cases are read in: its identity, or `alias` where none
     /// was read (a table of one set of aliases).
@@ -7350,6 +7404,7 @@ mod tests {
 
     fn scoped_enum(underlying: SceType, variants: &[(&str, i128)], strict: bool) -> ScopedEnum {
         ScopedEnum {
+            identity: String::new(),
             name: "level".to_string(),
             variants: variants
                 .iter()
@@ -7366,6 +7421,33 @@ mod tests {
     /// An enum that holds only the numbers its variants declare.
     fn closed_enum(underlying: SceType, variants: &[(&str, i128)]) -> ScopedEnum {
         scoped_enum(underlying, variants, true)
+    }
+
+    /// docs/adr/0086, section 5.1: an enum is its document, as a record and a
+    /// union are. Two of one document are one enum whatever names them; two
+    /// of the same values from two documents are two; two read from no file
+    /// are told by their names and values, and one read from a file and one
+    /// from no file by their names. Turns red if `ScopedEnum::is` reads the
+    /// values alone again, or `same_declaration` stops reading identities.
+    #[test]
+    fn an_enum_is_its_document_whatever_alias_names_it() {
+        let of = |identity: &str| ScopedEnum {
+            identity: identity.to_string(),
+            ..closed_enum(SceType::Uint8, &[("low", 0), ("high", 1)])
+        };
+        assert!(of("/here/level.scxml").is(&of("/here/level.scxml")));
+        assert!(!of("/here/level.scxml").is(&of("/there/level.scxml")));
+        assert!(of("").is(&of("")));
+        assert!(of("").is(&of("/here/level.scxml")));
+        let renamed = ScopedEnum {
+            name: "grade".to_string(),
+            ..of("")
+        };
+        assert!(!of("").is(&renamed));
+        assert!(!of("").is(&closed_enum(SceType::Uint8, &[("low", 0)])));
+        assert!(same_declaration("/a.scxml", "a", "/a.scxml", "b"));
+        assert!(!same_declaration("/a.scxml", "a", "/b.scxml", "a"));
+        assert!(same_declaration("", "a", "/b.scxml", "a"));
     }
 
     /// An enum that holds every number of its underlying type

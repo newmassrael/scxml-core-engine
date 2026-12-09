@@ -554,6 +554,7 @@ mod tests {
         scope.enums.insert(
             "Code".into(),
             ScopedEnum {
+                identity: String::new(),
                 name: "code".into(),
                 variants: vec![ScopedVariant {
                     name: "ok".into(),

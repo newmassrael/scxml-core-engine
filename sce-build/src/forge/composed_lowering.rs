@@ -151,12 +151,7 @@ const UNION_KEY: &str = "union:";
 /// The key the walks name `union` by: its document's identity, or its name for
 /// a union read from no file.
 pub fn union_key(union: &ScopedUnion) -> String {
-    let identity = if union.identity.is_empty() {
-        &union.name
-    } else {
-        &union.identity
-    };
-    format!("{UNION_KEY}{identity}")
+    format!("{UNION_KEY}{}", union.document_key())
 }
 
 /// Where the records and unions a composed value names are found.
@@ -324,17 +319,11 @@ impl RecordEnv for StatechartRecords {
             .scope_within(within)
             .and_then(|scope| scope.enums.get(alias))
             .ok_or_else(unheld)?;
-        // The enum of the same document first, and then one that holds the same
-        // values, which is one type whatever document declares it
-        // (docs/adr/0086, section 5.1).
+        // The enum of the same document: an enum of the same values another
+        // document declares is another enum (docs/adr/0086, section 5.1).
         self.enums
             .iter()
-            .find(|(_, held)| held.name == written.name && held.holds_the_values_of(written))
-            .or_else(|| {
-                self.enums
-                    .iter()
-                    .find(|(_, held)| held.holds_the_values_of(written))
-            })
+            .find(|(_, held)| held.is(written))
             .map(|(name, _)| name.clone())
             .ok_or_else(unheld)
     }

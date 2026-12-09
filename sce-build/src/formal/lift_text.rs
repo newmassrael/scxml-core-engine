@@ -81,7 +81,9 @@ fn spelled(held: &Held, value: &Json) -> Result<String, String> {
             .as_bool()
             .map(|truth| truth.to_string())
             .ok_or_else(|| format!("{value} is no bool")),
-        Held::Enum { alias, variants } => match value {
+        Held::Enum {
+            alias, variants, ..
+        } => match value {
             Json::String(name) if variants.iter().any(|(variant, _)| variant == name) => {
                 Ok(quote(name))
             }
@@ -203,7 +205,9 @@ pub(super) fn shaped(held: &Held, value: &Json) -> Result<Shape, String> {
         Held::Integer(_) => explored_integer_value(value)
             .map(Shape::Number)
             .ok_or_else(|| format!("{value} is no integer")),
-        Held::Enum { alias, variants } => match value {
+        Held::Enum {
+            alias, variants, ..
+        } => match value {
             Json::String(name) if variants.iter().any(|(variant, _)| variant == name) => {
                 Ok(Shape::Variant(name.clone()))
             }
@@ -507,6 +511,7 @@ mod tests {
                     "kind".to_string(),
                     Held::Enum {
                         alias: "LiftKind".to_string(),
+                        identity: "LiftKind".to_string(),
                         variants: vec![("meeting".to_string(), 0), ("task".to_string(), 1)],
                     },
                 ),
@@ -584,8 +589,10 @@ mod tests {
     fn a_list_and_a_union_are_printed_as_a_lift_reads_them() {
         let shape = Held::Union {
             alias: "Shape".to_string(),
+            identity: "Shape".to_string(),
             tag: "kind".to_string(),
             tag_enum: "ShapeKind".to_string(),
+            tag_identity: "ShapeKind".to_string(),
             cases: vec![
                 HeldCase {
                     variant: "dot".to_string(),
@@ -711,8 +718,10 @@ mod tests {
     fn identifier() -> Held {
         Held::Union {
             alias: "Identifier".to_string(),
+            identity: "Identifier".to_string(),
             tag: "kind".to_string(),
             tag_enum: "IdentifierKind".to_string(),
+            tag_identity: "IdentifierKind".to_string(),
             cases: vec![
                 HeldCase {
                     variant: "numeric".to_string(),
@@ -828,6 +837,7 @@ mod tests {
                     "kind".to_string(),
                     Held::Enum {
                         alias: "LiftKind".to_string(),
+                        identity: "LiftKind".to_string(),
                         variants: vec![("meeting".to_string(), 0), ("task".to_string(), 1)],
                     },
                 ),
@@ -839,8 +849,10 @@ mod tests {
                     "shape".to_string(),
                     Held::Union {
                         alias: "Shape".to_string(),
+                        identity: "Shape".to_string(),
                         tag: "kind".to_string(),
                         tag_enum: "ShapeKind".to_string(),
+                        tag_identity: "ShapeKind".to_string(),
                         cases: vec![HeldCase {
                             variant: "dot".to_string(),
                             value: 0,
@@ -1005,6 +1017,7 @@ mod tests {
                     "code".to_string(),
                     Held::Enum {
                         alias: "RefusalCode".to_string(),
+                        identity: "RefusalCode".to_string(),
                         variants: vec![("unexpected".to_string(), 0), ("tooLong".to_string(), 1)],
                     },
                 ),

@@ -387,12 +387,19 @@ pub fn enum_model_in(
     }
 }
 
-/// The enum an enum document is, as a type that holds it is sized
-/// (docs/adr/0086, sections 2 and 9.2): the document's name, each variant with
-/// its declared name and number (`value=`), its underlying type, and whether it
-/// is closed.
+/// The enum an enum document read from no file is, as a type that holds it is
+/// sized: [`scoped_enum_of`] with no identity, so it is told by its name.
 pub fn scoped_enum(model: &crate::forge::model::EnumModel) -> ScopedEnum {
+    scoped_enum_of(model, String::new())
+}
+
+/// The enum the enum document of `identity` is, as a type that holds it is
+/// sized (docs/adr/0086, sections 2 and 9.2): the document, which every alias
+/// of it names alike, the document's name, each variant with its declared
+/// name and number (`value=`), its underlying type, and whether it is closed.
+pub fn scoped_enum_of(model: &crate::forge::model::EnumModel, identity: String) -> ScopedEnum {
     ScopedEnum {
+        identity,
         name: model.name.clone(),
         variants: model
             .variants
@@ -664,13 +671,21 @@ fn type_scope_at(
     for import in imports {
         let by_instance = added.contains(&import.alias);
         match import.kind {
+            // An enum is its document, as a record and a union are: every
+            // alias of one document names one enum (docs/adr/0086, section 5.1).
             ForgeKind::Enum => {
-                if let Some(ForgeDocument::Enum(model)) =
-                    parse_quietly(base_dir, import).map(|p| p.document)
-                {
-                    scope
-                        .enums
-                        .insert(import.alias.clone(), scoped_enum(&model));
+                let Ok(Imported {
+                    source,
+                    parsed: Some(parsed),
+                }) = imported(base_dir, import)
+                else {
+                    continue;
+                };
+                if let ForgeDocument::Enum(model) = &parsed.document {
+                    scope.enums.insert(
+                        import.alias.clone(),
+                        scoped_enum_of(model, source.identity()),
+                    );
                 }
             }
             ForgeKind::EventSchema => {

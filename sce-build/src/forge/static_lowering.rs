@@ -41923,6 +41923,7 @@ mod tests {
                 .expect("every bound stated")
         };
         let enumeration = |name: &str, variants: &[&str]| ScopedEnum {
+            identity: String::new(),
             name: name.to_string(),
             variants: variants
                 .iter()

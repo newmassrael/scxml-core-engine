@@ -145,6 +145,7 @@ pub(super) fn shapes() -> Shapes {
     scope.enums.insert(
         "ShapeKind".to_string(),
         ScopedEnum {
+            identity: String::new(),
             name: "shape_kind".to_string(),
             variants: variants.clone(),
             underlying: SceType::Uint8,
