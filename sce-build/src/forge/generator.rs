@@ -56002,10 +56002,13 @@ fn c11_algorithm_take(
     params: &[String],
     scalar: bool,
 ) -> String {
-    let zero = if scalar {
-        format!("({value_type})0")
+    // The zero answered where the call failed: never what the algorithm
+    // wrote before its failure, which its place may hold, since the caller's
+    // expression may read the answer before the statement returns the failure.
+    let (init, zero) = if scalar {
+        (format!("({value_type})0"), format!("({value_type})0"))
     } else {
-        "{0}".to_string()
+        ("{0}".to_string(), format!("({value_type}){{0}}"))
     };
     let leading: String = params.iter().map(|param| format!(", {param}")).collect();
     let handed: String = params
@@ -56017,8 +56020,10 @@ fn c11_algorithm_take(
          * in `sce_failure_`, the caller's record, and a zero the caller never reads. */\n\
          static inline {value_type} {primary_symbol}_take(\
          sce_forge_algorithm_failure_t *sce_failure_{leading}) {{\n\
-         \x20   {value_type} sce_value_ = {zero};\n\
-         \x20   (void){primary_symbol}({handed}&sce_value_, sce_failure_);\n\
+         \x20   {value_type} sce_value_ = {init};\n\
+         \x20   if (!{primary_symbol}({handed}&sce_value_, sce_failure_)) {{\n\
+         \x20       return {zero};\n\
+         \x20   }}\n\
          \x20   return sce_value_;\n\
          }}"
     )

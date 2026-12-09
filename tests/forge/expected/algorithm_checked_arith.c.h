@@ -86,7 +86,9 @@ static inline bool algorithm_checked_arith(int32_t a, int32_t b, uint8_t op, int
  * in `sce_failure_`, the caller's record, and a zero the caller never reads. */
 static inline int32_t algorithm_checked_arith_take(sce_forge_algorithm_failure_t *sce_failure_, int32_t a, int32_t b, uint8_t op) {
     int32_t sce_value_ = (int32_t)0;
-    (void)algorithm_checked_arith(a, b, op, &sce_value_, sce_failure_);
+    if (!algorithm_checked_arith(a, b, op, &sce_value_, sce_failure_)) {
+        return (int32_t)0;
+    }
     return sce_value_;
 }
 
