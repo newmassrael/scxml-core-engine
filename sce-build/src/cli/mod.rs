@@ -18377,9 +18377,11 @@ enum FormalCommand {
     /// D9), each by its name, `<kind>:<document>:<node>:<invariant>:<case>`,
     /// stable while the document keeps the node, its statement, the dischargers
     /// that take it, the inputs it reads by their digests and its key, the
-    /// digest of everything its discharge is a function of. Of the properties
-    /// of a deployment given with an exploration that composes the same
-    /// deployment, each discharge and each guarantee of several machines the
+    /// digest of everything its discharge is a function of. Of a properties
+    /// document, each invariant it states (docs/adr/0115, D16) under each
+    /// exploration of its machine among the documents, discharged by TLC. Of
+    /// the properties of a deployment given with an exploration that
+    /// composes the same deployment, each discharge and each guarantee of several machines the
     /// module of the discharges states, a discharge that can stand by nothing
     /// as `FALSE` and why (docs/adr/0214, D15). Of a deployment (a `.yaml`
     /// file), the promise of each connector a binding names by
