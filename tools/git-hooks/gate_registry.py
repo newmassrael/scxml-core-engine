@@ -555,7 +555,10 @@ COST_MEASURED: dict[str, str] = {
 # (docs/adr/0053, the amendment of 2026-12-07), in a target directory no other
 # gate shares, priced at a cold build of the clippy sweep's targets. Its first
 # run reads it.
-UNMEASURED_COST_CEILING = 42
+# 42 -> 43 on 2026-12-09, the same direction: `cpp-thread-safe` arrived as the
+# lane for the event queue's thread-safety cases, which no tree compiled, with
+# the cost of the nearest gate, `ecma262-lowered-cpp`. Its first run reads it.
+UNMEASURED_COST_CEILING = 43
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
