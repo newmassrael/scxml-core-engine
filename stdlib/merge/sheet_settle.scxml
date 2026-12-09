@@ -75,6 +75,10 @@
     <sce:param name="cols" type="list&lt;record:Node&gt;[256]"/>
     <sce:param name="goneCols" type="list&lt;record:Gone&gt;[256]"/>
     <sce:return type="list&lt;int64&gt;[768]" may-fail="true"/>
+    <!-- A call costs at most about 257 * |cells|^2 * 256 * 321 ticks, 1.4e12 at
+         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
+         default budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="4398046511104"/>
   </sce:signature>
   <sce:body>
     <sce:var name="trail" type="list&lt;int64&gt;[768]"/>

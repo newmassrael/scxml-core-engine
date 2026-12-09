@@ -31,6 +31,10 @@
     <sce:param name="nodes" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:param name="keep" type="uint32"/>
     <sce:return type="list&lt;record:Node&gt;[merge_digest=2048]" may-fail="true"/>
+    <!-- A call costs at most about |nodes|^2 * 30 * 29 ticks, 3.5e9 at the
+         bounds its parameters state (docs/adr/0169, D2 item 5): past the
+         default budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="8589934592"/>
   </sce:signature>
   <sce:body>
     <sce:require cond="keep &gt;= 1"/>

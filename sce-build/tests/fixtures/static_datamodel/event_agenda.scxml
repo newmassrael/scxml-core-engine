@@ -86,6 +86,10 @@
     <sce:param name="windowEnd" type="int64"/>
     <sce:param name="skip" type="uint32"/>
     <sce:return type="list&lt;record:Occurrence&gt;[64]" may-fail="true"/>
+    <!-- A call costs at most about 40000 * 366 * |values| * 67 ticks, 5.0e11 at
+         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
+         default budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="1099511627776"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Occurrence&gt;[64]"/>

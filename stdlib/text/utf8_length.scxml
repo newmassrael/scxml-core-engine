@@ -63,6 +63,11 @@
   <sce:signature>
     <sce:param name="data" type="bytes[65536]"/>
     <sce:return type="uint32" may-fail="true"/>
+    <!-- A call costs at most about |data| * 171 ticks, 1.1e7 at the bounds its
+         parameters state (docs/adr/0169, D2 item 5): within a factor of two of
+         the default budget of a call, 2^24, so the budget it needs is declared
+         with that room. -->
+    <sce:budget ticks="33554432"/>
   </sce:signature>
   <sce:body>
     <sce:var name="n" type="uint32" init="len(data)"/>

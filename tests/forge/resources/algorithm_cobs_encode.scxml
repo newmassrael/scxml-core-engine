@@ -52,6 +52,11 @@
   <sce:signature>
     <sce:param name="data" type="bytes[1024]"/>
     <sce:return type="bytes[32]" may-fail="true"/>
+    <!-- A call costs at most about 1025 * 254 * 34 ticks, 8.6e6 at the bounds
+         its parameters state (docs/adr/0169, D2 item 5): within a factor of two
+         of the default budget of a call, 2^24, so the budget it needs is
+         declared with that room. -->
+    <sce:budget ticks="33554432"/>
   </sce:signature>
   <sce:body>
     <sce:var name="n" type="uint32" init="len(data)"/>

@@ -17,6 +17,11 @@
     <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:return type="bool"/>
+    <!-- A call costs at most about |values|^2 * 33 ticks, 8.4e6 at the bounds
+         its parameters state (docs/adr/0169, D2 item 5): within a factor of two
+         of the default budget of a call, 2^24, so the budget it needs is
+         declared with that room. -->
+    <sce:budget ticks="33554432"/>
   </sce:signature>
   <sce:body>
     <sce:var name="twice" type="bool" init="false"/>

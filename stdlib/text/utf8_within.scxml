@@ -23,6 +23,11 @@
     <sce:param name="data" type="bytes[65536]"/>
     <sce:param name="limit" type="uint32"/>
     <sce:return type="bool" may-fail="true"/>
+    <!-- A call costs at most about |data| (its call of utf8_length) * 171
+         ticks, 1.1e7 at the bounds its parameters state (docs/adr/0169, D2 item
+         5): within a factor of two of the default budget of a call, 2^24, so
+         the budget it needs is declared with that room. -->
+    <sce:budget ticks="33554432"/>
   </sce:signature>
   <sce:body>
     <sce:return expr="length(data) &lt;= limit"/>
