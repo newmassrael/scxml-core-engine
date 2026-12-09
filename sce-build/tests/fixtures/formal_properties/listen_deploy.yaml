@@ -1,0 +1,10 @@
+# docs/adr/0214, the amendment of 2026-12-09: the server of a link whose host
+# opens the link's instances on its own, a deployment of one machine. What the
+# host posts the server is what LinkChannel.tla says a host may post, in the
+# order it may post it.
+version: "1.0"
+topology:
+  edge:
+    machines:
+      server:
+        source: listen_server.scxml

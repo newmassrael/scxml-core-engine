@@ -29,9 +29,17 @@
 //!   what a reader of a journal may rely on: the step that says a fact is
 //!   its `Extend`, and the follower taking the next entry its `Take`, in
 //!   the order said, each once, none passed. No binding is read for it.
+//! - **Links.** A link a member imports whose host opens its instances is an
+//!   instance of `docs/formal/LinkChannel.tla`, what its host may post
+//!   (docs/adr/0214, the amendment of 2026-12-09): an instance's open, each
+//!   frame as its row's event or a refusal, and its close are each one step
+//!   of the link's model and the member's `Arrive` of the event, with a value
+//!   its exploration names. A frame of an instance that is closed arrives
+//!   nowhere. The engine's promises of a link's frames are constants of the
+//!   product's module ([`LINK_PARTS`]), which every run gives TRUE.
 //! - **The cutoff.** The most events that arrive at each member, from its
-//!   environment, off its wires and off the journals it follows alike, is
-//!   its own exploration's; the most a wire holds and the most entries a
+//!   environment, off its wires, off the journals it follows and off the
+//!   links it imports alike, is its own exploration's; the most a wire holds and the most entries a
 //!   journal holds are the product exploration's. A verdict that holds
 //!   where a count was reached names it.
 //! - **Progress.** Where a guarantee is of progress the module states what
@@ -448,6 +456,73 @@ pub const JOURNAL_SERVICE: (&str, &str) = (
     checkout_file!("docs/formal/JournalService.tla"),
 );
 
+/// What a link a member imports promises of the instances its host opens
+/// (docs/adr/0111, D1 to D3), by its module's name and its text, compiled in
+/// as the journal's is: a product instantiates it once for each link a member
+/// imports, and a judge that runs the product stages it beside the product's
+/// module (docs/adr/0214, the amendment of 2026-12-09).
+pub const LINK_CHANNEL: (&str, &str) =
+    ("LinkChannel", checkout_file!("docs/formal/LinkChannel.tla"));
+
+/// What the engine promises of the frames of a link, each a part of
+/// [`LINK_CHANNEL`]: a frame of an instance no longer held is discarded, and
+/// a refusal is posted and leaves its instance open. A product that holds a
+/// link declares each as a constant of its own module, which every run of the
+/// judge gives TRUE ([`Product::config`]); a run that gives one FALSE is the
+/// product without that promise.
+pub const LINK_PARTS: [&str; 2] = ["DiscardStale", "RefusalKeepsOpen"];
+
+/// A link of the product (docs/adr/0214, the amendment of 2026-12-09): an
+/// `<sce:import kind="link">` of a member whose link names an
+/// `<sce:opened>`, as the build reads the import ([`crate::model::LinkKind`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// The member that imports it, by its place in the product.
+    pub member: usize,
+    /// The alias the member imports it under.
+    pub alias: String,
+    /// The line of the member's document the import is written on.
+    pub line: Option<u32>,
+    /// The most instances the link holds at once (`<sce:instances capacity>`).
+    pub capacity: u32,
+    /// How many listeners the link names its host accepts instances on: none
+    /// where the host opens each instance on its own.
+    pub listeners: usize,
+    /// The event the host posts as it opens an instance.
+    pub opened: String,
+    /// The event of each row of the link, in the order its rows first name
+    /// them (`crate::forge::link_rows::type_rows`).
+    pub rows: Vec<String>,
+    /// The event a refusal is posted as, where the link declares one.
+    pub refused: Option<String>,
+    /// The event an instance's close posts, where the link declares one.
+    pub closed: Option<String>,
+    /// The values the member's exploration names for each event of the link a
+    /// transition of the member takes, by the event's name, each a value of
+    /// the member's events. An event no transition takes is not here, and is
+    /// posted to no one.
+    pub values: BTreeMap<String, Vec<String>>,
+}
+
+impl Link {
+    /// Every event the link posts, each with the name of the set of its
+    /// values in the product's module (`Link<n><name>`): the open, each row's
+    /// in order, the refusal's and the close's.
+    pub fn events(&self) -> Vec<(String, &str)> {
+        let mut events = vec![("Opened".to_string(), self.opened.as_str())];
+        for (at, row) in self.rows.iter().enumerate() {
+            events.push((format!("Row{}", at + 1), row.as_str()));
+        }
+        if let Some(refused) = &self.refused {
+            events.push(("Refused".to_string(), refused.as_str()));
+        }
+        if let Some(closed) = &self.closed {
+            events.push(("Closed".to_string(), closed.as_str()));
+        }
+        events
+    }
+}
+
 /// Whether `sent` is a fact said into the session's journal (`<send
 /// type="sce:journal">`): the one output with no target that goes by the
 /// journal (docs/adr/0214, D5).
@@ -490,6 +565,11 @@ pub struct Product {
     /// and then of the one that follows: the journal numbered `n` from 1 is
     /// the instance `J<n>` over the variables `j<n>_...`.
     pub journals: Vec<Journal>,
+    /// Each link a member imports whose host opens its instances, in order
+    /// of the member and then of its imports: the link numbered `n` from 1
+    /// is the instance `K<n>` over the variables `k<n>_...` (docs/adr/0214,
+    /// the amendment of 2026-12-09).
+    pub links: Vec<Link>,
     /// Each guarantee, as it is judged over the product.
     pub guarantees: Vec<Guarantee>,
     /// The counts the search may reach, each judged by a run of its own.
@@ -553,10 +633,15 @@ impl Product {
                 format!("INVARIANT\n    {NO_OVERFLOW}\n"),
             ),
         };
-        format!(
-            "SPECIFICATION {spec}\n{}{checked}CHECK_DEADLOCK FALSE\n",
-            value_constants()
-        )
+        // docs/adr/0214, the amendment of 2026-12-09: what the engine
+        // promises of a link's frames, each a part a run gives.
+        let mut constants = value_constants();
+        if !self.links.is_empty() {
+            for part in LINK_PARTS {
+                constants.push_str(&format!("    {part} = TRUE\n"));
+            }
+        }
+        format!("SPECIFICATION {spec}\n{constants}{checked}CHECK_DEADLOCK FALSE\n")
     }
 
     /// The module whose states carry whether `predicate` holds, for the
@@ -573,11 +658,19 @@ impl Product {
         (name, text)
     }
 
-    /// The module the product instantiates beside its members' own, by its
-    /// name and its text, which a judge stages with the product: what a
-    /// reader of a journal may rely on, where a member follows one.
-    pub fn promised(&self) -> Option<(&'static str, &'static str)> {
-        (!self.journals.is_empty()).then_some(JOURNAL_SERVICE)
+    /// The modules the product instantiates beside its members' own, each by
+    /// its name and its text, which a judge stages with the product: what a
+    /// reader of a journal may rely on, where a member follows one, and what
+    /// the host of a link promises, where a member imports one.
+    pub fn promised(&self) -> Vec<(&'static str, &'static str)> {
+        let mut promised = Vec::new();
+        if !self.journals.is_empty() {
+            promised.push(JOURNAL_SERVICE);
+        }
+        if !self.links.is_empty() {
+            promised.push(LINK_CHANNEL);
+        }
+        promised
     }
 
     /// The members by the numbers the module's variables name them with,
@@ -590,6 +683,28 @@ impl Product {
             .map(|(at, member)| format!("m{} is `{}`", at + 1, member.name))
             .collect();
         format!("the machines of the product: {}", named.join(", "))
+    }
+}
+
+/// How the host opens an instance of the link numbered `number`, which names
+/// `listeners` of them, as a step of its model, and the action of the model
+/// that step is: on its own where the link names no listener, and on one of
+/// them where it names any (LinkChannel's `HostAccept`, docs/adr/0111, D1, as
+/// amended 2026-12-08).
+fn opening(number: usize, listeners: usize) -> (String, &'static str) {
+    if listeners == 0 {
+        (
+            format!("\\E p_i \\in K{number}!Instances : K{number}!HostOpen(p_i)"),
+            "HostOpen",
+        )
+    } else {
+        (
+            format!(
+                "\\E p_i \\in K{number}!Instances : \\E p_l \\in K{number}!Listeners :\n           \
+                 K{number}!HostAccept(p_i, p_l)"
+            ),
+            "HostAccept",
+        )
     }
 }
 
@@ -793,6 +908,61 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 .to_string(),
         );
     }
+    // docs/adr/0214, the amendment of 2026-12-09: each link a member imports
+    // whose host opens its instances is an instance of the link's model, and
+    // each event its host posts is the member's arrival of it, never its
+    // exploration's to give at any moment. A link that names no open enters
+    // an instance only by a dial, which no model of a machine holds, and its
+    // events stay the member's environment's.
+    let mut links: Vec<Link> = Vec::new();
+    let mut linked: Vec<BTreeSet<String>> = vec![BTreeSet::new(); members.len()];
+    for (at, member) in members.iter().enumerate() {
+        let machine = &member.documents.machine.model;
+        let explored = &member.documents.exploration.model;
+        for kind in &machine.link_kinds {
+            let Some(opened) = &kind.opened else {
+                continue;
+            };
+            let link = Link {
+                member: at,
+                alias: kind.alias.clone(),
+                line: kind.line,
+                capacity: kind.capacity,
+                listeners: kind.listeners.len(),
+                opened: opened.clone(),
+                rows: kind.rows.clone(),
+                refused: kind.refused.clone(),
+                closed: kind.closed.clone(),
+                values: BTreeMap::new(),
+            };
+            for (_, event) in link.events() {
+                linked[at].insert(event.to_string());
+                if crate::forge::link_dial::taken(machine, event)
+                    && !explored.outside.iter().any(|named| named == event)
+                {
+                    problems.push(format!(
+                        "the member `{}` takes `{event}`, which the host of the link `{}` it \
+                         imports posts, and its exploration {} names no value of it \
+                         (<sce:outside>): the event arrives with a value the exploration names",
+                        member.name,
+                        kind.alias,
+                        member.documents.exploration.path.display()
+                    ));
+                }
+            }
+            if explored.most.unwrap_or(0) == 0 {
+                problems.push(format!(
+                    "the member `{}` imports the link `{}`, whose host posts it events, and its \
+                     exploration {} names no most of the events that arrive at it \
+                     (<sce:outside most>)",
+                    member.name,
+                    kind.alias,
+                    member.documents.exploration.path.display()
+                ));
+            }
+            links.push(link);
+        }
+    }
     for (at, member) in members.iter().enumerate() {
         let most = member.documents.exploration.model.most.unwrap_or(0);
         if !wired[at].is_empty() && most == 0 {
@@ -834,11 +1004,35 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 wired: &names,
             },
         )?;
+        // docs/adr/0214, the amendment of 2026-12-09: an event a link the
+        // member imports posts comes by the link, so its environment gives it
+        // none; the exploration's values of it stay the module's, which the
+        // link's arrivals are given.
         written.push(WrittenMember {
             name: member.name.clone(),
             written: module_written,
-            outside: alone.exploration.model.outside,
+            outside: alone
+                .exploration
+                .model
+                .outside
+                .into_iter()
+                .filter(|event| !linked[at].contains(event))
+                .collect(),
         });
+    }
+    for link in &mut links {
+        let member = &members[link.member];
+        let tables = &written[link.member].written.machine.tables;
+        let taken: Vec<String> = link
+            .events()
+            .into_iter()
+            .map(|(_, event)| event.to_string())
+            .filter(|event| crate::forge::link_dial::taken(&member.documents.machine.model, event))
+            .collect();
+        for event in taken {
+            let values = outside_values(std::slice::from_ref(&event), &tables.outside);
+            link.values.insert(event, values);
+        }
     }
 
     // An event on a wire is the value the sender made, which the receiver
@@ -886,6 +1080,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     if !journals.is_empty() {
         taken.insert(JOURNAL_SERVICE.0.to_string());
     }
+    if !links.is_empty() {
+        taken.insert(LINK_CHANNEL.0.to_string());
+    }
     for member in &written {
         let model = &member.written.machine;
         for name in [
@@ -913,6 +1110,16 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut instances = Vec::with_capacity(written.len());
     for (at, (member, read)) in written.iter().zip(members).enumerate() {
         instances.push(Instance::of(at + 1, member, read)?);
+    }
+    let mut channels = Vec::with_capacity(links.len());
+    for (at, link) in links.iter().enumerate() {
+        channels.push(LinkInstance::of(
+            at + 1,
+            link,
+            &instances[link.member],
+            members,
+            LINK_CHANNEL.1,
+        )?);
     }
 
     let readers: Vec<Reader<'_>> = written
@@ -1098,7 +1305,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         .iter()
         .any(|guarantee| guarantee.judged == Judged::Temporal);
     let fair = if progress {
-        owed(&names, &wires, &journals)
+        owed(&names, &wires, &journals, &links)
     } else {
         Vec::new()
     };
@@ -1112,6 +1319,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         wire_most: wire_most.unwrap_or(0),
         journals: &journals,
         journal_most: journal_most.unwrap_or(0),
+        links: &links,
+        channels: &channels,
         progress,
         bounded,
         statements: &statements,
@@ -1122,6 +1331,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         members: written,
         wires,
         journals,
+        links,
         guarantees,
         counted,
         named,
@@ -1136,8 +1346,10 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
 /// owed what its sender's binding promises: one that declares `receipt:
 /// durable` delivers what it holds, and one that does not is owed nothing,
 /// so it may hold or drop an event for ever. A member that follows a journal
-/// goes on taking its entries, which is what a follower of one is.
-fn owed(names: &[&str], wires: &[Wire], journals: &[Journal]) -> Vec<String> {
+/// goes on taking its entries, which is what a follower of one is. The host
+/// of a link a member imports is owed nothing, as the environment is: it need
+/// never open, hand on or close (docs/adr/0214, the amendment of 2026-12-09).
+fn owed(names: &[&str], wires: &[Wire], journals: &[Journal], links: &[Link]) -> Vec<String> {
     let mut fair = vec![
         "no member's interpreter is starved".to_string(),
         "each delayed send of a member comes due".to_string(),
@@ -1154,6 +1366,12 @@ fn owed(names: &[&str], wires: &[Wire], journals: &[Journal]) -> Vec<String> {
         fair.push(format!(
             "`{}` takes each entry of the journal of `{}`",
             names[journal.followed_by], names[journal.kept_by]
+        ));
+    }
+    for link in links {
+        fair.push(format!(
+            "the host of the link `{}` `{}` imports is owed nothing",
+            link.alias, names[link.member]
         ));
     }
     fair
@@ -1255,6 +1473,95 @@ impl Instance {
     }
 }
 
+/// One link as the product's module instantiates it (docs/adr/0214, the
+/// amendment of 2026-12-09).
+struct LinkInstance {
+    /// Its place among the product's links, from 1.
+    number: usize,
+    /// Each constant the link's model declares with what the product gives
+    /// it, and each variable with the product's own.
+    substitutions: Vec<(String, String)>,
+    /// The product's variables that are the link's, in the model's order.
+    variables: Vec<String>,
+}
+
+impl LinkInstance {
+    /// The link numbered `number`, `link`, which the member `owner` of
+    /// `members` imports, as an instance of `model`, the text of the link's
+    /// model ([`LINK_CHANNEL`]): every constant and variable of the model is
+    /// read from its text, as a member's are, so the instance gives each, and
+    /// one the product has no value for is refused by name. An open and each
+    /// frame posted are each an arrival at the member, so the member's `most`
+    /// bounds both: as many instances as the fewer of the link's capacity and
+    /// that `most`, and that `most` of frames each. The transmit side, the
+    /// dials and the restores are no part of the product, so each is given
+    /// what holds none of it, and the engine's promises of a link's frames are
+    /// the product's own constants (`LINK_PARTS`).
+    fn of(
+        number: usize,
+        link: &Link,
+        owner: &Instance,
+        members: &[Member],
+        model: &str,
+    ) -> Result<Self, FormalError> {
+        let most = owner.most;
+        let mut substitutions = Vec::new();
+        let mut variables = Vec::new();
+        let mut unknown = Vec::new();
+        let facts = ModuleFacts::of(model);
+        for (constant, _) in facts.constants {
+            let given = match constant.as_str() {
+                "N" => link.capacity.min(most).to_string(),
+                "F" => most.to_string(),
+                "P" => link.listeners.to_string(),
+                "S" | "C" | "L" => "1".to_string(),
+                "B" | "D" | "R" => "0".to_string(),
+                part if LINK_PARTS.contains(&part) => part.to_string(),
+                "StrictTake" | "OnlyLower" | "ReturnOnClose" | "QuietAfterEnd" | "TokenCheck"
+                | "UnclaimedCloses" | "RestoreCloses" | "HostEndsExplicitly" | "DialNamesNone" => {
+                    "TRUE".to_string()
+                }
+                _ => {
+                    unknown.push(constant);
+                    continue;
+                }
+            };
+            substitutions.push((constant, given));
+        }
+        for variable in facts.variables {
+            let own = format!("k{number}_{variable}");
+            substitutions.push((variable, own.clone()));
+            variables.push(own);
+        }
+        if !unknown.is_empty() {
+            return Err(FormalError::NoTranslation {
+                document: members[link.member]
+                    .documents
+                    .machine
+                    .path
+                    .display()
+                    .to_string(),
+                refusals: unknown
+                    .into_iter()
+                    .map(|constant| {
+                        format!(
+                            "the model of the link `{}` `{}` imports declares the constant \
+                             `{constant}`, which a product gives no value (docs/adr/0214, the \
+                             amendment of 2026-12-09)",
+                            link.alias, owner.name
+                        )
+                    })
+                    .collect(),
+            });
+        }
+        Ok(Self {
+            number,
+            substitutions,
+            variables,
+        })
+    }
+}
+
 /// What the product's module is written from.
 struct Parts<'a> {
     module: &'a str,
@@ -1267,6 +1574,10 @@ struct Parts<'a> {
     wire_most: u32,
     journals: &'a [Journal],
     journal_most: u32,
+    /// Each link a member imports, and the instance the module makes of it,
+    /// by the same places.
+    links: &'a [Link],
+    channels: &'a [LinkInstance],
     /// Whether a guarantee is of progress: the module then states what one
     /// is judged with.
     progress: bool,
@@ -1280,6 +1591,8 @@ struct Parts<'a> {
 /// The text of the product's module.
 fn module_text(parts: &Parts<'_>) -> String {
     let followed = !parts.journals.is_empty();
+    let linked = !parts.links.is_empty();
+    let channel = LINK_CHANNEL.0;
     let mut text = format!("---- MODULE {} ----\n", parts.module);
     for comment in [
         format!(
@@ -1303,7 +1616,23 @@ fn module_text(parts: &Parts<'_>) -> String {
              \\* none passed (D5).\n",
         );
     }
+    if linked {
+        text.push_str(&format!(
+            "\\* What the host of a link a member imports posts comes to the member as\n\
+             \\* {channel} promises: an instance's open first, its rows while it is\n\
+             \\* open, its close last (docs/adr/0214, the amendment of 2026-12-09).\n"
+        ));
+    }
     text.push_str("EXTENDS Effects\n\n");
+    if linked {
+        text.push_str(&format!(
+            "\\* What the engine promises of the frames of a link, each a part of\n\
+             \\* {channel} a run gives TRUE: a frame of an instance no longer held is\n\
+             \\* discarded, and a refusal leaves its instance open.\n\
+             CONSTANTS {}\n\n",
+            LINK_PARTS.join(", ")
+        ));
+    }
     for instance in parts.instances {
         text.push_str(&format!(
             "\\* The machine `{}` ({}).\nVARIABLES {}\n\n",
@@ -1408,6 +1737,39 @@ fn module_text(parts: &Parts<'_>) -> String {
             substitutions.join(",\n")
         ));
     }
+    // docs/adr/0214, the amendment of 2026-12-09: each link a member imports,
+    // an instance of what its host promises, and the values of each event it
+    // posts that the member takes.
+    for (link, instance) in parts.links.iter().zip(parts.channels) {
+        let number = instance.number;
+        let member = parts.names[link.member];
+        let substitutions: Vec<String> = instance
+            .substitutions
+            .iter()
+            .map(|(name, given)| format!("    {name} <- {given}"))
+            .collect();
+        text.push_str(&format!(
+            "\\* The link `{}` `{member}` imports: what its host may post, as {channel}\n\
+             \\* states it, over variables of its own. Its instances are as many as the\n\
+             \\* fewer of its capacity and the most events that arrive at `{member}`,\n\
+             \\* and each hands on at most that most of frames.\n\
+             VARIABLES {variables}\n\n\
+             kvars{number} == <<{variables}>>\n\n\
+             K{number} == INSTANCE {channel} WITH\n{}\n\n",
+            link.alias,
+            substitutions.join(",\n"),
+            variables = instance.variables.join(", ")
+        ));
+        for (name, event) in link.events() {
+            if let Some(values) = link.values.get(event) {
+                text.push_str(&format!(
+                    "\\* The values of `{event}` the exploration of `{member}` names.\n\
+                     Link{number}{name} == {{{}}}\n\n",
+                    values.join(", ")
+                ));
+            }
+        }
+    }
     let others = |but: &[usize]| -> Vec<String> {
         parts
             .instances
@@ -1432,6 +1794,14 @@ fn module_text(parts: &Parts<'_>) -> String {
             kept.push("full".to_string());
         }
         kept
+    };
+    // The variables of each link an action leaves as they are: every link's
+    // but those numbered in `but`, from 1.
+    let links_but = |but: &[usize]| -> Vec<String> {
+        (1..=parts.links.len())
+            .filter(|number| !but.contains(number))
+            .map(|number| format!("kvars{number}"))
+            .collect()
     };
     let unchanged = |kept: Vec<String>| -> String {
         if kept.is_empty() {
@@ -1522,6 +1892,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         } else {
             journals_but(&kept)
         };
+        left.extend(links_but(&[]));
         left.extend(others(&[number]));
         text.push_str(&format!(
             "\\* A step of `{}`: one of its interpreter's, or a delayed send of its own\n\
@@ -1539,6 +1910,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         if !instance.env.is_empty() {
             let mut kept = vec!["wires".to_string(), "cut".to_string()];
             kept.extend(journals_kept());
+            kept.extend(links_but(&[]));
             kept.extend(others(&[number]));
             text.push_str(&format!(
                 "\\* An event comes to `{}` from its environment.\n\
@@ -1568,6 +1940,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         };
         let mut kept = vec!["cut".to_string()];
         kept.extend(journals_kept());
+        kept.extend(links_but(&[]));
         kept.extend(others(&[to]));
         text.push_str(&format!(
             "\\* A delivery off the wire from `{}` to `{}`, {order}: the\n\
@@ -1586,6 +1959,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         if !wire.durable {
             let mut kept = vec!["cut".to_string()];
             kept.extend(journals_kept());
+            kept.extend(links_but(&[]));
             kept.extend(others(&[]));
             text.push_str(&format!(
                 "\\* The wire from `{}` to `{}` drops an event it holds: its binding\n\
@@ -1607,6 +1981,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         let (of, by) = (journal.kept_by + 1, journal.followed_by + 1);
         let mut kept = vec!["wires".to_string(), "cut".to_string(), "full".to_string()];
         kept.extend(journals_but(&[number]));
+        kept.extend(links_but(&[]));
         kept.extend(others(&[by]));
         text.push_str(&format!(
             "\\* `{}` takes the next entry of the journal of `{}`: in the order said, each\n\
@@ -1623,6 +1998,103 @@ fn module_text(parts: &Parts<'_>) -> String {
             unchanged(kept)
         ));
         actions.push(format!("Take{by}of{of}"));
+    }
+    // docs/adr/0214, the amendment of 2026-12-09: each step of a link's model
+    // that posts the member an event is the member's Arrive of it, with a
+    // value its exploration names; one no transition of the member takes is
+    // posted to no one.
+    for (link, instance) in parts.links.iter().zip(parts.channels) {
+        let number = instance.number;
+        let at = link.member + 1;
+        let member = parts.names[link.member];
+        let alias = &link.alias;
+        let mut kept = vec!["wires".to_string(), "cut".to_string()];
+        kept.extend(journals_kept());
+        kept.extend(links_but(&[number]));
+        kept.extend(others(&[at]));
+        let kept = unchanged(kept);
+        let arrival = |name: &str, event: &str| -> String {
+            if link.values.contains_key(event) {
+                format!("\\E p_e \\in Link{number}{name} : M{at}!PArrive(p_e)")
+            } else {
+                format!("UNCHANGED mvars{at}")
+            }
+        };
+        let (host, by) = opening(number, link.listeners);
+        text.push_str(&format!(
+            "\\* The host of the link `{alias}` opens an instance of it ({channel}!{by}):\n\
+             \\* the record it posts is `{member}`'s Arrive of `{}`.\n\
+             Open{number} ==\n    \
+             {running}\
+             /\\ {host}\n    \
+             /\\ {}\n\
+             {kept}\n",
+            link.opened,
+            arrival("Opened", &link.opened)
+        ));
+        actions.push(format!("Open{number}"));
+        for (place, row) in link.rows.iter().enumerate() {
+            let r = place + 1;
+            let posted = if link.values.contains_key(row) {
+                format!(
+                    "IF Len(k{number}_posted'[p_i]) > Len(k{number}_posted[p_i])\n              \
+                     THEN {}\n              \
+                     ELSE UNCHANGED mvars{at}",
+                    arrival(&format!("Row{r}"), row)
+                )
+            } else {
+                format!("UNCHANGED mvars{at}")
+            };
+            text.push_str(&format!(
+                "\\* The host hands on a frame of an instance of `{alias}` as the event of\n\
+                 \\* its row `{row}` ({channel}!Deliver): `{member}`'s Arrive of it while the\n\
+                 \\* instance is open. A frame of an instance that is closed is discarded\n\
+                 \\* (DiscardStale) and arrives nowhere, and so does one of a row no\n\
+                 \\* transition takes.\n\
+                 Hear{number}Row{r} ==\n    \
+                 {running}\
+                 /\\ \\E p_i \\in K{number}!Instances :\n           \
+                 /\\ K{number}!Deliver(p_i, \"row\")\n           \
+                 /\\ {posted}\n\
+                 {kept}\n"
+            ));
+            actions.push(format!("Hear{number}Row{r}"));
+        }
+        let closing = link.closed.as_deref().map_or_else(
+            || format!("UNCHANGED mvars{at}"),
+            |closed| arrival("Closed", closed),
+        );
+        if let Some(refused) = &link.refused {
+            text.push_str(&format!(
+                "\\* The host hands on a refusal of a frame of an instance of `{alias}`\n\
+                 \\* ({channel}!Deliver): `{member}`'s Arrive of `{refused}` while the instance\n\
+                 \\* is open, which stays open (RefusalKeepsOpen); without that promise the\n\
+                 \\* refusal closes the instance, and its close arrives in its place.\n\
+                 Refuse{number} ==\n    \
+                 {running}\
+                 /\\ \\E p_i \\in K{number}!Instances :\n           \
+                 /\\ K{number}!Deliver(p_i, \"refused\")\n           \
+                 /\\ IF Len(k{number}_posted'[p_i]) = Len(k{number}_posted[p_i])\n              \
+                 THEN UNCHANGED mvars{at}\n              \
+                 ELSE IF k{number}_inst'[p_i] # k{number}_inst[p_i]\n                   \
+                 THEN {closing}\n                   \
+                 ELSE {}\n\
+                 {kept}\n",
+                arrival("Refused", refused)
+            ));
+            actions.push(format!("Refuse{number}"));
+        }
+        text.push_str(&format!(
+            "\\* The host closes an instance of `{alias}`, for its peer or of its own\n\
+             \\* ({channel}!HostClose): the close it posts is `{member}`'s Arrive of it.\n\
+             End{number} ==\n    \
+             {running}\
+             /\\ \\E p_i \\in K{number}!Instances : \\E p_c \\in K{number}!Causes :\n           \
+             K{number}!HostClose(p_i, p_c)\n    \
+             /\\ {closing}\n\
+             {kept}\n"
+        ));
+        actions.push(format!("End{number}"));
     }
     let conjoined = |of: &dyn Fn(&Instance) -> Option<String>| -> String {
         parts
@@ -1647,9 +2119,13 @@ fn module_text(parts: &Parts<'_>) -> String {
     if followed {
         starts.push_str("    /\\ full = FALSE\n");
     }
+    for instance in parts.channels {
+        starts.push_str(&format!("    /\\ K{}!Init\n", instance.number));
+    }
     let mut all: Vec<String> = others(&[]);
     all.extend(["wires".to_string(), "cut".to_string()]);
     all.extend(journals_kept());
+    all.extend(links_but(&[]));
     text.push_str(&format!(
         "ProductInit ==\n{starts}\n\
          ProductNext ==\n{}\n\n\
@@ -3016,7 +3492,9 @@ mod tests {
                 durable: false
             }]
         );
-        let (service, promised) = product.promised().expect("the module of a journal");
+        let modules = product.promised();
+        assert_eq!(modules.len(), 1, "the module of a journal, and no other");
+        let (service, promised) = modules[0];
         assert_eq!(service, "JournalService");
         for stated in ["MODULE JournalService", "\nExtend ==", "\nTake =="] {
             assert!(promised.contains(stated), "missing {stated:?}");
@@ -3105,7 +3583,7 @@ mod tests {
         apart.members[1].follows.clear();
         let unfollowed = write(&apart).expect("a product");
         assert!(unfollowed.journals.is_empty());
-        assert_eq!(unfollowed.promised(), None);
+        assert!(unfollowed.promised().is_empty());
         assert_eq!(
             unfollowed.members[1].outside,
             ["shelf.added", "shelf.removed", "shelf.voided"]
@@ -3249,5 +3727,280 @@ mod tests {
                 && problems[0].ends_with("holders_desk.scxml"),
             "{problems:?}"
         );
+    }
+
+    /// The line of listen_server.scxml its link's import is written on.
+    const LISTEN_IMPORT: u32 = 9;
+
+    /// The fixture's server of a link its host opens, with its properties,
+    /// read with the exploration `exploration`.
+    fn listen(exploration: &str) -> Documents {
+        deployed("listen_properties.scxml", exploration)
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a link a member imports
+    /// whose host opens its instances is an instance of LinkChannel, of as
+    /// many instances as the fewer of its capacity and the member's most, each
+    /// handing on that most of frames; each event its host posts is the
+    /// member's Arrive of it, with the value its exploration names, and none
+    /// is its environment's; a row no transition takes arrives nowhere; the
+    /// engine's promises of a link's frames are the product's constants, each
+    /// given TRUE; and the host is owed nothing. Turns red if the link is no
+    /// instance of the module its host promises, a post no longer arrives or
+    /// arrives without its link's step, an event of the link is still given by
+    /// the environment, a frame of a closed instance arrives, a part is no
+    /// longer the product's or a run gives it FALSE, or another action no
+    /// longer leaves the link as it is.
+    #[test]
+    fn a_link_a_member_imports_is_an_instance_of_its_model_whose_posts_arrive() {
+        let documents = listen("listen_exploration.scxml");
+        let product = write(&documents).expect("a product");
+        assert_eq!(product.links.len(), 1);
+        let link = &product.links[0];
+        assert_eq!(link.member, 0);
+        assert_eq!(link.alias, "peer");
+        assert_eq!(link.line, Some(LISTEN_IMPORT));
+        assert_eq!(link.capacity, 1);
+        assert_eq!(link.listeners, 0);
+        assert_eq!(link.opened, "peer.opened");
+        assert_eq!(link.rows, ["peer.note", "peer.ping"]);
+        assert_eq!(link.refused, None);
+        assert_eq!(link.closed.as_deref(), Some("peer.closed"));
+        // The ping, which no transition takes, is posted to no one; each other
+        // event arrives with the one value the exploration names.
+        let valued: Vec<&str> = link.values.keys().map(String::as_str).collect();
+        assert_eq!(valued, ["peer.closed", "peer.note", "peer.opened"]);
+        assert!(
+            link.values.values().all(|values| values.len() == 1),
+            "{:?}",
+            link.values
+        );
+        let promised: Vec<&str> = product
+            .promised()
+            .into_iter()
+            .map(|(module, _)| module)
+            .collect();
+        assert_eq!(promised, ["LinkChannel"]);
+        for stated in [
+            "MODULE LinkChannel",
+            "\nHostOpen(i) ==",
+            "\nDeliver(i, what) ==",
+            "\nHostClose(i, c) ==",
+        ] {
+            assert!(LINK_CHANNEL.1.contains(stated), "missing {stated:?}");
+        }
+        assert!(
+            product.members[0].outside.is_empty(),
+            "{:?}",
+            product.members[0].outside
+        );
+        let text = &product.text;
+        for expected in [
+            "CONSTANTS DiscardStale, RefusalKeepsOpen\n",
+            "Env1 == {}\n",
+            "K1 == INSTANCE LinkChannel WITH\n    N <- 1,\n    S <- 1,\n",
+            "    P <- 0,\n",
+            "    F <- 3,\n",
+            "    DiscardStale <- DiscardStale,\n    RefusalKeepsOpen <- RefusalKeepsOpen,\n    \
+             inst <- k1_inst,\n",
+            "    heard <- k1_heard\n",
+            "Step1 ==\n    /\\ ~cut\n    /\\ (M1!PStep \\/ M1!PDueAny)\n    /\\ UNCHANGED <<wires, \
+             cut>>\n    /\\ UNCHANGED <<kvars1>>\n",
+            "Open1 ==\n    /\\ ~cut\n    /\\ \\E p_i \\in K1!Instances : K1!HostOpen(p_i)\n    /\\ \\E \
+             p_e \\in Link1Opened : M1!PArrive(p_e)\n    /\\ UNCHANGED <<wires, cut>>\n",
+            concat!(
+                "Hear1Row1 ==\n",
+                "    /\\ ~cut\n",
+                "    /\\ \\E p_i \\in K1!Instances :\n",
+                "           /\\ K1!Deliver(p_i, \"row\")\n",
+                "           /\\ IF Len(k1_posted'[p_i]) > Len(k1_posted[p_i])\n",
+                "              THEN \\E p_e \\in Link1Row1 : M1!PArrive(p_e)\n",
+                "              ELSE UNCHANGED mvars1\n",
+                "    /\\ UNCHANGED <<wires, cut>>\n",
+            ),
+            "Hear1Row2 ==\n    /\\ ~cut\n    /\\ \\E p_i \\in K1!Instances :\n           /\\ \
+             K1!Deliver(p_i, \"row\")\n           /\\ UNCHANGED mvars1\n",
+            concat!(
+                "End1 ==\n",
+                "    /\\ ~cut\n",
+                "    /\\ \\E p_i \\in K1!Instances : \\E p_c \\in K1!Causes :\n",
+                "           K1!HostClose(p_i, p_c)\n",
+                "    /\\ \\E p_e \\in Link1Closed : M1!PArrive(p_e)\n",
+                "    /\\ UNCHANGED <<wires, cut>>\n",
+            ),
+            "    /\\ cut = FALSE\n    /\\ K1!Init\n",
+            "ProductNext ==\n    \\/ Step1\n    \\/ Open1\n    \\/ Hear1Row1\n    \\/ Hear1Row2\n    \
+             \\/ End1\n\n",
+            "productVars == <<mvars1, wires, cut, kvars1>>\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        for absent in ["Arrive1 ==", "Link1Row2 ==", "Refuse1", "HostAccept"] {
+            assert!(!text.contains(absent), "{absent:?} in\n{text}");
+        }
+        let config = product.config(Check::Invariant("Guarantee1"));
+        assert!(
+            config.contains("    DiscardStale = TRUE\n    RefusalKeepsOpen = TRUE\n"),
+            "{config}"
+        );
+        let names = ["server"];
+        assert_eq!(
+            owed(&names, &[], &[], &product.links),
+            [
+                "no member's interpreter is starved",
+                "each delayed send of a member comes due",
+                "the host of the link `peer` `server` imports is owed nothing",
+            ]
+        );
+
+        // The control: a product of no link names no part of one, and stages
+        // no model of one.
+        let alone = write(&holders("holders_exploration.scxml")).expect("a product");
+        assert!(alone.links.is_empty());
+        assert!(alone.promised().is_empty());
+        assert!(!alone
+            .config(Check::Invariant("Guarantee1"))
+            .contains("DiscardStale"));
+        for absent in ["LinkChannel", "DiscardStale", "kvars1", "Open1"] {
+            assert!(
+                !alone.text.contains(absent),
+                "{absent:?} in\n{}",
+                alone.text
+            );
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a link whose host accepts
+    /// its instances on listeners opens each on one of them, and one whose
+    /// host opens them on its own opens each on none. Turns red if a listened
+    /// link opens on no listener, or another link on one.
+    #[test]
+    fn a_listened_link_opens_each_instance_on_a_listener() {
+        assert_eq!(
+            opening(2, 0),
+            (
+                "\\E p_i \\in K2!Instances : K2!HostOpen(p_i)".to_string(),
+                "HostOpen"
+            )
+        );
+        assert_eq!(
+            opening(2, 3),
+            (
+                concat!(
+                    "\\E p_i \\in K2!Instances : \\E p_l \\in K2!Listeners :\n",
+                    "           K2!HostAccept(p_i, p_l)",
+                )
+                .to_string(),
+                "HostAccept"
+            )
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a link that posts its
+    /// refusals hands each on as its event while the instance is open, or,
+    /// without the promise that a refusal keeps it open, as its close, and
+    /// discards one of an instance that is closed. A refusal no transition
+    /// takes arrives nowhere. Turns red if a refusal is no step of the link's
+    /// model, a close for a refusal arrives as the refusal, or a refusal of a
+    /// closed instance arrives.
+    #[test]
+    fn a_refusal_of_a_link_arrives_as_posted_or_as_the_close_it_made() {
+        let mut documents = listen("listen_exploration.scxml");
+        documents.members[0].documents.machine.model.link_kinds[0].refused =
+            Some("peer.refused".to_string());
+        let product = write(&documents).expect("a product");
+        let text = &product.text;
+        for expected in [
+            concat!(
+                "Refuse1 ==\n",
+                "    /\\ ~cut\n",
+                "    /\\ \\E p_i \\in K1!Instances :\n",
+                "           /\\ K1!Deliver(p_i, \"refused\")\n",
+                "           /\\ IF Len(k1_posted'[p_i]) = Len(k1_posted[p_i])\n",
+                "              THEN UNCHANGED mvars1\n",
+                "              ELSE IF k1_inst'[p_i] # k1_inst[p_i]\n",
+                "                   THEN \\E p_e \\in Link1Closed : M1!PArrive(p_e)\n",
+                "                   ELSE UNCHANGED mvars1\n",
+                "    /\\ UNCHANGED <<wires, cut>>\n",
+            ),
+            "    \\/ Hear1Row2\n    \\/ Refuse1\n    \\/ End1\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(product.links[0].refused.as_deref(), Some("peer.refused"));
+        assert!(!product.links[0].values.contains_key("peer.refused"));
+        assert!(!text.contains("Link1Refused"), "{text}");
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: an event of a link that a
+    /// transition of the member takes arrives with a value its exploration
+    /// names, so one the exploration names no value of is a problem of the
+    /// declaration, and so is a member whose exploration names no most of
+    /// what arrives at it; an event no transition takes needs no value. Turns
+    /// red if a value or a count is assumed where none is named, or a value is
+    /// asked of an event that arrives nowhere.
+    #[test]
+    fn a_link_event_taken_with_no_value_or_no_most_is_a_problem_of_the_declaration() {
+        let mut unnamed = listen("listen_exploration.scxml");
+        let explored = &mut unnamed.members[0].documents.exploration.model;
+        explored.outside.retain(|event| event != "peer.closed");
+        explored
+            .payloads
+            .retain(|given| given.name != "peer.closed");
+        let problems = undeclared(&unnamed);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("the member `server` takes `peer.closed`, which the host of the link `peer` it imports posts")
+                && problems[0].contains("names no value of it"),
+            "{problems:?}"
+        );
+        let mut uncounted = listen("listen_exploration.scxml");
+        uncounted.members[0].documents.exploration.model.most = None;
+        let problems = undeclared(&uncounted);
+        assert!(
+            problems.iter().any(|problem| problem.starts_with(
+                "the member `server` imports the link `peer`, whose host posts it events"
+            ) && problem
+                .contains("names no most of the events that arrive at it")),
+            "{problems:?}"
+        );
+        assert!(
+            !problems.iter().any(|problem| problem.contains("peer.ping")),
+            "{problems:?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: every constant of a link's
+    /// model is given by the product, and one it has no value for is refused
+    /// by name, never left to a default. Turns red if an unknown constant of
+    /// the model is passed over.
+    #[test]
+    fn a_constant_of_the_links_model_the_product_gives_no_value_is_refused() {
+        let documents = listen("listen_exploration.scxml");
+        let product = write(&documents).expect("a product");
+        let owner = Instance::of(1, &product.members[0], &documents.members[0])
+            .expect("the member's instance");
+        let model = "---- MODULE LinkChannel ----\nCONSTANTS N, Extra\nVARIABLES inst\n====\n";
+        match LinkInstance::of(1, &product.links[0], &owner, &documents.members, model) {
+            Err(FormalError::NoTranslation { refusals, .. }) => {
+                assert_eq!(refusals.len(), 1, "{refusals:?}");
+                assert!(
+                    refusals[0].contains("declares the constant `Extra`"),
+                    "{refusals:?}"
+                );
+            }
+            Err(other) => panic!("no translation, and not {other:?}"),
+            Ok(_) => panic!("no translation of `Extra`"),
+        }
+        let given = LinkInstance::of(
+            1,
+            &product.links[0],
+            &owner,
+            &documents.members,
+            LINK_CHANNEL.1,
+        )
+        .expect("every constant of the model is given");
+        assert_eq!(given.variables.first().map(String::as_str), Some("k1_inst"));
+        assert_eq!(given.variables.last().map(String::as_str), Some("k1_heard"));
     }
 }

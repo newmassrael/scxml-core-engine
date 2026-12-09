@@ -591,7 +591,8 @@ of it, refused at that observation with why (ADR 0190, D4).
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
-   group's as members of a product (D6).
+   group's as members of a product (D6). The link's model (`LinkChannel.tla`) *(landed: the receive side of a link
+   a member imports, the amendment of 2026-12-09)*.
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session (D2), observed by the properties module where the machine is at rest (D4). It changes
    `$pending` and `Due` of the semantics modules, and with them every committed model. *(landed)* No machine of

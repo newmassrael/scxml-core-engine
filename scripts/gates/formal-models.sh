@@ -452,6 +452,14 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties holders_properties.scxml holders_double_exploration.scxml 1 \
         "HOLDERS-1 (<sce:always>): violated"
+    # docs/adr/0214, the amendment of 2026-12-09: a server and the link it
+    # imports, whose host opens the link's one instance on its own. What the
+    # host posts the server comes as LinkChannel.tla says a host may post it,
+    # and a frame of an instance that is closed is discarded, so the server
+    # never takes a note after the close, which its environment alone would
+    # give it.
+    judge_properties listen_properties.scxml listen_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
     # silent as long as the other does, a bell that tells the gate it was
     # checked, and the two guarantees of their deployment judged both ways,

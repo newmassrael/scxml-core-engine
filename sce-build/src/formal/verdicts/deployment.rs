@@ -91,9 +91,11 @@ pub fn judge(
         stage_modules(stage.path(), &member.written)?;
     }
     stage_module(stage.path(), &written.module, &written.text)?;
-    // docs/adr/0214, D5: a journal a member follows is an instance of what a
-    // reader of one may rely on, staged beside the product that names it.
-    if let Some((module, text)) = written.promised() {
+    // docs/adr/0214, D5 and the amendment of 2026-12-09: a journal a member
+    // follows is an instance of what a reader of one may rely on, and a link a
+    // member imports one of what its host promises, each staged beside the
+    // product that names it.
+    for (module, text) in written.promised() {
         stage_module(stage.path(), module, text)?;
     }
     let runner = Runner {

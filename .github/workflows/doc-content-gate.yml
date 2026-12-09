@@ -62,6 +62,7 @@ on:
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
       - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
       - 'docs/formal/Map.tla'
       - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.
@@ -109,6 +110,7 @@ on:
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
       - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
       - 'docs/formal/Map.tla'
       - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.
