@@ -7595,9 +7595,10 @@ and the Swift static-datamodel tree move with `stdlib/mesh/pattern_kind.scxml`.
   decode refused before as values no variant declared. A consumer that matches the enum exhaustively adds the arms;
   one that tested a refusal with 10 to 13 tests it with 0, which no variant declares. The hand-written C++
   `SCE::Mesh::PatternKind` leaves them out, as it leaves out 22, and `dispatchEnvelope` drops one.
-- **New standard documents** `value_subscribe`, `value_reset`, `value_page`, `value_change`, `value_move`,
-  `value_end` and `value_end_reason` under `stdlib/mesh` generate a module, a class or a file each in the Rust,
-  Kotlin and Swift Mesh trees.
+- **New standard documents** `value_subscribe`, `value_reset`, `value_page`, `value_change`, `value_end` and
+  `value_end_reason` under `stdlib/mesh` generate a module, a class or a file each in the Rust, Kotlin and Swift
+  Mesh trees. A unit's moves and a page's rows are each one byte string of the deterministic CBOR array they hold,
+  so no record holds a list of byte strings at their bound.
 - **The Rust, Kotlin and Swift routers drop an envelope of one of the four** before its engine, as they drop a
   `causalVector` on a binding that is not causal.
 

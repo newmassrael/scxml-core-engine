@@ -7,8 +7,12 @@
   of a subscription. Its generation, the version of the session it was read
   at, the version the reset's first page was read at, the key range it covers
   (after `after`, or from the first key, through `through`), its rows in key
-  order as the deterministic CBOR array of the value's rows, and whether it is
-  the last.
+  order, and whether it is the last.
+
+  A key is the deterministic CBOR array of its columns: a view's result key, a
+  map's entry key, or the empty array of a value that is one row. `rows` holds
+  the deterministic CBOR array of the rows, each the CBOR array of two byte
+  strings, its key and its value's deterministic CBOR.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="value_reset">
