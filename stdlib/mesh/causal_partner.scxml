@@ -23,7 +23,9 @@
 
   Two identities compare as their 16 bytes do: by `hi`, then by `lo`, each
   the big-endian half it holds (envelope_id). `members` holds the copy's
-  view, at most 64 members; the body keeps no list but the one it returns.
+  view, at most 64 members; the body keeps no list but the one it returns,
+  and appends to it on one branch or the other, so it holds at most the one
+  partner its bound states.
 
   members {a, b, c}, own a, last nil → {b} · last b → {c} · last c → {b} ·
   members {a}, own a → {}.
@@ -66,13 +68,15 @@
         <sce:set name="lo" expr="afterLo"/>
       </sce:var>
       <sce:append target="out" expr="next"/>
-    </sce:if>
-    <sce:if cond="!hasAfter &amp;&amp; hasLeast">
-      <sce:var name="first" type="record:Id">
-        <sce:set name="hi" expr="leastHi"/>
-        <sce:set name="lo" expr="leastLo"/>
-      </sce:var>
-      <sce:append target="out" expr="first"/>
+      <sce:else>
+        <sce:if cond="hasLeast">
+          <sce:var name="first" type="record:Id">
+            <sce:set name="hi" expr="leastHi"/>
+            <sce:set name="lo" expr="leastLo"/>
+          </sce:var>
+          <sce:append target="out" expr="first"/>
+        </sce:if>
+      </sce:else>
     </sce:if>
     <sce:return expr="out"/>
   </sce:body>

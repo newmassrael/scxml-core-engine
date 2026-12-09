@@ -472,8 +472,7 @@ impl<M: Clone> CausalLayer<M> {
         }
         let members = u32::try_from(self.group.view.len()).unwrap_or(u32::MAX);
         let mut cut: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
-        causal_cut(members, &known, &mut cut)
-            .map_err(|_| Rejected::Rule(AlgorithmError::CapacityExceeded))?;
+        causal_cut(members, &known, &mut cut).map_err(Rejected::Rule)?;
         Ok(cut.as_slice().to_vec())
     }
 
@@ -602,7 +601,7 @@ fn replica_of_id(id: EnvelopeIdPayload) -> Replica {
 /// `vector` raised by `other` (`causal_raise`).
 fn raise(vector: &[Entry], other: &[Entry]) -> Result<Vec<Entry>, AlgorithmError> {
     let mut out: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
-    causal_raise(vector, other, &mut out).map_err(|_| AlgorithmError::CapacityExceeded)?;
+    causal_raise(vector, other, &mut out)?;
     Ok(out.as_slice().to_vec())
 }
 
@@ -943,6 +942,23 @@ mod tests {
                 .collect();
             assert_eq!(cut_of(64, &known), expected, "round {round}");
         }
+    }
+
+    /// A `known` that spells one member more than a view holds. The working
+    /// list of members the cut keeps is bound to 64, the bound of a view, so
+    /// the 65th distinct member is an append past it and the cut fails
+    /// `capacity-exceeded`, as it does on every backend; 64 members are a cut.
+    /// Red if the append past the bound is let through, or if the cut answers
+    /// for 65 members as if one of them were not known.
+    #[test]
+    fn a_known_of_one_member_past_a_view_fails_the_cut() {
+        let known: Vec<CausalKnownPayload> = (0..65).map(|holder| known_of(holder, 0, 1)).collect();
+        assert_eq!(cut_of(64, &known[..64]), [stable(0, 1)]);
+        let mut cut: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
+        assert_eq!(
+            causal_cut(65, &known, &mut cut),
+            Err(AlgorithmError::CapacityExceeded)
+        );
     }
 
     /// A malformed vector. A member that names an author twice counts once,

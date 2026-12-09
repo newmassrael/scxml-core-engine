@@ -9,6 +9,7 @@
 
 package com.sce.mesh
 
+import com.sce.forge.runtime.AlgorithmResult
 import com.sce.forge.runtime.SceCursor
 import com.sce.generated.causal_entry.CausalEntryPayload
 import com.sce.generated.envelope.Envelope
@@ -39,6 +40,7 @@ class CausalLayerTest {
         when (val offered = at.offer { tag -> Msg(tag, name) }) {
             is Offered.Answered -> offered.verdict
             Offered.Unbuilt -> fail("a message is always built here")
+            is Offered.Failed -> fail("a vector of a view of three fits its bound, not ${offered.error}")
         }
 
     /** Offer the change [name] and commit its journal record: the message that leaves for the group. */
@@ -220,10 +222,10 @@ class CausalLayerTest {
         give(q, c1)
         give(q, c2)
         exchange(q, p)
-        assertEquals(emptyList<CausalEntryPayload>(), p.stableCut())
+        assertEquals(AlgorithmResult.Ok(emptyList<CausalEntryPayload>()), p.stableCut())
         give(r, c1)
         exchange(r, p)
-        assertEquals(listOf(replica(1).entry(1uL)), p.stableCut())
+        assertEquals(AlgorithmResult.Ok(listOf(replica(1).entry(1uL))), p.stableCut())
     }
 
     /**

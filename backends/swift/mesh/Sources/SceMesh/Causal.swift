@@ -300,9 +300,7 @@ public final class CausalLayer<Message> {
         }
         let seq = own + 1
         let dot = replica.entry(seq)
-        guard let raised = raise(delivered, by: [dot]) else {
-            throw AlgorithmError.capacityExceeded
-        }
+        let raised = try raise(delivered, by: [dot])
         let tag = tagOf(dot, raised)
         guard let message = build(tag) else {
             return nil
@@ -421,11 +419,11 @@ public final class CausalLayer<Message> {
             }
         }
         let members = UInt32(clamping: group.view.count)
-        let cut = CausalCut.causalCut(members, rows)
-        if cut.count > causalVectorBound {
-            throw CausalRejected.rule(.capacityExceeded)
+        do {
+            return try CausalCut.causalCut(members, rows)
+        } catch {
+            throw CausalRejected.rule(ruleFailure(error))
         }
-        return cut
     }
 
     /// The tag a message of this copy carries: the epoch, and `own` first, then every other entry of
@@ -459,10 +457,11 @@ public final class CausalLayer<Message> {
 
     /// Raise the latest vector known of `author` by `vector`.
     private func noteKnown(_ author: Replica, _ vector: [CausalEntryPayload]) throws(CausalRejected) {
-        guard let raised = raise(known[author] ?? [], by: vector) else {
-            throw CausalRejected.rule(.capacityExceeded)
+        do {
+            known[author] = try raise(known[author] ?? [], by: vector)
+        } catch {
+            throw CausalRejected.rule(ruleFailure(error))
         }
-        known[author] = raised
     }
 
     /// What `CausalAdmit` decides for the change `dot` with context `context` against this copy's
@@ -481,10 +480,11 @@ public final class CausalLayer<Message> {
     private func deliver(
         _ dot: CausalEntryPayload, _ message: Message, into out: inout [Message]
     ) throws(CausalRejected) {
-        guard let raised = raise(delivered, by: [dot]) else {
-            throw CausalRejected.rule(.capacityExceeded)
+        do {
+            delivered = try raise(delivered, by: [dot])
+        } catch {
+            throw CausalRejected.rule(ruleFailure(error))
         }
-        delivered = raised
         log.append(Logged(dot: dot, message: message, released: true))
         out.append(message)
     }
@@ -524,11 +524,12 @@ public final class CausalLayer<Message> {
     }
 }
 
-/// `vector` raised by `other` (`CausalRaise`), or nil when the result holds more entries than a vector
-/// may.
-private func raise(_ vector: [CausalEntryPayload], by other: [CausalEntryPayload]) -> [CausalEntryPayload]? {
-    let raised = CausalRaise.causalRaise(vector, other)
-    return raised.count > causalVectorBound ? nil : raised
+/// `vector` raised by `other` (`CausalRaise`), or the capacity failure the rule throws where the result
+/// would hold more entries than a vector may.
+private func raise(
+    _ vector: [CausalEntryPayload], by other: [CausalEntryPayload]
+) throws(AlgorithmError) -> [CausalEntryPayload] {
+    try CausalRaise.causalRaise(vector, other)
 }
 
 /// The identity of `replica` as the rules hold one: its two big-endian halves.

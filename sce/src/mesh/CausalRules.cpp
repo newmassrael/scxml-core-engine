@@ -8,10 +8,9 @@
 // others were held to (docs/adr/0085, section 3.2, "One rule on every core").
 //
 // What remains here is the conversion between the runtime's CausalEntry and
-// CausalKnown and the records the documents declare, and the bound of a vector
-// the generated C++ lists do not hold themselves: a generated C++ list is a
-// `std::vector`, which grows past its declared bound where the bounded
-// backends refuse, so the bound is held here, after the call.
+// CausalKnown and the records the documents declare. The bound of a vector is
+// the documents' own: a generated list is held to its declared bound on every
+// backend, so a raise or a cut past it is the rule's failure, passed on here.
 
 #include "mesh/CausalRules.h"
 
@@ -31,7 +30,6 @@ namespace gen = ::SCE::Generated;
 using GenEntry = gen::CausalEntry::CausalEntryPayload;
 using GenKnown = gen::CausalKnown::CausalKnownPayload;
 using GenId = gen::EnvelopeId::EnvelopeIdPayload;
-using ::SCE::Forge::AlgorithmError;
 using ::SCE::Forge::AlgorithmResult;
 using ::SCE::Forge::Span;
 
@@ -75,12 +73,14 @@ GenId idOf(const CausalEntry &entry) {
     return g;
 }
 
-/// A generated vector as the runtime holds it, refused past the bound of a
-/// view.
-AlgorithmResult<std::vector<CausalEntry>> bounded(const std::vector<GenEntry> &vector) {
-    if (vector.size() > kCausalVectorBound) {
-        return AlgorithmResult<std::vector<CausalEntry>>::failure(AlgorithmError::CapacityExceeded);
+/// What a rule that answers a vector answered, as the runtime holds it: the
+/// vector, or the rule's failure (a vector past the bound of a view is its
+/// `CapacityExceeded`).
+AlgorithmResult<std::vector<CausalEntry>> entries(const AlgorithmResult<std::vector<GenEntry>> &answered) {
+    if (!answered.ok()) {
+        return AlgorithmResult<std::vector<CausalEntry>>::failure(answered.error());
     }
+    const auto &vector = answered.value();
     std::vector<CausalEntry> out;
     out.reserve(vector.size());
     for (const auto &g : vector) {
@@ -109,7 +109,7 @@ AlgorithmResult<CausalAdmission> causalAdmit(Span<const CausalEntry> delivered, 
 }
 
 AlgorithmResult<std::vector<CausalEntry>> causalRaise(Span<const CausalEntry> vector, Span<const CausalEntry> other) {
-    return bounded(gen::CausalRaise::causal_raise(toGenerated(vector), toGenerated(other)));
+    return entries(gen::CausalRaise::causal_raise(toGenerated(vector), toGenerated(other)));
 }
 
 bool causalLacks(Span<const CausalEntry> vector, const CausalEntry &dot) {
@@ -117,7 +117,7 @@ bool causalLacks(Span<const CausalEntry> vector, const CausalEntry &dot) {
 }
 
 AlgorithmResult<std::vector<CausalEntry>> causalCut(std::uint32_t members, Span<const CausalKnown> known) {
-    return bounded(gen::CausalCut::causal_cut(members, toGenerated(known)));
+    return entries(gen::CausalCut::causal_cut(members, toGenerated(known)));
 }
 
 std::optional<CausalEntry> causalPartner(Span<const CausalEntry> members, const CausalEntry &own,

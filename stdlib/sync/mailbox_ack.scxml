@@ -14,6 +14,9 @@
   resets its id counter (see mailbox_assign); here the counter is the
   host's and an empty queue is just an empty list.
 
+  `queue` is what mailbox_insert answered, at most 256 messages, and the
+  parameter states it: what stays is at most as many.
+
   queue {1: A, 2: B, 3: C}, acked {B, D} → {1: A, 3: C}.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

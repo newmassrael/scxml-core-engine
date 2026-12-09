@@ -184,6 +184,13 @@ sealed class Offered {
 
     /** The message for the tagged change could not be made; no number was taken. */
     data object Unbuilt : Offered()
+
+    /**
+     * A rule refused its input, the raise of the delivered vector by the new
+     * dot past the 64 entries a vector holds (`capacity-exceeded`); no number
+     * was taken.
+     */
+    data class Failed(val error: AlgorithmError) : Offered()
 }
 
 /** Why something that arrived was not taken in. */
@@ -273,7 +280,10 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
         if (own == ULong.MAX_VALUE) return Offered.Answered(Verdict.Refused(Refusal.NUMBERS_EXHAUSTED))
         val seq = own + 1uL
         val dot = replica.entry(seq)
-        val raised = causalRaise(delivered, listOf(dot))
+        val raised = when (val result = causalRaise(delivered, listOf(dot))) {
+            is AlgorithmResult.Failed -> return Offered.Failed(result.error)
+            is AlgorithmResult.Ok -> result.value
+        }
         val message = build(tagOf(dot, raised)) ?: return Offered.Unbuilt
         delivered = raised
         log += CausalLogged(dot, message, released = false)
@@ -310,7 +320,7 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
         val author = Replica.of(sender)
         if (author == replica) return CausalReceived.Messages(emptyList())
         if (!holdsMember(author)) return CausalReceived.Rejected(Rejection.NotInView(author))
-        noteKnown(author, tag.vector)
+        noteKnown(author, tag.vector)?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }
         // §mesh-10.12, the rule: a change at or below its author's column is
         // dropped, the next one whose context is delivered is delivered with
         // every held change that then follows, and any other is held.
@@ -329,9 +339,8 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
                 }
             }
             CausalAdmission.DELIVER -> {
-                deliver(sender, message, out)
-                drainHeld(out)?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }
-                prune()
+                val failed = deliver(sender, message, out) ?: drainHeld(out) ?: prune()
+                failed?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }
             }
         }
         return CausalReceived.Messages(out)
@@ -372,14 +381,14 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
         if (author == replica) return CausalReceived.Messages(emptyList())
         if (!holdsMember(author)) return CausalReceived.Rejected(Rejection.NotInView(author))
         // The mark: what the member says it delivered.
-        noteKnown(author, tag.vector)
+        noteKnown(author, tag.vector)?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }
         // docs/adr/0085, section 3.4: only the partner the vector names answers it.
         val answer = if (partner == replica) {
             log.filter { it.released && causalLacks(tag.vector, it.dot) }.map { it.message }
         } else {
             emptyList()
         }
-        prune()
+        prune()?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }
         return CausalReceived.Messages(answer)
     }
 
@@ -387,9 +396,11 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
      * The stable cut: the pointwise minimum, over the view's members, of the
      * latest delivered vector known from each, with a member not heard from at
      * 0 (`causal_cut`). This copy's own row comes first, then every other
-     * member's in the order of its replica.
+     * member's in the order of its replica. A failure where the rows name more
+     * members, or the first row more authors, than the 64 a view holds
+     * (`capacity-exceeded`).
      */
-    fun stableCut(): List<CausalEntryPayload> {
+    fun stableCut(): AlgorithmResult<List<CausalEntryPayload>> {
         val rows = listOf(replica to delivered) + known.keys.sorted().map { it to known.getValue(it) }
         val marks = rows.flatMap { (holder, vector) ->
             vector.map { e ->
@@ -421,16 +432,32 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
     private fun holdsMember(author: Replica): Boolean =
         author in known || 1 + known.size < group.view.size
 
-    /** Raise the latest vector known of [author] by [vector]. */
-    private fun noteKnown(author: Replica, vector: List<CausalEntryPayload>) {
-        known[author] = causalRaise(known[author] ?: emptyList(), vector)
-    }
+    /**
+     * Raise the latest vector known of [author] by [vector]. `null` when the
+     * raise answered; its error, with nothing recorded, otherwise.
+     */
+    private fun noteKnown(author: Replica, vector: List<CausalEntryPayload>): AlgorithmError? =
+        when (val result = causalRaise(known[author] ?: emptyList(), vector)) {
+            is AlgorithmResult.Failed -> result.error
+            is AlgorithmResult.Ok -> {
+                known[author] = result.value
+                null
+            }
+        }
 
-    /** Deliver the change [dot]: raise the delivered vector by it, log it and hand its message on. */
-    private fun deliver(dot: CausalEntryPayload, message: M, out: MutableList<M>) {
-        delivered = causalRaise(delivered, listOf(dot))
+    /**
+     * Deliver the change [dot]: raise the delivered vector by it, log it and
+     * hand its message on. `null` when the raise answered; its error, with
+     * nothing delivered, otherwise.
+     */
+    private fun deliver(dot: CausalEntryPayload, message: M, out: MutableList<M>): AlgorithmError? {
+        delivered = when (val result = causalRaise(delivered, listOf(dot))) {
+            is AlgorithmResult.Failed -> return result.error
+            is AlgorithmResult.Ok -> result.value
+        }
         log += CausalLogged(dot, message, released = true)
         out += message
+        return null
     }
 
     /**
@@ -454,7 +481,7 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
                     CausalAdmission.HOLD -> index += 1
                     CausalAdmission.DELIVER -> {
                         held.removeAt(index)
-                        deliver(candidate.dot, candidate.message, out)
+                        deliver(candidate.dot, candidate.message, out)?.let { return it }
                         delivering = true
                     }
                 }
@@ -465,11 +492,16 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
 
     /**
      * Drop every logged change the stable cut covers: it is delivered at every
-     * member of the view, so no repair can ask for it.
+     * member of the view, so no repair can ask for it. `null` when the cut
+     * answered; its error, with nothing dropped, otherwise.
      */
-    private fun prune() {
-        val cut = stableCut()
+    private fun prune(): AlgorithmError? {
+        val cut = when (val result = stableCut()) {
+            is AlgorithmResult.Failed -> return result.error
+            is AlgorithmResult.Ok -> result.value
+        }
         log.removeAll { !causalLacks(cut, it.dot) }
+        return null
     }
 }
 

@@ -8,8 +8,9 @@
   kept as it was, with its first arrival time — a re-delivery does not
   restart its gap timeout.
 
-  At most 256 held envelopes (SCE_FORGE.md §4.12): past that the bounded
-  backends fail `capacity-exceeded` and the heap backends grow.
+  At most 256 held envelopes (SCE_FORGE.md §4.12): a list of 256 held
+  slots and one more sequence reach 257, so the hold may fail, and fails
+  `capacity-exceeded` on every backend at the append past the bound.
 
   pending {5, 8}, seq 6, now 40 → {5, 6@40, 8} · seq 8 → {5, 8}.
 -->
@@ -21,7 +22,7 @@
     <sce:param name="pending" type="list&lt;record:Slot&gt;[256]"/>
     <sce:param name="seq" type="uint64"/>
     <sce:param name="now" type="int64"/>
-    <sce:return type="list&lt;record:Slot&gt;[256]"/>
+    <sce:return type="list&lt;record:Slot&gt;[256]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="arrived" type="record:Slot">

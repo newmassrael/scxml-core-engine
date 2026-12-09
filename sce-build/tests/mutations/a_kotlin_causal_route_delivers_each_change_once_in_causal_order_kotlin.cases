@@ -109,7 +109,7 @@ PY
 # CausalLayerTest.membersThatNeverWroteMoveTheCutByTheirVectorsAlone.
 mutation_case "a received vector is not recorded as its member's mark" <<'PY'
 edit("backends/kotlin/mesh/src/commonMain/kotlin/com/sce/mesh/Causal.kt",
-     "        // The mark: what the member says it delivered.\n        noteKnown(author, tag.vector)\n",
+     "        // The mark: what the member says it delivered.\n        noteKnown(author, tag.vector)?.let { return CausalReceived.Rejected(Rejection.Rule(it)) }\n",
      "")
 PY
 
@@ -118,7 +118,7 @@ mutation_case "a refused offer takes a number" <<'PY'
 edit("backends/kotlin/mesh/src/commonMain/kotlin/com/sce/mesh/Causal.kt",
      "        if (log.size >= room) return Offered.Answered(Verdict.Refused(Refusal.NO_ROOM_FOR_HISTORY))\n",
      "        if (log.size >= room) {\n"
-     "            delivered = causalRaise(delivered, listOf(replica.entry(ownSeq + 1uL)))\n"
+     "            delivered = (causalRaise(delivered, listOf(replica.entry(ownSeq + 1uL))) as AlgorithmResult.Ok).value\n"
      "            return Offered.Answered(Verdict.Refused(Refusal.NO_ROOM_FOR_HISTORY))\n"
      "        }\n")
 PY

@@ -85,7 +85,11 @@ sealed class AdmitError {
      */
     data object Unstamped : AdmitError()
 
-    /** A rule refused its input: a sequence at the `ULong` maximum, or a clock that cannot be subtracted. */
+    /**
+     * A rule refused its input: a sequence at the `ULong` maximum, a clock that
+     * cannot be subtracted, or one envelope more held ahead of sequence than the
+     * 256 a sender's list carries (`capacity-exceeded`).
+     */
     data class Rule(val error: AlgorithmError) : AdmitError()
 }
 
@@ -211,7 +215,7 @@ class Inbound(private val dedupWindow: UInt, private val gapTimeoutMs: Long) {
             return out
         }
         if (sequence > next) {
-            sender.pending = orderingHold(sender.pending, sequence, nowMs)
+            sender.pending = orderingHold(sender.pending, sequence, nowMs).value()
             // A re-delivery of a held sequence keeps its first copy, as
             // ordering_hold keeps its first arrival time.
             sender.held.getOrPut(sequence) { envelope }

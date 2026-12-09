@@ -70,8 +70,9 @@ public enum AdmitError: Equatable, Sendable {
     /// envelope does not take a window slot.
     case unstamped
 
-    /// A rule refused its input: a sequence at the `UInt64` maximum, or a clock that cannot be
-    /// subtracted.
+    /// A rule refused its input: a sequence at the `UInt64` maximum, a clock that cannot be
+    /// subtracted, or one envelope more held ahead of sequence than the 256 a sender's list carries
+    /// (`capacityExceeded`).
     case rule(AlgorithmError)
 }
 
@@ -197,7 +198,7 @@ public final class Inbound {
             return out
         }
         if sequence > next {
-            sender.pending = OrderingHold.orderingHold(sender.pending, sequence, nowMs)
+            sender.pending = try OrderingHold.orderingHold(sender.pending, sequence, nowMs)
             // A re-delivery of a held sequence keeps its first copy, as ordering_hold keeps its
             // first arrival time.
             if sender.held[sequence] == nil {

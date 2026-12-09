@@ -13,7 +13,9 @@
   context of that member's change or by the member's `causalVector` (its
   mark). A vector names each author once; the result does too when both
   inputs do. The result holds at most 64 entries, the bound of a view and of
-  the envelope's causal vector.
+  the envelope's causal vector; two vectors of 64 entries that name
+  different authors name more between them, so the raise may fail, and
+  fails `capacity-exceeded` at the append past the bound.
 
   vector {a:2, b:1}, other {b:3, c:1} → {a:2, b:3, c:1} ·
   other {a:1} → {a:2, b:1}.
@@ -25,7 +27,7 @@
   <sce:signature>
     <sce:param name="vector" type="list&lt;record:Entry&gt;[64]"/>
     <sce:param name="other" type="list&lt;record:Entry&gt;[64]"/>
-    <sce:return type="list&lt;record:Entry&gt;[64]"/>
+    <sce:return type="list&lt;record:Entry&gt;[64]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Entry&gt;[64]"/>

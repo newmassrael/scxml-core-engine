@@ -370,6 +370,7 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
         val causal = peer.causal ?: return Routed.Refused(notStarted(peerName, peer))
         val verdict = when (val offered = causal.layer.offer { tag -> stamp(envelope, tag)?.encodeToByteArray() }) {
             Offered.Unbuilt -> return Routed.Refused(RouterError.Encode)
+            is Offered.Failed -> return Routed.Refused(RouterError.Rule(offered.error))
             is Offered.Answered -> offered.verdict
         }
         val effect = when (verdict) {

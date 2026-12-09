@@ -560,7 +560,10 @@ impl Inbound {
                 &mut sender.pending_next,
                 |pending, out| ordering_hold(pending, seq, now_ms, out),
             )
-            .map_err(|_| AdmitError::HoldFull)?;
+            .map_err(|error| match error {
+                AlgorithmError::CapacityExceeded => AdmitError::HoldFull,
+                other => AdmitError::Rule(other),
+            })?;
             // A re-delivery of a held sequence keeps its first copy, as
             // ordering_hold keeps its first arrival time.
             sender.held.entry(seq).or_insert(Received { bytes });

@@ -38,6 +38,9 @@
   lowered on every backend this rule is generated for (SCE_FORGE.md §4.12), and
   writes no list at an index, which no algorithm does: an entry's member bit
   is read back from `bitOf` at the entry's position.
+  A `known` that spells more than 64 distinct members, or a first member
+  that names more than 64 authors, holds more than those lists can, so the
+  cut may fail, and fails `capacity-exceeded` at the append past the bound.
 
   A vector names each author once (causal_raise), and the cut does not rely
   on it: a member that names an author twice counts once, at the lower of its
@@ -57,7 +60,7 @@
   <sce:signature>
     <sce:param name="members" type="uint32"/>
     <sce:param name="known" type="list&lt;record:Known&gt;[4096]"/>
-    <sce:return type="list&lt;record:Entry&gt;[64]"/>
+    <sce:return type="list&lt;record:Entry&gt;[64]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="holders" type="list&lt;record:Id&gt;[64]"/>

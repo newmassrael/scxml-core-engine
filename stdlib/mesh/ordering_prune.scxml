@@ -5,6 +5,8 @@
   sce:std/mesh/ordering_prune.scxml — a receiver's held envelopes once it
   expects `next` (SCE_MESH.md §mesh-10.6.4): every held slot below `next`
   has been released, so what stays is the slots at or after it, in order.
+  `pending` is what ordering_hold answered, at most 256 slots, and the
+  parameter states it: what stays is at most as many.
 
   pending {5, 6, 8}, next 7 → {8} · next 5 → {5, 6, 8} · next 9 → {}.
 -->
