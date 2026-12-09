@@ -445,8 +445,9 @@ void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Ef
         }
         line.request.headers.emplace_back(Signatures::kNonceHeader, nonce);
         if (settings_.verify) {
-            sent.answered = Signatures::Answered{settings_.targetUri, std::to_string(sent.mark.ack), nonce,
-                                                 Signatures::fieldValue(line.request.headers, kIfMatchHeader)};
+            sent.answered =
+                Signatures::Answered{settings_.targetUri, std::to_string(sent.mark.ack), nonce,
+                                     Signatures::fieldValue(line.request.headers, kIfMatchHeader), std::nullopt};
         }
     }
     if (!settings_.signs) {
@@ -465,6 +466,11 @@ void ClientCore::takeDrawn(Lane lane, std::optional<Drawn> drawn, std::vector<Ef
         return;
     }
     line.request.headers.emplace_back(Signatures::kContentDigestHeader, *digest);
+    if (sent.answered) {
+        // docs/adr/0152, D3: the response covers the digest of the body this
+        // request carries, so it is taken as the answer to this body alone.
+        sent.answered->contentDigest = *digest;
+    }
     Task task;
     task.kind = Task::Kind::Sign;
     task.targetUri = settings_.targetUri;

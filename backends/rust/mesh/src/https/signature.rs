@@ -12,8 +12,11 @@
 //!   under `verify:` against its trust set, the key chosen by `keyid`: `@status`,
 //!   `content-digest`, `sce-mesh-epoch`, `sce-mesh-first` and `sce-mesh-fresh` when the response
 //!   carries them, and of the request it answers (`;req`) `@method`, `@target-uri`,
-//!   `sce-mesh-ack` and `sce-mesh-nonce`. The nonce is 16 random bytes the client draws for each
-//!   exchange, so a response answers one request and no other. A `401` that refuses a request
+//!   `content-digest` when that request carried one, `sce-mesh-ack` and `sce-mesh-nonce`. The
+//!   nonce is 16 random bytes the client draws for each exchange, so a response answers one
+//!   request and no other; the request's digest binds it to the body that request carried, the
+//!   cursors of its subscriptions among it (docs/adr/0152, D3), so that a response is taken as
+//!   the answer to no other body. A `401` that refuses a request
 //!   for its freshness (docs/adr/0117, D4) is signed as a `200` is, over `@status`,
 //!   `content-digest`, the `sce-mesh-fresh` it gives, and the same components of the request.
 //! * **A request** of the `key` authenticator, signed by the client's key and verified by the
@@ -611,6 +614,10 @@ pub struct Answered {
     pub ack: String,
     /// The request's `Sce-Mesh-Nonce`.
     pub nonce: String,
+    /// The request's `Content-Digest` (RFC 9530), when it carried one: a request signed under
+    /// the `key` authenticator always does, and the response covers it (`content-digest;req`,
+    /// docs/adr/0152, D3).
+    pub content_digest: Option<String>,
     /// The request's `If-Match`, the incarnation of an instance's membership it was made under
     /// (docs/adr/0113, D4), when it carried one.
     pub if_match: Option<String>,
@@ -737,7 +744,7 @@ pub struct Row {
 /// body, acknowledgement, numbering, hold and nonce, the value of the freshness step it carries
 /// (docs/adr/0117, D4), and the incarnation it is made under and the low-water mark it carries; an answer that changes what the client holds (`200`, and the
 /// fence's `412`) over its status, its body, what it numbers or offers, and the request it
-/// answers, the incarnation that request named included.
+/// answers, the body and the incarnation that request named included.
 pub const TABLE: &[Row] = &[
     Row {
         signer: Signer::Response,
@@ -786,6 +793,12 @@ pub const TABLE: &[Row] = &[
         field: Field::TargetUri,
         of_request: true,
         when: When::Always,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ContentDigest,
+        of_request: true,
+        when: When::Carried,
     },
     Row {
         signer: Signer::Response,
@@ -915,6 +928,7 @@ fn answered_value(answered: &Answered, field: Field) -> Option<String> {
         Field::TargetUri => Some(answered.target_uri.clone()),
         Field::Ack => Some(answered.ack.clone()),
         Field::Nonce => Some(answered.nonce.clone()),
+        Field::ContentDigest => answered.content_digest.clone(),
         Field::IfMatch => answered.if_match.clone(),
         _ => None,
     }
@@ -1671,6 +1685,7 @@ mod tests {
             target_uri: "https://cal.example/sce-mesh/1/phone".to_string(),
             ack: "4".to_string(),
             nonce: "AAECAwQFBgcICQoLDA0ODw".to_string(),
+            content_digest: Some(content_digest(&[0xA1, 0x01, 0x02])),
             if_match: None,
         }
     }
@@ -1715,7 +1730,8 @@ mod tests {
 
     /// A response verifies under the key its `keyid` names, and each thing an intermediary could
     /// change is refused: the first number, the body, the request it answers (a response
-    /// replayed to another nonce), the signer, and the signature's absence. Red if any covered
+    /// replayed to another nonce, or given as the answer to another body), the signer, and the
+    /// signature's absence. Red if any covered
     /// component leaves the base, or `Content-Digest` is not held to the body.
     #[test]
     fn a_response_verifies_and_every_change_is_refused() {
@@ -1756,6 +1772,28 @@ mod tests {
             verify(&trusted, &headers, &body, &replayed),
             Err(Refusal::Signature),
             "an earlier response answers another nonce"
+        );
+
+        // docs/adr/0152, D3: a response answers the body its request carried, and so the cursors
+        // that body named; one given as the answer to another body, or to a request that carried
+        // no digest, is refused.
+        let another_body = Answered {
+            content_digest: Some(content_digest(&[0xA1, 0x01, 0x03])),
+            ..answered()
+        };
+        assert_eq!(
+            verify(&trusted, &headers, &body, &another_body),
+            Err(Refusal::Signature),
+            "a response answers the body its request carried"
+        );
+        let no_digest = Answered {
+            content_digest: None,
+            ..answered()
+        };
+        assert_eq!(
+            verify(&trusted, &headers, &body, &no_digest),
+            Err(Refusal::Profile),
+            "a response covers a digest its request did not carry"
         );
 
         let stranger = alloc::vec![TrustedKey {
@@ -2131,6 +2169,7 @@ mod tests {
                 ("sce-mesh-epoch", false),
                 ("@method", true),
                 ("@target-uri", true),
+                ("content-digest", true),
                 ("sce-mesh-ack", true),
                 ("sce-mesh-nonce", true),
             ]

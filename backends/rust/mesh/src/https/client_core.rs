@@ -826,6 +826,9 @@ impl ClientCore {
                 target_uri: self.settings.target_uri.clone(),
                 ack: exchange.sent.mark.ack.to_string(),
                 nonce,
+                // docs/adr/0152, D3: a signed request carries its body's digest, which the
+                // response covers, so it is taken as the answer to this body alone.
+                content_digest: self.settings.signs.then(|| content_digest(&request.body)),
                 if_match: field_value(&request.headers, IF_MATCH_HEADER),
             });
         }
@@ -2050,6 +2053,7 @@ mod tests {
             target_uri: request.url.clone(),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
+            content_digest: field_value(&request.headers, CONTENT_DIGEST_HEADER),
             if_match: None,
         };
         let digest = content_digest(body);
@@ -2869,6 +2873,7 @@ mod tests {
             target_uri: request.url.clone(),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
+            content_digest: field_value(&request.headers, CONTENT_DIGEST_HEADER),
             if_match: None,
         };
         let digest = content_digest(&[]);
@@ -3171,6 +3176,7 @@ mod tests {
             target_uri: URL.to_string(),
             ack: "0".to_string(),
             nonce: "j1".to_string(),
+            content_digest: None,
             if_match: None,
         };
         let mut headers = alloc::vec![

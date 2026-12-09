@@ -139,6 +139,7 @@ def response_case(name, about, status, body, headers, answered, covered):
     of_request = {
         "@method": "POST",
         "@target-uri": answered["target_uri"],
+        "content-digest": answered.get("content_digest"),
         "sce-mesh-ack": answered["ack"],
         "sce-mesh-nonce": answered["nonce"],
         "if-match": answered.get("if_match"),
@@ -173,9 +174,27 @@ def cases():
     closed_body = bytes([0xA1, 0x01, 0x02])
     mailbox_body = bytes([0xA1, 0x02, 0x03])
     empty = b""
-    closed_answered = {"target_uri": CLOSED_TARGET, "ack": "3", "nonce": CLOSED_NONCE}
-    join_answered = {"target_uri": INSTANCE_TARGET, "ack": "0", "nonce": JOIN_NONCE}
-    under_answered = {"target_uri": INSTANCE_TARGET, "ack": "3", "nonce": UNDER_NONCE, "if_match": INCARNATION}
+    # Each request is signed under `key`, so each carries its body's digest, which the response
+    # covers (`content-digest;req`, docs/adr/0152, D3).
+    closed_answered = {
+        "target_uri": CLOSED_TARGET,
+        "ack": "3",
+        "nonce": CLOSED_NONCE,
+        "content_digest": content_digest(closed_body),
+    }
+    join_answered = {
+        "target_uri": INSTANCE_TARGET,
+        "ack": "0",
+        "nonce": JOIN_NONCE,
+        "content_digest": content_digest(empty),
+    }
+    under_answered = {
+        "target_uri": INSTANCE_TARGET,
+        "ack": "3",
+        "nonce": UNDER_NONCE,
+        "content_digest": content_digest(closed_body),
+        "if_match": INCARNATION,
+    }
     under_headers = [
         ["Content-Digest", content_digest(closed_body)],
         ["Sce-Mesh-Ack", "3"],
@@ -255,6 +274,7 @@ def cases():
             closed_answered,
             [("@status", False), ("content-digest", False), ("sce-mesh-epoch", False),
              ("sce-mesh-first", False), ("@method", True), ("@target-uri", True),
+             ("content-digest", True),
              ("sce-mesh-ack", True), ("sce-mesh-nonce", True)],
         ),
         response_case(
@@ -265,7 +285,8 @@ def cases():
             [["Content-Digest", content_digest(empty)], ["ETag", INCARNATION]],
             join_answered,
             [("@status", False), ("content-digest", False), ("etag", False), ("@method", True),
-             ("@target-uri", True), ("sce-mesh-ack", True), ("sce-mesh-nonce", True)],
+             ("@target-uri", True), ("content-digest", True), ("sce-mesh-ack", True),
+             ("sce-mesh-nonce", True)],
         ),
         response_case(
             "taken",
@@ -280,6 +301,7 @@ def cases():
             under_answered,
             [("@status", False), ("content-digest", False), ("sce-mesh-epoch", False),
              ("sce-mesh-fresh", False), ("@method", True), ("@target-uri", True),
+             ("content-digest", True),
              ("sce-mesh-ack", True), ("sce-mesh-nonce", True), ("if-match", True)],
         ),
         response_case(
@@ -290,6 +312,7 @@ def cases():
             [["Content-Digest", content_digest(empty)]],
             under_answered,
             [("@status", False), ("content-digest", False), ("@method", True), ("@target-uri", True),
+             ("content-digest", True),
              ("sce-mesh-ack", True), ("sce-mesh-nonce", True), ("if-match", True)],
         ),
         response_case(
@@ -300,7 +323,7 @@ def cases():
             [["Content-Digest", content_digest(empty)], ["Sce-Mesh-Fresh", FRESH]],
             under_answered,
             [("@status", False), ("content-digest", False), ("sce-mesh-fresh", False),
-             ("@method", True), ("@target-uri", True), ("sce-mesh-ack", True),
+             ("@method", True), ("@target-uri", True), ("content-digest", True), ("sce-mesh-ack", True),
              ("sce-mesh-nonce", True), ("if-match", True)],
         ),
     ]
@@ -323,8 +346,9 @@ ABOUT = [
     "",
     "A response case: `seed` is the server's signing key, known to clients as `key_id`; the",
     "server answers `status` with `body` and the fields `headers` to the request `answered`",
-    "sums up (its normalized target URI, its acknowledgement, its nonce and, when it named one,",
-    "the incarnation in its If-Match), and signs it with exactly the fields `signed`.",
+    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body and,",
+    "when it named one, the incarnation in its If-Match), and signs it with exactly the fields",
+    "`signed`.",
     "",
     "Each lane signs every request case into `signed` and verifies it; the Rust host core signs",
     "every response case into `signed`, and each lane verifies it under `key_id` and refuses it",

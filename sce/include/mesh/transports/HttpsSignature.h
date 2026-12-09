@@ -18,9 +18,10 @@
 //     key chosen by `keyid`: `@status`, `content-digest`, and each of
 //     `sce-mesh-epoch`, `sce-mesh-first`, `sce-mesh-fresh` and `etag` the
 //     answer carries; and of the request it answers (`;req`) `@method`,
-//     `@target-uri`, `sce-mesh-ack`, `sce-mesh-nonce` (16 random bytes the
-//     client draws for each exchange) and `if-match` when that request
-//     carried one.
+//     `@target-uri`, `content-digest` when that request carried one (the
+//     body it answers, docs/adr/0152 D3), `sce-mesh-ack`, `sce-mesh-nonce`
+//     (16 random bytes the client draws for each exchange) and `if-match`
+//     when that request carried one.
 //   * A request of the `key` authenticator, signed here by the key the host
 //     generated once: `@method`, `@target-uri`, `content-digest`,
 //     `sce-mesh-ack`, `sce-mesh-epoch` and `sce-mesh-fresh` when the
@@ -253,7 +254,8 @@ struct Row {
 /// of the freshness step it carries, its hold and nonce, and the incarnation
 /// it is made under with its low-water mark, or the proof it says follows; an
 /// answer over its status, its body, what it numbers, gives or offers, and the
-/// request it answers, the incarnation that request named included.
+/// request it answers, the body and the incarnation that request named
+/// included.
 inline constexpr Row kTable[] = {
     {Signer::Response, Field::Status, false, When::Always},
     {Signer::Response, Field::ContentDigest, false, When::Always},
@@ -263,6 +265,7 @@ inline constexpr Row kTable[] = {
     {Signer::Response, Field::ETag, false, When::Carried},
     {Signer::Response, Field::Method, true, When::Always},
     {Signer::Response, Field::TargetUri, true, When::Always},
+    {Signer::Response, Field::ContentDigest, true, When::Carried},
     {Signer::Response, Field::Ack, true, When::Always},
     {Signer::Response, Field::Nonce, true, When::Always},
     {Signer::Response, Field::IfMatch, true, When::Carried},
@@ -295,6 +298,10 @@ struct Answered {
     /// The request's If-Match, the incarnation of an instance's membership it
     /// was made under (docs/adr/0113, D4), when it carried one.
     std::optional<std::string> ifMatch;
+    /// The request's Content-Digest (RFC 9530), when it carried one: a request
+    /// signed under the `key` authenticator always does, and the response
+    /// covers it (`content-digest;req`, docs/adr/0152 D3).
+    std::optional<std::string> contentDigest;
 };
 
 /// A signer of a trust set: its id and its Ed25519 public key.

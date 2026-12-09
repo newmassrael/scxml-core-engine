@@ -394,6 +394,9 @@ std::optional<std::string> answeredValue(const Answered &answered, Field field) 
     if (field == Field::Nonce) {
         return answered.nonce;
     }
+    if (field == Field::ContentDigest) {
+        return answered.contentDigest;
+    }
     if (field == Field::IfMatch) {
         return answered.ifMatch;
     }

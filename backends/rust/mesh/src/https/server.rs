@@ -2074,6 +2074,8 @@ async fn exchange(
             target_uri: target.clone(),
             ack,
             nonce,
+            // docs/adr/0152, D3: the response covers the body this request carried.
+            content_digest: header_field(&request, CONTENT_DIGEST_HEADER),
             if_match: header_field(&request, IF_MATCH_HEADER),
         }),
         _ => None,
@@ -4267,6 +4269,7 @@ mod tests {
             target_uri: normalize_target_uri(&request.url).expect("a URL"),
             ack: field(ACK_HEADER),
             nonce: field(NONCE_HEADER),
+            content_digest: field_value(&request.headers, CONTENT_DIGEST_HEADER),
             if_match: field_value(&request.headers, super::super::IF_MATCH_HEADER),
         }
     }
@@ -5370,6 +5373,7 @@ mod tests {
                 target_uri: normalize_target_uri(&request.url).expect("a URL"),
                 ack: sent(ACK_HEADER).expect("an acknowledgement"),
                 nonce: sent(NONCE_HEADER).expect("a nonce"),
+                content_digest: sent(CONTENT_DIGEST_HEADER),
                 if_match: sent(IF_MATCH_HEADER),
             };
             verify_response(&trusted, response.status, &field, &response.body, &answered)
