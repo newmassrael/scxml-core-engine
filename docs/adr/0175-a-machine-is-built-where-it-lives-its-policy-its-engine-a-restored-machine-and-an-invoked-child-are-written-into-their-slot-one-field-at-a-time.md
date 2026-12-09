@@ -309,10 +309,25 @@ answers a zero where the call failed, which no statement writes; its `_result_t`
 expression that calls one adapter that answers in place twice is refused by name: the second answer would be
 written over the first before the expression read it.
 
+Fixed (2026-12-09), the three sites that were left after it, by the same rule:
+
+- The record, the optional record or the union an adapter lends the algorithm is made in its own type in the
+  storage the machine holds for the call (`l<index>` of the adapter's storage), and what the algorithm writes back
+  is written into that storage's `r`; neither is a local of the adapter.
+- A seam's argument, a text, a byte string or a list, is filled where the machine's scratch holds the call's
+  arguments, and the operation answers into the call's place in the scratch, not into a local of the start.
+- A map's value a put writes, a text, a byte string or a record, is made in the scratch's `made` member of the
+  map's value type, its failure read before the map is touched, and copied into the entry `_put_entry` answers;
+  no local of the statement holds it and no value is handed to `_put`. A number and a value of an enum stay a
+  local of the statement, as narrow as they are.
+
 What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
-spelling, each to be removed by its own record: the record an adapter makes in the algorithm's type and the value it
-takes back, each a local of the adapter while the call is made, and a seam's argument and a map's value held in a
-local while the call is made.
+spelling, each to be removed by its own record: a map's key, held in a local and handed by value to the functions
+`sce/c/forge/map.h` declares for the map's type, which take a key of `K` by value (an embedded header of the
+runtime); the crossing of a record a map holds into its unit's type and back (`<record>_to_unit`,
+`<record>_of_unit`), each of which takes and answers the record by value; and a record or a union an algorithm
+holds in a local of its own body before its return writes it through `sce_out_`, which is the algorithm's own
+value and none of its caller's.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
@@ -349,7 +364,16 @@ place the machine hands and reads, no `_take`), `c11_maps_the_machines_union_int
 `c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct`,
 `c11_an_adapters_answer_is_a_member_of_its_own_apart_from_the_calls_union`,
 `a_c11_adapter_is_handed_the_failure_record_and_read_through_its_answer` and
-`a_c11_adapter_answering_in_place_is_called_once_in_an_expression`.
+`a_c11_adapter_answering_in_place_is_called_once_in_an_expression`. A call made for its failure alone:
+`a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in` and the `page_screened` calls of
+`c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`. The three sites after it:
+`a_c11_adapter_lends_a_record_from_the_calls_storage_where_it_answers_a_number` (the adapter's storage),
+`a_c11_call_of_a_seam_holds_its_arguments_and_answer_in_a_member_of_its_own` and
+`the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam` (the seam's call),
+`a_c11_map_write_puts_a_record_as_its_unit_holds_it`,
+`a_c11_map_write_fills_a_text_in_the_scratch_before_the_map_takes_it` and
+`c11_integration_a_wide_map_value_is_put_where_the_map_holds_it`, whose machine puts a text of 262140 bytes into
+a map of texts of that bound and reads it back on a thread of a 128 KiB stack (the map's value).
 
 ## Alternatives considered
 
