@@ -16,8 +16,8 @@
 # repository fails here first (D6). The judge's own checks are its unit tests,
 # which the Rust lanes run. The fixture of the judge of theorems
 # (sce-build/tests/fixtures/formal_theorems, docs/adr/0179) is judged here as a
-# models manifest, its runs under TLC; its theorem is proved by TLAPS, which the
-# host image does not carry, so no gate proves it yet. The fixture of Houdini
+# models manifest, its runs under TLC; its theorem is proved by TLAPS in the gate
+# formal-theorems (scripts/gates/formal-theorems.sh). The fixture of Houdini
 # (sce-build/tests/fixtures/formal_houdini, docs/adr/0156, D9) is judged here
 # whole: its runs under TLC and its candidates under Apalache, whose largest
 # inductive subset must be the one it records.

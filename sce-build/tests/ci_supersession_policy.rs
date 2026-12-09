@@ -398,6 +398,11 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // machine, beside which a hosted runner builds the generator, so the median is about 35 minutes
     // and above the gap. Replace it after 25 runs of its own and delete this paragraph.
     ("formal-traces.yml", 35.0, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-09, for a lane of no history: with TLAPS kept in its cache a run is the
+    // generator's build, the build of sce-build's `formal_judge` suite and two tests of a fixture of
+    // a few states, so the median is about ten minutes and below the gap; a run on a cold cache also
+    // builds TLAPS from its source. Replace it after 25 runs of its own and delete this paragraph.
+    ("formal-theorems.yml", 12.0, 0, 0, 0),
     // ⚠ STAND-IN, 2026-12-02, for a lane of no history: the judge alone took 1400 s on a build
     // machine with one core busy (three bodies of one seam and four mutants under Kani), beside
     // which a hosted runner builds the generator and installs the nightly Kani runs on, so the
