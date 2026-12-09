@@ -57,7 +57,10 @@ object IoProcessors {
     fun scxmlLocation(sessionId: String): String = SCXML_LOCATION_PREFIX + percentEncode(sessionId)
 
     /**
-     * Session id an SCXML Event I/O Processor location names, or `""`.
+     * Session id an SCXML Event I/O Processor location names, or `""` when
+     * [uri] is no such location or names no session: nothing after the
+     * prefix, or escapes whose octets are not UTF-8 (RFC 3986 reads an escape
+     * as one octet, and a session id is a text).
      *
      * The inverse of [scxmlLocation], kept beside it so the two spellings of
      * one address cannot drift apart. §scxml-C-1 requires the location a
@@ -66,7 +69,7 @@ object IoProcessors {
      */
     fun sessionIdFromScxmlLocation(uri: String): String {
         if (uri.length <= SCXML_LOCATION_PREFIX.length || !uri.startsWith(SCXML_LOCATION_PREFIX)) return ""
-        return percentDecode(uri.substring(SCXML_LOCATION_PREFIX.length))
+        return percentDecode(uri.substring(SCXML_LOCATION_PREFIX.length)) ?: ""
     }
 
     /**
@@ -177,11 +180,15 @@ object IoProcessors {
     }
 
     /**
-     * Reverses [percentEncode]. A malformed escape is left verbatim rather than
-     * dropped: the input is an address a document supplied, and silently
-     * rewriting it would turn a bad target into a different valid one.
+     * Reverses [percentEncode]: each escape is the one octet RFC 3986 reads it
+     * as, every other character its own UTF-8 octets, and the octets are the
+     * text when they are UTF-8; `null` when they are not, so an escape of half
+     * a character is read as no text rather than as a replacement character.
+     * A malformed escape is left verbatim rather than dropped: the input is an
+     * address a document supplied, and silently rewriting it would turn a bad
+     * target into a different valid one.
      */
-    private fun percentDecode(value: String): String {
+    private fun percentDecode(value: String): String? {
         val bytes = ArrayList<Byte>(value.length)
         var i = 0
         while (i < value.length) {
@@ -195,7 +202,11 @@ object IoProcessors {
                 i += 1
             }
         }
-        return bytes.toByteArray().decodeToString()
+        return try {
+            bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            null
+        }
     }
 
     private fun hexNibble(c: Char): Int = when (c) {

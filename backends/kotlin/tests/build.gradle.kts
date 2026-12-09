@@ -102,7 +102,7 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.RELATIVE)
 
     // Same reason, same failure mode. `JsonTextTest`, `RealTextTest`, `EventDataKeyOrderTest`,
-    // `DurationTest`, `DocumentStemTest` and `ExternalChainIsBoundedTest` each read one table
+    // `DurationTest`, `SessionTargetTest`, `DocumentStemTest` and `ExternalChainIsBoundedTest` each read one table
     // every backend shares, by a path relative to `workingDir` at RUN time, so none is on the
     // compile classpath either.
     // A table edited to a case this runtime answers differently must turn the suite red;
@@ -112,6 +112,9 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(File(rootDir, "tests/durations"))
         .withPropertyName("sharedDurationTables")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(File(rootDir, "tests/send_target"))
+        .withPropertyName("sharedSendTargetTables")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(File(rootDir, "tests/document_stem"))
         .withPropertyName("sharedDocumentStemTables")

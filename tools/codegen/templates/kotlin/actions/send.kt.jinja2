@@ -403,6 +403,9 @@
 {% endif %}
 {% endfor %}
 {% set names_no_invocation = static_target.startswith('#_') and static_target not in ['#_parent', '#_internal'] and not static_target.startswith('#_scxml_') and not child_ns.named %}
+{# §scxml-C-1: a written target that names a session by its id, read by
+   `SendHelper.classifyTarget` as the same value computed is. #}
+{% set session_literal = static_target.startswith('#_scxml_') or static_target.startswith('sce://scxml/') %}
 {% set static_refused = not action.send_type_host_served and (action.send_type_unsupported or action.target_unsupported or (is_http and not action.target and not action.targetexpr) or names_no_invocation) %}
 {% if not static_refused %}
 {% elif action.send_type_unsupported %}
@@ -609,29 +612,35 @@
             }
             toParent({% if dyn_event %}sendEventName{% else %}"{{ action.event | escape_kotlin }}"{% endif %}, sendData)
 {% endif %}
-{% elif static_target.startswith('#_scxml_') %}
-            // W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only
-            // one this processor reaches by that name is its own — the bare
-            // prefix names it too (test 190). Any other is not reachable:
-            // error.communication, nothing delivered, the block ended (4.9).
-{% if static_target != '#_scxml_' %}
-            if (scriptSessionId != "{{ action.target[8:] | escape_kotlin }}") {
-                raisePlatformError({{ machine_name }}Event.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send target='{{ action.target | escape_kotlin }}'> names a session this processor cannot reach", {{ send_id_kt }})
-                return@send true
+{% elif dyn_target or session_literal %}
+            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
+            // routed as the same value written in `target` is, at once or after
+            // the delay, by the table SendHelper.classifyTarget holds (C++
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
+            when (sendToTarget(
+                {% if dyn_target %}_rt{% else %}"{{ static_target | escape_kotlin }}"{% endif %},
+                {% if dyn_event %}sendEvent{% else %}{{ machine_name }}Event.{{ action.event | to_event_ref }}{% endif %},
+                {% if dyn_event %}sendEventName{% else %}"{{ action.event | escape_kotlin }}"{% endif %},
+                sendData,
+                {% if has_delay %}{{ delay_kt }}{% else %}0L{% endif %},
+                {{ send_id_kt }},
+                {{ machine_name }}Event.Error.Communication,
+            )) {
+                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
+                    raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> {% if dyn_target %}targetexpr produced a value that{% else %}target{% endif %} is not a target", {{ send_id_kt }})
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
+                    raisePlatformError({{ machine_name }}Event.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> {% if dyn_target %}targetexpr{% else %}target{% endif %} names a session this processor cannot reach", {{ send_id_kt }})
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.SENT -> {}
             }
-{% endif %}
-{% if has_delay %}
-            // W3C SCXML 6.2.4: this session's own external queue, when due.
-{% if dyn_event %}
-            if (sendEvent != null) scheduleSend({{ send_id_kt }}, {{ delay_kt }}, sendEvent, EventMetadata.sentBy(sessionId, sendId = {{ send_id_kt }}, data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
-{% else %}
-            scheduleSend({{ send_id_kt }}, {{ delay_kt }}, {{ machine_name }}Event.{{ action.event | to_event_ref }}, EventMetadata.sentBy(sessionId, sendId = {{ send_id_kt }}, data = sendData))
-{% endif %}
-{% elif dyn_event %}
-            if (sendEvent != null) send(sendEvent, EventMetadata.sentBy(sessionId, sendId = {{ send_id_kt }}, data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
-{% else %}
-            send({{ machine_name }}Event.{{ action.event | to_event_ref }}, EventMetadata.sentBy(sessionId, sendId = {{ send_id_kt }}, data = sendData))
-{% endif %}
 {% elif static_target.startswith('#_') and has_delay %}
             // W3C SCXML 6.2.4 + 6.4: a delayed send to an invoked child. Whether
             // it is still running is judged when the send comes due; if not,
@@ -644,30 +653,6 @@
             if (!sendToChild("{{ action.target[2:] | escape_kotlin }}", {% if dyn_event %}sendEventName{% else %}"{{ action.event | escape_kotlin }}"{% endif %}, sendData)) {
                 raisePlatformError({{ machine_name }}Event.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send target='{{ action.target | escape_kotlin }}'> names an invocation that is not running", {{ send_id_kt }})
                 return@send true
-            }
-{% elif dyn_target %}
-            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
-            // routed as the same value written in `target` is, at once or after
-            // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
-            when (sendToTarget(
-                _rt,
-                {% if dyn_event %}sendEvent{% else %}{{ machine_name }}Event.{{ action.event | to_event_ref }}{% endif %},
-                {% if dyn_event %}sendEventName{% else %}"{{ action.event | escape_kotlin }}"{% endif %},
-                sendData,
-                {% if has_delay %}{{ delay_kt }}{% else %}0L{% endif %},
-                {{ send_id_kt }},
-                {{ machine_name }}Event.Error.Communication,
-            )) {
-                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", {{ send_id_kt }})
-                    return@send true
-                }
-                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError({{ machine_name }}Event.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", {{ send_id_kt }})
-                    return@send true
-                }
-                com.sce.runtime.TargetSendOutcome.SENT -> {}
             }
 {% elif has_delay %}
             // W3C SCXML 6.2: Delayed send

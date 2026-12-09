@@ -85,6 +85,38 @@ object SendHelper {
     }
 
     /**
+     * Read a target that names a session by its id, for [classifyTarget], or
+     * `null` for a value that is neither spelling of one.
+     *
+     * A session has two spellings of its address: `#_scxml_<id>`, the id as
+     * written, and the location it publishes, `sce://scxml/<id>`, the id
+     * percent-encoded ([IoProcessors.scxmlLocation]), whose escapes are read as
+     * the octets RFC 3986 makes them; those octets are an id only when they are
+     * UTF-8. The sender's own id, and the empty id of `#_scxml_`, is
+     * [SendTarget.SelfExternal]; a location whose id is empty or is not UTF-8
+     * names no session and is [SendTarget.Unreachable]; any other id is a
+     * [SendTarget.Session], which the engine reaches only when it is the
+     * sender's parent or a running child. The one reading of a session address
+     * on this runtime: [classifyTarget] takes it for every target value,
+     * written or computed. `tests/send_target/session_target_cases.json` holds
+     * the cases every lane's reader is held to.
+     */
+    fun classifySessionTarget(target: String, ownSessionId: String): SendTarget? {
+        if (target.startsWith("#_scxml_")) {
+            val sessionId = target.removePrefix("#_scxml_")
+            return if (sessionId.isEmpty() || sessionId == ownSessionId) SendTarget.SelfExternal
+            else SendTarget.Session(sessionId)
+        }
+        if (!target.startsWith(IoProcessors.SCXML_LOCATION_PREFIX)) return null
+        val located = IoProcessors.sessionIdFromScxmlLocation(target)
+        return when (located) {
+            "" -> SendTarget.Unreachable
+            ownSessionId -> SendTarget.SelfExternal
+            else -> SendTarget.Session(located)
+        }
+    }
+
+    /**
      * Classify [target] (§scxml-6.2.4, §scxml-C-1). A URI of another scheme —
      * C++'s `Uri` and `Http`, which its Interpreter's target factory may serve
      * — is [SendTarget.Unsupported] here, as it is for every generated machine.
@@ -94,15 +126,7 @@ object SendHelper {
         if (isInvalidTarget(target)) return SendTarget.Unsupported
         if (target == "#_internal") return SendTarget.Internal
         if (target == "#_parent") return SendTarget.Parent
-        if (target.startsWith("#_scxml_")) {
-            val sessionId = target.removePrefix("#_scxml_")
-            return if (sessionId.isEmpty() || sessionId == ownSessionId) SendTarget.SelfExternal
-            else SendTarget.Session(sessionId)
-        }
-        val located = IoProcessors.sessionIdFromScxmlLocation(target)
-        if (located.isNotEmpty()) {
-            return if (located == ownSessionId) SendTarget.SelfExternal else SendTarget.Session(located)
-        }
+        classifySessionTarget(target, ownSessionId)?.let { return it }
         if (target.startsWith("#_")) return SendTarget.Invocation(target.removePrefix("#_"))
         if (isMeshTarget(target)) return SendTarget.Mesh
         return SendTarget.Unsupported
