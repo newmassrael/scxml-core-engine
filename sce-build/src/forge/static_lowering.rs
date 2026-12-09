@@ -1422,8 +1422,8 @@ pub enum ListCall<'a> {
     Adapter(&'a str),
 }
 
-/// A call or a loop the walk lowered that its machine holds storage for
-/// (docs/adr/0082, [`StaticTarget::scratch`]).
+/// A call, a loop, a render or a lift the walk lowered that its machine holds
+/// storage for (docs/adr/0082, [`StaticTarget::scratch`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScratchSite {
     /// A call of the algorithm `symbol` by its own name, which writes its list there.
@@ -1444,6 +1444,14 @@ pub enum ScratchSite {
     /// A `<foreach>` `depth` loops deep (0 for one no loop holds), which walks a copy
     /// of a list of the type `list_ty` (§scxml-4.6).
     Loop { depth: usize, list_ty: String },
+    /// A `<sce:render>` whose text is written into a buffer of `cap` bytes, the
+    /// terminator among them ([`RenderCall::max_len`] and one), before the
+    /// variable takes it (docs/adr/0175, amendment for C11 and C++).
+    Rendered { cap: u64 },
+    /// An `<sce:lift>` whose value is read into a value of the type `ty` the
+    /// variable holds, field by field or whole ([`Lifted`]), before the
+    /// variable takes it whole (docs/adr/0175, amendment for C11 and C++).
+    Lifted { ty: String },
 }
 
 /// The storage a machine holds for the calls the walk lowered, in place of the stack
@@ -12797,6 +12805,8 @@ pub fn lower(
         state_calls: Default::default(),
         list_calls: Default::default(),
         bytes_calls: Default::default(),
+        rendered: Default::default(),
+        lifted: Default::default(),
         loop_depth: Default::default(),
         loop_lists: Default::default(),
         map_types: Default::default(),
@@ -14257,6 +14267,12 @@ pub fn lower(
             depth: *depth,
             list_ty: list_ty.clone(),
         });
+    }
+    for cap in rewrites.rendered.borrow().iter() {
+        scratch_sites.push(ScratchSite::Rendered { cap: *cap });
+    }
+    for ty in rewrites.lifted.borrow().iter() {
+        scratch_sites.push(ScratchSite::Lifted { ty: ty.clone() });
     }
     for callee in scope.callees.iter().filter(|c| {
         let calls = if c.list_return.is_some() {
@@ -17358,6 +17374,14 @@ struct Rewrites<'m> {
     /// destinations a target that holds them in the machine declares
     /// (docs/adr/0187, D3), as [`Self::list_calls`] are a list's.
     bytes_calls: std::cell::RefCell<BTreeSet<String>>,
+    /// The buffer each `<sce:render>` the walk has lowered writes its text
+    /// into, in bytes with the terminator: the storage a target that holds it
+    /// in the machine declares ([`ScratchSite::Rendered`]).
+    rendered: std::cell::RefCell<BTreeSet<u64>>,
+    /// The type, as the target names it, of each value an `<sce:lift>` the
+    /// walk has lowered reads before its variable takes it: the storage a
+    /// target that holds it in the machine declares ([`ScratchSite::Lifted`]).
+    lifted: std::cell::RefCell<BTreeSet<String>>,
     /// How many `<foreach>` hold the action the walk is in, and each depth a loop was
     /// lowered at with the type of the list it copies: the copies a target that holds
     /// them in the machine declares (docs/adr/0082).
@@ -24626,9 +24650,11 @@ impl StaticTarget for CTarget {
     fn text_template(&self, document: &str) -> Option<Callee> {
         Some(generated_template(Language::C11, document, None))
     }
-    // The unit writes into a buffer the caller holds, here a compound literal of
-    // `MAX_LEN + 1` bytes that lives as long as the block the statement is,
-    // which a `SCE_FORGE_CONCAT` join is held in too; the write into the
+    // The unit writes into a buffer the caller holds, here the machine's
+    // (`ScratchSite::Rendered`), of the longest text of every template the
+    // machine renders and its terminator, never one of `MAX_LEN + 1` bytes on
+    // the stack (docs/adr/0175, amendment for C11 and C++); the unit is handed
+    // this template's `MAX_LEN + 1`, which the buffer holds. The write into the
     // variable copies from it, so a hole that reads the variable reads it whole.
     // A rendering that did not fit (none does, the buffer being sized for the
     // longest) is a failure the statement receives as a checked operation's.
@@ -24646,7 +24672,7 @@ impl StaticTarget for CTarget {
         let cap = render.max_len.checked_add(1)?;
         let held = args.iter().map(|a| format!(", {a}")).collect::<String>();
         Some(format!(
-            "sce_forge_text_rendered(&sce_failure_, {}((char[{cap}]){{0}}, {cap}u{held}))",
+            "sce_forge_text_rendered(&sce_failure_, {}(sm->scratch.{C11_RENDERED}, {cap}u{held}))",
             render.call
         ))
     }
@@ -26158,6 +26184,8 @@ impl StaticTarget for CTarget {
         let mut defs = Vec::new();
         let mut calls = Vec::new();
         let mut loops: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
+        let mut rendered: Option<u64> = None;
+        let mut lifted = Vec::new();
         for site in sites {
             match site {
                 ScratchSite::Direct { symbol } => calls.push(format!(
@@ -26191,6 +26219,12 @@ impl StaticTarget for CTarget {
                     .entry(*depth)
                     .or_default()
                     .push(format!("{list_ty} {};", c11_loop_member(list_ty))),
+                ScratchSite::Rendered { cap } => {
+                    rendered = Some(rendered.map_or(*cap, |held| held.max(*cap)));
+                }
+                ScratchSite::Lifted { ty } => {
+                    lifted.push(format!("{ty} {};", c11_lifted_member(ty)));
+                }
             }
         }
         let union = |members: &[String], name: &str| {
@@ -26209,6 +26243,18 @@ impl StaticTarget for CTarget {
         }
         for (depth, members) in &loops {
             parts.push(union(members, &c11_loop_storage(*depth)));
+        }
+        // docs/adr/0175, amendment for C11 and C++: the text a render writes
+        // and the value a lift reads stand in the machine, not on the stack,
+        // until the variable takes them. A statement renders or lifts once and
+        // calls nothing while it does, so one buffer, of the longest text, and
+        // one union of the lifted types serve every render and every lift, each
+        // apart from the calls' union.
+        if let Some(cap) = rendered {
+            parts.push(format!("    char {C11_RENDERED}[{cap}];"));
+        }
+        if !lifted.is_empty() {
+            parts.push(union(&lifted, C11_LIFTED));
         }
         Some(Scratch {
             defs,
@@ -26245,7 +26291,9 @@ impl StaticTarget for CTarget {
         c_log_seam(label, value, ty)
     }
     // The header's `sce_payload_lift` refuses what comes before a field is read,
-    // and each field is read into a zeroed local record by the value reader of its
+    // and each field is read into a zeroed record the machine holds
+    // (`ScratchSite::Lifted`), never a local of the record's bound
+    // (docs/adr/0175, amendment for C11 and C++), by the value reader of its
     // type (`sce_payload_value_u8`, `sce_payload_value_text`, ...), the place of a
     // refusal joined below the whole text as a reader composes it
     // (`sce_payload_pointer_join`). The record replaces the variable only once every
@@ -26322,11 +26370,11 @@ impl StaticTarget for CTarget {
         // or a value read whole (a union) by the reader a delivery's field of its
         // type is read by (docs/adr/0092, section 6.1 item 5), whose refused place
         // is the path that reader leaves, written as a pointer.
-        let (statements, lifted_ty, what, pointer, bound) = match &lift.lifted {
+        let (statements, what, pointer, bound) = match &lift.lifted {
             Lifted::Record(schema) => {
                 let mut reads = String::new();
                 for field in &schema.fields {
-                    let into = format!("sce_lifted.{}", self.record_field(&field.id));
+                    let into = format!("sce_lifted->{}", self.record_field(&field.id));
                     // An optional field is absent at `null`, which the zeroed record
                     // already is, and otherwise its present value read as the
                     // element's.
@@ -26357,11 +26405,12 @@ impl StaticTarget for CTarget {
                 (
                     format!(
                         "sce_payload_fields_t sce_fields; char sce_path[{path_cap}u]; {record_ty} \
-                         sce_lifted; memset(&sce_lifted, 0, sizeof(sce_lifted)); const char \
-                         *sce_refusal = sce_payload_lift({text}, {depth}u, {defaults}, &sce_fields, \
-                         sce_path, sizeof(sce_path)); uint32_t sce_bound = {depth}u; {reads}"
+                         *const sce_lifted = &{}; memset(sce_lifted, 0, sizeof(*sce_lifted)); const \
+                         char *sce_refusal = sce_payload_lift({text}, {depth}u, {defaults}, \
+                         &sce_fields, sce_path, sizeof(sce_path)); uint32_t sce_bound = {depth}u; \
+                         {reads}",
+                        c11_lifted(&record_ty)
                     ),
-                    record_ty,
                     "record",
                     "sce_path",
                     "sce_bound",
@@ -26380,17 +26429,17 @@ impl StaticTarget for CTarget {
                 (
                     format!(
                         "char sce_pointer[{path_cap}u]; char {C11_PATH}[{path_cap}u]; {ty} \
-                         sce_lifted; memset(&sce_lifted, 0, sizeof(sce_lifted)); uint32_t \
-                         sce_bound_at = {depth}u; uint32_t *const {C11_BOUND} = &sce_bound_at; \
-                         const char *{binding} = NULL; const char *sce_refusal = \
-                         sce_payload_lift_value({text}, {depth}u, &{binding}, sce_pointer, \
-                         sizeof(sce_pointer)); if (sce_refusal == NULL) {{ void *const {C11_INTO} = \
-                         &sce_lifted; const size_t {C11_PATH_CAP} = sizeof({C11_PATH}); \
+                         *const sce_lifted = &{lifted_at}; memset(sce_lifted, 0, \
+                         sizeof(*sce_lifted)); uint32_t sce_bound_at = {depth}u; uint32_t *const \
+                         {C11_BOUND} = &sce_bound_at; const char *{binding} = NULL; const char \
+                         *sce_refusal = sce_payload_lift_value({text}, {depth}u, &{binding}, \
+                         sce_pointer, sizeof(sce_pointer)); if (sce_refusal == NULL) {{ void *const \
+                         {C11_INTO} = sce_lifted; const size_t {C11_PATH_CAP} = sizeof({C11_PATH}); \
                          {C11_PATH}[0] = '\\0'; sce_refusal = {reader}; if (sce_refusal != NULL) {{ \
                          (void)sce_payload_pointer_of_path(sce_pointer, sizeof(sce_pointer), \
-                         {C11_PATH}); }} }} "
+                         {C11_PATH}); }} }} ",
+                        lifted_at = c11_lifted(ty)
                     ),
-                    ty.clone(),
                     "value",
                     "sce_pointer",
                     "sce_bound_at",
@@ -26412,10 +26461,18 @@ impl StaticTarget for CTarget {
                 self.optional_none(&bound_present)?
             ),
         )?;
-        let lifted = if lift.location_optional {
-            self.optional_some(&lifted_ty, "sce_lifted")?
+        // The variable takes the value where it stands, copied out of the
+        // machine's storage: an optional one its value and then its flag, so no
+        // optional value of the type is built beside it, and no copy of the value
+        // is handed to a function and back (docs/adr/0175, amendment for C11 and
+        // C++).
+        let write = if lift.location_optional {
+            format!(
+                "{location}.value = *sce_lifted; {location}.present = true;",
+                location = lift.location
+            )
         } else {
-            "sce_lifted".to_string()
+            self.assign(lift.location, "*sce_lifted")
         };
         // What the lift says through the log seams (`sce/log.h`, docs/adr/0110,
         // D2), spelled as every engine's lift says it: the line is built by the
@@ -26451,7 +26508,6 @@ impl StaticTarget for CTarget {
             literal("', bound "),
             literal(" ("),
             literal(")"),
-            write = self.assign(lift.location, &lifted),
             absent = self.assign(lift.refusal, &self.optional_none(&refusal_ty)?),
             why = self.record_value(&refusal_ty, &members),
             refused = self.assign(lift.refusal, &self.optional_some(&refusal_ty, "sce_why")?),
@@ -27972,6 +28028,25 @@ const C11_CALL_STORAGE: &str = "call";
 /// `sm`.
 fn c11_scratch(member: &str) -> String {
     format!("sm->scratch.{C11_CALL_STORAGE}.{member}")
+}
+
+/// The member of a C11 machine's `scratch` a `<sce:render>` writes its text
+/// into before the variable takes it ([`ScratchSite::Rendered`]).
+const C11_RENDERED: &str = "rendered";
+
+/// The union of a C11 machine's `scratch` an `<sce:lift>` reads its value
+/// into before the variable takes it ([`ScratchSite::Lifted`]).
+const C11_LIFTED: &str = "lifted";
+
+/// The member of [`C11_LIFTED`] that holds a lifted value of the type `ty`.
+fn c11_lifted_member(ty: &str) -> String {
+    format!("of_{}", ty.trim_end_matches("_t"))
+}
+
+/// Where a C11 machine holds a lifted value of the type `ty`
+/// ([`c11_lifted_member`]), which the machine's code reaches through `sm`.
+fn c11_lifted(ty: &str) -> String {
+    format!("sm->scratch.{C11_LIFTED}.{}", c11_lifted_member(ty))
 }
 
 /// The seed a C11 machine started its maps under, which it keeps
@@ -31925,6 +32000,11 @@ fn lower_action(
                 args: &args,
                 max_len: unit.template.max_len,
             };
+            // The buffer a target that renders into one of its own writes the
+            // text into, which the machine holds ([`ScratchSite::Rendered`]).
+            if let Some(cap) = unit.template.max_len.checked_add(1) {
+                rewrites.rendered.borrow_mut().insert(cap);
+            }
             let rendered = target.render_call(&call).ok_or_else(|| {
                 GenerateError::unsupported(format!("{construct} has no {lang} lowering yet"))
             })?;
@@ -32627,6 +32707,12 @@ fn lower_action(
                 Lifted::Record(schema) => crate::forge::schema_revision::defaults_wire(schema),
                 Lifted::Whole { .. } => None,
             };
+            // The value is read into storage of its type the machine holds
+            // before the variable takes it ([`ScratchSite::Lifted`]).
+            rewrites.lifted.borrow_mut().insert(match &lifted {
+                Lifted::Record(_) => target.record_type(rewrites.machine, alias),
+                Lifted::Whole { ty, .. } => ty.clone(),
+            });
             let statement = LiftStatement {
                 machine: rewrites.machine,
                 text: &text.text,
@@ -40230,6 +40316,45 @@ mod tests {
             );
         }
         assert!(CTarget::arguments().scratch("m", &[]).is_none());
+    }
+
+    /// The text a C11 render writes and the value a C11 lift reads stand in the
+    /// machine's one scratch until the variable takes them (docs/adr/0175,
+    /// amendment for C11 and C++): one buffer of the longest rendered text and
+    /// one union of the lifted types, each apart from the calls' union, and
+    /// neither the name of a role of the slot.
+    #[test]
+    fn c11_a_render_and_a_lift_are_held_in_members_of_the_one_scratch() {
+        let sites = [
+            ScratchSite::Rendered { cap: 96 },
+            ScratchSite::Rendered { cap: 262_141 },
+            ScratchSite::Lifted {
+                ty: "m_record_reading_t".to_string(),
+            },
+            ScratchSite::Lifted {
+                ty: "m_union_shape_t".to_string(),
+            },
+        ];
+        let scratch = CTarget::arguments()
+            .scratch("m", &sites)
+            .expect("a machine that renders and lifts holds storage for them");
+        assert_eq!(
+            scratch.members,
+            vec![
+                "    char rendered[262141];".to_string(),
+                "    union {\n        m_record_reading_t of_m_record_reading;\n        m_union_shape_t \
+                 of_m_union_shape;\n    } lifted;"
+                    .to_string(),
+            ]
+        );
+        for name in ["rendered", "lifted"] {
+            assert!(
+                crate::forge::c11_scratch::ROLES
+                    .iter()
+                    .all(|role| role.name != name),
+                "`{name}` is the name of a role of the slot"
+            );
+        }
     }
 
     /// A byte string a C11 machine takes from an algorithm called by its own

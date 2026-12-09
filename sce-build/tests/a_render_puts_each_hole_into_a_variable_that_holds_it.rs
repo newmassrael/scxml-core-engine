@@ -158,7 +158,9 @@ fn a_render_is_lowered_through_the_templates_unit_on_every_backend() {
 
 /// C11 renders into a buffer of `MAX_LEN + 1` bytes, read through the runtime's
 /// receiver of a rendering, so a text that did not fit is a failure the
-/// statement receives.
+/// statement receives. The buffer is the machine's, a member of its scratch,
+/// and never one of the template's bound on the stack (docs/adr/0175,
+/// amendment for C11 and C++).
 #[test]
 fn c11_renders_into_a_buffer_of_the_templates_longest_text() {
     let code = compile(
@@ -168,10 +170,12 @@ fn c11_renders_into_a_buffer_of_the_templates_longest_text() {
     .expect("the render generates");
     assert!(
         code.contains(
-            "sce_forge_text_rendered(&sce_failure_, text_notice_render((char[96]){0}, 96u"
+            "sce_forge_text_rendered(&sce_failure_, text_notice_render(sm->scratch.rendered, 96u"
         ),
         "{code}"
     );
+    assert!(code.contains("    char rendered[96];"), "{code}");
+    assert!(!code.contains("(char[96]){0}"), "{code}");
 }
 
 /// Go names the template's unit by a module path the build is given, as it
