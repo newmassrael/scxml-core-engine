@@ -2281,6 +2281,7 @@ mod tests {
         assert_eq!(saved(&Held::Boolean, &printed("1")), None);
         let colour = Held::Enum {
             alias: "Colour".to_string(),
+            identity: "Colour".to_string(),
             variants: vec![("red".to_string(), 0), ("green".to_string(), 1)],
         };
         assert_eq!(
@@ -2339,8 +2340,10 @@ mod tests {
         assert_eq!(saved(&amounts, &printed("<<7, -2>>")), None);
         let shape = Held::Union {
             alias: "Shape".to_string(),
+            identity: "Shape".to_string(),
             tag: "kind".to_string(),
             tag_enum: "ShapeKind".to_string(),
+            tag_identity: "ShapeKind".to_string(),
             cases: vec![
                 HeldCase {
                     variant: "circle".to_string(),

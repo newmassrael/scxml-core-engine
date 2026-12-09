@@ -870,6 +870,7 @@ mod tests {
         scope.enums.insert(
             "Level".to_string(),
             ScopedEnum {
+                identity: String::new(),
                 name: "level".to_string(),
                 variants: vec![
                     ScopedVariant {
@@ -948,6 +949,7 @@ mod tests {
         inner.enums.insert(
             "Level".to_string(),
             ScopedEnum {
+                identity: String::new(),
                 name: "level".to_string(),
                 variants: vec![
                     ScopedVariant {
@@ -1155,6 +1157,7 @@ mod tests {
             enums.enums.insert(
                 "Level".to_string(),
                 ScopedEnum {
+                    identity: String::new(),
                     name: "level".to_string(),
                     variants: vec![ScopedVariant {
                         name: "low".to_string(),

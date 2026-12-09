@@ -719,6 +719,7 @@ mod tests {
 
     fn color(variants: &[&str]) -> ScopedEnum {
         ScopedEnum {
+            identity: String::new(),
             name: "paint_color".to_string(),
             variants: variants
                 .iter()

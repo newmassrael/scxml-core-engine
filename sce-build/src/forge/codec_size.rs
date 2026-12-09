@@ -1031,6 +1031,7 @@ mod tests {
     fn enum_scope() -> crate::forge::value_type::TypeScope {
         use crate::forge::value_type::{ScopedEnum, ScopedVariant, TypeScope};
         let enumeration = |underlying: SceType, strict: bool, values: &[i128]| ScopedEnum {
+            identity: String::new(),
             name: "e".to_string(),
             variants: values
                 .iter()

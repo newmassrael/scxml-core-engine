@@ -316,6 +316,7 @@ impl Translator<'_> {
                 origin: None,
                 states: &states,
                 enums: &enums,
+                types: &scope,
                 algorithms: &callees,
                 locals: &constants.read,
                 state: static_terms::NO_STATE_CALLS,
@@ -1625,6 +1626,7 @@ mod tests {
         let unheld = BTreeSet::new();
         let states = BTreeSet::new();
         let enums = BTreeMap::new();
+        let types = TypeScope::default();
         let algorithms = Callees::new();
         let locals = BTreeSet::new();
         let records = BTreeSet::new();
@@ -1642,6 +1644,7 @@ mod tests {
                 origin: None,
                 states: &states,
                 enums: &enums,
+                types: &types,
                 algorithms: &algorithms,
                 locals: &static_terms::NO_LOCALS,
                 state: static_terms::NO_STATE_CALLS,

@@ -2016,11 +2016,10 @@ fn reject_list_arguments(expr: &TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> R
 /// ([`TypeCtx::held_lists`]). The parameter is a view of its argument
 /// (SCE_FORGE.md §4.12), and the list stands there by its element, by the
 /// relation "fits" (docs/adr/0086, section 5.1): the parameter's element, a
-/// record of the same schema document, an enum of the same values and a union
-/// of the same document; and by its bound, at most the one the parameter states
-/// (docs/adr/0169, D2.4, [`judge_held_bound`]). Anything else (a call that
-/// answers a list, an element, a number) is refused naming the type the
-/// parameter takes.
+/// record, an enum or a union of the same document; and by its bound, at most
+/// the one the parameter states (docs/adr/0169, D2.4, [`judge_held_bound`]).
+/// Anything else (a call that answers a list, an element, a number) is refused
+/// naming the type the parameter takes.
 fn judge_list_argument(
     arg: &TypedExpr,
     callee: &str,
@@ -10596,7 +10595,7 @@ fn judge_key(
                 .and_then(|base| crate::forge::value_path::scope_at(base, &want.scope))
                 .and_then(|scope| scope.enums.get(&reference.alias));
             let fits = match (enum_held_by(key, ctx), wanted) {
-                (Some(given), Some(wanted)) => given.holds_the_values_of(wanted),
+                (Some(given), Some(wanted)) => given.is(wanted),
                 (_, None) => true,
                 (None, Some(_)) => false,
             };

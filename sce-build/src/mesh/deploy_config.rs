@@ -617,6 +617,7 @@ mod tests {
         scope.enums.insert(
             "Level".into(),
             ScopedEnum {
+                identity: String::new(),
                 name: "level".into(),
                 variants: vec![
                     ScopedVariant {
