@@ -10958,6 +10958,32 @@
         }
       ]
     },
+    "TensorDomain": {
+      "description": "The domain `<sce:requires>` narrows a graph input to (docs/adr/0177, D7): the least and the most value of its elements, both included, each list one bound every element takes or one per element in row-major order.",
+      "properties": {
+        "least": {
+          "description": "The least value of each element; the data type's least where `least` is not written.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "most": {
+          "description": "The most value of each element; the data type's most where `most` is not written.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "least",
+        "most"
+      ],
+      "type": "object"
+    },
     "TensorOp": {
       "description": "One operator of a tensor graph: the TOSA operator, the value it defines, that value's data type and shape, and its arguments, in the order the operator's argument table states them.",
       "properties": {
@@ -11015,6 +11041,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TensorDomain"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The domain an input's `<sce:requires>` narrows it to; `None` where it is every value of its data type."
         },
         "shape": {
           "items": {

@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use sce_tensor_graph_reference::admission::{
     self, Admission, AttributeType, Role, ADMITTED_OPERATORS, ADMITTED_TYPES,
 };
-use sce_tensor_graph_reference::{DType, Operator};
+use sce_tensor_graph_reference::{tensor_size, DType, Operator};
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{
     parse_int_literal, ForgeKind, TensorArgument, TensorArgumentValue, TensorConstant,
-    TensorGraphModel, TensorOp, TensorPort,
+    TensorDomain, TensorGraphModel, TensorOp, TensorPort,
 };
 use crate::forge::value_type::is_parameter_name;
 use crate::DocumentLabel;
@@ -43,6 +43,11 @@ const NAME_RULE: &str = "a name of letters, digits and _ that does not begin wit
 /// The grammar of a static shape.
 const SHAPE_RULE: &str =
     "a static shape, its dimensions in decimal between brackets, [1, 4, 8], and [] for rank 0";
+
+/// The grammar of a bound `<sce:requires>` writes.
+const BOUND_RULE: &str =
+    "one integer of the input's data type, the bound of every element, or one per element in \
+     row-major order, written in decimal, 0x hex or 0b binary";
 
 /// What defines a value of the graph.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,16 +240,126 @@ fn read_port(data: &roxmltree::Node, doc: &str) -> Result<(TensorPort, Direction
     let dtype = read_dtype(data, doc, &element, "sce:dtype", &written)?;
     let written = required_sce(data, doc, &element, "shape")?;
     let shape = read_shape(data, doc, &element, "sce:shape", &written)?;
+    let requires = read_requires(data, doc, &element, dtype, &shape)?;
+    if direction == Direction::Out && requires.is_some() {
+        return Err(located(
+            data,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr: "<sce:requires>".into(),
+                value: String::new(),
+                rule: "omitted: only an input has a domain, and an output's values are those of \
+                       the operator that defines it (docs/adr/0177, D7)"
+                    .into(),
+            },
+        ));
+    }
     Ok((
         TensorPort {
             name,
             dtype: dtype.name().into(),
             shape,
+            requires,
             source_line: Some(row_of(data)),
         },
         direction,
         dtype,
     ))
+}
+
+/// The domain the `<sce:requires>` of a `<data>` narrows its input to
+/// (docs/adr/0177, D7): `least` and `most`, each one bound of every element
+/// or one per element in row-major order, a bound not written the data type's
+/// own, and each element's least no more than its most. `None` where the
+/// `<data>` has none.
+fn read_requires(
+    data: &roxmltree::Node,
+    doc: &str,
+    element: &str,
+    dtype: DType,
+    shape: &[usize],
+) -> Result<Option<TensorDomain>, Refused> {
+    let found: Vec<_> = sce_children_among(data, &["requires"]).collect();
+    let requires = match found.as_slice() {
+        [] => return Ok(None),
+        [requires] => *requires,
+        [_, second, ..] => {
+            return Err(located(
+                second,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: element.into(),
+                    attr: format!("<sce:requires> count {}", found.len()),
+                    value: String::new(),
+                    rule: "at most one <sce:requires> per input".into(),
+                },
+            ))
+        }
+    };
+    let refuse = |attr: &str, value: &str, rule: &str| {
+        located(
+            &requires,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.into(),
+                attr: attr.into(),
+                value: value.into(),
+                rule: rule.into(),
+            },
+        )
+    };
+    for attribute in requires.attributes() {
+        if attribute.namespace().is_some() || !matches!(attribute.name(), "least" | "most") {
+            return Err(refuse(
+                attribute.name(),
+                attribute.value(),
+                "an attribute of <sce:requires>, least or most, written with no namespace",
+            ));
+        }
+    }
+    if requires.attribute("least").is_none() && requires.attribute("most").is_none() {
+        return Err(refuse(
+            "<sce:requires>",
+            "",
+            "least, most or both: a domain that narrows nothing is not written",
+        ));
+    }
+    let size = tensor_size(shape);
+    let bound = |attr: &str, absent: i64| -> Result<Vec<i64>, Refused> {
+        let Some(written) = requires.attribute(attr) else {
+            return Ok(vec![absent]);
+        };
+        let mut values = Vec::new();
+        for token in written.split_whitespace() {
+            match parse_int_literal(token).and_then(|n| i64::try_from(n).ok()) {
+                Some(value) if dtype.holds(value) => values.push(value),
+                _ => return Err(refuse(attr, written, BOUND_RULE)),
+            }
+        }
+        if values.len() == 1 || (!values.is_empty() && Some(values.len()) == size) {
+            Ok(values)
+        } else {
+            Err(refuse(attr, written, BOUND_RULE))
+        }
+    };
+    let least = bound("least", dtype.minimum_s())?;
+    let most = bound("most", dtype.maximum_s())?;
+    let of = |bounds: &[i64], offset: usize| {
+        if bounds.len() == 1 {
+            bounds[0]
+        } else {
+            bounds[offset]
+        }
+    };
+    if (0..least.len().max(most.len())).any(|offset| of(&least, offset) > of(&most, offset)) {
+        return Err(refuse(
+            "least",
+            requires.attribute("least").unwrap_or_default(),
+            "no more than most, element by element: the domain of each element holds a value",
+        ));
+    }
+    Ok(Some(TensorDomain { least, most }))
 }
 
 /// The `sce:` attribute `local` of `node`, which a tensor graph requires.

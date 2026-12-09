@@ -612,11 +612,15 @@ TOSA's checks of its argument table and its `ERROR_IF` and `LEVEL_CHECK` conditi
 its arguments' types and its compile-time constants, by the reference evaluator
 `sce-tensor-graph-reference` (`tensor-graph/shape-mismatch`, naming the condition as the
 specification writes it). A graph is a total function on its domain, every value of each
-input's data type: the bounds of every value it computes are derived operator by operator by
-the reference evaluator's interval analysis, and an operator with a `REQUIRE` they do not show
-to hold, an accumulator that may leave its type or a value a scale may not take, is refused
-(`tensor-graph/unpredictable-reachable`), with an input whose every element is an extreme of
-its type that fails it where one is found. No backend lowers a tensor graph yet: generating
+input's data type, narrowed by an input's one `<sce:requires least most>` child (D7): each
+bound one integer of the input's type that every element takes, or one per element in
+row-major order, both included, a bound not written the type's own, and each element's least
+no more than its most (`validation/attribute-rule-violated` otherwise, and for a
+`<sce:requires>` on an output). The bounds of every value it computes are derived operator by
+operator by the reference evaluator's interval analysis, and an operator with a `REQUIRE` they
+do not show to hold, an accumulator that may leave its type or a value a scale may not take,
+is refused (`tensor-graph/unpredictable-reachable`), with an input whose every element is an
+extreme of its domain that fails it where one is found. No backend lowers a tensor graph yet: generating
 one is refused by name on every backend (`generate/unsupported-feature`).
 
 `properties` and `exploration` are the documents of a formal judgement of one machine

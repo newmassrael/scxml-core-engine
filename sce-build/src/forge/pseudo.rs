@@ -3111,13 +3111,31 @@ fn tensor_type(dtype: &str, shape: &[usize]) -> String {
     format!("{}[{}]", text(dtype), dimensions.join(", "))
 }
 
-/// An input or an output: `<name>: <dtype>[<shape>]`.
+/// An input or an output: `<name>: <dtype>[<shape>]`, and an input's domain
+/// after it, `requires least <bounds> most <bounds>` (docs/adr/0177, D7).
 fn tensor_port(port: &TensorPort) -> String {
-    format!(
+    let typed = format!(
         "{}: {}",
         text(&port.name),
         tensor_type(&port.dtype, &port.shape)
-    )
+    );
+    match &port.requires {
+        None => typed,
+        Some(domain) => {
+            let bounds = |values: &[i64]| -> String {
+                values
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            format!(
+                "{typed} requires least {} most {}",
+                bounds(&domain.least),
+                bounds(&domain.most)
+            )
+        }
+    }
 }
 
 /// One operator: `<output>: <dtype>[<shape>] = <OPERATOR>(<name>: <value>, ...)`,

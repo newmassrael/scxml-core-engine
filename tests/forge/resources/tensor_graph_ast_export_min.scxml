@@ -3,13 +3,16 @@
      each form, a value, a bool_t, an integer and a rounding mode, and whose
      DOUBLE_ROUND names the extension it requires. Its input is i8_t, widened
      to i32_t before the bias is added, so every sum is a value of i32_t on
-     every input (D2). -->
+     every input (D2), and its domain is narrowed element by element by its
+     <sce:requires> (D7). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="tensor-graph" name="tensor_graph_ast_export_min"
        sce:tosa-profile="PRO-INT">
   <datamodel>
-    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]">
+      <sce:requires least="-100 -50 0" most="100 50 127"/>
+    </data>
     <data id="y" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
   </datamodel>
   <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 3]">1 2 3</sce:op>
