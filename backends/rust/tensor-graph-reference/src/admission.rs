@@ -40,8 +40,9 @@ pub enum Admission<T> {
 /// The operators the accepted set holds (docs/adr/0177, D4), in the order a
 /// refusal names them: the first set, then the elementwise operators in the
 /// order the specification states them, then the reductions, CAST, TABLE,
-/// REVERSE and TRANSPOSE.
-pub const ADMITTED_OPERATORS: [Operator; 40] = [
+/// REVERSE and TRANSPOSE, then CONST_SHAPE and the data layout operators
+/// that read a `shape_t` or a list of inputs.
+pub const ADMITTED_OPERATORS: [Operator; 45] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
