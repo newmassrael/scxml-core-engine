@@ -29,6 +29,10 @@
 //!   lease ran out does not count.
 //! * [`what_ran_out_is_swept_and_told`]: members and offers that ran out are removed, those that
 //!   ran out first first, and the members are told.
+//! * [`an_ended_member_is_ended_to_every_handle`]: a member a sweep or a revocation removed is
+//!   no member to any handle, and one that ran out and was not yet removed is answered with the
+//!   end it ran out at, which a host checks a session's bindings by (ADR 0113, D4 and D6,
+//!   amended 2026-12-09).
 //! * [`a_batch_judges_each_write_by_its_own_incarnations`]: a batch keeps each write whose
 //!   incarnations stand and refuses each other alone.
 //!
@@ -578,6 +582,62 @@ pub fn what_ran_out_is_swept_and_told(harness: &impl MembershipHarness) {
             member: store.member_entry(OTHER),
             incarnation: other
         }]
+    );
+}
+
+/// ADR 0113, D4 and D6, amended 2026-12-09: the end of a member is the store's, read by every
+/// handle: one a sweep or a revocation removed is no member to any of them, and one that ran out
+/// and was not yet removed is answered with the end it ran out at
+/// ([`Member::ends_ms`]). A host that loads a session reads this to unbind each instance whose
+/// member ended. Red if an end is kept by the handle that made it alone, or if a member that ran
+/// out is answered as standing past its end.
+pub fn an_ended_member_is_ended_to_every_handle(harness: &impl MembershipHarness) {
+    let store = harness.handle();
+    let another = harness.handle();
+    let phone = joined(&store, PHONE, "n1", 0);
+    let ran_out = held(&another, PHONE)
+        .member
+        .expect("a member that ran out and was not yet removed is held");
+    assert_eq!(ran_out.incarnation, phone);
+    assert_eq!(
+        ran_out.ends_ms(),
+        TERMS.provisional_ms,
+        "answered with the end it ran out at"
+    );
+    assert_eq!(
+        store
+            .end_expired(TERMS.provisional_ms, 10)
+            .expect("sweeping"),
+        vec![Ended {
+            member: store.member_entry(PHONE),
+            incarnation: phone
+        }]
+    );
+    assert_eq!(
+        held(&another, PHONE).member,
+        None,
+        "a sweep's end is read by every handle"
+    );
+    let other = joined(&store, OTHER, "n1", 100);
+    assert_eq!(
+        held(&another, OTHER)
+            .member
+            .map(|member| member.incarnation),
+        Some(other)
+    );
+    assert_eq!(
+        store
+            .end_revoked(Revocation::Instance(OTHER))
+            .expect("revoking"),
+        vec![Ended {
+            member: store.member_entry(OTHER),
+            incarnation: other
+        }]
+    );
+    assert_eq!(
+        held(&another, OTHER).member,
+        None,
+        "a revocation's end is read by every handle"
     );
 }
 
