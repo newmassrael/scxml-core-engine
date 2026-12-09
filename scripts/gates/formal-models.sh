@@ -122,7 +122,11 @@ judge() {
 # removes and which may come before an event the external queue holds, and the
 # same send to the external queue, which never can (docs/adr/0156, D17); a
 # send whose delay is computed from the turn's instant, which comes due
-# against that instant and never before it (docs/adr/0172, D3). `$1`
+# against that instant and never before it (docs/adr/0172, D3); a send whose
+# delay is a count the deployment supplies joined to its unit, tested as a
+# time through Values.tla under each deployment, so a value module TLC cannot
+# parse, or one that reads that delay as no time, fails here (docs/adr/0156,
+# D17). `$1`
 # the properties, `$2` the exploration, `$3` the status the judge must end
 # with, and each further argument a line its report must hold; flags for the
 # judge are PROPERTIES_FLAGS.
@@ -357,6 +361,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties internal_timer_external_properties.scxml internal_timer_external_exploration.scxml 1 \
         "ITIM-EXT-1 (<sce:always>): holds of the whole space" \
         "ITIM-EXT-2 (<sce:possible>): violated"
+    judge_properties deployed_delay_properties.scxml deployed_delay_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0115, D15: a connection of ISO 15765-2 transport, whose frames
     # come from outside with bytes in their data, whose deployment and input
     # the environment gives, and whose conditions call algorithms. Each

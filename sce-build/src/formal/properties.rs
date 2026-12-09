@@ -4165,6 +4165,34 @@ mod tests {
         .expect("a module")
     }
 
+    /// docs/adr/0156, D17: a timer whose delay is a text computed at run
+    /// time, a count the deployment supplies joined to its unit
+    /// (`cfg.ms + 'ms'`), has its model: the deployment chosen from the two
+    /// the exploration names, the delay the text the count's digits and the
+    /// unit spell, and, the count being signed, tested as a time before the
+    /// send. The gate's run of this fixture is what makes TLC read Values.tla
+    /// through that test. Turns red if the delay is refused, spelled other
+    /// than by DecimalText, sent without the test, or the deployment is no
+    /// bound of the verdicts.
+    #[test]
+    fn a_delay_the_deployment_counts_is_spelled_and_tested_as_a_time() {
+        let module = written_of(
+            "deployed_delay_properties.scxml",
+            "deployed_delay_exploration.scxml",
+        );
+        assert_eq!(
+            module.machine.tables.bounds,
+            ["the values of `cfg` the exploration names (2)"]
+        );
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        for expected in [
+            "CountIsTime(data.cfg.ms, <<109, 115>>)",
+            "DecimalText(data.cfg.ms) \\o <<109, 115>>",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// The desk of the fixture read with its exploration, judged by the
     /// properties whose guarantees and assumptions are `body`.
     fn desk_with(body: &str) -> Documents {

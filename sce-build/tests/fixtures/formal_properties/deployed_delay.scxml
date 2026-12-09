@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17 and docs/adr/0109, D12: a timer whose delay is a text
+     computed at run time, the count of milliseconds the deployment supplies
+     joined to its unit. Its model reads the delay as that text spells it
+     (Values.tla's DecimalText) and tests it as a time (CountIsTime, through
+     IsDuration and WithinLargestDelay) before it sends: a delay that is no
+     time raises error.execution and sends nothing, and `refused` is
+     entered. A Values.tla that TLC cannot parse, or one that reads such a
+     delay as no time, fails the judge of this machine. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="deployed_delay" initial="armed">
+  <sce:import kind="event-schema" src="deployed_delay_config.scxml" as="Config"/>
+  <datamodel>
+    <data id="cfg" sce:type="record:Config" sce:from="deployment"/>
+  </datamodel>
+  <state id="armed">
+    <onentry>
+      <send event="due" delayexpr="cfg.ms + 'ms'"/>
+    </onentry>
+    <transition event="due" target="done"/>
+    <transition event="error.execution" target="refused"/>
+  </state>
+  <final id="refused"/>
+  <final id="done"/>
+</scxml>
