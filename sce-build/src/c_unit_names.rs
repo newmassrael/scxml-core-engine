@@ -1722,9 +1722,9 @@ mod tests {
 
     /// The runtime headers that define the macros of `DECLARING`.
     const DECLARING_HEADERS: [&str; 3] = [
-        include_str!("../../backends/c/forge-runtime/include/sce/forge/optional.h"),
-        include_str!("../../backends/c/forge-runtime/include/sce/forge/map.h"),
-        include_str!("../../backends/c/forge-runtime/include/sce/forge/bounded_list.h"),
+        include_str!("../../backends/c/forge-runtime/include/sce/c/forge/optional.h"),
+        include_str!("../../backends/c/forge-runtime/include/sce/c/forge/map.h"),
+        include_str!("../../backends/c/forge-runtime/include/sce/c/forge/bounded_list.h"),
     ];
 
     /// Each function-like macro a text defines, by its name: its parameters
