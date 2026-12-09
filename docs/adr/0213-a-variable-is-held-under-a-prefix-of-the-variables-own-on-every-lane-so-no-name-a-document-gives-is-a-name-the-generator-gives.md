@@ -837,6 +837,7 @@ objects of the language under the Lua runtime").
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
 | 8b | The typed host-invoke interface, spelled from an invoke's id in names a host writes, under the same rule: the completion behind a half of its own on Rust, C++, Kotlin and C11 (`complete_invoke_<id>`, `completeInvoke<Id>`, `postCompleteInvoke<Id>`) and C11's records behind `invoke_`; the runtime's names, `start_<id>`, `cancel_<id>` and the other lanes keep theirs (D12, "What a lane builds from an invoke's id") | Landed |
 | 8c | The names built from an invoke's `type` (the invoker a host implements, its registration, and on C11 its table and adapter), against the names of every other kind in the namespace they are written to: spelled from an identifier distinct types never share (`model::invoke_type_identifier`); the registration behind a half of its own on Rust and Kotlin (`register_invoker_of_<type>`, `registerInvokerOf<Type>`), and C11's table, adapter and registration behind `invoker_of_`; C++, Python, Go and Swift keep theirs ("Amendment, 2026-12-09: the names built from an invoke's type") | Landed |
+| 8d | Two documents of one C11 unit (`generate --with-imports`, a set) that write one file-scope identifier: refused as `manifest/c-identifier-collision`, naming both documents, both files and what each declares the name as, read off the files the unit writes (`c_unit_names`); no name changes, and two documents whose names begin alike and never meet are generated ("Amendment, 2026-12-09: two documents of one C unit (step 8d)") | Landed |
 
 The tests, each of which reads the generator's names from the generator:
 
@@ -928,6 +929,8 @@ The tests, each of which reads the generator's names from the generator:
 - `a_c11_machine_holds_the_names_built_from_an_invokes_type_apart` and
   `no_registration_of_a_typed_invoker_is_a_function_its_engine_has` (the same file), and
   `distinct_types_have_distinct_identifiers_in_every_case` (`model.rs`): step 8c.
+- `a_state_and_an_enum_variant_spelled_as_one_constant_are_refused` and its two neighbours
+  (`sce-build/tests/no_two_documents_of_a_c_unit_write_one_identifier.rs`): step 8d.
 - `a_rust_machine_writes_a_location_only_to_the_member_of_its_variable`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): two variables named as fields of the
   policy, written by an `<assign>` and a `<send idlocation>`, beside a twin named for nothing; the policy's own
@@ -1181,8 +1184,8 @@ The tests, each of which reads the generator's names from the generator:
   type outside lower kebab case.
 - **Across documents** (C11): a document's names begin with its stem, and an algorithm a machine imports whose
   stem is `<machine>_invoke_<id>` writes `<machine>_invoke_<id>_result_t`, the record of the machine's typed
-  invoke `<id>`. A half cannot keep two stems apart where one is the other and `_`; that is the module joint's,
-  a later step of its own, and not this one.
+  invoke `<id>`. A half cannot keep two stems apart where one is the other and `_`; the generator refuses the two
+  documents where they write one name (step 8d).
 - Tests: `a_c11_machine_holds_the_names_built_from_an_invokes_type_apart` and
   `no_registration_of_a_typed_invoker_is_a_function_its_engine_has`
   (`sce-build/tests/a_typed_host_invoke_is_named_apart_from_its_engine.rs`) read the types off the engines, as
@@ -1196,6 +1199,51 @@ The tests, each of which reads the generator's names from the generator:
 - Migration (docs/SCE_CODEC_CONSUMER_MIGRATION.md): a host on Rust, Kotlin or C11 that registers a typed invoker
   calls the new name, and a C11 host declares its table by the new type. The committed Kotlin trees that type a
   host-run invoke are generated again. No document changes.
+
+## Amendment, 2026-12-09: two documents of one C unit (step 8d)
+
+- Requested by: step 8c's "Across documents". C holds the file-scope names of a program in one namespace, and the
+  C11 backend keeps one document's names apart from another's by a prefix of the document's name, the module
+  prefix C programs use. A prefix does not hold two documents apart where one document's name is the other's and
+  a word the generator writes behind it:
+  - the machine `sm` writes `SM_STATE_X_0J_MIN_BYTES` for its state `x_0j.min_bytes`, and an enum named
+    `sm_state_x_0j` writes the same constant for its variant `min_bytes`;
+  - the machine's typed `<invoke id="kid">` writes the record `sm_invoke_kid_result_t` (step 8b), and an
+    algorithm named `sm_invoke_kid` that may fail writes its result as the same type.
+
+  The unit did not compile, and the compiler named two lines of generated code, neither of them the author's.
+- **No name changes.** The convention is the textbook's for C, and a build catches what it lets through. Holding
+  stems apart by rule (a stem may not be another stem and `_`) refuses pairs that write no name in common: `sm`
+  and `sm_reading` never meet. So the generator refuses only a name both documents write.
+- **The names are read off the files the unit writes** (`sce-build/src/c_unit_names.rs`), not gathered from the
+  generator. A C11 unit's names are written by some seventy templates and the renderers of the forge kinds; a
+  list kept beside them would be one more place a new name has to be entered, and a name left out of it would be
+  let through. The text is what the compiler reads. The reader takes each file's directives and its declarations
+  at file scope, and holds:
+  - every header against every other, since a program may include any two;
+  - each source file against the headers it includes, so a `static` function is held only where it is seen;
+  - every definition the link joins (a function or an object neither `static` nor `inline`) against every other.
+
+  What C lets be written twice is no collision: a macro defined again with the same replacement, a type defined
+  again as the same type, a declaration that defines nothing, and a definition two documents write under one
+  `#ifndef` guard of its own (the shared structures and build macros every header carries). Under that guard the
+  name is still held against the same name written outside it. Two include guards of one name always collide.
+- **The refusal** is `manifest/c-identifier-collision`, placed on the later document with the earlier one as its
+  related site, as `manifest/artifact-path-collision` is: the identifier, what each file declares it as, both
+  files and both documents. The author renames one of the two documents, or the state id, invoke id or declared
+  name the identifier is spelled from.
+- **Where it is asked.** `compile_scxml_with_imports` and `compile_set` (`orchestrate`, `check`) before any file
+  is written, and `generate --with-imports` after the run has written its files, as it refuses a second writer of
+  a path. A build that generates each document by a run of its own is not held to it across its documents: no
+  run of it sees the unit.
+- Tests: `a_state_and_an_enum_variant_spelled_as_one_constant_are_refused`,
+  `a_typed_invokes_record_and_an_algorithms_result_of_one_name_are_refused` and
+  `documents_whose_names_begin_as_the_machines_and_never_meet_them_are_generated`
+  (`sce-build/tests/no_two_documents_of_a_c_unit_write_one_identifier.rs`) compile each set for C11 and read the
+  identifier from the generator's own spelling (`to_c11_upper_ident`, `variant_ident`, `c11_record_stem`). The
+  reader's own cases (`c_unit_names.rs`) take each rule of C above and its exception.
+- Migration: none for a set that compiled. A set two of whose documents write one identifier, which did not
+  compile, is refused by the generator. No name changes and no committed tree changes.
 
 ## Amendment, 2026-12-09: the objects of the language under the Lua runtime (step 5e)
 
