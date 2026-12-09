@@ -22,7 +22,7 @@
 //! wrong guess would break is not taken; the interpreter's fairness then
 //! excludes the behaviour the wrong guess stopped.
 //!
-//! The module instantiates the promise as `P`, states `Refines == P!Spec`, and
+//! The module instantiates the promise as `P`, states `PRefines == P!Spec`, and
 //! exports a step of each action a clause names (`Clause_<A>`, D16). A mapping no
 //! step changes refines every promise whose start it meets, so `RefinementStill`
 //! states that none does, and a refinement that holds where that holds too is
@@ -65,8 +65,11 @@ static INSTANCE: LazyLock<Regex> =
 /// The name the module instantiates the promise as.
 const INSTANCE_NAME: &str = "P";
 
-/// The operator that states the refinement.
-pub const REFINES: &str = "Refines";
+/// The operator that states the refinement. The properties module extends the
+/// machine's module, which defines `Refines` as its own refinement of Appendix D
+/// (docs/adr/0156, D17), so this one is named apart from it, as the module's
+/// other operators are (`PStart`, `PLiveSpec`).
+pub const REFINES: &str = "PRefines";
 
 /// The operator that states that no step changes the mapped state.
 pub const REFINEMENT_STILL: &str = "RefinementStill";
@@ -787,7 +790,7 @@ mod tests {
     }
 
     /// docs/adr/0156, D6: the refinement is the promise instantiated under
-    /// the maps, each an IF/ELSE chain, with `Refines`, the check that no step
+    /// the maps, each an IF/ELSE chain, with `PRefines`, the check that no step
     /// changes the mapped state, a step of each clause's action, and the
     /// specification it is judged under, and it is judged as one more
     /// guarantee over the promise staged beside the machine. Turns red if a
@@ -804,7 +807,7 @@ mod tests {
             "RefinementMap_paid == obs.data.coins\n\n",
             "RefinementMapped == <<RefinementMap_open, RefinementMap_paid>>\n\n",
             "P == INSTANCE TurnstileService WITH\n    open <- RefinementMap_open,\n    paid <- RefinementMap_paid\n\n",
-            "Refines == P!Spec\n\n",
+            "PRefines == P!Spec\n\n",
             "RefinementStill == [][RefinementMapped' = RefinementMapped]_pvars\n\n",
             "Clause_Pay == <<P!Pay>>_RefinementMapped\n\n",
             "Clause_Shut == <<P!Shut>>_RefinementMapped\n\n",
@@ -856,6 +859,44 @@ mod tests {
         assert!(written
             .config(Spec::Refine, Check::Property(REFINES))
             .starts_with("SPECIFICATION PRefineSpec\nCONSTANTS\n"));
+    }
+
+    /// The names a module defines at its top level.
+    fn top_level_definitions(text: &str) -> BTreeSet<String> {
+        uncommented(text)
+            .lines()
+            .filter_map(|line| DEFINITION.captures(line).map(|found| found[1].to_string()))
+            .collect()
+    }
+
+    /// docs/adr/0156, D6: the properties module extends the machine's module,
+    /// which states its own refinement of Appendix D as `Refines`, so no name
+    /// the properties module defines may be one that module, its flat module
+    /// or its assumptions define: SANY refuses a module that defines a name
+    /// twice, and no run of the properties is then judged. Turns red if the
+    /// refinement is stated as `Refines` again, or if any other operator of
+    /// the properties module takes a name the machine's modules define.
+    #[test]
+    fn a_refinement_defines_no_name_the_machines_modules_define() {
+        let written = write_module(&refining()).expect("a module");
+        let own = top_level_definitions(&written.text);
+        assert!(own.contains(REFINES), "{}", written.text);
+        assert!(
+            top_level_definitions(&written.machine.text).contains("Refines"),
+            "{}",
+            written.machine.text
+        );
+        for (what, text) in [
+            ("the machine's module", &written.machine.text),
+            ("its flat module", &written.machine.flat),
+            ("its assumptions module", &written.machine.assumptions),
+        ] {
+            let shared: Vec<String> = top_level_definitions(text)
+                .intersection(&own)
+                .cloned()
+                .collect();
+            assert!(shared.is_empty(), "{what} defines {shared:?} as well");
+        }
     }
 
     /// docs/adr/0156, D6: where nothing from outside is counted to a bound,

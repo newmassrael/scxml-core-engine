@@ -965,13 +965,14 @@ is called. Each is decided by the textbook reading named with it.
    map gives, a map of a name the promise does not declare, a prophecy no element declares, a `spec` or a clause's
    `action` that is no definition or takes parameters, a module named otherwise than its file or as one the judge
    writes, a constant's map that reads the machine, and a promise that declares no variable.
-5. **The check.** The generator writes `P == INSTANCE <Promise> WITH ...`, `Refines == P!<spec>`, and `Clause_<A> ==
-   <<P!<A>>>_RefinementMapped` for each `<sce:clause action>`, the steps D16 exports. TLC checks `Refines` as a
-   property of the machine with its observations and its fairness, where arrivals are counted, of the behaviours
-   that do not end at the most events from outside (`[]<>~BoundRefuses`): `[][A]_v` cannot stand under a
-   disjunction with `BoundReached`, and the safety part is checked over every reachable step whatever the
-   specification's fairness says. The verdict is one of ADR 0115 D15's: it holds of the whole space, holds within
-   the bound reached, or is violated, with the behaviour as the scenario every lane replays.
+5. **The check.** The generator writes `P == INSTANCE <Promise> WITH ...`, `PRefines == P!<spec>`, and `Clause_<A> ==
+   <<P!<A>>>_RefinementMapped` for each `<sce:clause action>`, the steps D16 exports. The properties module extends
+   the machine's module, which defines `Refines` as its own refinement of Appendix D (D17), so the promise's is named
+   apart from it. TLC checks `PRefines` as a property of the machine with its observations and its fairness, where
+   arrivals are counted, of the behaviours that do not end at the most events from outside (`[]<>~BoundRefuses`):
+   `[][A]_v` cannot stand under a disjunction with `BoundReached`, and the safety part is checked over every
+   reachable step whatever the specification's fairness says. The verdict is one of ADR 0115 D15's: it holds of the
+   whole space, holds within the bound reached, or is violated, with the behaviour as the scenario every lane replays.
 6. **Vacuity.** A mapping no step changes refines any promise whose initial predicate it meets. The generator writes
    `RefinementStill == [][RefinementMapped' = RefinementMapped]_pvars`, and a refinement that holds is vacuous where
    TLC finds that this holds too: the steps of the promise replaced by false. A TLC run must find a mapped state

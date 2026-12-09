@@ -40,7 +40,7 @@
 //!
 //! A properties document may also declare that the machine refines a promise
 //! module its user writes (docs/adr/0156, D6): the module then instantiates
-//! the promise under a map of each of its names, and judges `Refines` as one
+//! the promise under a map of each of its names, and judges `PRefines` as one
 //! more guarantee (its child module `refinement`).
 //!
 //! Where the machine sends out of its session (docs/adr/0214, D4), one more
