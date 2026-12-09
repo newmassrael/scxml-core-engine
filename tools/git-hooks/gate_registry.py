@@ -296,7 +296,10 @@ def judgment_seconds(costs) -> float:
 # 0.240 -> 0.210 on 2026-12-09, for the same kind of reason as the falls before
 # it: `formal-parse` joined the push with an estimated 15s, so the denominator
 # is 119s against `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.210
+# 0.210 -> 0.152 on 2026-12-09, the same day and the same reason: `formal-parse`
+# also reads the modules of the properties fixture, its estimate 15s -> 60s, so
+# the denominator is 164s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.152
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
