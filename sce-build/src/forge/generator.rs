@@ -48688,6 +48688,14 @@ pub(crate) enum TextSource<'r> {
         record: String,
         field: &'r RecordField,
     },
+    /// The string field of the element of a list of records read at an index,
+    /// `xs[i].label` (SCE_FORGE.md §4.12): `element` is the element's place,
+    /// `xs[]`, whatever the index is. The read is lowered as the expression it
+    /// is, the element read where the index puts it.
+    ElementField {
+        element: String,
+        field: &'r RecordField,
+    },
     /// The present value of the `optional<string>` field of the record named
     /// `record`, read as `<record>.<field>.value` where a test proves the field
     /// present (docs/adr/0055).
@@ -48758,7 +48766,9 @@ pub(crate) enum TextRefusal {
 /// Admitting either is a change to that rule, not to this judge.
 ///
 /// `record_of` answers the schema a record name is typed by: every record
-/// parameter, local and foreach item of the body.
+/// parameter, local and foreach item of the body, and the element `xs[]` of
+/// each list of records the body reads at an index (SCE_FORGE.md §4.12), whose
+/// string field `xs[i].f` is the string field of a record as `r.f` is.
 pub(crate) fn judge_text_write<'r>(
     rhs: &str,
     dest: &RecordField,
@@ -48783,7 +48793,7 @@ pub(crate) fn judge_text_write<'r>(
             Ok(TextSource::Literal)
         }
         expr::ExprKind::Member { .. } => {
-            let (record, field, present) = expr::dotted_path(&ast)
+            let (record, field, present) = expr::place_path(&ast)
                 .and_then(|path| text_field_read(&path, record_of))
                 .ok_or(TextRefusal::Shape(
                     "a value that is no text field of a record",
@@ -48806,6 +48816,11 @@ pub(crate) fn judge_text_write<'r>(
             }
             Ok(if present {
                 TextSource::PresentField { record, field }
+            } else if record.ends_with(crate::forge::value_path::ELEMENT) {
+                TextSource::ElementField {
+                    element: record,
+                    field,
+                }
             } else {
                 TextSource::Field { record, field }
             })
@@ -48814,20 +48829,24 @@ pub(crate) fn judge_text_write<'r>(
     }
 }
 
-/// The record and the field the dotted `path` reads a text from
-/// ([`judge_text_write`]): `r.f`, the `string` field `f` of the record `r`, and
-/// `r.f.value`, the present value of its `optional<string>` field `f`, which the
-/// `bool` says. `None` for any other path, and for a name `record_of` types no
-/// record by.
+/// The record and the field the place `path` ([`expr::place_path`]) reads a
+/// text from ([`judge_text_write`]): `r.f`, the `string` field `f` of the
+/// record `r`; `xs[].f`, that field of the element of a list of records read at
+/// an index, the element `xs[]` answered by `record_of` as a record is; and
+/// `r.f.value`, the present value of its `optional<string>` field `f`, which
+/// the `bool` says. An element read at an index is never proven present
+/// (`crate::forge::narrowing`), so no present value is read of one. `None` for
+/// any other path, and for a name `record_of` types no record by.
 fn text_field_read<'r>(
     path: &str,
     record_of: &dyn Fn(&str) -> Option<&'r RecordImport>,
 ) -> Option<(String, &'r RecordField, bool)> {
     let (record, read) = path.split_once('.')?;
     let schema = record_of(record)?;
+    let element = record.ends_with(crate::forge::value_path::ELEMENT);
     let (field, present) = match read.split_once('.') {
         None => (schema.field(read)?, false),
-        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, true),
+        Some((id, expr::OPTIONAL_VALUE)) if !element => (schema.field(id)?, true),
         Some(_) => return None,
     };
     let holds_text = if present {
@@ -48932,7 +48951,10 @@ fn lower_text_write(
         .max_size
         .expect("resolve_record refuses a string field with no bound");
     let record_of = |name: &str| {
-        let alias = ctx.records.get(name)?;
+        let alias = match name.strip_suffix(crate::forge::value_path::ELEMENT) {
+            Some(list) => ctx.type_ctx.indexed_element_alias(list)?,
+            None => ctx.records.get(name)?.as_str(),
+        };
         resolve_record(ctx.imports, alias, None, "<sce:set>").ok()
     };
     let source = judge_text_write(rhs, dest, &record_of).map_err(|refusal| match refusal {
@@ -49009,6 +49031,38 @@ fn lower_text_write(
                 | Language::Python
                 | Language::Kotlin
                 | Language::Swift => member,
+            };
+            widened_text(lang, bound, &text)
+        }
+        // The field of the element read at an index, read as the backend reads
+        // the element, with the failure of an index outside the list, and the
+        // field through it as the widening takes it (`Field` above): Rust the
+        // bounded text itself, borrowed, and not the `&str` a comparison reads;
+        // C11 the characters of its buffer, which the field's rename reads; every
+        // other backend the text itself.
+        TextSource::ElementField { element, field } => {
+            let key = format!("{element}.{}", field.id);
+            let bare = event_schema_field_ident(&field.id, lang);
+            let rust_renames: std::collections::HashMap<&str, &str>;
+            let renames = if lang == Language::Rust {
+                let mut bare_field = ctx.renames.clone();
+                bare_field.insert(key.as_str(), bare.as_str());
+                rust_renames = bare_field;
+                &rust_renames
+            } else {
+                ctx.renames
+            };
+            let read =
+                expr::transpile_lent_record_text(rhs, ctx.l.expr_target(), ctx.type_ctx, renames)
+                    .map_err(|refusal| site.place(refusal))?;
+            let text = match lang {
+                Language::Rust => format!("&{read}"),
+                Language::C11
+                | Language::Cpp
+                | Language::Go
+                | Language::Python
+                | Language::Kotlin
+                | Language::Swift => read,
             };
             widened_text(lang, bound, &text)
         }
@@ -56814,31 +56868,15 @@ fn reject_may_fail_in_unsupported_lang(
     .into())
 }
 
-/// A field of the element of a list of records an algorithm reads at an index,
-/// `xs[i].f` (SCE_FORGE.md §4.12): a number or a `bool`, which every backend
-/// reads out of the element it indexes as it reads a loop item's field.
-struct IndexedField {
-    /// `<list>[].<field>`, the path the read is typed and renamed by.
-    path: String,
-    /// The field's id in its schema.
-    id: String,
-    /// The field's type in its schema.
-    ty: EntryType,
-}
-
-impl IndexedField {
-    /// Whether a field of `ty` is read at an index: a number or a `bool`. A
-    /// text, a byte string, a value of an enum and a field that may be absent
-    /// are read through a `<sce:foreach>` item, and refused at an index
-    /// (`expr::reject_unreadable_element_fields`).
-    fn reads(ty: &EntryType) -> bool {
-        matches!(
-            crate::forge::types::InferredType::of_field(ty),
-            crate::forge::types::InferredType::Int { .. }
-                | crate::forge::types::InferredType::Float { .. }
-                | crate::forge::types::InferredType::Bool
-        )
-    }
+/// A list of records an algorithm's body reads an element of at an index by a
+/// field, `xs[i].f` (SCE_FORGE.md §4.12): a list parameter's or a list local's.
+struct IndexedList<'a> {
+    /// The list's name in the body.
+    name: String,
+    /// The alias of the schema of its element.
+    alias: String,
+    /// The record its element is.
+    record: &'a RecordImport,
 }
 
 /// Every name an algorithm body's expressions are typed against, and its
@@ -56876,15 +56914,15 @@ pub(crate) struct AlgorithmTypes<'a> {
     list_buffers: Vec<(String, SceType)>,
     /// Every `list<record:…>` local — a buffer read back by `len(xs)`, a
     /// `<sce:foreach>` item and a field of its element at an index
-    /// ([`Self::indexed_fields`], SCE_FORGE.md §4.12, v2) — with its element.
+    /// ([`Self::indexed_lists`], SCE_FORGE.md §4.12, v2) — with its element.
     record_list_buffers: Vec<(String, AlgorithmValueType)>,
-    /// Every list parameter and list local of records: a list an element of
-    /// which is read at an index, by a field ([`Self::indexed_fields`]).
-    indexed_lists: Vec<String>,
-    /// Each field of a number or a `bool` of the element of a list of
-    /// [`Self::indexed_lists`], read at an index as `xs[i].f` (SCE_FORGE.md
-    /// §4.12).
-    indexed_fields: Vec<IndexedField>,
+    /// Every list parameter and list local of records, by name, with the record
+    /// its element is: a list whose element is read at an index by a field,
+    /// `xs[i].f` (SCE_FORGE.md §4.12). Each field is registered among
+    /// [`Self::record_members`] under `<list>[].<field>`, and a text among
+    /// [`Self::text_members`], as a loop item's are, so the field is typed,
+    /// judged and spelled as the same field of a record the body names.
+    indexed_lists: Vec<IndexedList<'a>>,
     /// Every `bytes` local — the one output buffer a byte-buffer-build body
     /// builds, read back by `len(out)` and `out[i]` (SCE_FORGE.md §4.12).
     bytes_buffers: Vec<String>,
@@ -57648,13 +57686,15 @@ impl<'a> AlgorithmTypes<'a> {
         {
             refuse_unheld_union(&scope, alias)?;
         }
-        // SCE_FORGE.md §4.12: an element of a list of records, a parameter or a
-        // local, is read at an index by its fields of a number or a `bool`,
-        // typed as the schema types them, under `<list>[].<field>`. A schema
-        // the build did not read leaves the list unread at an index, refused at
-        // `xs[i]` as before.
+        // SCE_FORGE.md §4.12: an element of a list of records, a parameter's or
+        // a local's, is read at an index by any of its fields, each registered
+        // under `<list>[].<field>` as a loop item's is under `<item>.<field>`:
+        // typed as the schema types it, a text held to the reads a record's text
+        // has, a value of an enum to its enum, and a value that may be absent
+        // read as one. The element is a record of the algorithm
+        // ([`resolve_record`]); a schema that is none leaves the list unread at
+        // an index, refused at `xs[i]`.
         let mut indexed_lists = Vec::new();
-        let mut indexed_fields = Vec::new();
         let record_lists_held = list_params
             .iter()
             .chain(record_list_buffers.iter())
@@ -57663,27 +57703,25 @@ impl<'a> AlgorithmTypes<'a> {
                 _ => None,
             });
         for (name, alias) in record_lists_held {
-            let Some(record) = imports
-                .iter()
-                .find(|imp| imp.alias == *alias)
-                .and_then(|imp| imp.record.as_ref())
-            else {
+            let Ok(record) = resolve_record(imports, alias, None, name) else {
                 continue;
             };
-            indexed_lists.push(name.clone());
             for field in &record.fields {
-                if IndexedField::reads(&field.ty) {
-                    indexed_fields.push(IndexedField {
-                        path: format!(
-                            "{name}{}{}",
-                            crate::forge::type_ctx::INDEXED_ELEMENT,
-                            field.id
-                        ),
-                        id: field.id.clone(),
-                        ty: field.ty.clone(),
-                    });
+                let path = format!(
+                    "{name}{}{}",
+                    crate::forge::type_ctx::INDEXED_ELEMENT,
+                    field.id
+                );
+                if matches!(field.ty, EntryType::Scalar(SceType::String)) {
+                    text_members.push(path.clone());
                 }
+                record_members.push((path, field.ty.clone()));
             }
+            indexed_lists.push(IndexedList {
+                name: name.clone(),
+                alias: alias.clone(),
+                record,
+            });
         }
 
         Ok(Self {
@@ -57696,7 +57734,6 @@ impl<'a> AlgorithmTypes<'a> {
             list_buffers,
             record_list_buffers,
             indexed_lists,
-            indexed_fields,
             bytes_buffers,
             text_buffers,
             record_items,
@@ -57879,17 +57916,32 @@ impl<'a> AlgorithmTypes<'a> {
                 lang,
             ));
         }
-        let held = self.records.iter().find_map(|&(name, alias, record)| {
-            record
-                .first_unheld_optional_field(&|elem: &SceType| {
-                    spelled(&AlgorithmValueType::of_scalar(elem.clone()))
+        fn unheld<'r>(
+            record: &'r RecordImport,
+            spelled: &dyn Fn(&AlgorithmValueType) -> bool,
+        ) -> Option<&'r RecordField> {
+            record.first_unheld_optional_field(&|elem: &SceType| {
+                spelled(&AlgorithmValueType::of_scalar(elem.clone()))
+            })
+        }
+        // A record the body names, and the element of a list it reads at an
+        // index (`xs[i].f`, SCE_FORGE.md §4.12), whose fields it reads alike.
+        let held = self
+            .records
+            .iter()
+            .find_map(|&(name, alias, record)| {
+                unheld(record, spelled).map(|field| (format!("`{name}`"), alias, field))
+            })
+            .or_else(|| {
+                self.indexed_lists.iter().find_map(|list| {
+                    unheld(list.record, spelled)
+                        .map(|field| (format!("`{}[…]`", list.name), list.alias.as_str(), field))
                 })
-                .map(|field| (name, alias, field))
-        });
+            });
         match held {
             Some((name, alias, field)) => Err(crate::forge::static_lowering::optional_not_lowered(
                 &format!(
-                    "`{name}`, a record:{alias} whose field `{}` is {}",
+                    "{name}, a record:{alias} whose field `{}` is {}",
                     field.id,
                     field.ty.as_attr()
                 ),
@@ -57946,14 +57998,13 @@ impl<'a> AlgorithmTypes<'a> {
             }
         }
         // SCE_FORGE.md §4.12: an element of a list of records, a parameter's
-        // or a buffer's, is read at an index by a field of a number or a
-        // `bool`, `xs[i].f`, typed under `<list>[].<field>` whatever the
-        // index is, as a static statechart reads one.
-        for name in &self.indexed_lists {
-            type_ctx.indexed_records.insert(name.as_str());
-        }
-        for field in &self.indexed_fields {
-            type_ctx.insert_var(field.path.as_str(), InferredType::of_field(&field.ty));
+        // or a buffer's, is read at an index by a field, `xs[i].f`, typed under
+        // `<list>[].<field>` whatever the index is (registered with the other
+        // records' fields below), as a static statechart reads one.
+        for list in &self.indexed_lists {
+            type_ctx
+                .indexed_records
+                .insert(list.name.as_str(), list.alias.as_str());
         }
         for name in &self.bytes_buffers {
             type_ctx.insert_var(name.as_str(), InferredType::BytesBuffer);
@@ -58445,13 +58496,26 @@ fn render_algorithm(
     }
     // A field of the element of a list of records read at an index, `xs[i].f`
     // (SCE_FORGE.md §4.12), is the field the payload struct was emitted with on
-    // this backend: the element is read as the backend reads any element of
-    // the list, and only the field is renamed (`expr::rename_identifiers`).
-    for field in &types.indexed_fields {
-        record_renames.push((
-            field.path.clone(),
-            event_schema_field_ident(&field.id, lang),
-        ));
+    // this backend, read as the same field of a record the body names: the
+    // element is read as the backend reads any element of the list, and only
+    // the field is renamed (`expr::rename_identifiers`), a text to the text a
+    // comparison reads (`record_text_operand`), which follows the field.
+    for list in &types.indexed_lists {
+        for field in &list.record.fields {
+            let member = event_schema_field_ident(&field.id, lang);
+            record_renames.push((
+                format!(
+                    "{}{}{}",
+                    list.name,
+                    crate::forge::type_ctx::INDEXED_ELEMENT,
+                    field.id
+                ),
+                match field.ty {
+                    EntryType::Scalar(SceType::String) => record_text_operand(lang, &member),
+                    _ => member,
+                },
+            ));
+        }
     }
     // A field of a collection element the C++ or the Go backend prints from
     // its plan is presented through the element's accessor (docs/adr/0081

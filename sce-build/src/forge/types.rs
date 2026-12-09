@@ -1973,12 +1973,12 @@ pub struct TypeCtx<'a> {
     pub lent_lists: HashMap<String, String>,
     /// Each list of records an algorithm's body reads an element of at an
     /// index (SCE_FORGE.md §4.12): a list parameter and a list local of records,
-    /// whose element's fields of a number or a `bool` are typed under
-    /// `<list>[].<field>`, as a static statechart's are
-    /// ([`TypeCtx::reads_elements_of`]).
+    /// whose element's fields are typed under `<list>[].<field>`, as a static
+    /// statechart's are ([`TypeCtx::reads_elements_of`]), by name, with the
+    /// alias of the element's schema ([`TypeCtx::indexed_element_alias`]).
     ///
     /// Empty everywhere but an algorithm's body.
-    pub indexed_records: std::collections::HashSet<&'a str>,
+    pub indexed_records: HashMap<&'a str, &'a str>,
     /// Each name of [`TypeCtx::values`] that is the item of a `<foreach>` over a
     /// list a place holds, the payload or an enclosing loop's item, rather than
     /// a list variable (docs/adr/0086, section 6.1): a part of a composed value,
@@ -2275,7 +2275,7 @@ impl<'a> TypeCtx<'a> {
             held_lists: HashMap::new(),
             list_scope: None,
             lent_lists: HashMap::new(),
-            indexed_records: std::collections::HashSet::new(),
+            indexed_records: HashMap::new(),
             place_items: std::collections::HashSet::new(),
             unit_unions: HashMap::new(),
             c11_lent: std::collections::BTreeSet::new(),
@@ -2513,10 +2513,19 @@ impl<'a> TypeCtx<'a> {
     /// Where it does not, `xs[i].f` is no way to read a record and is refused
     /// at `xs[i]`, the element that has no name.
     pub fn reads_elements_of(&self, list: &str) -> bool {
-        self.indexed_records.contains(list)
+        self.indexed_records.contains_key(list)
             || self
                 .value_of(&format!("{list}{}", crate::forge::value_path::ELEMENT))
                 .is_some()
+    }
+
+    /// The alias of the schema of the element of `list`, a list of records an
+    /// algorithm's body reads at an index ([`TypeCtx::indexed_records`]): the
+    /// record a field read at an index, `xs[i].f`, is a field of, which a text
+    /// written into a record's text field from it is judged by. `None` for any
+    /// other name.
+    pub fn indexed_element_alias(&self, list: &str) -> Option<&'a str> {
+        self.indexed_records.get(list).copied()
     }
 
     /// Look up a function signature. Returns `None` if absent.

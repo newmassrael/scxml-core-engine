@@ -1872,6 +1872,186 @@ mod tests {
         }
     }
 
+    /// A text field and a field of an enum of the element of a list of records
+    /// read at an index are the fields of the sequence's element, as a number
+    /// field is (SCE_FORGE.md §4.12): the text compared with a literal, the
+    /// value of the enum with a variant, each written as the element's field in
+    /// the representation a record's field of its kind has. Turns red if
+    /// `AlgorithmTypes::collect` types only the number fields of the element
+    /// (the algorithm then has no operator), or the reads are written as
+    /// anything but the element's fields.
+    #[test]
+    fn a_text_and_an_enum_field_of_an_element_read_at_an_index_are_its_fields() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, text) in [
+            (
+                "probe_kind.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="probe_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="low" value="0"/>
+      <sce:variant name="high" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#,
+            ),
+            (
+                "schema_tagged.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="schema_tagged" sce:event-name="probe.tagged">
+  <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
+  <datamodel>
+    <data id="label" sce:type="string" sce:max-size="8" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+            ),
+            (
+                "algorithm_tagged_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="tagged_at" version="1.0">
+  <sce:import kind="event-schema" src="schema_tagged.scxml" as="Tagged"/>
+  <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Tagged&gt;"/>
+    <sce:param name="pos" type="uint32"/>
+    <sce:return type="bool" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="entries[pos].label === 'x' &amp;&amp; entries[pos].kind === Kind.high"/>
+  </sce:body>
+</scxml>
+"#,
+            ),
+            (
+                "probe_tagged_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_tagged_at">
+  <sce:import kind="event-schema" src="schema_tagged.scxml" as="Tagged"/>
+  <sce:import kind="algorithm" src="algorithm_tagged_at.scxml" as="TaggedAt"/>
+  <datamodel>
+    <data id="entries" sce:type="list&lt;record:Tagged&gt;[8]" sce:direction="out"/>
+    <data id="first" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="probe.tagged" type="internal">
+      <assign location="first" expr="TaggedAt(entries, 0)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), text).expect("write a document");
+        }
+        let written = translated_in(dir.path(), "probe_tagged_at.scxml");
+        assert_eq!(operator(&written, "TaggedAt"), "DocAlgorithm_tagged_at");
+        for expected in [
+            "ElementAt(",
+            ".label",
+            ".kind",
+            ".vars.entries",
+            ".vars.pos",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// A field of the element of a list of records read at an index that may be
+    /// absent is the optional value Values.tla writes for a record's field of
+    /// its kind (SCE_FORGE.md §4.12, docs/adr/0055): tested for absence as
+    /// `IsPresent` of the element's field and read with a default as its
+    /// present value, each through the sequence's element. Turns red if
+    /// `AlgorithmTypes::collect` registers no field of the element that may be
+    /// absent (the algorithm then has no operator), or the read is written in
+    /// any other encoding than a record's optional field.
+    #[test]
+    fn a_field_of_an_element_that_may_be_absent_read_at_an_index_is_an_optional_value() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, text) in [
+            (
+                "schema_due.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="schema_due" sce:event-name="probe.due">
+  <datamodel>
+    <data id="amount" sce:type="uint32" sce:direction="in"/>
+    <data id="due" sce:type="optional&lt;uint32&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+            ),
+            (
+                "algorithm_due_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="due_at" version="1.0">
+  <sce:import kind="event-schema" src="schema_due.scxml" as="Due"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Due&gt;"/>
+    <sce:param name="pos" type="uint32"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="found" type="uint32" init="0"/>
+    <sce:if cond="entries[pos].due !== null">
+      <sce:assign target="found" expr="entries[pos].due ?? 0"/>
+    </sce:if>
+    <sce:return expr="found"/>
+  </sce:body>
+</scxml>
+"#,
+            ),
+            (
+                "probe_due_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_due_at">
+  <sce:import kind="event-schema" src="schema_due.scxml" as="Due"/>
+  <sce:import kind="algorithm" src="algorithm_due_at.scxml" as="DueAt"/>
+  <datamodel>
+    <data id="entries" sce:type="list&lt;record:Due&gt;[8]" sce:direction="out"/>
+    <data id="first" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="probe.due" type="internal">
+      <assign location="first" expr="DueAt(entries, 0)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), text).expect("write a document");
+        }
+        let written = translated_in(dir.path(), "probe_due_at.scxml");
+        assert_eq!(operator(&written, "DueAt"), "DocAlgorithm_due_at");
+        for expected in [
+            "ElementAt(",
+            ".due",
+            "IsPresent(",
+            "VariantGetUnsafe(\"Present\", ",
+            ".vars.entries",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
     /// docs/adr/0156, D17: a list an algorithm builds in a local and returns is
     /// the sequence of its elements, empty where it is declared, each append
     /// held to the local's bound (Checked.tla's ListAppended), and returned
