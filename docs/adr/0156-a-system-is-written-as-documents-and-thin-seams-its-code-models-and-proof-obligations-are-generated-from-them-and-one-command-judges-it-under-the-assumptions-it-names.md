@@ -1864,18 +1864,21 @@ whose agreement with the lane's nothing checks.
   to order, where each operand's value can come from (`formal/text_forms.rs`): a literal; a join, each text of every
   part after each text of the part before it; either side of a choice; a text held to a bound, those within it; a
   normal form, its answer of each; a place of the document, each value every write of it computes (its `expr` or
-  `<sce:set>` where it is declared and each `<assign>` to it or to a record around it) and each value an exploration
-  names for a place the deployment supplies; a field of an event's data, each value an exploration names for an event
-  from outside, each value a send of the document gives it, and the empty text the data of another event is read as;
-  a parameter of an algorithm, the texts of the argument each call hands it, read where the call is; and a local of
-  one, each value its body writes it in the same call. A run applies a table only inside its domain, and one that left
-  it would stop TLC with an error rather than answer, so the checker that reads the table checks the reading too.
+  `<sce:set>` where it is declared and each `<assign>` to it or to a record around it), each value an exploration
+  names for a place the deployment supplies or for the variable a `<sce:lift>` reads into, and each value a lift
+  through a text codec reads a text the exploration names as (ADR 0163, D15); a field of an event's data, each value
+  an exploration names for an event from outside, each value a send of the document gives it, and the empty text the
+  data of another event is read as; a parameter of an algorithm, the texts of the argument each call hands it, read
+  where the call is; and a local of one, each value its body writes it in the same call. A run applies a table only
+  inside its domain, and one that left it would stop TLC with an error rather than answer, so the checker that reads
+  the table checks the reading too.
 - **What is refused, by why, where the form is written.** A source the build holds no finite set of: a place the host
-  gives as an input, the journal holds, whoever opens the machine gives, a `<sce:lift>` or a statement other than an
-  `<assign>` writes, or an `<invoke>` writes an id into; the data of an event a member of the product sends, a call of a
-  seam answers, or the platform gives (`done.`, `error.`); a variable a walk binds; a value an algorithm answers; a
-  value written from a value read from itself; and the text of an integer that is no literal. And a set of more than
-  4096 texts (`TEXTS_HELD`), a cutoff by its name rather than a table no checker reads in time.
+  gives as an input, the journal holds, whoever opens the machine gives, a lift the model holds no choice for or a
+  statement other than an `<assign>` and a lift writes, or an `<invoke>` writes an id into; the refusal a lift writes;
+  the data of an event a member of the product sends, a call of a seam answers, or the platform gives (`done.`,
+  `error.`); a variable a walk binds; a value an algorithm answers; a value written from a value read from itself; and
+  the text of an integer that is no literal. And a set of more than 4096 texts (`TEXTS_HELD`), a cutoff by its name
+  rather than a table no checker reads in time.
 - **A generated id stays apart from every answer.** Each text a table answers is a text the machine may hold, which
   no id it generates may begin as (item 4 of the amendment for delayed sends).
 
