@@ -3,7 +3,7 @@
 //
 // SCE Mesh §16.4 / §16.7 row 13 — region-partition liveness E2E (SOME/IP), parent side.
 //
-// Hosts the `brake_left_part` SCE binary (sce-mesh-parent netns,
+// Hosts the `brake_left_part` SCE binary (parent's network namespace,
 // 172.16.10.1). Brings up the consolidated SCE app
 // `brake_region_liveness_brake_left_part_sce` whose codegen-emitted
 // `register_availability_handler` watches the sibling brake_right_part's
@@ -86,7 +86,7 @@ int main() {
         std::fprintf(stderr, "FAIL: parent did not observe error.communication / "
                              "REGION_PARTITIONED within 8 s of init(). Likely causes:\n"
                              "  1. SOMEIP-SD never converged across the veth pair — check\n"
-                             "     that setup_crossdev_netns.sh added the multicast route\n"
+                             "     that run_two_host_fixture.sh added the multicast route\n"
                              "     (224.0.0.0/4 default) and that worker's vsomeip RM\n"
                              "     emitted the initial Offer for service 0x8181.\n"
                              "  2. Worker did not call shutdown() cleanly — the codegen\n"
