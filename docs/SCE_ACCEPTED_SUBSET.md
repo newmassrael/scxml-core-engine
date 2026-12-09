@@ -4138,7 +4138,8 @@ written to test.
 ### §2.14 Names the generated code spells
 
 A name an `sce:` element declares or refers to — a codec field, an
-import alias, an enum variant, an algorithm variable, a native action —
+import alias, an enum variant, an algorithm variable and the item and key
+its `<sce:foreach>` binds, a native action —
 and a forge document's `<data id>` reach generated source verbatim, in
 C, C++, Kotlin, Rust, Go and Python, and forge expressions read them by
 name. Each is held to one grammar, the **code identifier**: an ASCII
@@ -4180,8 +4181,10 @@ are spelled at many sites per kind, and an escape at some of them is a
 mismatch at the rest. The Interpreter is asked as a backend is, of the
 ECMAScript document it runs (`ecmascript`, the eighth language of the rule;
 docs/adr/0213, D11): that document holds a variable of a
-`datamodel="sce-static"` statechart (§2.15), and a parameter, a local and a
-constant of an algorithm, under the name written, so none of them is a word
+`datamodel="sce-static"` statechart (§2.15), and a parameter, a local, a
+constant and what a loop binds of an algorithm (the item and key of its
+`<sce:foreach>`, held as a local is, docs/adr/0213 step 5d), under the name
+written, so none of them is a word
 ECMAScript reserves (`function`, `instanceof`, `new`, `debugger`; `eval`,
 `arguments` and the words strict code reserves, since the script engine
 writes a variable in a strict function) or one of the three values no script
