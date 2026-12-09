@@ -1072,8 +1072,10 @@ reaction by. What each built, and what stays owed:
    term. A call past its budget is `obligation/cost-over-budget` at `validation` on every route that writes or runs
    an algorithm, the interpreter among them, the term, its value and the budget in the message.
    Thirteen algorithms of the standard library declare the budget their work needs, each with the bound expression
-   of its term beside it, from 2^25 to `sheet_settle`'s 2^42. `causal_cut`, indexed once per author since its
+   of its term beside it, from 2^25 to `acl_granted`'s 2^36. `causal_cut`, indexed once per author since its
    bound of 4096 (Open question 5), costs about 1.46e7 ticks and holds the default of a call, so it declares none.
+   `sheet_settle`, which finds the order its cells are worked out in before it works any out, costs about 1.95e7
+   ticks, quadratic in its cells, and declares 2^25 where its earlier body declared 2^42.
 2. **Counted ticks** (step 2). A Rust build asked to count (`count_ticks`) adds each statement's own ticks to the
    runtime's count (`backends/rust/forge-runtime/src/ticks.rs`); another backend asked to count is refused. The test
    is `sce-build/tests/a_call_costs_no_more_than_its_term.rs`, which builds its fixtures with the Rust runtime the
