@@ -461,7 +461,7 @@ pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 /// (`forge/<lane>/tensor_graph.<ext>.jinja2`), which spells it; a lane is its
 /// template, its fragment of the numerical harness held to the same oracle,
 /// and the dispatch arm that renders it (the order of work, step 6). Rust is
-/// its first lane, then C11, C++, Go, Kotlin and Python. Another backend joins this list in the change that gives it
+/// its first lane, then C11, C++, Go, Kotlin, Python and Swift. Another backend joins this list in the change that gives it
 /// the same, and in no other change; until then it, and the Interpreter,
 /// refuses a tensor graph by name (`generate/unsupported-feature`,
 /// [`crate::forge::tensor_graph::document_ungenerated`]).
@@ -472,6 +472,7 @@ pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[
     Language::Go,
     Language::Kotlin,
     Language::Python,
+    Language::Swift,
 ];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on

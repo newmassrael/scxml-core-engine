@@ -40468,12 +40468,10 @@ pub fn generate_swift_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on a backend not in
-        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
-        ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
-        }
+        // docs/adr/0177, D9: what the lowering refuses of a graph
+        // (`tensor_graph::lowering`) it refuses by name where the unit is
+        // rendered, for every lane alike.
+        ForgeDocument::TensorGraph(_) => None,
         _ => {
             return match crate::forge::codegen_matrix::lookup(doc.kind(), Language::Swift) {
                 crate::forge::codegen_matrix::EmitOutcome::Declaration => {
@@ -40522,6 +40520,15 @@ pub fn generate_swift_with_imports(
         ForgeDocument::Queue(m) => render_queue_swift(&env, m, options)?,
         ForgeDocument::TextTemplate(m) => render_text_template(&env, m, imports, Language::Swift)?,
         ForgeDocument::Union(m) => render_union_swift(&env, m, imports, options)?,
+        // docs/adr/0177, D9: the function a tensor graph is, lowered once for
+        // every lane (`tensor_graph::lowering`) and spelled by the Swift template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            Language::Swift,
+        )?,
         ForgeDocument::TestTemplate(m) => {
             swift_test_template::render_test_template_swift(&env, m, imports)?
         }
