@@ -632,7 +632,7 @@ of it, refused at that observation with why (ADR 0190, D4).
    - (b) A `targetexpr` over the instances of an open machine (`mesh://<machine>/{instance}`, ADR 0113, D2): each
      instance opened under an id, the ids the values the exploration names for the family, and a send to the text
      the sender computes taken by the instance that stands under it, or failing as the runtime fails it where none
-     does (`error.communication`). *(S13 to S19)*
+     does (`error.communication`). *(S13 to S19; landed)*
    - (c) A target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the
      `sce:targets` (S9 to S12): the session's id chosen once as it starts, among the ids its targets name and one
      no target names, a send to it the session's own and a send to any other id failing as the runtime fails it
@@ -642,7 +642,7 @@ of it, refused at that observation with why (ADR 0190, D4).
      document a copy for each `<invoke>` element, which holds at most one child at once, started when its state is
      entered and cancelled when it is left; `#_<invokeid>` taken to the copy, the child's `#_parent` to the parent,
      its end the parent's `done.invoke.<id>`. A document that invokes itself, at any depth, has no finite family and
-     is refused by name.
+     is refused by name. *(S20 to S27)*
 12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
      in the contract.
@@ -705,7 +705,7 @@ and Dill 1996, symmetry).
   Every lane's SCXML Event I/O Processor reads `#_scxml_<id>` and `sce://scxml/<id>` by one table: the empty id
   and the session's own id are its own external queue, the id of the session that invoked it is its parent, the id
   of a child it invoked that still runs is that child, and any other id is `error.communication`. A member of a
-  deployment is a root session: it has no parent, and until order step 11 (d) it invokes no child; the members
+  deployment is a root session: it has no parent, and a child it invokes is inside its own model (S20); the members
   reach each other by name (`#<peer>`) over the wires D6 composes, never by a session's id. So the product adds no
   path the runtime does not have: a member's send to a session's id is judged inside the member's own model,
   alone or as a copy in a product, and a member that names another member's session by its id fails as the
@@ -818,6 +818,84 @@ stands under its id. This amendment also amends `schemas/sce-forge-ext.xsd` (`<s
   behaviour gives its inputs no origin, and a lane's replay gives each the empty one (`deliver_by_name` of a sender
   that is none): a behaviour in which an input came with another origin is no run a lane replays, and is refused as
   one in which the session has an id a target names is (S12).
+
+## Amended: a child session inside its parent's model (2026-12-09)
+
+Order step 11 (d). D6 left a child session an `<invoke>` starts out of the product, as part of its parent's model, and
+the model of a document that invokes a child refused the `<invoke>`. The runtime drives a child within its parent's
+step (docs/adr/0045): it starts the child as the macrostep that entered the invoking state ends, hands it an event
+sent to it as the send is made, and lets it run until it is settled before the send returns, so that what the child
+sent `#_parent` and its end are on the parent's external queue when the drive returns. This amendment gives the
+parent's model its children by the textbook's composition, each child a copy of its document's model over variables
+of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runtime gives their steps. It also amends
+`docs/SCE_ACCEPTED_SUBSET.md` and `docs/formal/README.md`. No semantics module changes: Appendix D's `Invokers` and
+`CanInvoke` are the moment a state starts what it invokes, and its `OnExit` lists a state's blocks in order.
+
+- **S20. A child is a copy of its document, one for each `<invoke>`.** The properties module of a machine whose
+  document invokes a child holds each `<invoke>` of a SCXML document as a copy of that document's flat module,
+  `C<n> == INSTANCE ... WITH` over the variables `c<n>_...`, numbered in pre-order over the tree of invocations:
+  each `<invoke>` of the machine's document in document order, each followed by the copies its own document's
+  `<invoke>`s make. A copy holds at most one session at once, as the runtime's slot of the `<invoke>` does:
+  started where its state starts what it invokes, and reset to its start where its state exits. A document that is
+  on the path from the machine to a copy invokes itself, and its tree of sessions is infinite: it is refused by
+  name, `a document that invokes itself, whose sessions are no finite family`. The machine's own session is the
+  one it was, of which a property, an observation and a scenario say what they said; a copy is said by none.
+- **S21. What is composed.** An `<invoke>` of the SCXML processor that names a document beside the invoking one by
+  its `src` and writes its `id`. Each other part of one is refused by name: `srcexpr` and `typeexpr`, a child
+  written in `<content>` or taken from the standard library, `<param>` and `namelist` (values handed to the
+  child), `autoforward`, `<finalize>`, `idlocation` and an id the platform makes, and two `<invoke>`s of one id
+  in one document. A child is given nothing from outside, so its document is refused by name where its model
+  chooses a value the environment gives (a value the deployment supplies, an input of the host's, the instant, what
+  a lift reads, a session's id), calls a seam or the host, sends out of its session to any target but `#_parent`
+  and a child of its own, says a fact into a journal, or is written against a feature model; and an event's origin
+  read by a child, or by a document that invokes one, is refused by name.
+- **S22. Whether a child runs is its parent's to hold.** The runtime's `#_<invokeid>` reaches a child that started
+  and has not reached its final state (`is_invocation_running`). The model holds that under a field of the model's
+  own for each `<invoke>` the document composes, `_x_invoked_<k>`, `k` its place among them from 1, a boolean no
+  `<data>` may take and no run says (S12): set as the child starts, cleared as the child's session ends, and
+  cleared by a block of the model's own that the state's `OnExit` lists after its `<onexit>`s, where Appendix D's
+  exitStates cancels what the state invokes; the hand-off of the child's start sets it. A send to `#_<id>` with
+  no delay reads it: where it holds, the send is the output to the target as written, which the composition hands
+  the child (S23); where it does not, the send raises `error.communication` where the document declares the event
+  and ends the block, as the runtime's send to an invocation that is not running does. A delayed send to a child
+  is the output as it comes due, whether or not the child runs then, which the hand-off reads (S25).
+- **S23. A child takes its steps inside the step that drives it.** Each step of a session that starts a child or
+  sends one an event puts the hand-offs it made on `handing`, the hand-offs pending, at its front, in the order
+  the step made them. A hand-off is made only where no session below its maker works; a session takes a step, and
+  a delayed send of its comes due, only where no hand-off of it or of a session below it is pending and no session
+  below it works. A session works where it was started and is not settled (Appendix D's `Settled`), which a session
+  started and yet to take its first step is not. So each child takes what it is handed and runs until it is settled
+  before the session that handed it goes on, and the children one step hands an event or a start take their turns
+  in the order the step made them, as the runtime's drive does. An event from outside joins the machine's external
+  queue at any moment, as it does with no child (ADR 0115, D15), but where the environment waits, which waits for
+  every session to settle.
+- **S24. What a child sends its parent, its end and its cancel.** What a child sends `#_parent` joins its parent's
+  external queue at the child's step, in the order sent, and a delayed one when it comes due; the step in which the
+  child's session ends (Appendix D's phase `end`) puts `done.invoke.<id>` after them, with no data, and clears the
+  parent's field. Where the state exits, the copy and every copy below it are reset to their start and nothing is
+  raised: the runtime stops the child and drops what it sent while stopping undrained (`invoke_cancel.rs.jinja2`,
+  W3C test 252). Two orders the runtime gives are within a step of the model, which is taken whole, and a document
+  that relies on either is refused by name: a send with no delay to a child from an `<onexit>`, which the runtime
+  delivers before the child is cancelled or not as the states exit in order; and a document that sends to a child
+  and, with no delay, to its own external queue, where the runtime puts the child's answers before the sends its
+  block makes after the hand-off and the model puts a step's own sends there as the step ends.
+- **S25. A hand-off that finds its child ended.** A delayed send to a child that comes due after the child ended
+  raises `error.communication` on the sender's internal queue where its document declares the event, as the
+  runtime's delivery of a send whose delay is over does (`deliver_routed`). An immediate send whose child a
+  hand-off the same step made before it ended raised `error.communication` in the runtime as its block ran, and
+  ended the block, which the step, taken whole, did not: such a hand-off is withheld (`WithinHandOffs`), and a
+  verdict whose search reaches one names the bound `hand-off-withheld`.
+- **S26. Progress.** A copy's steps, its calls and the hand-offs are each weakly fair, as the interpreter's steps
+  are; each copy's delayed sends come due as the machine's do (its own `TimeGoesOn`); and the machine is owed a
+  step only where one is enabled and no session below it works or waits for a hand-off. A behaviour that ends at a
+  withheld hand-off judges nothing of a progress property, as one that ends at the cut of TLC's integers does.
+- **S27. Where the copies are read.** In a product, a member's module holds its children, and the product takes a
+  step inside it (`PInside`) as a step of the member that puts nothing on a wire, fair as the member's own steps.
+  A scenario written from a behaviour (D11) says the machine's steps and leaves its children's to the lane, which
+  drives them as the model does; a behaviour in which a child's delayed send came due is no run a lane replays,
+  since a scenario gives no child a moment, and is refused as one in which the session has an id a target names is
+  (S12). Every other model of one document, the one `sce-codegen model` writes and those a recorded or an observed
+  run is judged against, holds no child, and refuses an `<invoke>` as it did.
 
 ## Sources
 
