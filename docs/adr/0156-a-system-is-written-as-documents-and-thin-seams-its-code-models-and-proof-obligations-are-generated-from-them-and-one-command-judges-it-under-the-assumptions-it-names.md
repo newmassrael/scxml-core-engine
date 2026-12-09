@@ -70,6 +70,10 @@
   textbook in its foundations, cost ignored), at a consumer's report: the normal forms of a text and their tests are
   read by the model from tables the build computes with the Rust lane's own functions ("Amended: D17's normal forms of
   a text (2026-12-09)").
+- Amended 2026-12-09 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: in a product, and in a machine whose model
+  composes children, the texts a session normalises from the data of an event another sends it are those the
+  sender's sends can give ("Amended: D17's normal forms of a text in a product (2026-12-09)").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -1867,18 +1871,20 @@ whose agreement with the lane's nothing checks.
   `<sce:set>` where it is declared and each `<assign>` to it or to a record around it), each value an exploration
   names for a place the deployment supplies or for the variable a `<sce:lift>` reads into, and each value a lift
   through a text codec reads a text the exploration names as (ADR 0163, D15); a field of an event's data, each value
-  an exploration names for an event from outside, each value a send of the document gives it, and the empty text the
-  data of another event is read as; a parameter of an algorithm, the texts of the argument each call hands it, read
-  where the call is; and a local of one, each value its body writes it in the same call. A run applies a table only
+  an exploration names for an event from outside, each value a send of the document to its own queues gives it (in a
+  product, and from a child, the amendment below), and the empty text the data of another event is read as; a
+  parameter of an algorithm, the texts of the argument each call hands it, read where the call is; and a local of
+  one, each value its body writes it in the same call. A run applies a table only
   inside its domain, and one that left it would stop TLC with an error rather than answer, so the checker that reads
   the table checks the reading too.
 - **What is refused, by why, where the form is written.** A source the build holds no finite set of: a place the host
   gives as an input, the journal holds, whoever opens the machine gives, a lift the model holds no choice for or a
   statement other than an `<assign>` and a lift writes, or an `<invoke>` writes an id into; the refusal a lift writes;
-  the data of an event a member of the product sends, a call of a seam answers, or the platform gives (`done.`,
-  `error.`); a variable a walk binds; a value an algorithm answers; a value written from a value read from itself; and
-  the text of an integer that is no literal. And a set of more than 4096 texts (`TEXTS_HELD`), a cutoff by its name
-  rather than a table no checker reads in time.
+  the data of an event another session sends where the model reads no document of the sender (a member of a
+  product, a child, a parent: the amendment below), a call of a seam answers, or the platform gives (`done.`,
+  `error.`); a variable a walk binds; a value an algorithm answers; a value written from a value read from itself;
+  and the text of an integer that is no literal. And a set of more than 4096 texts (`TEXTS_HELD`), a cutoff by its
+  name rather than a table no checker reads in time.
 - **A generated id stays apart from every answer.** Each text a table answers is a text the machine may hold, which
   no id it generates may begin as (item 4 of the amendment for delayed sends).
 
@@ -1927,6 +1933,58 @@ rule (the most long-term correct structure, textbook in its foundations, cost ig
   `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared`; in `sce-build/src/formal/document_model.rs`,
   `an_optional_record_that_holds_a_list_is_tested_against_null` and
   `a_peer_s_event_is_read_by_the_schema_the_receiver_imports`.
+
+## Amended: D17's normal forms of a text in a product (2026-12-09)
+
+The same consumer's machine that keeps accounts normalises a password it is handed in an event another member of its
+product sends it (ADR 0214, D6). Judged alone, the machine holds no document of the sender, and the amendment above
+refuses that data by name. In the product it holds every member's document, and the document of each child a member's
+model composes (ADR 0214, the amendment of 2026-12-09, S20), so the texts are known the way a member's own are.
+
+- **The parties.** The documents whose sends can reach a machine's model are its parties: each member of the product,
+  a family of sessions being one party, since its sessions run one document (ADR 0214, the amendment of 2026-12-09,
+  S1 and S5), and after each member each child its model composes, in pre-order over the tree of invocations (S20).
+  A machine judged alone whose model composes children is the first of such a list, its children after it. Each
+  party is first written alone with no event from outside given, as a member's sends already were
+  (`properties::written_with_nothing_given`, which `deployment::sends_of` reads too); what that writing gathers for
+  the tables, with the values its exploration names for the events its environment still gives it, is the party as
+  the tables read it (`text_forms::Party`). A child is given nothing from outside (S21), so what its writing gathers
+  is the whole of it.
+- **What a party receives is what its senders can send.** Each party holds the sends of other parties whose events
+  come to it, by the party and the way the send goes (`text_forms::Sender`, `text_forms::SentTo`). A member takes
+  each send of another member to `#R` by the SCXML Event I/O Processor where `R` is the member, each send to an
+  instance of it where it is an open machine the product holds as a family of instances (S17, S18), each change
+  another member makes in a causal group whose view it is of (D6), and each fact a member says into a journal it
+  follows (D5). A child takes each send of its parent to `#_<id>`, and a parent each send of a child it starts to
+  `#_parent`. The finite set of texts a party reads from the data of an event is the union, over each such send of
+  the event, of the texts that send's value for the field can be, read in the sender's document with the sender's
+  own sources: its literals, the values its exploration names for an event from outside it and for a place the
+  deployment supplies it, its lifts, its joins, and the data of an event another party sends it, read the same way.
+  The function is the one that reads the receiver's own operands (`formal/text_forms.rs`'s `Reader`, its scope
+  naming the party a place or an event is read in); no second reading is written for a product or a child.
+- **A send to the session's own queues is the session's.** A send out of the session gives the data of its event
+  only to the party it goes to; one to no target, to `#_internal` or to the session named by its id gives it to the
+  session itself, and a fact said into the journal both.
+- **Refused only where a sender's texts are not finite.** The data of an event another party sends is no longer
+  refused where the parties are read. A sender's source the build holds no finite set of is refused by the same
+  names, after the place or the event "of" the party that holds it ("of the member `gate`", "of the child `kid`
+  of the member `gate`"); a text two parties make of what each sends the other is a value read from
+  itself, refused where the reading comes back to an event it is still reading; and the data a party sends whose
+  document has no model when written with nothing given is refused by name where it would be read.
+- **A generated id stays apart from every text of the parties.** A text one party holds can come to another over a
+  wire, off a journal, in a change of a group or between a session and its child, so each party's ids stay apart from
+  every text a party may hold and from every answer of a party's table, and a join of a text that is no literal in
+  any party keeps them apart as one in the document's own does (item 4 of the amendment for delayed sends).
+- **Joins, orders and regular tests need no such set.** The amendment for texts joined, ordered and tested computes
+  each on the value the model holds, of every text, so the parties change nothing of theirs but the ids above.
+- **Tests**: in `sce-build/src/formal/text_forms.rs`,
+  `the_data_a_member_sends_another_is_each_text_the_sender_s_sends_give`,
+  `each_way_a_send_goes_gives_its_data_to_the_party_it_reaches`,
+  `texts_two_members_make_of_each_other_s_are_refused_by_why` and
+  `a_sender_whose_document_has_no_model_is_refused_by_name`; in `properties/children.rs`,
+  `the_parties_of_a_machine_hold_each_child_after_it_with_the_sends_between_them`; in `properties/deployment.rs`,
+  `a_member_normalises_the_texts_another_member_sends_it`, over the fixture `names_deploy.yaml`; and in
+  `properties.rs`, `a_machine_normalises_the_texts_its_child_sends_it`, over the fixture `names_parent.scxml`.
 
 ## Sources
 
