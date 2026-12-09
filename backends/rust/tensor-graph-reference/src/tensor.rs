@@ -151,6 +151,12 @@ pub enum Operator {
     Equal,
     Greater,
     GreaterEqual,
+    ReduceAll,
+    ReduceAny,
+    ReduceMax,
+    ReduceMin,
+    ReduceSum,
+    Cast,
 }
 
 impl Operator {
@@ -188,6 +194,12 @@ impl Operator {
             Operator::Equal => "EQUAL",
             Operator::Greater => "GREATER",
             Operator::GreaterEqual => "GREATER_EQUAL",
+            Operator::ReduceAll => "REDUCE_ALL",
+            Operator::ReduceAny => "REDUCE_ANY",
+            Operator::ReduceMax => "REDUCE_MAX",
+            Operator::ReduceMin => "REDUCE_MIN",
+            Operator::ReduceSum => "REDUCE_SUM",
+            Operator::Cast => "CAST",
         }
     }
 }

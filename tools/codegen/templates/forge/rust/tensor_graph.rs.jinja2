@@ -55,6 +55,7 @@
 {%- elif n == "logical-not" %}!sce_a
 {%- elif n == "negate" %}({{ o.input_zp + o.output_zp }} - sce_a).clamp({{ o.least }}, {{ o.most }})
 {%- elif n == "select" %}if sce_a { sce_b } else { sce_c }
+{%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0{% elif o.conversion.name == "from-bool" %}if sce_a { 1 } else { 0 }{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a & {{ o.conversion.mask }}{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 /// The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
 /// elements in row-major order.
@@ -153,6 +154,23 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
                 }
             })
             .0 as {{ s.held }}
+    });
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+{% if c.fold == "all" or c.fold == "any" %}
+        (0..{{ c.length }}).{{ c.fold }}(|sce_i| {{ at(c.input) }})
+{% else %}
+        let sce_r: i64 = (0..{{ c.length }})
+            .map(|sce_i| i64::from({{ at(c.input) }}))
+{% if c.fold == "sum" %}
+            .sum();
+{% else %}
+            .fold({{ c.initial }}, i64::{{ c.fold }});
+{% endif %}
+        sce_r as {{ s.held }}
+{% endif %}
     });
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}

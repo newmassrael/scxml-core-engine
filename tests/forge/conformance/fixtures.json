@@ -4830,6 +4830,11 @@
       "name": "tensor_graph_elementwise",
       "kind": "tensor-graph",
       "ref_section": "tensor_graphs"
+    },
+    {
+      "name": "tensor_graph_reduce_cast",
+      "kind": "tensor-graph",
+      "ref_section": "tensor_graphs"
     }
   ]
 }

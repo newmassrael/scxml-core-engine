@@ -60,6 +60,7 @@
 {%- elif n == "logical-not" %}!sce_a
 {%- elif n == "negate" %}sce_value < {{ lit64(o.least) }} ? {{ lit64(o.least) }} : (sce_value > {{ lit64(o.most) }} ? {{ lit64(o.most) }} : sce_value)
 {%- elif n == "select" %}sce_a ? sce_b : sce_c
+{%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0{% elif o.conversion.name == "from-bool" %}sce_a ? 1 : 0{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a & {{ o.conversion.mask }}{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 {% set returned = "SCE::Forge::AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
 #pragma once
@@ -182,6 +183,26 @@ inline {{ returned }} {{ unit.function }}({% for p in unit.params %}const {{ arr
             }
         }
         {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_at);
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+{% set acc_t = "bool" if s.held == "bool" else "std::int64_t" %}
+        {{ acc_t }} sce_acc = {{ lit(s.held, c.initial) }};
+        for (std::size_t sce_i = 0; sce_i < {{ c.length }}; ++sce_i) {
+            const {{ acc_t }} sce_value = {% if s.held == "bool" %}{{ at(c.input) }}{% else %}static_cast<std::int64_t>({{ at(c.input) }}){% endif %};
+{% if c.fold == "all" %}
+            sce_acc = sce_acc && sce_value;
+{% elif c.fold == "any" %}
+            sce_acc = sce_acc || sce_value;
+{% elif c.fold == "sum" %}
+            sce_acc += sce_value;
+{% else %}
+            if (sce_value {{ ">" if c.fold == "max" else "<" }} sce_acc) {
+                sce_acc = sce_value;
+            }
+{% endif %}
+        }
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_acc);
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         const std::int64_t sce_value = {% if r.mask is not none %}(static_cast<std::int64_t>({{ at(r.input) }}) & {{ r.mask }}){% else %}static_cast<std::int64_t>({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }};

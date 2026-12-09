@@ -186,6 +186,19 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 		if sce_a {
 			sce_r = sce_b
 		}
+{% elif n == "cast" and o.conversion.name == "to-bool" %}
+		sce_r := sce_a != 0
+{% elif n == "cast" and o.conversion.name == "from-bool" %}
+		sce_r := int64(0)
+		if sce_a {
+			sce_r = 1
+		}
+{% elif n == "cast" and o.conversion.name == "wrap" %}
+		sce_r := {{ wrap(s.held, "sce_a") }}
+{% elif n == "cast" and o.conversion.name == "zero-extend" %}
+		sce_r := sce_a & {{ o.conversion.mask }}
+{% elif n == "cast" %}
+		sce_r := sce_a
 {% endif %}
 		{{ s.ident }}[sce_o] = {{ t }}(sce_r)
 {% elif c.kind == "clamp" %}
@@ -211,6 +224,30 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 			}
 		}
 		{{ s.ident }}[sce_o] = {{ t }}(sce_at)
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+{% if s.held == "bool" %}
+		sce_acc := {{ lit("bool", c.initial) }}
+{% else %}
+		sce_acc := int64({{ lit64(c.initial) }})
+{% endif %}
+		for sce_i := 0; sce_i < {{ c.length }}; sce_i++ {
+			sce_value := {% if s.held == "bool" %}{{ at(c.input) }}{% else %}int64({{ at(c.input) }}){% endif %}
+
+{% if c.fold == "all" %}
+			sce_acc = sce_acc && sce_value
+{% elif c.fold == "any" %}
+			sce_acc = sce_acc || sce_value
+{% elif c.fold == "sum" %}
+			sce_acc += sce_value
+{% else %}
+			if sce_value {{ ">" if c.fold == "max" else "<" }} sce_acc {
+				sce_acc = sce_value
+			}
+{% endif %}
+		}
+		{{ s.ident }}[sce_o] = {{ t }}(sce_acc)
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
 		sce_value := {% if r.mask is not none %}(int64({{ at(r.input) }}) & {{ r.mask }}){% else %}int64({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }}

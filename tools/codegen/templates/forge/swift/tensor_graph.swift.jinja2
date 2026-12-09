@@ -66,6 +66,7 @@
 {%- elif n == "logical-not" %}!sce_a
 {%- elif n == "negate" %}{{ clip("sce_value", o.least, o.most) }}
 {%- elif n == "select" %}sce_a ? sce_b : sce_c
+{%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0{% elif o.conversion.name == "from-bool" %}sce_a ? 1 : 0{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a & {{ o.conversion.mask }}{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 {% if unit.fails %}
 import SceForgeRuntime
@@ -170,6 +171,34 @@ public enum {{ struct_name }} {
                 }
             }
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_at") }}
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+{% if s.held == "bool" %}
+            var sce_acc = {{ lit("bool", c.initial) }}
+{% else %}
+            var sce_acc: Int64 = {{ lit64(c.initial) }}
+{% endif %}
+            for sce_i in 0..<{{ c.length }} {
+                let sce_value = {% if s.held == "bool" %}{{ at(c.input) }}{% else %}{{ wide(c.input) }}{% endif %}
+
+{% if c.fold == "all" %}
+                sce_acc = sce_acc && sce_value
+{% elif c.fold == "any" %}
+                sce_acc = sce_acc || sce_value
+{% elif c.fold == "sum" %}
+                sce_acc += sce_value
+{% else %}
+                if sce_value {{ ">" if c.fold == "max" else "<" }} sce_acc {
+                    sce_acc = sce_value
+                }
+{% endif %}
+            }
+{% if s.held == "bool" %}
+            {{ s.ident }}[sce_o] = sce_acc
+{% else %}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_acc") }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: the reductions and CAST of PRO-INT, held bit for
+     bit to the oracle of the numerical harness in every lane. REDUCE_MAX and
+     REDUCE_MIN fold an input of i8_t along each of its axes, REDUCE_SUM one
+     of i32_t whose domain keeps each partial sum in i32_t, and REDUCE_ALL
+     and REDUCE_ANY one of bool_t. CAST truncates an i32_t to i8_t, reads its
+     bits unsigned before it truncates them to i16_t, reads it as a bool_t,
+     sign extends an i8_t to i32_t, zero extends one to i16_t, and writes a
+     bool_t as 1 or 0. An input outside its domain is refused at the
+     function's entry. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_reduce_cast"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 3]"/>
+    <data id="s" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3]">
+      <sce:requires least="-1000" most="1000"/>
+    </data>
+    <data id="w" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="p" sce:direction="in" sce:type="tensor" sce:dtype="bool_t" sce:shape="[2, 3]"/>
+    <data id="most" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 1]"/>
+    <data id="least" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
+    <data id="total" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 1]"/>
+    <data id="column" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 3]"/>
+    <data id="all_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[2, 1]"/>
+    <data id="any_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 3]"/>
+    <data id="narrow" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="flags" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="narrow16" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4]"/>
+    <data id="widened" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3]"/>
+    <data id="zero_extended" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 3]"/>
+    <data id="counted" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3]"/>
+  </datamodel>
+  <sce:op operator="REDUCE_MAX" output="most" dtype="i8_t" shape="[2, 1]" input="x" axis="1"/>
+  <sce:op operator="REDUCE_MIN" output="least" dtype="i8_t" shape="[1, 3]" input="x" axis="0"/>
+  <sce:op operator="REDUCE_SUM" output="total" dtype="i32_t" shape="[2, 1]" input="s" axis="1"/>
+  <sce:op operator="REDUCE_SUM" output="column" dtype="i32_t" shape="[1, 3]" input="s" axis="0"/>
+  <sce:op operator="REDUCE_ALL" output="all_p" dtype="bool_t" shape="[2, 1]" input="p" axis="1"/>
+  <sce:op operator="REDUCE_ANY" output="any_p" dtype="bool_t" shape="[1, 3]" input="p" axis="0"/>
+  <sce:op operator="CAST" output="narrow" dtype="i8_t" shape="[1, 4]" input="w" input_unsigned="false"/>
+  <sce:op operator="CAST" output="flags" dtype="bool_t" shape="[1, 4]" input="w" input_unsigned="false"/>
+  <sce:op operator="CAST" output="narrow16" dtype="i16_t" shape="[1, 4]" input="w" input_unsigned="true"/>
+  <sce:op operator="CAST" output="widened" dtype="i32_t" shape="[2, 3]" input="x" input_unsigned="false"/>
+  <sce:op operator="CAST" output="zero_extended" dtype="i16_t" shape="[2, 3]" input="x" input_unsigned="true"/>
+  <sce:op operator="CAST" output="counted" dtype="i32_t" shape="[2, 3]" input="p" input_unsigned="false"/>
+</scxml>

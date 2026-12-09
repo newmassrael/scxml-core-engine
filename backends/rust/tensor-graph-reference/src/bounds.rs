@@ -33,6 +33,7 @@ use crate::arith::{
     apply_add_s, apply_arith_rshift, apply_clip_s, apply_clip_u32, apply_intdiv_s, apply_scale_16,
     apply_scale_32, apply_sub_s, count_leading_zeros, zero_extend,
 };
+use crate::cast::check_cast;
 use crate::elementwise::{
     constant_requires, most_shift, plan_elementwise, product_round, shift_condition, Elementwise,
     Plan,
@@ -41,6 +42,7 @@ use crate::ops::{
     check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan, Rescale,
     RescalePlan, RoundingMode,
 };
+use crate::reduce::{plan_reduce, Reduction};
 use crate::tensor::{
     index_of, offset_of, tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType,
 };
@@ -853,4 +855,92 @@ pub fn argmax(input: &Bounds, axis: i32, shape: &[usize]) -> Result<Bounds, Inva
         shape,
         Interval { least: 0, most },
     ))
+}
+
+/// A reduction's bounds: each element's interval the fold of the intervals
+/// of the input's elements along `axis` at its index, from the value the
+/// accumulator starts at. Each fold is monotone in both its arguments, so
+/// the least and the most accumulators are the folds of the leasts and of
+/// the mosts, and REDUCE_SUM's `apply_add_s` requires each partial sum of
+/// both to be a value of `i32_t`, which holds every partial sum between.
+pub fn reduce(
+    reduction: Reduction,
+    input: &Bounds,
+    axis: i32,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let in_out_t = input.dtype;
+    let axis = plan_reduce(
+        reduction,
+        input.tensor_type(),
+        axis,
+        TensorType {
+            dtype: in_out_t,
+            shape,
+        },
+    )?;
+    let rank = shape.len();
+    let length = input.shape[axis];
+    let extents = shape
+        .iter()
+        .enumerate()
+        .map(|(dimension, &extent)| {
+            if dimension != axis && input.varies_along(rank, dimension) {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect();
+    tabulate(reduction.operator(), in_out_t, shape, extents, |index| {
+        let mut at = index.to_vec();
+        let mut acc = Interval::exactly(reduction.initial(in_out_t));
+        for i in 0..length {
+            at[axis] = i;
+            let value = input.at(&at);
+            acc = Interval {
+                least: reduction.fold(acc.least, value.least)?,
+                most: reduction.fold(acc.most, value.most)?,
+            };
+        }
+        Ok(acc)
+    })
+}
+
+/// CAST's bounds: each element's interval converted as CAST converts a value,
+/// a conversion nondecreasing in it but for a truncation, whose wrap
+/// [`truncated`] holds.
+pub fn cast(input: &Bounds, out_t: DType, input_unsigned: bool) -> Result<Bounds, Invalid> {
+    let in_t = input.dtype;
+    check_cast(
+        input.tensor_type(),
+        input_unsigned,
+        TensorType {
+            dtype: out_t,
+            shape: &input.shape,
+        },
+    )?;
+    let converted = |interval: Interval| {
+        if out_t == DType::Bool {
+            if !interval.contains(0) {
+                Interval::exactly(1)
+            } else if interval == Interval::exactly(0) {
+                Interval::exactly(0)
+            } else {
+                Interval::of_type(DType::Bool)
+            }
+        } else if input_unsigned {
+            truncated(zero_extended(interval, in_t.width()), out_t.width())
+        } else if in_t == DType::Bool || out_t.width() >= in_t.width() {
+            interval
+        } else {
+            truncated(interval, out_t.width())
+        }
+    };
+    Ok(Bounds {
+        dtype: out_t,
+        shape: input.shape.clone(),
+        extents: input.extents.clone(),
+        intervals: input.intervals.iter().copied().map(converted).collect(),
+    })
 }

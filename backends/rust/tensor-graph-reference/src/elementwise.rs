@@ -129,7 +129,13 @@ impl<'a> Elementwise<'a> {
             | Operator::Clamp
             | Operator::Matmul
             | Operator::Rescale
-            | Operator::Argmax => return None,
+            | Operator::Argmax
+            | Operator::ReduceAll
+            | Operator::ReduceAny
+            | Operator::ReduceMax
+            | Operator::ReduceMin
+            | Operator::ReduceSum
+            | Operator::Cast => return None,
         })
     }
 

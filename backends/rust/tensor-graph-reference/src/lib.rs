@@ -32,8 +32,9 @@
 //!   perceptron needs: [`constant`], [`identity`], [`reshape`], [`add`],
 //!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]; and the elementwise
 //!   operators of the profile, each computed by [`elementwise`] as
-//!   [`Elementwise`] names it, ADD among them. Every other operator of the
-//!   profile is added one at a time, toward D4's end state.
+//!   [`Elementwise`] names it, ADD among them; the reductions, each computed
+//!   by [`reduce`] as [`Reduction`] names it; and [`cast`]. Every other
+//!   operator of the profile is added one at a time, toward D4's end state.
 //!
 //! An element is held as an `i64`, the signed (two's complement) reading of
 //! its bits, as the specification reads a signless integer unless an operator
@@ -50,14 +51,18 @@ extern crate alloc;
 pub mod admission;
 mod arith;
 pub mod bounds;
+mod cast;
 mod elementwise;
 mod ops;
+mod reduce;
 mod tensor;
 
+pub use cast::{cast, check_cast};
 pub use elementwise::{check_elementwise, elementwise, Elementwise};
 pub use ops::{
     add, argmax, check_add, check_argmax, check_clamp, check_constant, check_identity,
     check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul, rescale,
     reshape, Rescale, RoundingMode,
 };
+pub use reduce::{check_reduce, reduce, Reduction};
 pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType, MAX_RANK};
