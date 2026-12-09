@@ -1518,6 +1518,14 @@ pub enum CallReading {
     /// their caller holds, Rust and C11 (docs/adr/0082), the call hands one in and
     /// its value is that destination; on the others it answers the list.
     IntoDestination,
+    /// The function is a C11 statechart's adapter of an algorithm that answers a
+    /// value (docs/adr/0175, D11), which answers the machine as an algorithm
+    /// answers its caller: one that may fail is handed the statement's failure
+    /// record after every other argument and records its failure there, and one
+    /// whose storage names a destination ([`CallStorage::destination`]) writes the
+    /// record, the optional record or the union it answers there and answers its
+    /// address, which the call's value is read through.
+    Adapted,
 }
 
 impl FuncSig {

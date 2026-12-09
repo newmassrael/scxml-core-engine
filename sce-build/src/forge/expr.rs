@@ -1142,6 +1142,8 @@ fn resolve_then_rename(
     // rename, while the callee is the name the author wrote.
     if matches!(target, ExprTarget::C) {
         lower_c11_algorithm_calls(ast, ctx, source)?;
+        // ... and of a statechart's adapter of one, as the adapter takes it.
+        lower_c11_adapter_calls(ast, ctx, source)?;
     }
     // A place the context holds as an array and the length beside it is read as
     // the typed view of the two, before rename, which would take the place for a
@@ -1267,6 +1269,138 @@ fn lower_c11_algorithm_call(
         }
     }
     Ok(())
+}
+
+/// The callee a C11 call of a statechart's adapter of an algorithm is wrapped in
+/// where the adapter takes the statement's failure record or answers the
+/// address of its value ([`lower_c11_adapter_calls`]): the call of the adapter
+/// as it takes it ([`c_adapted_call`]). No C name is spelled so.
+const C11_ADAPTED: &str = "sce:adapted";
+
+/// Each call of a C11 statechart's adapter of an algorithm
+/// ([`CallReading::Adapted`]) spelled as the adapter takes it (docs/adr/0175,
+/// D11): one that may fail is handed the statement's failure record after every
+/// other argument, which it records its failure in, and one whose storage names
+/// a destination writes the record, the optional record or the union it answers
+/// there, and its value is read through the address it answers
+/// ([`C11_ADAPTED`]). The machine holds one such destination for each adapter,
+/// so an expression that calls one adapter that answers so twice is refused by
+/// name: the second call would write its answer over the first before the
+/// expression read it.
+fn lower_c11_adapter_calls(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    lower_c11_adapter_call(expr, ctx, source, &mut std::collections::BTreeSet::new())
+}
+
+/// [`lower_c11_adapter_calls`] of `expr` and each call inside it, `answered`
+/// the adapters a call of which the expression has already read an answer of
+/// through its address.
+fn lower_c11_adapter_call(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+    answered: &mut std::collections::BTreeSet<String>,
+) -> Result<(), Refusal> {
+    for child in expr.children_mut() {
+        lower_c11_adapter_call(child, ctx, source, answered)?;
+    }
+    let handed_failure = {
+        let ExprKind::Call {
+            callee,
+            fails,
+            storage,
+            ..
+        } = &mut expr.kind
+        else {
+            return Ok(());
+        };
+        let ExprKind::Ident(name) = &callee.kind else {
+            return Ok(());
+        };
+        if !ctx
+            .lookup_func(name)
+            .is_some_and(|signature| signature.reading == CallReading::Adapted)
+        {
+            return Ok(());
+        }
+        let pointed = storage
+            .as_ref()
+            .is_some_and(|held| held.destination.is_some());
+        if pointed && !answered.insert(name.clone()) {
+            return Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "a second call of `{name}` in one expression (C11 writes the value it \
+                     answers where the machine holds it for the call, which the second call \
+                     would write over before the first is read: hold the first in a variable)"
+                ),
+                observed: expr
+                    .span
+                    .clone()
+                    .and_then(|span| source.get(span))
+                    .map(str::to_string),
+            }
+            .at(expr.span.clone()));
+        }
+        if !(pointed || *fails) {
+            return Ok(());
+        }
+        std::mem::take(fails)
+    };
+    let ty = expr.ty;
+    wrap_in_call(expr, C11_ADAPTED, ty);
+    // The wrapper is the call that may fail, as the call it holds was.
+    if let ExprKind::Call { fails, .. } = &mut expr.kind {
+        *fails = handed_failure;
+    }
+    Ok(())
+}
+
+/// The C11 call of the statechart's adapter `call` calls ([`C11_ADAPTED`]):
+/// each argument and the storage the call is handed, then, where it `fails`,
+/// the statement's failure record; read through the address the adapter answers
+/// where the storage names a destination.
+fn c_adapted_call(call: &TypedExpr, fails: bool) -> Result<CExpr, ExprError> {
+    let ExprKind::Call {
+        callee,
+        args,
+        params,
+        storage,
+        ..
+    } = &call.kind
+    else {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: "an adapted value of something other than a call".to_string(),
+            observed: None,
+        });
+    };
+    let symbol = emit_c(callee, InferredType::Unknown)?;
+    let mut a = Vec::with_capacity(args.len() + 3);
+    for (i, arg) in args.iter().enumerate() {
+        a.push(emit_c(arg, argument_type(params, i))?);
+    }
+    a.extend(
+        storage
+            .iter()
+            .flat_map(|held| held.handed.iter().cloned())
+            .map(CExpr::Atom),
+    );
+    if fails {
+        a.push(c_failure_slot());
+    }
+    let answered = CExpr::call(symbol, a);
+    Ok(
+        if storage
+            .as_ref()
+            .is_some_and(|held| held.destination.is_some())
+        {
+            CExpr::atom(format!("(*{answered})"))
+        } else {
+            answered
+        },
+    )
 }
 
 /// `arg`, a record or an optional record handed to the generated algorithm
@@ -11204,8 +11338,10 @@ fn lower_call_readings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTarg
     };
     match reading {
         // Spelled by the emitters of the backends that hand a destination in
-        // (`ExprKind::Call::into_destination`), and the list itself elsewhere.
-        CallReading::Value | CallReading::IntoDestination => {}
+        // (`ExprKind::Call::into_destination`), and the list itself elsewhere;
+        // and a C11 adapter's answer by the pass that spells the call as the
+        // adapter takes it ([`lower_c11_adapter_calls`]).
+        CallReading::Value | CallReading::IntoDestination | CallReading::Adapted => {}
         CallReading::Found => {
             if let Some(wrapper) = found_wrapper(target).filter(|_| fails) {
                 wrap_in_found(expr, wrapper);
@@ -17539,6 +17675,9 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
                 if name == C11_TAKEN {
                     return c_taken_call(value);
                 }
+                if name == C11_ADAPTED {
+                    return c_adapted_call(value, *fails);
+                }
             }
             if is_len_builtin(callee, args) {
                 let len = c_length(&args[0])?;
@@ -23695,6 +23834,123 @@ mod tests {
         )
         .expect("a call of a value lowers");
         assert_eq!(out, "t::twice(n)");
+    }
+
+    /// A context of C11 statechart adapters (docs/adr/0175, D11), each of an
+    /// `int32` `n`: `Pick` may fail and answers a record where the machine holds
+    /// it, `Size` answers a number there, and `Count` may fail and answers a
+    /// number itself.
+    fn adapted_ctx() -> TypeCtx<'static> {
+        use crate::forge::types::{CallStorage, FuncSig};
+        let answered = |adapter: &str| {
+            Some(CallStorage::destination(format!(
+                "&sm->scratch.answered.{adapter}"
+            )))
+        };
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("n", int(true, 32));
+        ctx.insert_func(
+            "Pick",
+            FuncSig {
+                may_fail: true,
+                reading: CallReading::Adapted,
+                storage: answered("call_Pick"),
+                ..FuncSig::new(vec![int(true, 32)], InferredType::Unknown)
+            },
+        );
+        ctx.insert_func(
+            "Size",
+            FuncSig {
+                reading: CallReading::Adapted,
+                storage: answered("call_Size"),
+                ..FuncSig::new(vec![int(true, 32)], int(true, 32))
+            },
+        );
+        ctx.insert_func(
+            "Count",
+            FuncSig {
+                may_fail: true,
+                reading: CallReading::Adapted,
+                ..FuncSig::new(vec![int(true, 32)], int(true, 32))
+            },
+        );
+        ctx.receives_failures = true;
+        ctx
+    }
+
+    /// The renames of [`adapted_ctx`]'s adapters to the functions the machine
+    /// declares.
+    fn adapted_renames() -> HashMap<&'static str, &'static str> {
+        [
+            ("Pick", "call_Pick"),
+            ("Size", "call_Size"),
+            ("Count", "call_Count"),
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    /// A C11 adapter is called as an algorithm is (docs/adr/0175, D11): handed
+    /// the statement's failure record last where it may fail, with no `_take`,
+    /// and read through the address it answers where it writes its value where
+    /// the machine holds it, never a value returned whole. Pinned by
+    /// `lower_c11_adapter_calls` and `c_adapted_call`.
+    #[test]
+    fn a_c11_adapter_is_handed_the_failure_record_and_read_through_its_answer() {
+        let ctx = adapted_ctx();
+        let renames = adapted_renames();
+        let lowered = |expr: &str| {
+            transpile_typed(expr, ExprTarget::C, &ctx, &renames, InferredType::Unknown)
+                .unwrap_or_else(|e| panic!("{expr} lowers for C: {e:?}"))
+        };
+        assert_eq!(
+            lowered("Pick(n)"),
+            "(*call_Pick(n, &sm->scratch.answered.call_Pick, &sce_failure_))"
+        );
+        assert_eq!(
+            lowered("Size(n)"),
+            "(*call_Size(n, &sm->scratch.answered.call_Size))"
+        );
+        assert_eq!(lowered("Count(n)"), "call_Count(n, &sce_failure_)");
+        // Two adapters in one expression, each answer in its own place.
+        let both = lowered("Size(n) + Count(n)");
+        for part in [
+            "(*call_Size(n, &sm->scratch.answered.call_Size))",
+            "call_Count(n, &sce_failure_)",
+        ] {
+            assert!(both.contains(part), "{part} in {both}");
+        }
+        assert!(!both.contains("_take("), "{both}");
+    }
+
+    /// One adapter that answers where the machine holds its value, called twice
+    /// in one expression, is refused by name: the second call would write its
+    /// answer over the first before the expression read it. Pinned by the
+    /// `answered` set of `lower_c11_adapter_call`.
+    #[test]
+    fn a_c11_adapter_answering_in_place_is_called_once_in_an_expression() {
+        let ctx = adapted_ctx();
+        let refusal = transpile_typed(
+            "Size(n) + Size(n)",
+            ExprTarget::C,
+            &ctx,
+            &adapted_renames(),
+            InferredType::Unknown,
+        )
+        .expect_err("a second answer would be written over the first");
+        assert!(
+            format!("{:?}", refusal.error).contains("a second call of `Size`"),
+            "{refusal:?}"
+        );
+        // An adapter that answers its value itself is called as often as written.
+        transpile_typed(
+            "Count(n) + Count(n)",
+            ExprTarget::C,
+            &ctx,
+            &adapted_renames(),
+            InferredType::Unknown,
+        )
+        .expect("a narrow answer is the call's own");
     }
 
     /// A field of the event's data reaches the Interpreter as untyped JSON, so
