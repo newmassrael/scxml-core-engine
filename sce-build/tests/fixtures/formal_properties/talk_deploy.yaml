@@ -1,0 +1,27 @@
+# docs/adr/0214, D6: an asker, an answerer and a reader in one causal group,
+# `talk`, each a machine of its own. What the asker and the answerer send by
+# their binding of `delivery: causal` is a change in the group, which comes to
+# each other machine of the view once, after each change its maker had
+# delivered (docs/adr/0085, section 3). No route is a machine: `#talk` names
+# the group's route, and the view names who reads it. The reader binds
+# nothing and makes no change.
+version: "1.0"
+topology:
+  hall:
+    machines:
+      asker:
+        source: talk_asker.scxml
+        bindings:
+          "#talk":
+            transport: local
+            delivery: causal
+            group: { name: talk, view: [hall/asker, hall/answerer, hall/reader] }
+      answerer:
+        source: talk_answerer.scxml
+        bindings:
+          "#talk":
+            transport: local
+            delivery: causal
+            group: { name: talk, view: [hall/asker, hall/answerer, hall/reader] }
+      reader:
+        source: talk_reader.scxml

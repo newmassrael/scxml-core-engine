@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D7: the reader of talk_deploy.yaml, searched with at
+     most two events arriving: the question and the answer, in any order.
+     Judged alone, each is an event from outside like any other; in the
+     product of talk_exploration.scxml each comes off the group, after each
+     change its maker had delivered. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="talk_reader_exploration">
+  <sce:machine src="talk_reader.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="talk.asked"/>
+    <sce:event name="talk.answered"/>
+  </sce:outside>
+</scxml>

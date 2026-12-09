@@ -676,6 +676,22 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$SHELF_STOCK_DISCHARGED" \
         "$SHELF_UNKEPT" \
         "SHELF-1 (<sce:always>): not judged: \`tally\` keeps it under what it assumes of its peers, and what it rests on does not stand: $SHELF_UNKEPT"
+    # docs/adr/0214, D6: an asker, an answerer and a reader in one causal
+    # group, a deployment of three machines. In the product each change one
+    # makes in the group comes to each other member off an instance of
+    # CausalGroup.tla, once and after each change its maker had delivered, so
+    # the reader delivers no answer before the question it answers
+    # (TALK-ORDER-1), which the reader judged alone, given the two in any
+    # order, does not keep; it holds within the most events to each machine
+    # and the most changes the group holds, each of which the search reaches.
+    # The answerer built with `eager` answers a prompt from outside before any
+    # question, and the reader breaks.
+    TALK_PRODUCT="holds within: the most events to \`asker\` (2); the most events to \`answerer\` (1); the most events to \`reader\` (2); the most changes a causal group holds (2) reached"
+    judge_properties talk_properties.scxml talk_exploration.scxml 0 \
+        "TALK-ORDER-1 (<sce:always>): $TALK_PRODUCT" \
+        "every property holds as judged"
+    judge_properties talk_properties.scxml talk_eager_exploration.scxml 1 \
+        "TALK-ORDER-1 (<sce:always>): violated"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
