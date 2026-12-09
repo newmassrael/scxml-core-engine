@@ -1460,7 +1460,9 @@ fn the_c11_machine_holds_an_ordered_map_in_a_type_of_its_order() {
         ),
         "a text key is handed over as its bytes:\n{header}"
     );
-    // A record key is handed over by value, in the type its unit declares.
+    // A record key is lent by the address the set holds it at, in the type its
+    // unit declares (docs/adr/0175, D11), and the set's type lends a key to its
+    // functions by its address.
     let peer_before = algorithm(
         "peer_before",
         &[("Peer", "peer.scxml")],
@@ -1488,11 +1490,10 @@ fn the_c11_machine_holds_an_ordered_map_in_a_type_of_its_order() {
         "a set ordered by its record key is generated:\n{printed}"
     );
     assert!(
-        header
-            .contains("return peer_before(*(const PeerPayload_t *)a, *(const PeerPayload_t *)b);")
+        header.contains("return peer_before((const PeerPayload_t *)a, (const PeerPayload_t *)b);")
             && header
-                .contains("SCE_SET_ORDERED_DECLARE(sce_static_set_PeerPayload_4_by_peer_before, "),
-        "a record key is handed over by value:\n{header}"
+                .contains("SCE_SET_WIDE_KEY_DECLARE(sce_static_set_PeerPayload_4_by_peer_before, "),
+        "a record key is lent by the address the set holds it at:\n{header}"
     );
 }
 

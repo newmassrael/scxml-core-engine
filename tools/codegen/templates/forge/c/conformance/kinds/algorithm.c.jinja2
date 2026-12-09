@@ -299,7 +299,9 @@ static void test_{{ f.name }}(void) {
 {% endif %}
         sce_map_core_t *const arg{{ ai }} = &arg{{ ai }}_held.core;
         for (size_t k = 0; k < cases[i].input_arg{{ ai }}_len; ++k) {
-            if ({{ held }}_{% if storage != "Inline" %}lent_{% endif %}put(&arg{{ ai }}_held, cases[i].input_arg{{ ai }}[k].key, cases[i].input_arg{{ ai }}[k].value)
+{# A record key is lent to the map's functions by its address (docs/adr/0175, D11,
+   `SCE_MAP_WIDE_KEY_DECLARE`); a number is handed as it is. #}
+            if ({{ held }}_{% if storage != "Inline" %}lent_{% endif %}put(&arg{{ ai }}_held, {% if arg_ty.map.key.record is defined %}&{% endif %}cases[i].input_arg{{ ai }}[k].key, cases[i].input_arg{{ ai }}[k].value)
                 != SCE_MAP_PUT_INSERTED) {
                 fprintf(stderr,
                     "FAIL: {{ label }} case %zu: arg{{ ai }} entry %zu is a key the saved map holds twice, or past its bound\n",

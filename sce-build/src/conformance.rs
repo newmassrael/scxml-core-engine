@@ -8560,8 +8560,10 @@ mod tests {
             );
             if lang == Language::C11 {
                 for held in [
-                    "SCE_MAP_DECLARE(sce_static_map_SchemaMapPeerPayload_uint64_4, \
+                    "SCE_MAP_WIDE_KEY_DECLARE(sce_static_map_SchemaMapPeerPayload_uint64_4, \
                      SchemaMapPeerPayload_t, uint64_t, 4u,",
+                    // docs/adr/0175, D11: the record key lent by its address.
+                    "_put(&arg0_held, &cases[i].input_arg0[k].key, ",
                     "static inline void SchemaMapPeerPayload_map_key(const void *key, \
                      sce_map_sink_t *sink) {",
                     "sce_static_map_SchemaMapPeerPayload_uint64_4_t arg0_held;",

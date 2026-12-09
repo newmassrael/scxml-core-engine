@@ -454,6 +454,10 @@ fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_w
         &text,
         &format!("{storage} *s, {total} *out, sce_forge_algorithm_failure_t *failure) {{\n"),
     );
+    // The machine lends the adapter its own record by its address, which the
+    // adapter reads through and never copies into its frame.
+    holds(&text, &format!("call_Bump__v(const {total} *p0, "));
+    holds(&text, "(s->l0).count = (*p0).count");
     holds(
         &text,
         "    memset(&(s->l0), 0, sizeof(s->l0)); (s->l0).count = ",

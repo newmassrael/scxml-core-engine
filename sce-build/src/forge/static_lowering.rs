@@ -2321,6 +2321,11 @@ pub struct MapWalk<'a> {
     /// text as other than the value that holds it binds as that read.
     pub item_is_text: bool,
     pub key_is_text: bool,
+    /// Whether the item, and the key, are as wide as their bounds, a text, a
+    /// byte string or a record, which a target that holds no such value in a
+    /// frame lends the body where the slot holds it (docs/adr/0175, D11).
+    pub item_is_wide: bool,
+    pub key_is_wide: bool,
     /// The index, spelled as a local, where the document names one.
     pub index: Option<&'a str>,
     /// Whether the item is a list, a map, a set or a record that holds one
@@ -4662,6 +4667,15 @@ pub trait StaticTarget {
         _part: MapUnitPart<'_>,
     ) -> Option<crate::forge::types::MapUnit> {
         None
+    }
+    /// The value of the type `ty` the function `function` of a map's unit
+    /// crossing ([`Self::map_unit`]) makes from `value`: a record of the
+    /// unit's type made from the machine's, which a put holds, or the machine's
+    /// record made from the unit's, which a read whole is (docs/adr/0108, D6
+    /// item 4). The call of the function on the value, which answers the record
+    /// it makes, where the target spells no other.
+    fn unit_crossed(&self, function: &str, _ty: &str, value: &str) -> String {
+        format!("{function}({value})")
     }
     /// The declarations a record of the schema `schema`, imported as `alias`,
     /// that a map holds in its unit's type `unit` ([`Self::map_unit`]) needs:
@@ -10767,7 +10781,7 @@ fn map_part(
     // record argument crosses ([`TypeCtx::map_units`]).
     let into_unit = |value: Receiving| match ctx.map_units.of_value(ty) {
         Some(unit) => Receiving {
-            text: format!("{}({})", unit.into, value.text),
+            text: target.unit_crossed(&unit.into, &unit.ty, &value.text),
             can_fail: value.can_fail,
         },
         None => value,
@@ -18017,12 +18031,13 @@ impl Rewrites<'_> {
     ) -> Option<String> {
         let name = name.trim();
         let unit = ctx.unit_held_name(name)?;
-        let copy = match ctx.value_of(name)?.ty {
+        let (copy, alias) = match ctx.value_of(name)?.ty {
             crate::forge::value_type::ValueType::Record { alias } => {
-                match self.schemas.get(&alias) {
+                let copy = match self.schemas.get(&alias) {
                     Some(schema) => self.target.record_copy(read, schema),
                     None => read.to_string(),
-                }
+                };
+                (copy, alias)
             }
             crate::forge::value_type::ValueType::Scalar(_)
             | crate::forge::value_type::ValueType::Text { .. }
@@ -18036,7 +18051,8 @@ impl Rewrites<'_> {
             | crate::forge::value_type::ValueType::Param { .. }
             | crate::forge::value_type::ValueType::Inductive { .. } => return None,
         };
-        Some(format!("{}({copy})", unit.back))
+        let own = self.target.record_type(self.machine, &alias);
+        Some(self.target.unit_crossed(&unit.back, &own, &copy))
     }
 
     /// The calls of `text` that hand an algorithm a record or a list, found in the
@@ -23828,14 +23844,17 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
     }
 }
 
-/// Whether a C11 map whose value is of `ty` is put a value no local of the
-/// statement holds (docs/adr/0175, D11, [`StaticTarget::map_write`]): a text,
-/// a byte string and a record, which are as wide as their bounds, are made in
-/// the machine's scratch and put where the map holds them; a number, a `bool`
-/// and a value of an enum are narrow. No other value is put this way: a value
-/// held in place is put by `_put_entry` already, and an optional value and a
-/// union are no value a map holds.
-fn c11_map_value_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
+/// Whether a key or a value of type `ty` a map holds is as wide as its bound,
+/// and so, for a C11 map's statement that hands it the map, one no local of
+/// the statement holds (docs/adr/0175, D11,
+/// [`StaticTarget::map_write`]): a text, a byte string and a record, which are
+/// as wide as their bounds, are made in the machine's scratch, a value put where
+/// the map holds it and a key lent to the functions of the map's type by a
+/// pointer to it (`SCE_MAP_WIDE_KEY_DECLARE`, `sce/c/forge/map.h`); a number,
+/// a `bool` and a value of an enum are narrow. No other value is put this way:
+/// a value held in place is put by `_put_entry` already, and an optional value
+/// and a union are no key or value a map holds.
+fn map_part_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
     use crate::forge::value_type::ValueType;
     match ty {
         ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::Record { .. } => true,
@@ -23849,51 +23868,6 @@ fn c11_map_value_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
         | ValueType::Param { .. }
         | ValueType::Inductive { .. } => false,
     }
-}
-
-/// The statements that reach the place at the end of `path` from the map
-/// variable `root` for a C11 statement that writes through it (docs/adr/0108,
-/// D12 rules 1 to 3), and that place as an lvalue: each key computed into a
-/// local of its map's key type, a key that fails ending the block through
-/// `failed`, and the value at it reached where the map holds it through
-/// `sce_map_value_mut`, which touches no index, no order and no free list, a
-/// key the map does not hold ending the block through `absent` before anything
-/// is written; each field of a record reached where the record stands. Each
-/// key is read once, before anything is written. The statements stand in a
-/// block that holds `sce_failure_`. `None` for a key of a map that holds none.
-fn c11_nested_place(
-    root: &str,
-    path: &[MapPathStep<'_>],
-    failed: &str,
-    absent: &str,
-) -> Option<(Vec<String>, String)> {
-    let mut lines = Vec::new();
-    let mut at = format!("({root})");
-    for (depth, step) in path.iter().enumerate() {
-        match step {
-            MapPathStep::Key { map, key, held } => {
-                // Each part named by the type of the map's own name
-                // ([`c11_map_type_decl`]).
-                if held.is_empty() {
-                    return None;
-                }
-                let held = held.trim_end_matches("_t");
-                let key = c11_map_part_value(&map.map_key()?.ty, key);
-                lines.push(format!("{held}_key_t sce_key_{depth}_ = {key};"));
-                lines.push(format!("if (sce_failure_.failed) {{ {failed} return; }}"));
-                lines.push(format!(
-                    "{held}_value_t *sce_held_{depth}_ = \
-                     sce_map_value_mut(&{at}, &sce_key_{depth}_, NULL);"
-                ));
-                lines.push(format!(
-                    "if (sce_held_{depth}_ == NULL) {{ {absent} return; }}"
-                ));
-                at = format!("(*sce_held_{depth}_)");
-            }
-            MapPathStep::Field(field) => at = format!("{at}.{field}"),
-        }
-    }
-    Some((lines, at))
 }
 
 /// What holds a field a C11 key's canonical bytes are written from
@@ -24192,7 +24166,12 @@ pub(crate) fn c11_ordered_map_type_decl(
 /// `SCE_MAP_HOLDING_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE`), whatever
 /// its value holds, handed the function
 /// [`c11_map_order_def`] declares for the order and the key; `None` is the
-/// order the keys were put.
+/// order the keys were put. A map of a key as wide as its bound, a text, a
+/// byte string or a record, is declared by the macro of its shape that lends
+/// the key by a pointer to it (`SCE_MAP_WIDE_KEY_DECLARE`,
+/// `SCE_MAP_NESTED_WIDE_KEY_DECLARE`, `SCE_MAP_HOLDING_WIDE_KEY_DECLARE` and
+/// `SCE_SET_WIDE_KEY_DECLARE`, docs/adr/0175, D11), handed the comparison or
+/// NULL.
 fn c11_map_type_decl_holding(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
@@ -24205,12 +24184,25 @@ fn c11_map_type_decl_holding(
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     let held_key = key.0;
     let feed = c11_map_key_feed(key)?;
-    let (ordered, before) = match order {
-        Some(order) => (
+    // docs/adr/0175, D11: a key as wide as its bound is lent to the functions
+    // of the type by a pointer to it, by the macro of the shape that takes the
+    // comparison always, NULL for the order the keys were put.
+    let (ordered, before) = match (order, c11_map_key_is_lent(key.1)) {
+        (order, true) => (
+            "_WIDE_KEY",
+            format!(
+                ", {}",
+                order.map_or_else(
+                    || "NULL".to_string(),
+                    |order| c11_map_order_before(order, held_key)
+                )
+            ),
+        ),
+        (Some(order), false) => (
             "_ORDERED",
             format!(", {}", c11_map_order_before(order, held_key)),
         ),
-        None => ("", String::new()),
+        (None, false) => ("", String::new()),
     };
     let (declared, shape) = match (value, holds) {
         (Some(value), C11MapValue::Keyed) => (
@@ -24260,6 +24252,29 @@ fn c11_map_type_decl_holding(
     ))
 }
 
+/// Whether the functions of a C11 map's type take its key, of the part type
+/// `ty`, by a pointer to it (docs/adr/0175, D11, `SCE_MAP_WIDE_KEY_DECLARE`):
+/// a text, a byte string and a record, which are as wide as their bounds, as
+/// [`map_part_is_wide`] says of the key a statement hands the map. A
+/// number, a `bool` and a value of an enum are taken as they are.
+fn c11_map_key_is_lent(ty: &crate::forge::model::AlgorithmValueType) -> bool {
+    use crate::forge::model::AlgorithmValueType;
+    match ty {
+        AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Record { .. } => true,
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => false,
+    }
+}
+
 /// The saved form of the C11 map or set type `ty` ([`c11_map_type`],
 /// declared by [`c11_map_type_decl`]) of keys of the part `key`, values of the
 /// part `value` (`None` for a set), bounded by `capacity`, each part the C type
@@ -24291,11 +24306,18 @@ fn c11_map_saved_def(
     let held_key = key.0;
     // A part no map of C11 holds has no declaration, and so no saved form.
     c11_map_key_feed(key)?;
+    // The key as the functions of the map's type take it: a wide one by its
+    // address (docs/adr/0175, D11).
+    let key_arg = if c11_map_key_is_lent(key.1) {
+        "&key"
+    } else {
+        "key"
+    };
     // The entry a saved entry's key is put as, refused where the map holds the
     // key already.
     let put_line = |put_args: &str| {
         format!(
-            "        if ({prefix}_put(into, {put_args}) != SCE_MAP_PUT_INSERTED) {{\n            \
+            "        if ({prefix}_put(into, {key_arg}{put_args}) != SCE_MAP_PUT_INSERTED) {{\n            \
              return sce_saved_refuse(err, \"'%s' holds a key an entry before it holds\", entry_what);\n        \
              }}\n"
         )
@@ -24335,7 +24357,7 @@ fn c11_map_saved_def(
                 ),
                 format!(
                     "        {{\n            sce_map_put_outcome_t outcome;\n            \
-                     {held} *value = {prefix}_put_entry(into, key, &outcome);\n            \
+                     {held} *value = {prefix}_put_entry(into, {key_arg}, &outcome);\n            \
                      sce_jiter_t pair;\n            sce_jv_t part;\n            \
                      char part_what[SCE_SAVED_AT_LEN];\n            \
                      if (value == NULL || outcome != SCE_MAP_PUT_INSERTED) {{\n                \
@@ -24355,7 +24377,7 @@ fn c11_map_saved_def(
             let read = c11_map_part_saved_read(part, "part", "part_what", "value", "value_at")?;
             (
                 format!("        {} value;\n", part.0),
-                put_line("key, value"),
+                put_line(", value"),
                 format!(
                     "sce_jw_begin_array(w);\n        sce_jw_element(w);\n        {}\n        \
                      sce_jw_element(w);\n        {}\n        sce_jw_end_array(w);",
@@ -24376,7 +24398,7 @@ fn c11_map_saved_def(
         }
         None => (
             String::new(),
-            put_line("key"),
+            put_line(""),
             c11_map_part_saved_write(key, "slot->key")?,
             String::new(),
         ),
@@ -24522,11 +24544,15 @@ pub(crate) enum CWhole {
     },
     /// `<function>(from)`: a value of the machine made from `from`, a place
     /// of a value as a unit declares it, by a function of the machine that
-    /// writes it where it stands (`<function>(&made, &from)`).
+    /// writes it where it stands (`<function>(&made, &from)`), or a value of
+    /// a unit's type made so from the machine's. A `from` that is a whole
+    /// value no place holds is made first at `staged`, a place of the
+    /// machine's scratch, and read from there.
     Made {
         ty: String,
         function: String,
         from: String,
+        staged: Option<String>,
     },
 }
 
@@ -24637,7 +24663,15 @@ pub(crate) fn c11_put(wholes: Option<&CWholes>, dest: &str, value: &str) -> Stri
                 None => started,
             }
         }
-        Some(CWhole::Made { function, from, .. }) => format!("{function}(&({dest}), &{from});"),
+        Some(CWhole::Made {
+            function,
+            from,
+            staged,
+            ..
+        }) => match staged {
+            Some(at) => format!("{} {function}(&({dest}), &({at}));", put(&at, &from)),
+            None => format!("{function}(&({dest}), &{from});"),
+        },
     }
 }
 
@@ -24811,9 +24845,15 @@ pub struct CTarget {
     /// no place.
     wholes: Option<CWholes>,
     /// docs/adr/0175, D11: the type of each value a statement makes in the
-    /// machine before a place takes it whole: one that can fail, and one that
-    /// reads the place it is written to ([`Self::write_whole`]).
-    made: std::sync::Mutex<BTreeSet<String>>,
+    /// machine before a place takes it or a function is lent it, by the member
+    /// of the machine's scratch it is made in: [`C11_MADE`], a value that can
+    /// fail or that reads the place it is written to ([`Self::write_whole`]);
+    /// [`C11_KEYED`], a key as wide as its bound a map's statement lends the
+    /// functions of the map's type ([`Self::key_place`]); [`C11_CROSSING`], a
+    /// whole value a crossing into a unit's type reads ([`Self::crossed`]);
+    /// and [`C11_ARGUED`], the machine's record an argument of a call is lent
+    /// as ([`StaticTarget::state_argument`]).
+    made: std::sync::Mutex<BTreeMap<&'static str, BTreeSet<(String, String)>>>,
 }
 
 /// What lowers the arguments of a host action ([`target_for`]): the one thing a
@@ -24883,7 +24923,7 @@ impl CTarget {
             machine: machine.to_string(),
             match_defs: std::sync::Mutex::new(Vec::new()),
             wholes: Some(CWholes::default()),
-            made: std::sync::Mutex::new(BTreeSet::new()),
+            made: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -24896,7 +24936,7 @@ impl CTarget {
             machine: String::new(),
             match_defs: std::sync::Mutex::new(Vec::new()),
             wholes: None,
-            made: std::sync::Mutex::new(BTreeSet::new()),
+            made: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -24944,12 +24984,12 @@ impl CTarget {
         self.spelled(text, whole)
     }
 
-    /// The value `value` a map whose value is of `ty` is put, as the
-    /// machine's scratch takes it whole ([`StaticTarget::map_write`]): a text and a
-    /// byte string, already held to the bound of `ty`, as the buffer of that
-    /// bound filled where it stands ([`c11_fill_text`], [`c11_fill_bytes`]),
-    /// and a record as it is (docs/adr/0175, D11).
-    fn map_value_whole(&self, ty: &crate::forge::value_type::ValueType, value: &str) -> String {
+    /// The key or the value `value` of type `ty` a map's statement hands the
+    /// map, as the machine's scratch takes it whole ([`StaticTarget::map_write`]):
+    /// a text and a byte string, already held to the bound of `ty`, as the buffer
+    /// of that bound filled where it stands ([`c11_fill_text`],
+    /// [`c11_fill_bytes`]), and a record as it is (docs/adr/0175, D11).
+    fn map_part_whole(&self, ty: &crate::forge::value_type::ValueType, value: &str) -> String {
         use crate::forge::value_type::ValueType;
         match ty {
             ValueType::Text { max } => self.record_string_runtime(max.max, value),
@@ -25025,11 +25065,176 @@ impl CTarget {
     /// scratch ([`StaticTarget::scratch`]). A statement writes one place at a
     /// time, so one member of each type serves every statement.
     fn made_place(&self, ty: &str) -> String {
+        self.made_in(C11_MADE, ty)
+    }
+
+    /// The member of the scratch's member `within` that holds a value of the
+    /// type `ty` ([`Self::made`]), which the machine's code reaches through
+    /// `sm`.
+    fn made_in(&self, within: &'static str, ty: &str) -> String {
+        self.made_as(within, ty, &c11_lifted_member(ty))
+    }
+
+    /// The member `member` of the scratch's member `within`, which holds a
+    /// value of the type `ty` ([`Self::made`]).
+    fn made_as(&self, within: &'static str, ty: &str, member: &str) -> String {
         self.made
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(ty.to_string());
-        format!("sm->scratch.{C11_MADE}.{}", c11_lifted_member(ty))
+            .entry(within)
+            .or_default()
+            .insert((ty.to_string(), member.to_string()));
+        format!("sm->scratch.{within}.{member}")
+    }
+
+    /// Where the machine makes a key of the type `ty` as wide as its bound
+    /// before a map's statement lends it to the functions of the map's type by
+    /// a pointer to it (docs/adr/0175, D11, `SCE_MAP_WIDE_KEY_DECLARE`): a
+    /// member of the union [`C11_KEYED`] of its scratch, apart from
+    /// [`C11_MADE`], since the value the same statement puts is made there
+    /// while the key is held. Each key is lent once and the statement is done
+    /// with it before the next key is made, so one member of each type serves
+    /// every key of every depth.
+    fn key_place(&self, ty: &str) -> String {
+        self.made_in(C11_KEYED, ty)
+    }
+
+    /// The value of the type `ty` the function `function` makes from
+    /// `value`, which writes it where its place stands and reads `value`
+    /// through a pointer to it (`void f(T *made, const U *from)`,
+    /// docs/adr/0175, D11), kept as a whole a place takes by calling the
+    /// function ([`CWhole::Made`]). A `value` that is itself a whole value no
+    /// place holds, the payload's record made whole, is made first in the
+    /// machine's scratch ([`C11_CROSSING`]), and the function reads it there,
+    /// so no frame holds it.
+    fn crossed(&self, function: &str, ty: &str, value: &str) -> String {
+        let staged = self
+            .whole_of(value)
+            .map(|whole| self.made_in(C11_CROSSING, whole.ty()));
+        let from = if staged.is_some() {
+            value.to_string()
+        } else {
+            format!("({value})")
+        };
+        self.spelled(
+            format!("{function}({value})"),
+            CWhole::Made {
+                ty: ty.to_string(),
+                function: function.to_string(),
+                from,
+                staged,
+            },
+        )
+    }
+
+    /// The argument `held`, a record, a union or an optional record of the
+    /// machine, as a call lends it to the adapter that takes it
+    /// ([`StaticTarget::state_adapter`], docs/adr/0175, D11): the address of
+    /// the place that holds it. A record a walk binds in its unit's type and
+    /// crosses back into the machine's ([`Rewrites::unit_held_whole`]) is held
+    /// by no place: it is made, where the expression stands, in the member of
+    /// the scratch's [`C11_ARGUED`] the argument's placeholder names, which no
+    /// other argument of the expression shares, and lent from there.
+    fn lent_argument(&self, arg: &StateArg, held: &str) -> String {
+        match self.whole_of(held) {
+            Some(CWhole::Made {
+                ty,
+                function,
+                from,
+                staged: None,
+            }) => {
+                let at = self.made_as(
+                    C11_ARGUED,
+                    &ty,
+                    &format!("{}{}", c11_lifted_member(&ty), arg.placeholder),
+                );
+                format!("({function}(&({at}), &{from}), &({at}))")
+            }
+            _ => format!("&({held})"),
+        }
+    }
+
+    /// The statements that hold the key `key` of type `ty` a statement of the
+    /// C11 map type of the prefix `prefix` hands the functions of that type
+    /// (docs/adr/0175, D11), the argument such a function takes it as, and its
+    /// address: a narrow key in the local `local` of the map's key type, handed
+    /// as it is; a key as wide as its bound, a text, a byte string or a record,
+    /// made in the machine's scratch ([`Self::key_place`]) and lent by its
+    /// address, as the type takes it ([`c11_map_type_decl_holding`]).
+    fn map_key_lent(
+        &self,
+        prefix: &str,
+        ty: &crate::forge::value_type::ValueType,
+        key: &str,
+        local: &str,
+    ) -> (String, String, String) {
+        if map_part_is_wide(ty) {
+            let keyed = self.key_place(&format!("{prefix}_key_t"));
+            let lent = format!("&({keyed})");
+            (
+                self.put(&keyed, &self.map_part_whole(ty, key)),
+                lent.clone(),
+                lent,
+            )
+        } else {
+            (
+                format!("{prefix}_key_t {local} = {};", c11_map_part_value(ty, key)),
+                local.to_string(),
+                format!("&{local}"),
+            )
+        }
+    }
+
+    /// The statements that reach the place at the end of `path` from the map
+    /// variable `root` for a C11 statement that writes through it (docs/adr/0108,
+    /// D12 rules 1 to 3), and that place as an lvalue: each key held as the
+    /// map's type takes it ([`Self::map_key_lent`]), a key that fails ending
+    /// the block through `failed`, and the value at it reached where the map
+    /// holds it through `sce_map_value_mut`, which touches no index, no order
+    /// and no free list, a key the map does not hold ending the block through
+    /// `absent` before anything is written; each field of a record reached
+    /// where the record stands. Each key is read once, before anything is
+    /// written. The statements stand in a block that holds `sce_failure_`.
+    /// `None` for a key of a map that holds none.
+    fn nested_place(
+        &self,
+        root: &str,
+        path: &[MapPathStep<'_>],
+        failed: &str,
+        absent: &str,
+    ) -> Option<(Vec<String>, String)> {
+        let mut lines = Vec::new();
+        let mut at = format!("({root})");
+        for (depth, step) in path.iter().enumerate() {
+            match step {
+                MapPathStep::Key { map, key, held } => {
+                    // Each part named by the type of the map's own name
+                    // ([`c11_map_type_decl`]).
+                    if held.is_empty() {
+                        return None;
+                    }
+                    let held = held.trim_end_matches("_t");
+                    let (key_line, _, key_at) = self.map_key_lent(
+                        held,
+                        &map.map_key()?.ty,
+                        key,
+                        &format!("sce_key_{depth}_"),
+                    );
+                    lines.push(key_line);
+                    lines.push(format!("if (sce_failure_.failed) {{ {failed} return; }}"));
+                    lines.push(format!(
+                        "{held}_value_t *sce_held_{depth}_ = \
+                         sce_map_value_mut(&{at}, {key_at}, NULL);"
+                    ));
+                    lines.push(format!(
+                        "if (sce_held_{depth}_ == NULL) {{ {absent} return; }}"
+                    ));
+                    at = format!("(*sce_held_{depth}_)");
+                }
+                MapPathStep::Field(field) => at = format!("{at}.{field}"),
+            }
+        }
+        Some((lines, at))
     }
 
     /// The block that makes `value`, which can fail, in `made`, a place of
@@ -25370,13 +25575,12 @@ impl StaticTarget for CTarget {
             // 1 and 4): never copied, and written where it stands when the
             // parameter is `inout`.
             StaticSlot::Map(_) => format!("&({held}).core"),
-            StaticSlot::OptionalRecord(alias) => {
-                let elem = c11_optional_elem(&self.record_type(machine, alias))
-                    .expect("a record type is the element of an optional record");
-                match arg.code {
-                    'n' => format!("sce_optional_{elem}_none()"),
-                    _ => held.to_string(),
-                }
+            // docs/adr/0175, D11: a record, a union and an optional record are
+            // lent by the address of the place the machine holds them in, and
+            // `null` as no value at all ([`Self::state_adapter`]).
+            StaticSlot::OptionalRecord(_) if arg.code == 'n' => "NULL".to_string(),
+            StaticSlot::Record(_) | StaticSlot::Union(_) | StaticSlot::OptionalRecord(_) => {
+                self.lent_argument(arg, held)
             }
             _ => held.to_string(),
         }
@@ -25483,12 +25687,13 @@ impl StaticTarget for CTarget {
                         &|alias| Some(machine_record(alias)),
                         &|dest, value| self.put(dest, value),
                     )?);
-                    declarations.push(format!("{machine} {p}"));
-                    // Made where the machine holds the adapter's storage and lent
-                    // by its address, as the algorithm takes a union
+                    // Lent by the machine where it holds the union, and made
+                    // where the machine holds the adapter's storage and lent by
+                    // its address, as the algorithm takes a union
                     // (docs/adr/0175, D11).
+                    declarations.push(format!("const {machine} *{p}"));
                     let lent = c11_adapter_lent(index);
-                    prelude.push_str(&format!("    {map}(&{lent}, &{p});\n"));
+                    prelude.push_str(&format!("    {map}(&{lent}, {p});\n"));
                     arguments.push(format!("&{lent}"));
                 }
                 AdapterParam::Scalar(SceType::Enum(reference)) => {
@@ -25543,12 +25748,18 @@ impl StaticTarget for CTarget {
                     } else {
                         machine_record(alias)
                     };
-                    declarations.push(format!("{held} {p}"));
-                    // The algorithm's record, made where the machine holds the
-                    // adapter's storage, field by field, and lent by its address,
-                    // as the algorithm takes a record (docs/adr/0175, D11).
-                    let record =
-                        record_of(alias, algorithm_record(alias)?, &p, Crossing::ToAlgorithm)?;
+                    // Lent by the machine where it holds the record
+                    // ([`Self::state_argument`]); the algorithm's record, made
+                    // where the machine holds the adapter's storage, field by
+                    // field, and lent by its address, as the algorithm takes a
+                    // record (docs/adr/0175, D11).
+                    declarations.push(format!("const {held} *{p}"));
+                    let record = record_of(
+                        alias,
+                        algorithm_record(alias)?,
+                        &format!("(*{p})"),
+                        Crossing::ToAlgorithm,
+                    )?;
                     let lent = c11_adapter_lent(index);
                     prelude.push_str(&format!("    {}\n", self.put(&lent, &record)));
                     arguments.push(format!("&{lent}"));
@@ -25570,27 +25781,35 @@ impl StaticTarget for CTarget {
                     // optional record (docs/adr/0175, D11).
                     let lent = if matches!(*code, 'n' | 'o') {
                         declarations.push(format!(
-                            "{} {p}",
+                            "const {} *{p}",
                             self.optional_record_type(spec.machine, alias)?
                         ));
-                        let record = record_of(
-                            alias,
-                            algorithm.clone(),
-                            &format!("{p}.value"),
-                            Crossing::ToAlgorithm,
-                        )?;
-                        let then = self.optional_some(&algorithm, &record)?;
                         let otherwise = self.optional_none(&algorithm)?;
-                        let cond = format!("{p}.present");
-                        self.spelled(
-                            format!("({cond} ? {then} : {otherwise})"),
-                            CWhole::Choice {
-                                ty: c11_optional_type(&algorithm)?,
-                                cond,
-                                then,
-                                otherwise,
-                            },
-                        )
+                        if *code == 'n' {
+                            // `null` is handed as no value at all (NULL,
+                            // [`Self::state_argument`]): the algorithm is lent
+                            // the absent one.
+                            prelude.push_str(&format!("    (void){p};\n"));
+                            otherwise
+                        } else {
+                            let record = record_of(
+                                alias,
+                                algorithm.clone(),
+                                &format!("(*{p}).value"),
+                                Crossing::ToAlgorithm,
+                            )?;
+                            let then = self.optional_some(&algorithm, &record)?;
+                            let cond = format!("(*{p}).present");
+                            self.spelled(
+                                format!("({cond} ? {then} : {otherwise})"),
+                                CWhole::Choice {
+                                    ty: c11_optional_type(&algorithm)?,
+                                    cond,
+                                    then,
+                                    otherwise,
+                                },
+                            )
+                        }
                     } else {
                         let held = if *code == 'p' {
                             let event = spec.payload_events.get(alias)?;
@@ -25604,9 +25823,13 @@ impl StaticTarget for CTarget {
                         } else {
                             machine_record(alias)
                         };
-                        declarations.push(format!("{held} {p}"));
-                        let record =
-                            record_of(alias, algorithm.clone(), &p, Crossing::ToAlgorithm)?;
+                        declarations.push(format!("const {held} *{p}"));
+                        let record = record_of(
+                            alias,
+                            algorithm.clone(),
+                            &format!("(*{p})"),
+                            Crossing::ToAlgorithm,
+                        )?;
                         self.optional_some(&algorithm, &record)?
                     };
                     let place = c11_adapter_lent(index);
@@ -25653,14 +25876,19 @@ impl StaticTarget for CTarget {
                         "{} {p}",
                         self.record_list_view(&machine_record(alias))?
                     ));
+                    // Each record written where the storage's element stands
+                    // (docs/adr/0175, D11).
                     prelude.push_str(&format!(
-                        "    /* Every list a call lends is held to {bound}, the bound of this storage. */\n    if ({p}.len > {bound}u) {{\n        SCE_UNREACHED();\n    }}\n    for (size_t i = 0; i < {p}.len; ++i) {{\n        s->a{index}[i] = {};\n    }}\n",
-                        record_of(
-                            alias,
-                            algorithm.clone(),
-                            &format!("{p}.data[i]"),
-                            Crossing::ToAlgorithm
-                        )?
+                        "    /* Every list a call lends is held to {bound}, the bound of this storage. */\n    if ({p}.len > {bound}u) {{\n        SCE_UNREACHED();\n    }}\n    for (size_t i = 0; i < {p}.len; ++i) {{\n        {}\n    }}\n",
+                        self.put(
+                            &format!("s->a{index}[i]"),
+                            &record_of(
+                                alias,
+                                algorithm.clone(),
+                                &format!("{p}.data[i]"),
+                                Crossing::ToAlgorithm
+                            )?
+                        )
                     ));
                     arguments.push(format!(
                         "({}_view_t){{ .data = s->a{index}, .len = {p}.len }}",
@@ -25798,6 +26026,7 @@ impl StaticTarget for CTarget {
                             ty: ty.clone(),
                             function: union_out.clone()?,
                             from: format!("({from})"),
+                            staged: None,
                         },
                     )
                 }
@@ -27051,14 +27280,29 @@ impl StaticTarget for CTarget {
     // the colours of its slot's roles (docs/adr/0086, section 8.5 (e)), and apart from
     // them: a loop's copy is live through a `<send>` in its body.
     fn scratch(&self, machine: &str, sites: &[ScratchSite]) -> Option<Scratch> {
-        let made: Vec<String> = self
+        let made_in: BTreeMap<&'static str, Vec<String>> = self
             .made
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .map(|ty| format!("{ty} {};", c11_lifted_member(ty)))
+            .map(|(within, types)| {
+                (
+                    *within,
+                    types
+                        .iter()
+                        .map(|(ty, member)| format!("{ty} {member};"))
+                        .collect(),
+                )
+            })
             .collect();
-        if sites.is_empty() && made.is_empty() {
+        let members_of = |within: &str| made_in.get(within).cloned().unwrap_or_default();
+        let (made, keyed, crossing, argued) = (
+            members_of(C11_MADE),
+            members_of(C11_KEYED),
+            members_of(C11_CROSSING),
+            members_of(C11_ARGUED),
+        );
+        if sites.is_empty() && made_in.is_empty() {
             return None;
         }
         let mut defs = Vec::new();
@@ -27175,6 +27419,34 @@ impl StaticTarget for CTarget {
         // value made of a lifted one reads it.
         if !made.is_empty() {
             parts.push(union(&made, C11_MADE));
+        }
+        // docs/adr/0175, D11: a key as wide as its bound, made before the value
+        // the same statement puts and lent while that value is made, so apart
+        // from the union the value is made in.
+        if !keyed.is_empty() {
+            parts.push(union(&keyed, C11_KEYED));
+        }
+        // docs/adr/0175, D11: a whole value a crossing into a unit's type reads,
+        // made before the crossing writes the key or the value it makes, so
+        // apart from the unions those are made in. A crossing reads one such
+        // value, of a schema whose fields hold no record, so one member of each
+        // type serves every crossing.
+        if !crossing.is_empty() {
+            parts.push(union(&crossing, C11_CROSSING));
+        }
+        // docs/adr/0175, D11: the machine's record each argument of a call is
+        // lent as, made while the expression is evaluated, every argument of
+        // which is live until the call: a member of each argument, none
+        // overlapping another.
+        if !argued.is_empty() {
+            parts.push(format!(
+                "    struct {{\n{}\n    }} {C11_ARGUED};",
+                argued
+                    .iter()
+                    .map(|member| format!("        {member}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
         }
         Some(Scratch {
             defs,
@@ -27631,7 +27903,7 @@ impl StaticTarget for CTarget {
     // built in it ([`map_part`]).
     //
     // A write through a map held at a key of another (docs/adr/0108, D12) first
-    // reaches that map where it stands ([`c11_nested_place`]), each key on the
+    // reaches that map where it stands ([`Self::nested_place`]), each key on the
     // way read once and an absent one ending the block before anything is
     // written, and then writes it as a map variable is written, by the
     // functions of the map's own type. A value held in place, a list, a map or
@@ -27644,31 +27916,32 @@ impl StaticTarget for CTarget {
             return None;
         }
         let prefix = write.ty.trim_end_matches("_t");
-        let key = c11_map_part_value(&write.place.map_key()?.ty, write.key);
         let mut lines = vec!["{ sce_forge_algorithm_failure_t sce_failure_ = {0};".to_string()];
         let reached;
         let map = if write.path.is_empty() {
             write.map
         } else {
             let (path, place) =
-                c11_nested_place(write.map, write.path, write.failed, write.absent)?;
+                self.nested_place(write.map, write.path, write.failed, write.absent)?;
             lines.extend(path);
             reached = place;
             reached.as_str()
         };
-        lines.push(format!("{prefix}_key_t sce_key = {key};"));
+        let (key_line, sce_key, _) =
+            self.map_key_lent(prefix, &write.place.map_key()?.ty, write.key, "sce_key");
+        lines.push(key_line);
         let failure = || format!("if (sce_failure_.failed) {{ {} return; }}", write.failed);
         let mut failure_checked = false;
         let wide_value = write
             .place
             .map_value()
-            .is_some_and(|value| c11_map_value_is_wide(&value.ty));
+            .is_some_and(|value| map_part_is_wide(&value.ty));
         let call = match write.op {
             MapOp::Put { value: Some(value) } if write.in_place => {
                 lines.push(failure());
                 failure_checked = true;
                 lines.push("sce_map_put_outcome_t sce_put_;".to_string());
-                let entry = format!("{prefix}_put_entry(&({map}), sce_key, &sce_put_)");
+                let entry = format!("{prefix}_put_entry(&({map}), {sce_key}, &sce_put_)");
                 // The empty value (rule 4) is the one `_put_entry` leaves; a
                 // variable named is taken into it whole.
                 if write.empty {
@@ -27692,14 +27965,14 @@ impl StaticTarget for CTarget {
             // read before the map is touched, and then put where the map holds
             // it; never a local of the statement, nor a value handed to `_put`.
             MapOp::Put { value: Some(value) } if wide_value => {
-                let value = self.map_value_whole(&write.place.map_value()?.ty, value);
+                let value = self.map_part_whole(&write.place.map_value()?.ty, value);
                 let made = self.made_place(&format!("{prefix}_value_t"));
                 lines.push(self.put(&made, &value));
                 lines.push(failure());
                 failure_checked = true;
                 lines.push("sce_map_put_outcome_t sce_put_;".to_string());
                 lines.push(format!(
-                    "{prefix}_value_t *sce_entry = {prefix}_put_entry(&({map}), sce_key, &sce_put_);"
+                    "{prefix}_value_t *sce_entry = {prefix}_put_entry(&({map}), {sce_key}, &sce_put_);"
                 ));
                 lines.push(format!("if (sce_entry != NULL) {{ *sce_entry = {made}; }}"));
                 "sce_put_".to_string()
@@ -27707,10 +27980,10 @@ impl StaticTarget for CTarget {
             MapOp::Put { value: Some(value) } => {
                 let value = c11_map_part_value(&write.place.map_value()?.ty, value);
                 lines.push(format!("{prefix}_value_t sce_value = {value};"));
-                format!("{prefix}_put(&({map}), sce_key, sce_value)")
+                format!("{prefix}_put(&({map}), {sce_key}, sce_value)")
             }
-            MapOp::Put { value: None } => format!("{prefix}_put(&({map}), sce_key)"),
-            MapOp::Remove => format!("{prefix}_remove(&({map}), sce_key)"),
+            MapOp::Put { value: None } => format!("{prefix}_put(&({map}), {sce_key})"),
+            MapOp::Remove => format!("{prefix}_remove(&({map}), {sce_key})"),
         };
         if !failure_checked {
             lines.push(failure());
@@ -27741,12 +28014,12 @@ impl StaticTarget for CTarget {
         Some(lines.join(" "))
     }
     // A list held at a key of a map, or in a field of a record held there, is
-    // reached where it stands ([`c11_nested_place`], docs/adr/0108, D12) and
+    // reached where it stands ([`Self::nested_place`], docs/adr/0108, D12) and
     // appended to as a list variable is, in a block of its own: a full list
     // ends the block through `full`, and a value that fails through `failed`
     // before the list's length moves.
     fn nested_append(&self, at: &NestedWrite<'_>, capacity: u32, value: &str) -> Option<String> {
-        let (path, list) = c11_nested_place(at.root, at.path, at.failed, at.absent)?;
+        let (path, list) = self.nested_place(at.root, at.path, at.failed, at.absent)?;
         Some(format!(
             "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {} \
              if ({list}.len >= {capacity}u) {{ {} return; }} {list}.data[{list}.len] = {value}; \
@@ -27759,7 +28032,7 @@ impl StaticTarget for CTarget {
     // ... and emptied where it stands, a list as a list variable is and a map
     // or a set as a map variable is.
     fn nested_clear(&self, at: &NestedWrite<'_>) -> Option<String> {
-        let (path, held) = c11_nested_place(at.root, at.path, at.failed, at.absent)?;
+        let (path, held) = self.nested_place(at.root, at.path, at.failed, at.absent)?;
         let cleared = if at.place.is_keyed() {
             self.map_clear(&held)
         } else {
@@ -27862,11 +28135,27 @@ impl StaticTarget for CTarget {
         // Each part named by the type of the map's own name
         // ([`c11_map_type_decl`]): its slot, its key and its value.
         let stem = walk.ty.trim_end_matches("_t");
-        let bind = |local: &str, member: &str, text: bool| {
+        // docs/adr/0175, D11: a value as wide as its bound, a byte string or a
+        // record, is lent where the slot holds it, through its address, which
+        // the body reads it through and never copies: the map the loop walks is
+        // one nothing in the body writes, or the copy of it the machine holds
+        // for the loop. A text is read as the text its buffer holds.
+        let bind = |local: &str, member: &str, text: bool, wide: bool| {
             if text {
                 format!("const char *{local} = {slot}->{member}.{C_BUFFER_TEXT}; (void){local};")
+            } else if wide {
+                format!("const {stem}_{member}_t *{local} = &{slot}->{member}; (void){local};")
             } else {
                 format!("{stem}_{member}_t {local} = {slot}->{member}; (void){local};")
+            }
+        };
+        // How the body reads a local `bind` bound: through the address it
+        // holds where it lends the value.
+        let read = |local: &str, text: bool, wide: bool| {
+            if wide && !text {
+                format!("(*{local})")
+            } else {
+                local.to_string()
             }
         };
         // A list, a map or a set the map holds, or a record that holds one, is
@@ -27878,17 +28167,18 @@ impl StaticTarget for CTarget {
                 item = walk.item
             )
         } else if walk.set {
-            bind(walk.item, "key", walk.item_is_text)
+            bind(walk.item, "key", walk.item_is_text, walk.item_is_wide)
         } else {
-            bind(walk.item, "value", walk.item_is_text)
+            bind(walk.item, "value", walk.item_is_text, walk.item_is_wide)
         };
         let mut prologue = vec![
             format!("const {stem}_slot_t *{slot} = &{walked}.slots[{at} - 1u];"),
             item,
         ];
         if let Some((key, _)) = walk.key {
-            prologue.push(bind(key, "key", walk.key_is_text));
+            prologue.push(bind(key, "key", walk.key_is_text, walk.key_is_wide));
         }
+        let item_read = read(walk.item, walk.item_is_text, walk.item_is_wide);
         if let Some(index) = walk.index {
             prologue.push(format!("uint32_t {index} = {position}; (void){index};"));
         }
@@ -27900,11 +28190,11 @@ impl StaticTarget for CTarget {
                 value: if walk.item_in_place && !walk.set {
                     format!("(*{})", walk.item)
                 } else {
-                    walk.item.to_string()
+                    item_read.clone()
                 },
-                key: walk
-                    .key
-                    .map_or_else(|| walk.item.to_string(), |(key, _)| key.to_string()),
+                key: walk.key.map_or(item_read, |(key, _)| {
+                    read(key, walk.key_is_text, walk.key_is_wide)
+                }),
             },
         })
     }
@@ -28082,6 +28372,14 @@ impl StaticTarget for CTarget {
             key_feed: Some(format!("{own}_map_key")),
         })
     }
+    // docs/adr/0175, D11: the crossing writes the record it makes where the
+    // place that takes it stands and reads the record it crosses through a
+    // pointer to it (`void f(T *made, const U *from)`, [`Self::map_unit_defs`]),
+    // so it is kept as a whole a place takes by calling the function
+    // ([`Self::crossed`]).
+    fn unit_crossed(&self, function: &str, ty: &str, value: &str) -> String {
+        self.crossed(function, ty, value)
+    }
     // The unit's type is saved by the functions the machine's own record of the
     // schema is saved by ([`c11_record_saved_defs`]) and made a key by its fields'
     // bytes, each under a guard of the type's name: every machine of a program
@@ -28120,27 +28418,40 @@ impl StaticTarget for CTarget {
             None
         };
         let own = self.record_type(crossing.machine, alias);
+        // docs/adr/0175, D11: each record written where the place that takes it
+        // stands, field by field, from the record read through a pointer.
         let back = c11_record_crossed(
             self,
             crossing,
             schema,
             &own,
-            "from",
+            "(*from)",
             Crossing::FromAlgorithm,
         )?;
-        let into = c11_record_crossed(self, crossing, schema, held, "from", Crossing::ToAlgorithm)?;
+        let into = c11_record_crossed(
+            self,
+            crossing,
+            schema,
+            held,
+            "(*from)",
+            Crossing::ToAlgorithm,
+        )?;
         Some(MapUnitDefs {
             saved: Some(saved),
             key,
             functions: format!(
                 "/* docs/adr/0108, D6 item 4: the machine's own `record:{alias}`, built from the \
                  one a map holds in the type\n   the record's unit declares: what the value at a \
-                 key, or a walk's item or key, read whole is. */\n\
-                 static inline {own} {}({held} from) {{\n    return {back};\n}}\n\n\
+                 key, or a walk's item or key, read whole is. Written where `made` stands \
+                 (docs/adr/0175, D11). */\n\
+                 static inline void {}({own} *made, const {held} *from) {{\n    {}\n}}\n\n\
                  /* ... and the record of the unit's type built from the machine's own: what a \
                  put of one holds. */\n\
-                 static inline {held} {}({own} from) {{\n    return {into};\n}}",
-                unit.back, unit.into
+                 static inline void {}({held} *made, const {own} *from) {{\n    {}\n}}",
+                unit.back,
+                self.put("(*made)", &back),
+                unit.into,
+                self.put("(*made)", &into)
             ),
         })
     }
@@ -29064,6 +29375,21 @@ const C11_LIFTED: &str = "lifted";
 /// before a place takes it (docs/adr/0175, D11): one that can fail, or one that
 /// reads the place it is written to ([`CTarget::made_place`]).
 const C11_MADE: &str = "made";
+
+/// The union of a C11 machine's `scratch` a map's statement makes a key as
+/// wide as its bound in before it lends the key to the functions of the map's
+/// type (docs/adr/0175, D11, [`CTarget::key_place`]).
+const C11_KEYED: &str = "keyed";
+
+/// The union of a C11 machine's `scratch` a crossing into a unit's type makes
+/// the whole value it reads in, which no place holds (docs/adr/0175, D11,
+/// [`CTarget::crossed`]).
+const C11_CROSSING: &str = "crossing";
+
+/// The struct of a C11 machine's `scratch` that holds the machine's record
+/// each argument of a call is lent as when it is made where the expression
+/// stands (docs/adr/0175, D11, [`StaticTarget::state_argument`]).
+const C11_ARGUED: &str = "argued";
 
 /// The member of a C11 machine's `scratch` its statements write their joins of
 /// strings into (docs/adr/0175, D11), each join into the part of it the
@@ -32492,10 +32818,12 @@ fn lower_action(
             let read_back = rewrites.whole_record(location).and_then(|(alias, _)| {
                 let (map, _) = indexed_element(&action.expr)?;
                 rewrites.scope.map_variable(map)?;
-                ctx.map_units
-                    .records
-                    .get(alias)
-                    .map(|unit| unit.back.clone())
+                ctx.map_units.records.get(alias).map(|unit| {
+                    (
+                        unit.back.clone(),
+                        target.record_type(rewrites.machine, alias),
+                    )
+                })
             });
             let mut value = match rewrites.whole_record(location) {
                 Some((alias, schema)) if action.expr.trim() == "_event.data" => {
@@ -32515,9 +32843,9 @@ fn lower_action(
                 // ... and the read is a copy the map lends no part of.
                 Some(_) if read_back.is_some() => {
                     let value = lower(&action.expr, slot)?;
-                    let back = read_back.as_deref().expect("guarded by the match above");
+                    let (back, own) = read_back.as_ref().expect("guarded by the match above");
                     Receiving {
-                        text: format!("{back}({})", value.text),
+                        text: target.unit_crossed(back, own, &value.text),
                         can_fail: value.can_fail,
                     }
                 }
@@ -35133,6 +35461,10 @@ fn lower_map_foreach(
         key_is_text: key_place
             .as_ref()
             .is_some_and(|at| matches!(at.ty, ValueType::Text { .. })),
+        item_is_wide: map_part_is_wide(&element.ty),
+        key_is_wide: key_place
+            .as_ref()
+            .is_some_and(|at| map_part_is_wide(&at.ty)),
         index: index_local.as_deref(),
         item_in_place: !place.is_set() && held_whole_at_a_key(&element.ty, rewrites),
         set: place.is_set(),
@@ -37957,11 +38289,18 @@ mod tests {
                 feeds: &[],
             })
             .expect("C11 holds a set");
+        // docs/adr/0175, D11: a text key is filled where the scratch's `keyed`
+        // holds a key of the set's type and lent to `_put` by its address, no
+        // buffer of its bound returned into a local.
+        let keyed = "sm->scratch.keyed.of_sce_static_set_sce_static_string_8_3_key";
         assert!(
-            text_key.contains("sce_key = sce_static_string_8_of(text);")
-                && text_key.contains(
-                    "sce_static_set_sce_static_string_8_3_put(&(sm->policy.v_tags), sce_key)"
-                ),
+            text_key.contains("const char *const sce_text_ = text;")
+                && text_key.contains(&format!("({keyed}).data[sce_at_] = sce_text_[sce_at_];"))
+                && text_key.contains(&format!(
+                    "sce_static_set_sce_static_string_8_3_put(&(sm->policy.v_tags), &({keyed}))"
+                ))
+                && !text_key.contains("sce_static_string_8_of(")
+                && !text_key.contains("sce_key"),
             "{text_key}"
         );
         // A map the walk holds in no type of its own is no map C11 writes.
@@ -37993,8 +38332,16 @@ mod tests {
     /// ([`StaticTarget::map_unit`]): a record the machine holds crosses into it
     /// through the machine's `<record>_to_unit`, the value at a key read whole
     /// crosses back through `<record>_of_unit`, and a key the machine holds is
-    /// looked up by its own record's feed. A put and a remove hold the key and
-    /// the value so crossed in the map's slot types.
+    /// looked up by its own record's feed.
+    ///
+    /// docs/adr/0175, D11: each crossing writes the record it makes where the
+    /// place that takes it stands and reads the record it crosses through a
+    /// pointer, so a put makes the key in the scratch's `keyed` and the value
+    /// in its `made`, the failure read, and lends the key to `_put_entry` by
+    /// its address and puts the value where the map holds it: no local of the
+    /// key or the value, and no record handed by value. A payload's record made
+    /// whole, which no place holds, is made in the scratch's `crossing` first,
+    /// and the crossing reads it there.
     #[test]
     fn a_c11_map_write_puts_a_record_as_its_unit_holds_it() {
         let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
@@ -38028,17 +38375,17 @@ mod tests {
             }
         );
         let faces = c11_place("map<record:Peer, record:Face>[2]");
-        let key = format!("{}(sm->policy.v_peer)", unit.into);
-        let write = |op: MapOp<'_>| {
+        let ty = "sce_static_map_MapPeerKeyPayload_MapFacePayload_2";
+        let write = |key: &str, op: MapOp<'_>| {
             target
                 .map_write(&MapWrite {
                     map: "sm->policy.v_faces",
                     path: &[],
-                    ty: "sce_static_map_MapPeerKeyPayload_MapFacePayload_2_t",
+                    ty: &format!("{ty}_t"),
                     place: &faces,
                     types: None,
                     capacity: 2,
-                    key: &key,
+                    key,
                     op,
                     empty: false,
                     outcome: None,
@@ -38052,21 +38399,28 @@ mod tests {
                 })
                 .expect("C11 holds a map of records")
         };
-        let put = write(MapOp::Put {
-            value: Some("m_record_face_to_unit(sm->policy.v_face)"),
-        });
-        // docs/adr/0175, D11: the record is made where the machine holds a value
-        // of the map's type, the failure read, and then put where the map holds
-        // it: no local of the statement and no value handed to `_put`.
-        let made = "sm->scratch.made.of_sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value";
+        let key = target.unit_crossed(&unit.into, &unit.ty, "sm->policy.v_peer");
+        let value = target.unit_crossed(
+            "m_record_face_to_unit",
+            "MapFacePayload_t",
+            "sm->policy.v_face",
+        );
+        let put = write(
+            &key,
+            MapOp::Put {
+                value: Some(&value),
+            },
+        );
+        let keyed = format!("sm->scratch.keyed.of_{ty}_key");
+        let made = format!("sm->scratch.made.of_{ty}_value");
         let ordered = [
-            format!("sce_static_map_MapPeerKeyPayload_MapFacePayload_2_key_t sce_key = {key};"),
-            format!("{made} = m_record_face_to_unit(sm->policy.v_face);"),
+            format!("{own}_to_unit(&({keyed}), &(sm->policy.v_peer));"),
+            format!("m_record_face_to_unit(&({made}), &(sm->policy.v_face));"),
             "if (sce_failure_.failed) { ".to_string(),
-            "sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value_t *sce_entry = \
-             sce_static_map_MapPeerKeyPayload_MapFacePayload_2_put_entry(&(sm->policy.v_faces), \
-             sce_key, &sce_put_);"
-                .to_string(),
+            format!(
+                "{ty}_value_t *sce_entry = {ty}_put_entry(&(sm->policy.v_faces), &({keyed}), \
+                 &sce_put_);"
+            ),
             format!("if (sce_entry != NULL) {{ *sce_entry = {made}; }}"),
         ];
         let mut from = 0;
@@ -38076,17 +38430,68 @@ mod tests {
                 .unwrap_or_else(|| panic!("no `{held}` after the part before it in:\n{put}"));
             from += at + held.len();
         }
-        assert!(
-            !put.contains("sce_value") && !put.contains("_2_put(&("),
-            "no local of the value and no value handed to `_put`:\n{put}"
-        );
+        for gone in ["sce_key", "sce_value", "_2_put(&(", " = m_record_"] {
+            assert!(
+                !put.contains(gone),
+                "no local of the key or the value, no value handed to `_put` and no record \
+                 returned by value: `{gone}`\n{put}"
+            );
+        }
         // No type named by `__typeof__`, a GNU extension under `-std=c11`.
         assert!(!put.contains("__typeof__"), "{put}");
-        let removed = write(MapOp::Remove);
+        let removed = write(&key, MapOp::Remove);
         assert!(
-            removed.contains(&format!("sce_key = {key};")) && !removed.contains("sce_value"),
+            removed.contains(&format!(
+                "(void){ty}_remove(&(sm->policy.v_faces), &({keyed}));"
+            )) && !removed.contains("sce_value"),
             "{removed}"
         );
+        // The payload's record, made whole from its fields, is made in the
+        // scratch before the crossing reads it.
+        let payload = target.record_value(
+            &format!("{own}_t"),
+            &[
+                (
+                    "low".to_string(),
+                    "(*sce_event_data.as.peer_seen).low".to_string(),
+                ),
+                (
+                    "high".to_string(),
+                    "(*sce_event_data.as.peer_seen).high".to_string(),
+                ),
+            ],
+        );
+        let crossing = format!("sm->scratch.crossing.of_{own}");
+        let taken = write(
+            &target.unit_crossed(&unit.into, &unit.ty, &payload),
+            MapOp::Put { value: None },
+        );
+        let staged = [
+            format!("memset(&({crossing}), 0, sizeof({crossing}));"),
+            format!("({crossing}).low = (*sce_event_data.as.peer_seen).low;"),
+            format!("{own}_to_unit(&({keyed}), &({crossing}));"),
+        ];
+        let mut from = 0;
+        for held in &staged {
+            let at = taken[from..]
+                .find(held.as_str())
+                .unwrap_or_else(|| panic!("no `{held}` after the part before it in:\n{taken}"));
+            from += at + held.len();
+        }
+        let scratch = target
+            .scratch("m", &[])
+            .expect("the key, the value and the payload's record are made in the scratch");
+        for member in [
+            format!("    union {{\n        {ty}_value_t of_{ty}_value;\n    }} made;"),
+            format!("    union {{\n        {ty}_key_t of_{ty}_key;\n    }} keyed;"),
+            format!("    union {{\n        {own}_t of_{own};\n    }} crossing;"),
+        ] {
+            assert!(
+                scratch.members.contains(&member),
+                "no `{member}` in {:?}",
+                scratch.members
+            );
+        }
     }
 
     /// docs/adr/0175, D11: a text a C11 map holds is put from the buffer the
@@ -38172,6 +38577,8 @@ mod tests {
             key: None,
             item_is_text: true,
             key_is_text: false,
+            item_is_wide: true,
+            key_is_wide: false,
             index: Some("at"),
             item_in_place: false,
             set: true,
@@ -38428,6 +38835,8 @@ mod tests {
             key: None,
             item_is_text: false,
             key_is_text: false,
+            item_is_wide: false,
+            key_is_wide: false,
             index: None,
             item_in_place: true,
             set: false,
@@ -38445,6 +38854,119 @@ mod tests {
             held.prologue
         );
         assert_eq!(held.entry.value, "(*inner)");
+    }
+
+    /// docs/adr/0175, D11: a C11 walk of a map of records keyed by records
+    /// lends the body each value and each key where the slot holds it, by its
+    /// address, and the body reads them through it: no record of the map's
+    /// type is copied into the loop's frame. A narrow value is still bound as
+    /// it is.
+    #[test]
+    fn a_c11_walk_lends_a_record_item_and_key_where_the_slot_holds_them() {
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let ty = "sce_static_map_MapPeerKeyPayload_MapFacePayload_4";
+        let held = format!("{ty}_t");
+        let walk = |wide: bool| MapWalk {
+            map: "sm->policy.v_faces",
+            ty: &held,
+            item: "f",
+            item_copied: !wide,
+            key: Some(("k", !wide)),
+            item_is_text: false,
+            key_is_text: false,
+            item_is_wide: wide,
+            key_is_wide: wide,
+            index: None,
+            item_in_place: false,
+            set: false,
+            copies: false,
+            depth: 0,
+            lends: true,
+        };
+        let lent = target
+            .map_loop(&walk(true))
+            .expect("C11 walks a map of records");
+        assert!(
+            lent.prologue
+                .contains(&format!("const {ty}_value_t *f = &sce_slot_"))
+                && lent.prologue.contains("->value; (void)f;")
+                && lent
+                    .prologue
+                    .contains(&format!("const {ty}_key_t *k = &sce_slot_"))
+                && lent.prologue.contains("->key; (void)k;"),
+            "{}",
+            lent.prologue
+        );
+        assert_eq!(lent.entry.value, "(*f)");
+        assert_eq!(lent.entry.key, "(*k)");
+        let narrow = target.map_loop(&walk(false)).expect("C11 walks a map");
+        assert!(
+            narrow
+                .prologue
+                .contains(&format!("{ty}_value_t f = sce_slot_"))
+                && !narrow.prologue.contains("*f ="),
+            "{}",
+            narrow.prologue
+        );
+        assert_eq!(narrow.entry.value, "f");
+        assert_eq!(narrow.entry.key, "k");
+    }
+
+    /// docs/adr/0175, D11: a C11 call lends a record argument by the address
+    /// of the place the machine holds it in, and `null` for an optional record
+    /// as no value at all; a record a walk's item crosses back into the
+    /// machine's type, which no place holds, is made in the member of the
+    /// scratch's `argued` its placeholder names and lent from there, so no
+    /// frame holds it and no two arguments share a member.
+    #[test]
+    fn a_c11_call_lends_each_record_argument_by_an_address() {
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let arg = |placeholder: &str, code: char, slot: StaticSlot| StateArg {
+            placeholder: placeholder.to_string(),
+            code,
+            written: "x".to_string(),
+            slot,
+            callee: "Bump".to_string(),
+        };
+        assert_eq!(
+            target.state_argument(
+                "m",
+                &arg("__st0", 'v', StaticSlot::Record("Total".to_string())),
+                "sm->policy.v_total"
+            ),
+            "&(sm->policy.v_total)"
+        );
+        assert_eq!(
+            target.state_argument(
+                "m",
+                &arg(
+                    "__st0",
+                    'n',
+                    StaticSlot::OptionalRecord("Total".to_string())
+                ),
+                "null"
+            ),
+            "NULL"
+        );
+        let crossed = target.unit_crossed("m_record_face_of_unit", "m_record_face_t", "(*f)");
+        let at = "sm->scratch.argued.of_m_record_face__st1";
+        assert_eq!(
+            target.state_argument(
+                "m",
+                &arg("__st1", 'v', StaticSlot::Record("Face".to_string())),
+                &crossed
+            ),
+            format!("(m_record_face_of_unit(&({at}), &((*f))), &({at}))")
+        );
+        let scratch = target
+            .scratch("m", &[])
+            .expect("the argument's record is made in the scratch");
+        let member = "    struct {\n        m_record_face_t of_m_record_face__st1;\n    } argued;";
+        assert!(
+            scratch.members.iter().any(|held| held == member),
+            "no `{member}` in {:?}",
+            scratch.members
+        );
     }
 
     /// docs/adr/0108, D12 rules 6 and 7 on C11: a map whose value is a map is

@@ -273,7 +273,11 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
              (*sce_case).radius });\n        return;\n    }\n",
             // Made in the call's storage the machine holds (docs/adr/0175,
             // D11), never in the adapter's frame ...
-            "call_Extent__v_storage_t *s) {\n    call_Extent__v_union_in0(&s->l0, &p0);\n",
+            "call_Extent__v_storage_t *s) {\n    call_Extent__v_union_in0(&s->l0, p0);\n",
+            // ... from the union the machine lends by its address, never
+            // copied into the adapter's frame.
+            &format!("call_Extent__v(const {machine_union} *p0, "),
+            "call_Extent__v(&(sm->policy.v_shape), ",
             // ... and lent to the algorithm by its address.
             "(&s->l0);\n",
             // The union taken back.

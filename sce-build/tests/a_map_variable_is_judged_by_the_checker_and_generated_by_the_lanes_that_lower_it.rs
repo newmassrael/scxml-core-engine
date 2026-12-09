@@ -959,12 +959,17 @@ fn c11_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     }
 }
 
-/// The arguments of each `SCE_MAP_DECLARE(prefix, K, V, B, FEED)` the generated
-/// C11 `code` makes, read apart: the declarations a machine's map types are, and
+/// The arguments of each `SCE_MAP_DECLARE(prefix, K, V, B, FEED)` and
+/// `SCE_MAP_WIDE_KEY_DECLARE(prefix, K, V, B, FEED, BEFORE)` the generated C11
+/// `code` makes, read apart: the declarations a machine's map types are, and
 /// not a comment that names the macro.
 fn c11_map_declarations(code: &str) -> Vec<Vec<String>> {
     code.lines()
-        .filter_map(|line| line.trim().strip_prefix("SCE_MAP_DECLARE("))
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("SCE_MAP_DECLARE(")
+                .or_else(|| line.strip_prefix("SCE_MAP_WIDE_KEY_DECLARE("))
+        })
         .filter_map(|rest| rest.strip_suffix(')'))
         .map(|args| args.split(',').map(|arg| arg.trim().to_string()).collect())
         .collect()
@@ -991,7 +996,7 @@ fn a_c11_map_holds_its_records_in_the_types_their_units_declare() {
     let holds = |key: &str, value: &str| {
         declared
             .iter()
-            .any(|args| args.len() == 5 && args[1] == key && args[2] == value)
+            .any(|args| args.len() >= 5 && args[1] == key && args[2] == value)
     };
     assert!(
         holds("MapPeerKeyPayload_t", "MapFacePayload_t"),
@@ -1013,23 +1018,42 @@ fn a_c11_map_holds_its_records_in_the_types_their_units_declare() {
         "static inline void MapPeerKeyPayload_map_key(const void *key, sce_map_sink_t *sink)",
         "static inline void MapFacePayload_t_saved_write(sce_jw_t *w, const MapFacePayload_t *value)",
         "MapFacePayload_t_saved_write(w, &(slot->value));",
-        "static inline map_faces_record_face_t map_faces_record_face_of_unit(MapFacePayload_t from)",
-        "static inline MapPeerKeyPayload_t \
-         map_faces_record_peer_key_to_unit(map_faces_record_peer_key_t from)",
-        "return (MapPeerKeyPayload_t){ .low = from.low, .high = from.high };",
-        "sce_key = map_faces_record_peer_key_to_unit(sm->policy.v_peer);",
-        // docs/adr/0175, D11: the record a put holds is made in the machine's
-        // scratch and taken where the map holds it.
-        "_value = map_faces_record_face_to_unit(sm->policy.v_face);",
-        "sm->scratch.made.of_sce_static_map_",
+        // docs/adr/0175, D11: each crossing writes the record it makes where
+        // `made` stands and reads the record it crosses through a pointer.
+        "static inline void map_faces_record_face_of_unit(map_faces_record_face_t *made, \
+         const MapFacePayload_t *from) {",
+        "static inline void map_faces_record_peer_key_to_unit(MapPeerKeyPayload_t *made, \
+         const map_faces_record_peer_key_t *from) {",
+        "memset(&((*made)), 0, sizeof((*made))); ((*made)).low = (*from).low; \
+         ((*made)).high = (*from).high;",
+        // The key a put lends the map is made in the machine's scratch, and
+        // the record it holds too, then taken where the map holds it.
+        "map_faces_record_peer_key_to_unit(&(sm->scratch.keyed.of_sce_static_map_",
+        "_key), &(sm->policy.v_peer));",
+        "map_faces_record_face_to_unit(&(sm->scratch.made.of_sce_static_map_",
+        "_value), &(sm->policy.v_face));",
+        "_put_entry(&(sm->policy.v_faces), &(sm->scratch.keyed.of_sce_static_map_",
         "if (sce_entry != NULL) { *sce_entry = sm->scratch.made.of_sce_static_map_",
-        "map_faces_record_face_of_unit(SCE_MAP_VALUE_OF(sm->policy.v_faces, ",
-        "map_faces_record_face_of_unit(f)",
-        "sce_map_holds(&sm->policy.v_faces, &k, NULL)",
+        // The value at a key read whole, and a walk's item lent where the slot
+        // holds it, cross back where the record that takes them stands.
+        ", &(SCE_MAP_VALUE_OF(sm->policy.v_faces, ",
+        "map_faces_record_face_of_unit(&(sm->policy.v_last), &((*f)));",
+        "sce_map_holds(&sm->policy.v_faces, &(*k), NULL)",
     ] {
         assert!(
             code.contains(held),
             "no `{held}` in the generated C11:\n{code}"
+        );
+    }
+    for gone in [
+        "_key_t sce_key = map_faces_record_",
+        " = map_faces_record_",
+        "map_faces_record_face_of_unit(f)",
+        "_value_t f = ",
+    ] {
+        assert!(
+            !code.contains(gone),
+            "a record crosses by value or a wide key stands in a frame: `{gone}`\n{code}"
         );
     }
 }
@@ -1176,14 +1200,15 @@ fn c11_copies_a_maps_record_with_a_bounded_byte_string_as_it_is() {
     for held in [
         "#include \"map_frame.h\"",
         "    sce_static_bytes_16_t body;",
-        "static inline map_frames_record_frame_t map_frames_record_frame_of_unit(MapFramePayload_t from)",
-        "static inline MapFramePayload_t \
-         map_frames_record_frame_to_unit(map_frames_record_frame_t from)",
-        "return (map_frames_record_frame_t){ .id = from.id, .body = from.body };",
-        "return (MapFramePayload_t){ .id = from.id, .body = from.body };",
-        "_value = map_frames_record_frame_to_unit(sm->policy.v_frame);",
+        "static inline void map_frames_record_frame_of_unit(map_frames_record_frame_t *made, \
+         const MapFramePayload_t *from) {",
+        "static inline void map_frames_record_frame_to_unit(MapFramePayload_t *made, \
+         const map_frames_record_frame_t *from) {",
+        "((*made)).id = (*from).id; ((*made)).body = (*from).body;",
+        "map_frames_record_frame_to_unit(&(sm->scratch.made.of_sce_static_map_",
+        "_value), &(sm->policy.v_frame));",
         "if (sce_entry != NULL) { *sce_entry = sm->scratch.made.of_sce_static_map_",
-        "map_frames_record_frame_of_unit(SCE_MAP_VALUE_OF(sm->policy.v_frames, ",
+        ", &(SCE_MAP_VALUE_OF(sm->policy.v_frames, ",
     ] {
         assert!(
             code.contains(held),

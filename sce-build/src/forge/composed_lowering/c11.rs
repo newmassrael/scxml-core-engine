@@ -338,6 +338,7 @@ impl<'a> C11Composed<'a> {
                 ty: to_ty.to_string(),
                 function,
                 from,
+                staged: None,
             },
         )
     }
