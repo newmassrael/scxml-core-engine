@@ -24,6 +24,12 @@
 #      glob matched, through the answer kept by an earlier run
 #   7. the hook itself refuses the commit of case 1 at Stage 5
 #   8. the hook itself passes the commit of case 2 through Stage 5
+#   9. the answers are kept under a key of every file the harness sources, as
+#      `scripts/mutate --harness` names them (eager, lazy and nested): the key
+#      holds while none moves, and moves, leaving one directory, when any does
+#  10. a directory of another key, and a .trash- an interrupted run left, are
+#      removed; the current key's answers stay
+#  11. where nothing can be kept, the verdicts are the ones a kept answer gives
 #
 # The casefiles are ctest-run, so `--check` reads their anchors and the oracle
 # they name and reports their selector as not checked: the repository has no
@@ -67,6 +73,8 @@ cp "$ROOT/scripts/mutate" "$REPO/scripts/"
 cp -R "$ROOT/scripts/lib" "$REPO/scripts/"
 cp "$ROOT/scripts/gates/lib.sh" "$ROOT/scripts/gates/mutation-cases.sh" "$REPO/scripts/gates/"
 cp -R "$ROOT/tools/git-hooks" "$REPO/tools/"
+# Read by scripts/lib/rust_toolchains.sh when it is sourced, which --harness does.
+cp "$ROOT/rust-toolchain.toml" "$REPO/"
 cd "$REPO"
 git init -q -b main
 email="$(bash -c 'source "$1"; printf "%s" "${SCE_ALLOWED_IDENT_EMAILS[0]}"' _ tools/git-hooks/ident-gate.sh)"
@@ -202,8 +210,87 @@ hook || fail "8: the hook refused a commit that keeps every anchor: $out"
     || fail "8: the hook passed without reaching the anchor stage: $out"
 back_to_head
 
+# The answers kept for a harness: the directories under the common git dir.
+KEPT="$REPO/.git/sce-mutation-declares"
+keys() { find "$KEPT" -mindepth 1 -maxdepth 1 -type d ! -name '.trash-*' -printf '%f\n' | LC_ALL=C sort; }
+stage_readme() {
+    printf 'README, %s\n' "$1" >README.txt
+    git add README.txt
+}
+
+# 9
+harness="$(bash scripts/mutate --harness)" || fail "9: --harness failed: $harness"
+for named in scripts/mutate scripts/lib/sce_http_endpoint.sh scripts/lib/swift_pin.sh \
+             scripts/lib/reproducible_paths.sh; do
+    grep -qxF "$named" <<<"$harness" \
+        || fail "9: --harness does not name $named, which the harness sources: $harness"
+done
+# Every library the harness's text sources, eagerly or through the lazy list, is
+# one it names: a source that bypassed the list would leave it out of the key.
+while IFS= read -r lib; do
+    grep -qxF "scripts/lib/$lib" <<<"$harness" \
+        || fail "9: scripts/mutate sources scripts/lib/$lib and --harness does not name it"
+done < <(grep -oE '(source "\$SCE_REPO_ROOT/scripts/lib/|mutation_source_lib )[A-Za-z0-9_.-]+' scripts/mutate \
+         | sed -E 's#.*(/|lib )##' | grep -v '^\$' | LC_ALL=C sort -u)
+stage_readme "a key"
+staged_gate || fail "9: an unrelated staged file was refused: $out"
+before="$(keys)"
+[[ -n "$before" && "$before" != *$'\n'* ]] \
+    || fail "9: one kept directory expected, found: [$before]"
+stage_readme "the same key"
+staged_gate || fail "9: an unrelated staged file was refused: $out"
+[[ "$(keys)" == "$before" ]] || fail "9: the key moved with no file of the harness changed"
+for lib in sce_http_endpoint.sh swift_pin.sh reproducible_paths.sh; do
+    printf '# an edit of the harness\n' >>"scripts/lib/$lib"
+    stage_readme "after $lib"
+    staged_gate || fail "9: an unrelated staged file was refused after $lib moved: $out"
+    after="$(keys)"
+    [[ -n "$after" && "$after" != *$'\n'* && "$after" != "$before" ]] \
+        || fail "9: an edit of scripts/lib/$lib did not move the key, or left the old answers: [$before] -> [$after]"
+    before="$after"
+done
+[[ -z "$(find "$KEPT" -mindepth 1 -maxdepth 1 -name '.trash-*')" ]] \
+    || fail "9: a removed key left its .trash- behind"
+back_to_head
+
+# 10: a directory of an old key and a .trash- an interrupted run left are both
+# removed, and the current key's answers are kept.
+mkdir -p "$KEPT/0123456789abcdef0123456789abcdef01234567" "$KEPT/.trash-old-1/inner"
+printf 'x\n' >"$KEPT/0123456789abcdef0123456789abcdef01234567/a.targets"
+stage_readme "pruning"
+staged_gate || fail "10: an unrelated staged file was refused: $out"
+[[ ! -e "$KEPT/0123456789abcdef0123456789abcdef01234567" && ! -e "$KEPT/.trash-old-1" ]] \
+    || fail "10: an old key or a left .trash- was not removed: $(ls -a "$KEPT")"
+current="$(keys)"
+[[ -n "$current" && -n "$(find "$KEPT/$current" -name '*.targets')" ]] \
+    || fail "10: the current key's answers went with the old ones"
+back_to_head
+
+# 11: where nothing can be kept (the key's name taken by a file, as by a
+# directory another worktree's run removed and could not be made again), the
+# verdict is the one an answer kept would give.
+rm -rf "$KEPT/$current"
+printf 'not a directory\n' >"$KEPT/$current"
+printf 'answer = perhaps\n' >src/rule.txt
+git add src/rule.txt
+if staged_gate; then
+    fail "11: with nothing kept, a staged edit that moves an anchor passed: $out"
+fi
+[[ "$out" == *"FAIL: sce-build/tests/mutations/rule.cases (it quotes src/rule.txt)"* ]] \
+    || fail "11: with nothing kept, the refusal does not name the casefile: $out"
+back_to_head
+printf 'answer = yes\nreason = none\n' >src/rule.txt
+git add src/rule.txt
+staged_gate || fail "11: with nothing kept, an edit that keeps the anchor was refused: $out"
+# rule.cases and, since case 5, moved.cases.
+[[ "$out" == *"2 casefile(s) that quote a staged file still apply"* ]] \
+    || fail "11: with nothing kept, the stage did not check the casefiles the edit reaches: $out"
+[[ -f "$KEPT/$current" ]] || fail "11: the file holding the key's name was replaced"
+rm -f "$KEPT/$current"
+back_to_head
+
 if (( failures )); then
     printf '%d case(s) failed\n' "$failures" >&2
     exit 1
 fi
-echo "staged mutation anchors: 8 cases pass"
+echo "staged mutation anchors: 11 cases pass"

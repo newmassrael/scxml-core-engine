@@ -198,6 +198,34 @@ set -euo pipefail
 SCE_REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$SCE_REPO_ROOT"
 
+# ── `--harness`: the files this harness is made of ─────────────────
+#
+#     scripts/mutate --harness
+#
+# Prints, one repository-relative path a line, this file and every file it
+# sources: the libraries sourced below, the ones a mode sources when it reaches
+# them (`MUTATION_LAZY_LIBRARIES`), and whatever each of those sources in turn.
+# A caller that keeps an answer of this harness keys it on the bytes of these
+# files (the commit hook's declarations, `scripts/gates/mutation-cases.sh
+# --staged`), and asks for the list rather than writing one down: a list kept
+# beside the harness goes stale the day a `source` is added, and an answer
+# kept under it is then served for a harness that would answer otherwise.
+#
+# Recorded by sourcing rather than read from this text: in this mode `source`
+# is a function that notes its argument and then runs, so a file sourced by a
+# file sourced here is named too. In this mode only, because a file sourced
+# from inside a function has its top-level `declare`s made local to it, which
+# the run modes must not have; this mode prints and exits once the libraries
+# are sourced, before anything reads them.
+if [[ "${1:-}" == "--harness" ]]; then
+    (( $# == 1 )) || { echo "usage: scripts/mutate --harness" >&2; exit 2; }
+    MUTATION_HARNESS_SOURCED=("$SCE_REPO_ROOT/scripts/mutate")
+    source() {
+        MUTATION_HARNESS_SOURCED+=("$1")
+        builtin source "$@"
+    }
+fi
+
 # The two parsers that read a test runner's output for the names of what
 # turned red. Kept in their own file so they can be exercised against
 # captured output without a mutation round — see
@@ -236,6 +264,31 @@ source "$SCE_REPO_ROOT/scripts/lib/mutation_ledger.sh"
 # the gate never started (CI run 39903807901).
 # shellcheck source=scripts/lib/sce_http_endpoint.sh
 source "$SCE_REPO_ROOT/scripts/lib/sce_http_endpoint.sh"
+
+# The libraries a mode sources only once it reaches the code that needs them.
+# Each is sourced through `mutation_source_lib`, which refuses a name not
+# listed here, so `--harness` names every one of them by sourcing this list.
+MUTATION_LAZY_LIBRARIES=(sce_codegen.sh rust_toolchains.sh swift_pin.sh)
+mutation_source_lib() {
+    local name="$1"
+    if [[ " ${MUTATION_LAZY_LIBRARIES[*]} " != *" $name "* ]]; then
+        printf 'mutate: scripts/lib/%s is sourced but not listed in MUTATION_LAZY_LIBRARIES,\n' "$name" >&2
+        printf 'so --harness does not name it and an answer kept under the harness would not follow it\n' >&2
+        exit 2
+    fi
+    # shellcheck disable=SC1090
+    source "$SCE_REPO_ROOT/scripts/lib/$name"
+}
+
+if [[ -n "${MUTATION_HARNESS_SOURCED+set}" ]]; then
+    for _lib in "${MUTATION_LAZY_LIBRARIES[@]}"; do
+        mutation_source_lib "$_lib"
+    done
+    for _file in "${MUTATION_HARNESS_SOURCED[@]}"; do
+        realpath -m --relative-to="$SCE_REPO_ROOT" "$_file"
+    done | LC_ALL=C sort -u
+    exit 0
+fi
 MUTATION_OBJCOPY="$(command -v objcopy || true)"
 
 WORK="$(mktemp -d)"
@@ -803,8 +856,7 @@ for line in sys.stdin:
         copies=""
         if [[ "$MUTATION_MODE" == "check" ]]; then
             if [[ -z "${materialized[$tree]+set}" ]]; then
-                # shellcheck source=lib/sce_codegen.sh
-                source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
+                mutation_source_lib sce_codegen.sh
                 codegen="$(sce_codegen_require "$SCE_REPO_ROOT")" || return 1
                 if ! "$codegen" materialize "$tree" --into "$WORK/trees" >"$WORK/materialize.log" 2>&1; then
                     red "sce-codegen materialize $tree failed, so $declared cannot be checked:"
@@ -1051,8 +1103,7 @@ mutation_apply_env() {
 mutation_check_toolchain() {
     local toolchain="${MUTATION_ENV_VALUE[RUSTUP_TOOLCHAIN]:-}" bin
     [[ -n "$toolchain" ]] || return 0
-    # shellcheck source=lib/rust_toolchains.sh
-    source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
+    mutation_source_lib rust_toolchains.sh
     if bin="$(sce_rust_toolchain_bin "$toolchain")"; then
         PATH="$bin:$PATH"
         export PATH
@@ -2710,7 +2761,7 @@ mutation_swift_package_dir() { printf '%s\n' "${MUTATION_RUNNER_ARGS[0]:-}"; }
 # as `sce_gate_require_swift` takes it.
 mutation_swift_use_toolchain() {
     local version link
-    source "$SCE_REPO_ROOT/scripts/lib/swift_pin.sh"
+    mutation_source_lib swift_pin.sh
     version="$(sce_swift_pin_version)"
     [[ -n "$version" ]] || return 1
     link="$HOME/.local/share/swift/$version/bin/swift"

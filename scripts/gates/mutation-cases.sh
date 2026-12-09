@@ -96,9 +96,11 @@ check_casefile() {
 # by the one parser of it, `scripts/mutate --declares`: a grep for the
 # vocabulary is the second parser this repository has already had go stale
 # (scripts/mutate says when). Each answer is kept under the repository's
-# common git directory, keyed by the casefile's bytes and by the parser's, so
-# a commit declares only what changed since the last one asked, and the cost
-# of a commit is the number of casefiles its files reach.
+# common git directory, keyed by the casefile's bytes and by the bytes of
+# every file the harness is made of, so a commit declares only what changed
+# since the last one asked, and the cost of a commit is the number of
+# casefiles its files reach. The keeping never decides a verdict: an answer
+# that is not there, for any reason, is declared again.
 #
 # A target a glob declares (`mutation_targets_glob`) depends on the tree as
 # well as on those bytes, and the answer kept is the set the glob matched when
@@ -133,12 +135,42 @@ if [[ "${1:-}" == "--staged" ]]; then
     done < <(git ls-files "$CORPUS/*.cases")
     (( ${#CASEFILES[@]} )) || exit 0
 
+    # The answers are kept under a key of the harness that gave them: the bytes
+    # of every file it is made of, as it names them itself (`--harness`), so
+    # an edit to anything it sources moves the key and no answer of the old
+    # harness is read for the new one.
+    if ! harness="$(scripts/mutate --harness 2>&1)"; then
+        sce_gate_fail "scripts/mutate --harness could not name the files the harness is made of:
+$harness"
+    fi
+    key="$(paste <(printf '%s\n' "$harness") \
+                 <(printf '%s\n' "$harness" | git hash-object --stdin-paths) \
+           | git hash-object --stdin)"
     common="$(git rev-parse --git-common-dir)"
     [[ "$common" == /* ]] || common="$SCE_REPO_ROOT/$common"
-    CACHE="$common/sce-mutation-declares/$(git hash-object scripts/mutate)"
-    mkdir -p "$CACHE"
+    KEPT="$common/sce-mutation-declares"
+    CACHE="$KEPT/$key"
+
+    # Only the current key is kept. Another worktree may be reading a directory
+    # this removes, so each goes by a rename to a name no reader looks under,
+    # which is atomic, and is deleted from there; a reader whose file went away
+    # reads nothing and declares the casefile again, as it does for one it
+    # never kept. A `.trash-` left by a run that stopped mid-delete goes too.
+    for kept in "$KEPT"/* "$KEPT"/.trash-*; do
+        [[ -e "$kept" && "$kept" != "$CACHE" ]] || continue
+        if [[ "${kept##*/}" != .trash-* ]]; then
+            trash="$KEPT/.trash-${kept##*/}-$$"
+            mv "$kept" "$trash" 2>/dev/null || continue
+            kept="$trash"
+        fi
+        rm -rf "$kept" 2>/dev/null || true
+    done
+
     mapfile -t OIDS < <(printf '%s\n' "${CASEFILES[@]}" | git hash-object --stdin-paths)
 
+    # A kept answer is read, never tested for first: the file can go between a
+    # test and the read, and a read that finds nothing is a casefile declared
+    # again. Nothing kept is ever needed for the verdict, only for its cost.
     declare -A TARGETS=()
     declare -A OID_OF=()
     to_declare=()
@@ -146,8 +178,8 @@ if [[ "${1:-}" == "--staged" ]]; then
         casefile="${CASEFILES[i]}"
         oid="${OIDS[i]}"
         OID_OF["$casefile"]="$oid"
-        if [[ -f "$CACHE/$oid.targets" ]]; then
-            TARGETS["$casefile"]="$(<"$CACHE/$oid.targets")"
+        if kept_targets="$(cat "$CACHE/$oid.targets" 2>/dev/null)"; then
+            TARGETS["$casefile"]="$kept_targets"
         else
             to_declare+=("$casefile")
         fi
@@ -176,12 +208,19 @@ A casefile whose declaration cannot be read is one this stage cannot place."
                 target) FRESH["$current"]+="$value"$'\n' ;;
             esac
         done <"$declared_log"
+        # Kept where the directory can be made and written; where it cannot
+        # (removed by another worktree's run a moment ago, or not writable),
+        # the answers serve this run alone.
+        keep=0
+        mkdir -p "$CACHE" 2>/dev/null && keep=1
         for casefile in "${to_declare[@]}"; do
             targets="${FRESH[$casefile]:-}"
             TARGETS["$casefile"]="$targets"
+            (( keep )) || continue
             oid="${OID_OF[$casefile]}"
-            printf '%s' "$targets" >"$CACHE/$oid.targets.$$"
-            mv -f "$CACHE/$oid.targets.$$" "$CACHE/$oid.targets"
+            { printf '%s' "$targets" >"$CACHE/$oid.targets.$$" \
+                && mv -f "$CACHE/$oid.targets.$$" "$CACHE/$oid.targets"; } 2>/dev/null \
+                || rm -f "$CACHE/$oid.targets.$$" 2>/dev/null || true
         done
     fi
 
