@@ -2517,9 +2517,9 @@ pub(crate) fn c_type(ty: &SceType) -> &'static str {
 /// against the name, `const char *label`, as every pointer the runtime's headers
 /// and the hand-written C declare is. `ty` is a type as [`c_type`] and
 /// [`host_param_type`] spell it, a pointer's ending in its `*`, and a
-/// `restrict` pointer's in `*restrict`, declared `T *restrict name` (an
-/// algorithm's [`C11_OUT`], docs/adr/0175, D11). The one rule every
-/// generated C11 parameter is declared by: a host method's
+/// restricted pointer's in `*` and [`C_RESTRICT`], declared
+/// `T *SCE_RESTRICT name` (an algorithm's [`C11_OUT`], docs/adr/0175, D11).
+/// The one rule every generated C11 parameter is declared by: a host method's
 /// (`forge::native_action`'s `params_for`), an algorithm's
 /// ([`LangCtx::place_param`]), the storage its maps take from its caller
 /// (the destination of a map it returns and the copy a writing walk walks),
@@ -2527,14 +2527,24 @@ pub(crate) fn c_type(ty: &SceType) -> &'static str {
 /// (`forge::static_lowering`'s `state_adapter`) and a procedure's (`c_param`
 /// of its inputs).
 pub(crate) fn c_declaration(ty: &str, name: &str) -> String {
-    if let Some(pointee) = ty.strip_suffix("*restrict") {
-        return format!("{} *restrict {name}", pointee.trim_end());
+    if let Some(pointee) = ty
+        .strip_suffix(C_RESTRICT)
+        .and_then(|pointer| pointer.strip_suffix('*'))
+    {
+        return format!("{} *{C_RESTRICT} {name}", pointee.trim_end());
     }
     match ty.strip_suffix('*') {
         Some(pointee) => format!("{} *{name}", pointee.trim_end()),
         None => format!("{ty} {name}"),
     }
 }
+
+/// How a generated C11 header qualifies a pointer no other pointer of the call
+/// reaches what is written through: the macro `sce/portability.h` declares,
+/// `restrict` in C and `__restrict` in C++, since a header the C11 backend
+/// generates is also compiled as C++ and C++ has no `restrict`
+/// (docs/adr/0175, D11).
+const C_RESTRICT: &str = "SCE_RESTRICT";
 
 /// C11 parameter type. For the numeric-only transform fixtures this
 /// is the same as `c_type` — strings and bytes (which would need
@@ -57082,12 +57092,12 @@ const C11_CALLER_FAILURE: &str = "sce_caller_failure_";
 /// through (docs/adr/0175, D11): the caller's place of a record, a union or an
 /// optional record, and of every value of an algorithm that declares
 /// `may-fail`, whose function answers whether it wrote it. It is declared
-/// `T *restrict sce_out_`: no argument overlaps the place, which the body
-/// writes part by part while it still reads its arguments, and `restrict` on
-/// the one pointer the body writes through says so: what is written through
-/// it is reached through no other pointer while the call runs. A const pointer
-/// the body is lent stays unqualified, since two arguments may name one value
-/// that neither writes.
+/// `T *SCE_RESTRICT sce_out_` ([`C_RESTRICT`]): no argument overlaps the
+/// place, which the body writes part by part while it still reads its
+/// arguments, and `restrict` on the one pointer the body writes through says
+/// so: what is written through it is reached through no other pointer while
+/// the call runs. A const pointer the body is lent stays unqualified, since two
+/// arguments may name one value that neither writes.
 const C11_OUT: &str = "sce_out_";
 
 /// How a C11 body spells its buffer, which is the caller's destination behind the
@@ -60049,7 +60059,7 @@ fn render_algorithm(
         .cloned()
         .collect();
     if c11_out {
-        let mut parameter = c_declaration(&format!("{value_type} *restrict"), C11_OUT);
+        let mut parameter = c_declaration(&format!("{value_type} *{C_RESTRICT}"), C11_OUT);
         if may_fail {
             parameter.push_str(", ");
             parameter.push_str(&c_declaration(

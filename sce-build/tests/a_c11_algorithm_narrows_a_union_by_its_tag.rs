@@ -129,7 +129,7 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
     // the place, which the header says.
     holds(
         &text,
-        &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *restrict sce_out_)"),
+        &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *SCE_RESTRICT sce_out_)"),
     );
     holds(
         &text,

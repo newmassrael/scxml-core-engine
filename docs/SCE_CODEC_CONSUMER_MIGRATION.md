@@ -7550,10 +7550,12 @@ regenerated with it, and the committed C11 trees name no algorithm a consumer ca
   union, and wherever the algorithm declares `may-fail`.** A list, a byte string, a text built in a buffer and a map
   are written into the caller's destination as before, and `sce_out_` is not declared then. A caller that keeps none
   of a record, an optional record or a union hands `NULL` for `sce_out_`, and the algorithm writes nothing there.
-- **No argument overlaps the place `sce_out_` names.** The parameter is `T *restrict sce_out_`, and the header says
-  so above the function. The algorithm writes that place part by part, its bytes zeroed first, while it still reads
-  its arguments: a host that hands one struct both as an argument and as the place (`relabel(&p, 3u, &p)`) reads a
-  zeroed text back. Hand a place of its own and copy it where the value belongs. Two arguments may name one value.
+- **No argument overlaps the place `sce_out_` names.** The parameter is `T *SCE_RESTRICT sce_out_`, and the header
+  says so above the function. `SCE_RESTRICT` (`sce/portability.h`, which the header includes) is `restrict` in C
+  and `__restrict` in C++, so a C++ unit still includes the header. The algorithm writes that place part by part,
+  its bytes zeroed first, while it still reads its arguments: a host that hands one struct both as an argument and
+  as the place (`relabel(&p, 3u, &p)`) reads a zeroed text back. Hand a place of its own and copy it where the value
+  belongs. Two arguments may name one value.
 - **A `may-fail` function answers `bool`** and takes `sce_forge_algorithm_failure_t *` last, where it records the
   error (`.failed`, `.error`) when it answers `false`. A call that answers `false` leaves `*sce_out_` as
   its caller handed it: a narrow value is computed and its failure read before the place takes it. An algorithm that cannot fail and writes through `sce_out_` answers `void`; any other answers

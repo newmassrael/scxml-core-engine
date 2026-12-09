@@ -161,4 +161,33 @@
     }
 #endif
 
+/*
+ * A pointer through which a function writes what no other pointer of the call
+ * reaches: `restrict`, spelled for whichever language is compiling.
+ *
+ * The same argument `SCE_STATIC_ASSERT` makes. C99 and later spell it
+ * `restrict`; C++ has no such keyword, and a generated header that wrote it
+ * would stop compiling for every C++ consumer, the contract its
+ * `extern "C"` wrapper exists to keep. GCC, Clang and MSVC all take
+ * `__restrict` in C++ with the meaning C gives `restrict`.
+ *
+ * It qualifies the place a generated algorithm writes the value it returns,
+ * `sce_out_` (docs/adr/0175, D11): no argument of the call overlaps it, since
+ * the body writes the place part by part while it still reads its arguments.
+ * Any other C++ compiler, and C before C99, get nothing. The qualifier states
+ * a rule the caller keeps either way, so dropping it loses an optimisation and
+ * a diagnostic (GCC's `-Wrestrict` on one pointer handed twice), never a value.
+ */
+#if defined(__cplusplus)
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+#define SCE_RESTRICT __restrict
+#else
+#define SCE_RESTRICT
+#endif
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#define SCE_RESTRICT restrict
+#else
+#define SCE_RESTRICT
+#endif
+
 #endif /* SCE_PORTABILITY_H */
