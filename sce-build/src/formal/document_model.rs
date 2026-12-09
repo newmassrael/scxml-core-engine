@@ -295,6 +295,14 @@ pub struct Options<'a> {
     /// wire is of one shape at both ends (docs/adr/0214, the amendment of
     /// 2026-12-09, S13).
     pub originated: bool,
+    /// Whether the model composes the child sessions the document's
+    /// `<invoke>`s of a SCXML document start (docs/adr/0214, the amendment of
+    /// 2026-12-09, S20 to S22): each `<invoke>` is then a child of its state,
+    /// which Appendix D's `Invokers` holds, whether its child runs a field of
+    /// the model's own, and a send to it the output the composition hands the
+    /// child. Every other model refuses such an `<invoke>`, as one of one
+    /// session.
+    pub children: bool,
 }
 
 /// The values an exploration names for what the environment gives
@@ -422,6 +430,10 @@ pub enum Construct {
     /// session, and calls a seam as its contract allows (docs/adr/0170, the
     /// amendment in order step 8).
     Invoke,
+    /// An `<invoke>` of a child session the model composes with a part it
+    /// has no translation for, and why (docs/adr/0214, the amendment of
+    /// 2026-12-09, S21).
+    ChildInvoke(&'static str),
     /// An `<sce:action>` of a statechart that imports a seam: a breach of the
     /// call ends its block, a choice of the environment's that the block's one
     /// effect does not hold (docs/adr/0170, the amendment in order step 8,
@@ -550,6 +562,11 @@ impl fmt::Display for Construct {
                 f.write_str("a test component, whose profile the model does not run")
             }
             Construct::Invoke => f.write_str("an <invoke>: the model runs one session"),
+            Construct::ChildInvoke(why) => write!(
+                f,
+                "an <invoke> of a child session {why} (docs/adr/0214, the amendment of \
+                 2026-12-09, S21)"
+            ),
             Construct::SeamAction => f.write_str(
                 "an <sce:action> of a statechart that imports a seam: a breach of the call ends \
                  its block, which the block's one effect does not hold (docs/adr/0170, the \
@@ -897,6 +914,8 @@ pub(super) fn write_with_facts(
         Carriage::Bare
     };
     writer.values.carriage = writer.carriage;
+    writer.values.reads_origin = writer.reads_origin;
+    writer.composes = options.children;
     writer.read_algorithms(document);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
@@ -940,6 +959,8 @@ pub(super) fn write_with_facts(
     }
     let (text, flat) = writer.module(module, document, options.w3c_verdict, options.slots);
     writer.unclaimed();
+    writer.children_alone();
+    writer.values.calls = writer.calls.clone();
     // A bound the build gives another number by its name (`--limit`,
     // docs/adr/0050) is a cutoff of the model by that name (docs/adr/0156,
     // D17): the model is of the document as built with it, so a verdict that
@@ -1990,10 +2011,26 @@ pub(super) const SESSION_DATA: &str = "_x_sessionid";
 
 /// Whether `field` of a document's datamodel is one of the model's own, no
 /// variable a run says (docs/adr/0214, S12): the session's id, the turn's
-/// instant and what the lifts into a variable read.
+/// instant, what the lifts into a variable read and whether a child runs
+/// (the amendment of 2026-12-09, S22).
 pub(super) fn is_model_own(field: &str) -> bool {
-    field == SESSION_DATA || field == INSTANT_DATA || field.starts_with(LIFT_DATA_PREFIX)
+    field == SESSION_DATA
+        || field == INSTANT_DATA
+        || field.starts_with(LIFT_DATA_PREFIX)
+        || field.starts_with(INVOKED_DATA_PREFIX)
 }
+
+/// What the field of the datamodel begins with that the model holds whether
+/// the child of an `<invoke>` it composes runs under, the `<invoke>`'s place
+/// among those it composes after it, from 1 (docs/adr/0214, the amendment of
+/// 2026-12-09, S22): no `<data>` of a document is held under it, one declared
+/// so being refused by its id ([`INVOKED_TAKEN`]).
+pub(super) const INVOKED_DATA_PREFIX: &str = "_x_invoked_";
+
+/// Why a `<data>` whose id begins with [`INVOKED_DATA_PREFIX`] is refused: the
+/// model holds whether a child runs under such a field of the datamodel.
+const INVOKED_TAKEN: &str = "an id of the fields the model holds whether a child runs under \
+     (docs/adr/0214, the amendment of 2026-12-09, S22)";
 
 /// The text of an event's origin that has none (docs/adr/0214, the amendment
 /// of 2026-12-09, S14): an event raised or given by the platform, or one a
@@ -2079,6 +2116,85 @@ fn percent_encoded(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// Why an `<invoke>` of a child session the model composes is refused
+/// (docs/adr/0214, the amendment of 2026-12-09, S21): the document it starts
+/// is computed, or chosen among candidates.
+const CHILD_COMPUTED: &str = "whose document `srcexpr` or `typeexpr` computes";
+
+/// Why an `<invoke>` of another type than SCXML's and `sce:seam` is refused
+/// where the model composes children: the model runs no session of it.
+const CHILD_OTHER_TYPE: &str = "of a type other than SCXML's, whose session the model does not run";
+
+/// Why an `<invoke>` whose child is written in `<content>`, taken from the
+/// standard library or named by a location other than a file is refused: the
+/// model is of documents beside the one that invokes them.
+const CHILD_NOT_BESIDE: &str =
+    "written in <content>, taken from the standard library or named by no file beside the \
+     document that invokes it";
+
+/// Why an `<invoke>` that writes no `id`, or holds it in a location, is
+/// refused: `#_<id>` and `done.invoke.<id>` name a child by the id written.
+const CHILD_UNNAMED: &str = "of no written `id`, or whose id `idlocation` holds";
+
+/// Why an `<invoke>` that hands its child values is refused.
+const CHILD_HANDED: &str = "that hands its child values (`<param>`, `namelist`)";
+
+/// Why an `<invoke>` that forwards the events its session takes is refused.
+const CHILD_FORWARDED: &str = "that forwards every event its session takes (`autoforward`)";
+
+/// Why an `<invoke>` with a `<finalize>` is refused.
+const CHILD_FINALIZED: &str = "with a <finalize>";
+
+/// Why an `<invoke>` of an id another of the document writes is refused: the
+/// runtime reaches the first of them by the id.
+const CHILD_TWICE: &str = "of an `id` another <invoke> of the document writes";
+
+/// Why an `<invoke>` of a document that reads an event's origin is refused:
+/// the model gives the events between a session and its child no origin.
+const CHILD_ORIGIN: &str = "of a document that reads an event's origin (`_event.origin`)";
+
+/// Why a send to a child the model composes is refused whose event
+/// `eventexpr` computes: the child's table of names holds the events sent it
+/// by name (docs/adr/0214, the amendment of 2026-12-09, S21).
+const CHILD_SEND_COMPUTED: &str = "an event `eventexpr` computes, to a child session";
+
+/// Why a send to a child from an `<onexit>` is refused (docs/adr/0214, the
+/// amendment of 2026-12-09, S24): the runtime delivers it before the child is
+/// cancelled or not as the states exit in order, which a step does not hold
+/// apart.
+const CHILD_SEND_EXIT: &str = "a target that names a child session, in an <onexit>, which the \
+     runtime delivers before the child is cancelled or not as the states exit in order \
+     (docs/adr/0214, the amendment of 2026-12-09, S24)";
+
+/// Why a document that sends to a child and, with no delay, to its own
+/// external queue is refused (docs/adr/0214, the amendment of 2026-12-09,
+/// S24): the runtime puts the child's answers there before the sends its
+/// block makes after the hand-off, and a step puts its own there as it ends.
+const CHILD_SEND_ORDER: &str = "a target that names a child session, beside one with no delay \
+     to the session's own external queue, whose order with the child's answers a step does not \
+     hold (docs/adr/0214, the amendment of 2026-12-09, S24)";
+
+/// The document the `<invoke>` `info` starts, where it names a file beside
+/// the invoking document by its `src` (docs/adr/0214, the amendment of
+/// 2026-12-09, S21): its `src` with no `file:` before it. None for a child
+/// written in `<content>` or taken from the standard library, which the
+/// parser reads in place (`ScxmlInvokeInfo::inline_child`), one a
+/// deployment places on another machine, and a location of another scheme.
+pub(super) fn child_src(info: &crate::model::ScxmlInvokeInfo) -> Option<String> {
+    if info.inline_child.is_some() || info.remote_mesh_target.is_some() {
+        return None;
+    }
+    let src = info.src.trim();
+    let path = src
+        .strip_prefix("file://")
+        .or_else(|| src.strip_prefix("file:"))
+        .unwrap_or(src);
+    if path.is_empty() || path.starts_with('#') || path.contains(':') {
+        return None;
+    }
+    Some(path.to_string())
 }
 
 /// Why a `sce-static` document's `<send>` is refused whose `targetexpr` may
@@ -2221,8 +2337,9 @@ pub struct ModelTables {
     /// the module, so a run of TLC is refused by its name, and Apalache reads
     /// it whole (docs/adr/0156, D17).
     pub past_tlc: Vec<i128>,
-    /// `DocInvokers`: each state that calls a seam, in document order
-    /// (docs/adr/0170, the amendment in order step 8).
+    /// Each state that calls a seam, in document order (docs/adr/0170, the
+    /// amendment in order step 8): `DocInvokers` holds them, and the states
+    /// of the children the model composes ([`Self::children`]).
     pub invokers: Vec<String>,
     /// A seam the document calls explores integers: its calls read the
     /// constant `IntValues`, which the assumptions module declares.
@@ -2280,6 +2397,40 @@ pub struct ModelTables {
     /// steps tell among their calls, which a product takes to the instance
     /// that stands under the id.
     pub instance_sends: BTreeSet<InstanceSent>,
+    /// Each `<invoke>` of a child session the model composes, in document
+    /// order (docs/adr/0214, the amendment of 2026-12-09, S20): none where
+    /// [`Options::children`] is not given.
+    pub children: Vec<ChildInvoke>,
+    /// Whether the document reads an event's origin (`_event.origin`), which
+    /// a child, and a document that invokes one, may not (S21).
+    pub reads_origin: bool,
+    /// The name of every operation of the host the document calls, which a
+    /// child may not (S21).
+    pub calls: BTreeSet<String>,
+}
+
+/// An `<invoke>` of a child session a model composes (docs/adr/0214, the
+/// amendment of 2026-12-09, S20 to S22): the child's document is a copy of
+/// its own model inside the composing one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildInvoke {
+    /// Its `id`, which `#_<id>` and `done.invoke.<id>` name.
+    pub id: String,
+    /// The state that holds it, which starts its child and cancels it.
+    pub state: String,
+    /// The child's document, as its `src` names it beside the invoking one,
+    /// with no `file:` before it.
+    pub src: String,
+    /// The field of the model's own that holds whether its child runs.
+    pub field: String,
+    /// The event `done.invoke.<id>` as the model's events write it, which the
+    /// composition puts on the external queue as the child's session ends.
+    pub done: String,
+    /// What a delayed send to the child that comes due after it ended raises
+    /// on the internal queue, a sequence of the model's events: the event
+    /// error.communication where the document declares it, else none
+    /// (docs/adr/0214, the amendment of 2026-12-09, S25).
+    pub unreached: String,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -3902,6 +4053,19 @@ struct Writer<'m> {
     /// it takes comes with each origin the exploration names, and with none
     /// the event is refused ([`Construct::OutsideOrigin`]).
     reads_origin: bool,
+    /// Whether the model composes the child sessions the document's
+    /// `<invoke>`s start ([`Options::children`]).
+    composes: bool,
+    /// Each `<invoke>` of a child session the model composes, in document
+    /// order ([`ModelTables::children`]).
+    children: Vec<ChildInvoke>,
+    /// Whether the block being written is a state's `<onexit>`.
+    exiting: bool,
+    /// Whether the document sends to a child it composes, and whether it
+    /// sends to its own external queue with no delay (docs/adr/0214, the
+    /// amendment of 2026-12-09, S24).
+    sends_child: bool,
+    sends_own_now: bool,
 }
 
 impl<'m> Writer<'m> {
@@ -3945,6 +4109,11 @@ impl<'m> Writer<'m> {
             environment: BTreeSet::new(),
             carriage: Carriage::Bare,
             reads_origin: false,
+            composes: false,
+            children: Vec::new(),
+            exiting: false,
+            sends_child: false,
+            sends_own_now: false,
         }
     }
 
@@ -4056,9 +4225,12 @@ impl<'m> Writer<'m> {
             // A call of a seam is a step of the semantics (docs/adr/0170, the
             // amendment in order step 8); an observer calls none, and no
             // other invocation runs in the one session the model runs.
+            // A model that composes the children of its <invoke>s reads
+            // each in document order ([`Self::child_invokes`]).
             let session = state.invokes.iter().any(|invoke| {
                 self.role == Role::Observer
-                    || !matches!(invoke, Invoke::Unsupported(info) if info.seam_call.is_some())
+                    || (!self.composes
+                        && !matches!(invoke, Invoke::Unsupported(info) if info.seam_call.is_some()))
             });
             if session {
                 self.refuse(place.clone(), Construct::Invoke);
@@ -4118,6 +4290,10 @@ impl<'m> Writer<'m> {
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
             }
+            if variable.id.starts_with(INVOKED_DATA_PREFIX) {
+                self.refuse(place, Construct::Data(INVOKED_TAKEN));
+                continue;
+            }
             // docs/adr/0172, D1: an input has no value of the document's; the
             // host's is the only one, and the model chooses it (D6).
             if variable.is_input() {
@@ -4167,6 +4343,13 @@ impl<'m> Writer<'m> {
                 Err(why) => self.refuse(place, expression_refusal(&variable.expr, why)),
             }
         }
+        // docs/adr/0214, the amendment of 2026-12-09, S22: whether each child
+        // the model composes runs, a field no expression of the document reads.
+        fields.extend(
+            self.children
+                .iter()
+                .map(|child| format!("{} |-> FALSE", child.field)),
+        );
         if fields.is_empty() {
             "[v \\in {} |-> 0]".to_string()
         } else {
@@ -4554,6 +4737,9 @@ impl<'m> Writer<'m> {
     ) -> (String, document_flat::FlatModules) {
         self.whole_document();
         self.state_ids();
+        if self.composes {
+            self.child_invokes();
+        }
         let data0 = self.data();
         if w3c_verdict {
             for id in ["pass", "fail"] {
@@ -5286,6 +5472,7 @@ impl<'m> Writer<'m> {
     fn handlers(&mut self, order: &[String], handler: Handler) -> Vec<(String, String)> {
         let model = self.model;
         let kind = handler.element();
+        let exit = matches!(handler, Handler::Exit);
         let mut found = Vec::new();
         for id in order {
             let Some(state) = model.states.get(id) else {
@@ -5296,11 +5483,32 @@ impl<'m> Writer<'m> {
                 Handler::Exit => &state.on_exit_blocks,
             };
             let actions: Vec<&Action> = blocks.iter().flatten().collect();
-            if actions.is_empty() {
+            // docs/adr/0214, the amendment of 2026-12-09, S22: the exit of a
+            // state cancels the children its <invoke>s started, after its
+            // <onexit>, as Appendix D's exitStates does.
+            let cancelled: Vec<String> = if exit {
+                self.children
+                    .iter()
+                    .filter(|child| child.state == *id)
+                    .map(|child| child.field.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if actions.is_empty() && cancelled.is_empty() {
                 continue;
             }
             let place = format!("the <{kind}> of state `{id}`");
-            if let Some(name) = self.block(&place, format!("{kind} {id}"), &actions, None) {
+            let name = format!("{kind} {id}");
+            self.exiting = exit;
+            let written = self.block(&place, name.clone(), &actions, None);
+            self.exiting = false;
+            let written = if cancelled.is_empty() {
+                written
+            } else {
+                Some(self.cancelling(&name, written.is_some(), &cancelled))
+            };
+            if let Some(name) = written {
                 found.push((id.clone(), format!("<<{}>>", tla_string(&name))));
                 let handled = match handler {
                     Handler::Entry => &mut self.values.on_entry,
@@ -5310,6 +5518,183 @@ impl<'m> Writer<'m> {
             }
         }
         found
+    }
+
+    /// The block `name` of a state's exit as it cancels the children of the
+    /// state's `<invoke>`s after its `<onexit>` (docs/adr/0214, the amendment
+    /// of 2026-12-09, S22): each of `fields`, which hold whether each runs,
+    /// cleared where the block was not cut, whether or not a failure ended
+    /// it, as Appendix D's exitStates cancels after a state's handlers
+    /// whatever they did. `ran` says whether the state has an `<onexit>`,
+    /// whose effect the block written under `name` holds; one that has none
+    /// is given a block that clears the fields alone.
+    fn cancelling(&mut self, name: &str, ran: bool, fields: &[String]) -> String {
+        let cleared: Vec<String> = fields
+            .iter()
+            .map(|field| format!("!.{field} = FALSE"))
+            .collect();
+        let cleared = cleared.join(", ");
+        if ran {
+            let bound = self.fresh_name("Uninvoked");
+            if let Some((_, effect)) = self
+                .blocks
+                .iter_mut()
+                .find(|(written, _)| written.as_str() == name)
+            {
+                *effect = format!(
+                    "(LET {bound} == ({effect})\n IN  IF {bound}.cut THEN {bound}\n     \
+                     ELSE [{bound} EXCEPT !.data = [@ EXCEPT {cleared}]])"
+                );
+            }
+        } else {
+            self.blocks.push((
+                name.to_string(),
+                format!("[Unchanged(data) EXCEPT !.data = [@ EXCEPT {cleared}]]"),
+            ));
+        }
+        name.to_string()
+    }
+
+    /// Each `<invoke>` of the document as a child session the model composes
+    /// (docs/adr/0214, the amendment of 2026-12-09, S20 and S21), in document
+    /// order: one of the SCXML processor that names a document beside this
+    /// one by its `src` and writes its `id`, each other part of one refused by
+    /// name, and an `<invoke>` of another type refused as one whose session
+    /// the model does not run. A call of a seam is a step of its own
+    /// (docs/adr/0170). Each child's `done.invoke.<id>` is put among the
+    /// names of the table, as an event the document takes.
+    fn child_invokes(&mut self) {
+        let model = self.model;
+        let tables = self.tables;
+        for row in &tables.states {
+            let Some(state) = model.states.get(&row.id) else {
+                continue;
+            };
+            let place = format!("state `{}`", row.id);
+            for invoke in &state.invokes {
+                let info = match invoke {
+                    Invoke::Unsupported(info) if info.seam_call.is_some() => continue,
+                    Invoke::Scxml(info) => info,
+                    Invoke::Hybrid(_) => {
+                        self.refuse(place.clone(), Construct::ChildInvoke(CHILD_COMPUTED));
+                        continue;
+                    }
+                    Invoke::MeshRpc(_) | Invoke::Unsupported(_) => {
+                        self.refuse(place.clone(), Construct::ChildInvoke(CHILD_OTHER_TYPE));
+                        continue;
+                    }
+                };
+                let base = &info.common.base;
+                let src = child_src(info);
+                let unnamed = base.id_generated
+                    || base.invoke_id.trim().is_empty()
+                    || !base.idlocation.trim().is_empty();
+                let mut whole = true;
+                for (refused, why) in [
+                    (src.is_none(), CHILD_NOT_BESIDE),
+                    (unnamed, CHILD_UNNAMED),
+                    (
+                        !base.params.is_empty() || !info.namelist.trim().is_empty(),
+                        CHILD_HANDED,
+                    ),
+                    (info.common.autoforward, CHILD_FORWARDED),
+                    (!info.finalize_content.trim().is_empty(), CHILD_FINALIZED),
+                    (
+                        self.children.iter().any(|child| child.id == base.invoke_id),
+                        CHILD_TWICE,
+                    ),
+                ] {
+                    if refused {
+                        self.refuse(place.clone(), Construct::ChildInvoke(why));
+                        whole = false;
+                    }
+                }
+                let Some(src) = src.filter(|_| whole) else {
+                    continue;
+                };
+                let id = base.invoke_id.clone();
+                self.string(&place, &id);
+                let done = self.event(&place, &format!("done.invoke.{id}"));
+                let unreached = self.unreached();
+                let field = format!("{INVOKED_DATA_PREFIX}{}", self.children.len() + 1);
+                self.children.push(ChildInvoke {
+                    id,
+                    state: row.id.clone(),
+                    src,
+                    field,
+                    done,
+                    unreached,
+                });
+            }
+        }
+        self.values.children = self.children.clone();
+    }
+
+    /// The place among the children the model composes of the one `target`
+    /// names, `#_<id>`: none for a target that names no child of the
+    /// document.
+    fn child_of(&self, target: &str) -> Option<usize> {
+        let id = target.strip_prefix("#_")?;
+        self.children.iter().position(|child| child.id == id)
+    }
+
+    /// The statement that tells the send of the event `name`, written
+    /// `event`, to the child of the `<invoke>` at `child` among those the
+    /// model composes, by the target `target` names it with, that `making`
+    /// reads (docs/adr/0214, the amendment of 2026-12-09, S22): where the
+    /// child runs, the output to the target as written, which the
+    /// composition hands the child; where it does not, error.communication
+    /// where the document declares it, and the block ends, as the runtime's
+    /// send to an invocation that is not running does. A send that waits is
+    /// the output as it comes due, whether or not the child runs then, which
+    /// the composition reads as it hands the event over (S25). A send with no
+    /// delay in an `<onexit>`, and one whose event `eventexpr` computes, is
+    /// refused by name (S21, S24).
+    fn child_output(
+        &mut self,
+        place: &str,
+        making: &Making<'_>,
+        (target, child): (&str, usize),
+        name: &str,
+        event: &str,
+    ) -> Option<String> {
+        if !making.action.eventexpr.trim().is_empty() {
+            self.refuse(place, Construct::Send(CHILD_SEND_COMPUTED));
+            return None;
+        }
+        if making.delayed {
+            return Some(self.output(place, making, (target, ""), name, event));
+        }
+        if self.exiting {
+            self.refuse(place, Construct::Send(CHILD_SEND_EXIT));
+            return None;
+        }
+        self.sends_child = true;
+        let field = self.children[child].field.clone();
+        let sent = self.output(place, making, (target, ""), name, event);
+        let unreached = self.unreached();
+        let d = making.d;
+        Some(format!(
+            "(IF {d}.{field} THEN {sent} ELSE Failed({d}, {unreached}))"
+        ))
+    }
+
+    /// What a document whose model composes its children does that a step
+    /// of the model, taken whole, does not hold, each refused by name
+    /// (docs/adr/0214, the amendment of 2026-12-09, S21 and S24): an event's
+    /// origin read, which the events between a session and its child do not
+    /// carry, and a send to a child beside one with no delay to the
+    /// session's own external queue.
+    fn children_alone(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        if self.reads_origin {
+            self.refuse("the document", Construct::ChildInvoke(CHILD_ORIGIN));
+        }
+        if self.sends_child && self.sends_own_now {
+            self.refuse("the document", Construct::Send(CHILD_SEND_ORDER));
+        }
     }
 
     /// The rows of `DocTransitions`, in the tables' order.
@@ -5547,6 +5932,13 @@ impl<'m> Writer<'m> {
         // docs/adr/0214, S10: the session's id, chosen as it starts, held
         // last, where a target names a session by a non-empty id.
         let session = self.session_choice();
+        // docs/adr/0214, the amendment of 2026-12-09, S22: whether each child
+        // the model composes runs, held after the session's id.
+        let invoked: Vec<(String, Held)> = self
+            .children
+            .iter()
+            .map(|child| (child.field.clone(), Held::Boolean))
+            .collect();
         if let Some(statics) = self.statics.as_mut() {
             for (variable, held) in &held_data {
                 statics.held.insert(variable.id.clone(), held.clone());
@@ -5563,6 +5955,10 @@ impl<'m> Writer<'m> {
             if let Some(held) = &session {
                 statics.held.insert(SESSION_DATA.to_string(), held.clone());
                 statics.order.push(SESSION_DATA.to_string());
+            }
+            for (field, held) in &invoked {
+                statics.held.insert(field.clone(), held.clone());
+                statics.order.push(field.clone());
             }
         }
         for (variable, held) in &held_data {
@@ -5597,6 +5993,7 @@ impl<'m> Writer<'m> {
                         .iter()
                         .map(|held| (SESSION_DATA.to_string(), held.clone())),
                 )
+                .chain(invoked.iter().cloned())
                 .collect(),
         );
         let bound = self.composed(
@@ -5629,6 +6026,11 @@ impl<'m> Writer<'m> {
                 session
                     .iter()
                     .map(|held| format!("{SESSION_DATA} |-> {}", held.start())),
+            )
+            .chain(
+                invoked
+                    .iter()
+                    .map(|(field, held)| format!("{field} |-> {}", held.start())),
             )
             .collect();
         if fields.is_empty() {
@@ -8734,7 +9136,10 @@ impl<'m> Writer<'m> {
             here && !action.eventexpr.trim().is_empty() && !delivered_here(self.model, name);
         let sent = match destination {
             _ if dropped => format!("Unchanged({d})"),
-            Destination::Out(target) => self.output(place, making, (target, ""), name, &event),
+            Destination::Out(target) => match self.child_of(target) {
+                Some(child) => self.child_output(place, making, (target, child), name, &event)?,
+                None => self.output(place, making, (target, ""), name, &event),
+            },
             Destination::Served { to, via } => self.output(place, making, (to, via), name, &event),
             Destination::Instance { machine, id } => {
                 self.instance_output(place, making, (machine, id), name, &event)
@@ -8748,6 +9153,7 @@ impl<'m> Writer<'m> {
                 said_fact(d, &event)
             }
             Destination::Own | Destination::Internal => {
+                self.sends_own_now |= destination == Destination::Own && !making.delayed;
                 let queue = Queue::of(destination == Destination::Internal, making.delayed);
                 self.values.delays |= queue.delayed();
                 queue.made(d, &event, making.id, making.delay)
@@ -18375,5 +18781,258 @@ topology:
                 ("line".to_string(), Held::Text { bound: u32::MAX }),
             ]))
         );
+    }
+
+    /// A `sce-static` document whose state `busy` starts the child `kid`,
+    /// sends it `pong` as it takes `ping`, and leaves on the child's end
+    /// (docs/adr/0214, the amendment of 2026-12-09, S20 to S24).
+    const INVOKER: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="idle">
+        <state id="idle">
+            <transition event="go" target="busy"/>
+        </state>
+        <state id="busy">
+            <invoke id="kid" type="scxml" src="child.scxml"/>
+            <transition event="ping">
+                <send target="#_kid" event="pong"/>
+            </transition>
+            <transition event="done.invoke.kid" target="idle"/>
+        </state>
+    </scxml>"##;
+
+    /// The options of a model that composes the children its document
+    /// invokes.
+    fn composing() -> Options<'static> {
+        Options {
+            children: true,
+            ..Options::default()
+        }
+    }
+
+    /// [`INVOKER`] with `from` written as `to`, the refusals of its model
+    /// that composes its children.
+    fn invoker_refusals(from: &str, to: &str) -> Vec<String> {
+        assert!(INVOKER.contains(from), "{from}");
+        refused(&static_fixture(&INVOKER.replacen(from, to, 1)), composing())
+    }
+
+    /// Whether `found` holds a refusal of `construct`, at whatever place.
+    fn refuses(found: &[String], construct: Construct) -> bool {
+        let named = construct.to_string();
+        found.iter().any(|refusal| refusal.ends_with(&named))
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 to S22: where the model
+    /// composes its children, an `<invoke>` of a document beside it is a child
+    /// of its id, held whether it runs under a field of the model's own, which
+    /// the exit of its state clears; the state is among `Invokers`, whose
+    /// calls answer nothing of their own; a send to the child is the output
+    /// where it runs and fails where it does not; and the child's end is an
+    /// event the document takes. Turns red if the child is not held, its field
+    /// is not declared or not cleared as `busy` exits, `busy` is not among
+    /// the invokers or its call answers something, the send is written
+    /// without its test of the field, or `done.invoke.kid` is not the
+    /// child's end.
+    #[test]
+    fn a_child_is_a_field_of_the_models_own_set_as_it_starts_and_cleared_as_its_state_exits() {
+        let written = write(&static_fixture(INVOKER), "doc.scxml", composing()).expect("a model");
+        let children = &written.tables.children;
+        assert_eq!(children.len(), 1, "{children:?}");
+        let child = &children[0];
+        assert_eq!(
+            (
+                child.id.as_str(),
+                child.state.as_str(),
+                child.src.as_str(),
+                child.field.as_str()
+            ),
+            ("kid", "busy", "child.scxml", "_x_invoked_1")
+        );
+        assert!(
+            child.done.contains("Ev_done_2einvoke_2ekid"),
+            "{}",
+            child.done
+        );
+        assert!(
+            written
+                .tables
+                .sends
+                .iter()
+                .any(|sent| sent.to == "#_kid" && sent.via.is_empty() && sent.event == "pong"),
+            "{:?}",
+            written.tables.sends
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "DocInvokers == {\"busy\"}",
+            "DocInvoke(state, data, event, conf, sv) == {NoAnswer(sv)}",
+            "[Unchanged(data) EXCEPT !.data = [@ EXCEPT !._x_invoked_1 = FALSE]]",
+            "._x_invoked_1 THEN ",
+            " ELSE Failed(",
+            "[to |-> \"#_kid\"",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S21: each part of an
+    /// `<invoke>` the composition does not hold is refused by name: a
+    /// document named by no file beside the invoking one, an id not written,
+    /// values handed, events forwarded, a `<finalize>`, and an id two
+    /// `<invoke>`s write. Turns red if any of them is held as a child.
+    #[test]
+    fn each_part_of_an_invoke_the_composition_does_not_hold_is_refused_by_name() {
+        let invoke = r#"<invoke id="kid" type="scxml" src="child.scxml"/>"#;
+        for (written, why) in [
+            (
+                r#"<invoke id="kid" type="scxml" src="http://host/child.scxml"/>"#.to_string(),
+                CHILD_NOT_BESIDE,
+            ),
+            (
+                r#"<invoke type="scxml" src="child.scxml"/>"#.to_string(),
+                CHILD_UNNAMED,
+            ),
+            (
+                r#"<invoke id="kid" type="scxml" src="child.scxml"><param name="p" expr="1"/></invoke>"#
+                    .to_string(),
+                CHILD_HANDED,
+            ),
+            (
+                r#"<invoke id="kid" type="scxml" src="child.scxml" autoforward="true"/>"#.to_string(),
+                CHILD_FORWARDED,
+            ),
+            (
+                r#"<invoke id="kid" type="scxml" src="child.scxml"><finalize><raise event="go"/></finalize></invoke>"#
+                    .to_string(),
+                CHILD_FINALIZED,
+            ),
+            (
+                format!(r#"{invoke}<invoke id="kid" type="scxml" src="other.scxml"/>"#),
+                CHILD_TWICE,
+            ),
+        ] {
+            let found = invoker_refusals(invoke, &written);
+            assert!(
+                refuses(&found, Construct::ChildInvoke(why)),
+                "{why}: {found:#?}"
+            );
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S24: a send to a child
+    /// with no delay from an `<onexit>` is refused by name, and a delayed
+    /// one is the output as it comes due, the state's exit clearing the
+    /// child's field after the `<onexit>` unless it was cut. Turns red if
+    /// the immediate send is written, the delayed one refused, or the field
+    /// is cleared otherwise than after the block.
+    #[test]
+    fn a_send_to_a_child_from_an_onexit_is_refused_unless_it_waits() {
+        let found = invoker_refusals(
+            r#"<transition event="ping">"#,
+            r##"<onexit><send target="#_kid" event="pong"/></onexit>
+            <transition event="ping">"##,
+        );
+        assert!(
+            refuses(&found, Construct::Send(CHILD_SEND_EXIT)),
+            "{found:#?}"
+        );
+        let delayed = INVOKER.replacen(
+            r#"<transition event="ping">"#,
+            r##"<onexit><send target="#_kid" event="pong" delay="1s"/></onexit>
+            <transition event="ping">"##,
+            1,
+        );
+        let written = write(&static_fixture(&delayed), "doc.scxml", composing()).expect("a model");
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "Uninvoked",
+            ".cut THEN ",
+            "EXCEPT !.data = [@ EXCEPT !._x_invoked_1 = FALSE]])",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S24: a document that sends
+    /// a child and, with no delay, its own external queue is refused, since
+    /// the order of its own event and the child's answers is the runtime's;
+    /// a delayed send to itself is not. Turns red if the document is written
+    /// whole, or refused for its delayed send.
+    #[test]
+    fn a_send_to_a_child_beside_one_to_the_own_queue_now_is_refused() {
+        let found = invoker_refusals(
+            r##"<send target="#_kid" event="pong"/>"##,
+            r##"<send target="#_kid" event="pong"/><send event="go"/>"##,
+        );
+        assert!(
+            refuses(&found, Construct::Send(CHILD_SEND_ORDER)),
+            "{found:#?}"
+        );
+        let delayed = INVOKER.replacen(
+            r##"<send target="#_kid" event="pong"/>"##,
+            r##"<send target="#_kid" event="pong"/><send event="go" delay="1s"/>"##,
+            1,
+        );
+        write(&static_fixture(&delayed), "doc.scxml", composing())
+            .expect("a delayed send to itself beside a send to a child");
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S21: a send to a child
+    /// whose event `eventexpr` computes is refused by name, since the
+    /// child's table of names holds the events sent it by name. Turns red if
+    /// the send is written.
+    #[test]
+    fn a_send_to_a_child_of_a_computed_event_is_refused_by_name() {
+        let mut model = static_fixture(INVOKER);
+        let send = &mut model
+            .states
+            .get_mut("busy")
+            .expect("the state busy")
+            .transitions[0]
+            .actions[0];
+        send.event.clear();
+        send.eventexpr = "'pong'".to_string();
+        let found = refused(&model, composing());
+        assert!(
+            refuses(&found, Construct::Send(CHILD_SEND_COMPUTED)),
+            "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S21: a document that reads
+    /// an event's origin is refused where it starts a child, whose events
+    /// carry none. Turns red if it is written whole.
+    #[test]
+    fn a_document_that_reads_an_origin_is_refused_where_it_starts_a_child() {
+        let text = KNOCK.replacen(
+            r#"<state id="heard">"#,
+            r#"<state id="heard"><invoke id="kid" type="scxml" src="child.scxml"/>"#,
+            1,
+        );
+        let found = refused(&static_fixture(&text), composing());
+        assert!(
+            refuses(&found, Construct::ChildInvoke(CHILD_ORIGIN)),
+            "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S22: no `<data>` takes an
+    /// id of the fields the model holds whether a child runs under, a
+    /// document that declares one being refused where it is read
+    /// (docs/adr/0213). Turns red if it is held beside the model's own field,
+    /// or the field is named as a variable may be.
+    #[test]
+    fn a_data_under_the_fields_a_child_runs_under_is_refused() {
+        let invoked = format!("{INVOKED_DATA_PREFIX}1");
+        assert!(INVOKER.contains(r#"<state id="idle">"#));
+        let taken = INVOKER.replacen(
+            r#"<state id="idle">"#,
+            &format!(
+                r#"<datamodel><data id="{invoked}" sce:type="uint8" expr="0"/></datamodel>
+        <state id="idle">"#
+            ),
+            1,
+        );
+        assert_refused_as_no_variable(&taken, &invoked);
     }
 }

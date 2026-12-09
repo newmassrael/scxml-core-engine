@@ -2350,6 +2350,7 @@ impl<'a> Flat<'a> {
             self.microstep(&picks)
         ));
         text.push_str(MACROSTEP);
+        text.push_str(&init_text());
         text.push_str(&format!(
             "\\* AppendixD.tla's StartFrom.\n\
              \\* @type: $fmachine => $fresult;\nStartFrom(m) ==\n{}\n\n",
@@ -2798,24 +2799,42 @@ Becomes(r) ==
     /\ invoking' = r.m.inv
     /\ services' = services
 
-\* AppendixD.tla's Init.
-\* @type: Bool;
-Init ==
-    /\ active = Unstarted.conf
-    /\ recorded = Unstarted.hist
-    /\ datamodel \in DocSample(TRUE, Unstarted.data)
-    /\ internalQueue = Unstarted.intq
-    /\ externalQueue = Unstarted.extq
-    /\ delayed = Unstarted.delayed
-    /\ currentEvent = Unstarted.event
-    /\ phase = Unstarted.phase
-    /\ told = NoTold
-    /\ arrived = 0
-    /\ outcome = None
-    /\ invoking = Unstarted.inv
-    /\ services \in DocServicesStart
-
 "##;
+
+/// How each variable of the flat module starts (AppendixD.tla's Init), in
+/// the order the module declares them: the variable, `=` or `\in`, and the
+/// value or the set over the module's definitions, each name of the module's
+/// own written after `{q}`, which is empty in the module and the name of an
+/// instance where a composition that holds a copy of the module restarts it
+/// (docs/adr/0214, the amendment of 2026-12-09, S20).
+pub(crate) const STARTS: [(&str, &str, &str); 13] = [
+    ("active", "=", "{q}Unstarted.conf"),
+    ("recorded", "=", "{q}Unstarted.hist"),
+    ("datamodel", "\\in", "{q}DocSample(TRUE, {q}Unstarted.data)"),
+    ("internalQueue", "=", "{q}Unstarted.intq"),
+    ("externalQueue", "=", "{q}Unstarted.extq"),
+    ("delayed", "=", "{q}Unstarted.delayed"),
+    ("currentEvent", "=", "{q}Unstarted.event"),
+    ("phase", "=", "{q}Unstarted.phase"),
+    ("told", "=", "{q}NoTold"),
+    ("arrived", "=", "0"),
+    ("outcome", "=", "{q}None"),
+    ("invoking", "=", "{q}Unstarted.inv"),
+    ("services", "\\in", "{q}DocServicesStart"),
+];
+
+/// AppendixD.tla's Init, as [`STARTS`] says each variable starts.
+fn init_text() -> String {
+    let mut text = String::from("\\* AppendixD.tla's Init.\n\\* @type: Bool;\nInit ==\n");
+    for (variable, relation, value) in STARTS {
+        text.push_str(&format!(
+            "    /\\ {variable} {relation} {}\n",
+            value.replace("{q}", "")
+        ));
+    }
+    text.push('\n');
+    text
+}
 
 /// AppendixD.tla's guards and results of the steps before the exit.
 const STEPS_BEFORE_STOP: &str = r##"\* @type: Bool;
@@ -3068,6 +3087,39 @@ mod tests {
     /// The document's model: its module, its flat module and its tables.
     fn written(text: &str) -> document_model::DocumentModel {
         document_model::write(&model_of(text), "doc.scxml", Options::default()).expect("a model")
+    }
+
+    /// The variables a composition restarts a copy of the module by
+    /// (`STARTS`) are those the module declares, in its order, and Init
+    /// starts each as `STARTS` says. Turns red if a variable is declared that
+    /// `STARTS` does not name, or if `init_text` writes another Init.
+    #[test]
+    fn a_copy_restarts_every_variable_the_flat_module_declares_as_init_starts_it() {
+        let declared: Vec<&str> = FLAT_VARIABLES
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("\\*") && *line != "VARIABLES")
+            .map(|line| line.trim_end_matches(','))
+            .collect();
+        let started: Vec<&str> = STARTS.iter().map(|(variable, _, _)| *variable).collect();
+        assert_eq!(declared, started);
+        let flat = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a">
+                <state id="a"/>
+            </scxml>"#,
+        )
+        .flat;
+        assert!(
+            flat.contains(
+                "\nInit ==\n    /\\ active = Unstarted.conf\n    /\\ recorded = Unstarted.hist\n    \
+                 /\\ datamodel \\in DocSample(TRUE, Unstarted.data)\n    /\\ internalQueue = \
+                 Unstarted.intq\n    /\\ externalQueue = Unstarted.extq\n    /\\ delayed = \
+                 Unstarted.delayed\n    /\\ currentEvent = Unstarted.event\n    /\\ phase = \
+                 Unstarted.phase\n    /\\ told = NoTold\n    /\\ arrived = 0\n    /\\ outcome = \
+                 None\n    /\\ invoking = Unstarted.inv\n    /\\ services \\in DocServicesStart\n\n"
+            ),
+            "{flat}"
+        );
     }
 
     /// The text of the definition `head` opens in `module`, up to the empty

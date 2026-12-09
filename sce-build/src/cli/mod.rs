@@ -5587,6 +5587,7 @@ pub fn main() {
                     },
                     given: crate::formal::document_model::Given::default(),
                     originated: false,
+                    children: false,
                 },
                 text,
                 error_format,
