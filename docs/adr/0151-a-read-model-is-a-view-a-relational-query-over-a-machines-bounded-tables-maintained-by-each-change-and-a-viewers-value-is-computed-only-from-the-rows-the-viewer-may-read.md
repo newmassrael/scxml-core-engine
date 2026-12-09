@@ -35,6 +35,19 @@
   modules, of every type D17 translates: a binary real is refused by name there (`Construct::Real`), so D2's
   totalOrder of a floating number has no model yet; and `docs/formal/Map.tla`'s `AsSet` reads a table as the set of
   its rows, as D2 does.
+- Amended 2026-12-09, D2 on every lane: a text is ordered by its code points, and a lane whose strings are UTF-16
+  does not get that order from its own operators. Kotlin's `String.compareTo` and ECMAScript's `<` compare UTF-16
+  units, which put a code point past U+FFFF, a surrogate pair whose first unit lies in U+D800..U+DBFF, before every
+  code point from U+E000 to U+FFFF; Swift's `String` compares after canonical normalization, so its `<` and `==`
+  hold two texts D2 tells apart as one. Generated Kotlin orders two texts by the forge runtime's `SceText.order`, a
+  walk of their code points, which the Kotlin runtime's `Json.compareKeys` is too, and the Interpreter's lowering by
+  the library's `$SceStatic.textOrder`, each held against zero; Swift's lowering already compared UTF-8
+  (`utf8.lexicographicallyPrecedes`, `utf8.elementsEqual`), and Rust, Go, C11, C++ and Python order UTF-8 bytes or
+  code points natively. What the Kotlin runtime writes in a saved state in order (a history's id, a host invoke's
+  type and id, a param's name) and Swift's host invokes are ordered the same way. The numerical conformance fixture
+  `algorithm_text_order` holds every generated lane and the Interpreter to one answer: U+E000 against U+10000 both
+  ways, a prefix, the same text under each operator, and a letter's precomposed and decomposed spellings, which are
+  two texts.
 - Date: 2026-11-27 (proposed); 2026-11-28 (accepted).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,
@@ -257,7 +270,9 @@ not a relation).
     which sorts after the positive infinity;
   - a text by its Unicode code points, which is the order of its UTF-8 bytes, with no collation (a collation is a
     property of a language and a locale, the Unicode Collation Algorithm of Unicode Technical Standard #10, and is not
-    in scope); bytes as unsigned bytes; in both, a prefix before what extends it;
+    in scope); bytes as unsigned bytes; in both, a prefix before what extends it. It is the order on every lane,
+    whatever its strings are made of, and two texts are equal only where their code points are, with no
+    normalization (amended 2026-12-09);
   - an enum by the number its document declares for each value (ADR 0047), which is its canonical atom as a key
     (ADR 0108 D1), so a key, a view and a graph order it alike; it is the order the document declares its values in
     wherever it numbers them in that order, and it orders the values an open enum holds that no variant declares
