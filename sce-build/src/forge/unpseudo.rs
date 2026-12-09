@@ -2065,8 +2065,9 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             })?;
         // A record local is its declaration plus one nested `field = expr`
         // line per field — the shape `pseudo` writes — or, received whole
-        // from a call, one line with `= <call>` and nothing under it
-        // (SCE_FORGE.md §4.12).
+        // from a call or copied whole from an element at an index, one line
+        // with `= <call>` or `= xs[i]` and nothing under it (SCE_FORGE.md
+        // §4.12).
         if let Some(alias) = sce_type.record_alias() {
             if let Some(init) = init {
                 if !kids.is_empty() {

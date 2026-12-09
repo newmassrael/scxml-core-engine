@@ -1456,8 +1456,8 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
                 )),
             ]);
         }
-        // A record local received whole from a call: one line, as a scalar
-        // local with an `init` is.
+        // A record local received whole from a call, or copied whole from an
+        // element at an index: one line, as a scalar local with an `init` is.
         AlgorithmStmt::RecordFromCall {
             name, alias, init, ..
         } => {

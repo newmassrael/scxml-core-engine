@@ -95,6 +95,7 @@ use crate::forge::algorithm_union::{ends_unreached, unreached_end_reason, Algori
 use crate::forge::const_fold::{self, ConstSite, ConstValue};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
+use crate::forge::expression_site::ExpressionSite;
 use crate::forge::generator::{
     judge_text_write, judge_whole_list_call, whole_list_call, whole_list_call_arguments,
     AlgorithmTypes, ImportContext, RecordField, RecordImport, TextRefusal, TextSource,
@@ -966,16 +967,41 @@ impl Body<'_> {
                 check_name(self.algorithm, name)?;
                 format!("var {name} = {};", lowered(init, InferredType::Unknown)?)
             }
-            // A record received whole from a call.
+            // A record received whole from a call, or copied whole from the
+            // element of a list of its record at an index (SCE_FORGE.md §4.12),
+            // judged as every backend judges the copy: the library's checked
+            // read, which throws for an index outside the list before the local
+            // is declared. The object is the list's own: a field written to the
+            // local writes the local again with that field changed, never the
+            // object the list holds.
             AlgorithmStmt::RecordFromCall {
-                name, alias, init, ..
+                name,
+                alias,
+                init,
+                init_spelling,
+                ..
             } => {
                 check_name(self.algorithm, name)?;
                 let record = self.record_import(alias)?;
-                format!(
-                    "var {name} = {};",
+                let value = if expr::reads_an_element_whole(init) {
+                    let site = ExpressionSite::new(init, init_spelling.as_ref());
+                    let same_record = |listed: &str| {
+                        self.record_import(listed)
+                            .is_ok_and(|held| held.id == record.id)
+                    };
+                    expr::judge_record_element_copy(init, alias, self.ctx, &same_record)
+                        .map_err(|refusal| site.place(refusal))?;
+                    expr::transpile_record_element_copy(
+                        init,
+                        ExprTarget::Js,
+                        self.ctx,
+                        self.renames,
+                    )
+                    .map_err(|refusal| site.place(refusal))?
+                } else {
                     lowered(init, InferredType::Record(record.id))?
-                )
+                };
+                format!("var {name} = {value};")
             }
             AlgorithmStmt::Assign {
                 target,

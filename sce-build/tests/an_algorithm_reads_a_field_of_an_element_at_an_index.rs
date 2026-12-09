@@ -22,6 +22,9 @@
 //!   tested and read with a default, and its `.value` is refused, since an
 //!   element read at an index is no subject a test proves present.
 //! * A field the element's schema does not declare is refused at the field.
+//! * The element whole is copied into a record local of its own record, in a
+//!   `may-fail` body, as each backend copies a record; a copy in a body that
+//!   declares no failure, or into a local of another record, is refused.
 
 use std::path::{Path, PathBuf};
 
@@ -265,6 +268,53 @@ const UNDECLARED: &str = r#"<sce:var name="first" type="uint64" init="0"/>
       <sce:assign target="first" expr="1"/>
     </sce:if>
     <sce:return expr="first"/>"#;
+
+/// The pair at `at` copied whole into a record local of its record, its `lo`
+/// written, and the local returned, in a body that declares `may-fail`: the
+/// one place the element of a list of records stands whole.
+const COPY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_copy" version="1.0">
+  <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
+  <sce:signature>
+    <sce:param name="pairs" type="list&lt;record:Pair&gt;"/>
+    <sce:param name="at" type="uint32"/>
+    <sce:return type="record:Pair" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="picked" type="record:Pair" init="pairs[at]"/>
+    <sce:assign target="picked.lo" expr="7"/>
+    <sce:return expr="picked"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// The first pair copied whole into a record local under a guard that holds
+/// the index inside, in a body that declares no failure.
+const COPY_UNFAILING: &str = r#"<sce:var name="total" type="uint64" init="0"/>
+    <sce:if cond="len(pairs) &gt; 0">
+      <sce:var name="first" type="record:Pair" init="pairs[0]"/>
+      <sce:assign target="total" expr="first.hi"/>
+    </sce:if>
+    <sce:return expr="total"/>"#;
+
+/// The first [`NAMED`] record copied into a record local of [`PAIR`], another
+/// schema's, in a body that declares `may-fail`.
+const COPY_OTHER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_copy_other" version="1.0">
+  <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
+  <sce:import kind="event-schema" src="probe_named.scxml" as="Named"/>
+  <sce:signature>
+    <sce:param name="names" type="list&lt;record:Named&gt;"/>
+    <sce:return type="uint64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="picked" type="record:Pair" init="names[0]"/>
+    <sce:return expr="picked.hi"/>
+  </sce:body>
+</scxml>
+"#;
 
 /// A directory that holds the schemas and each of `documents`, by its name.
 fn written(documents: &[(&str, &str)]) -> tempfile::TempDir {
@@ -619,6 +669,93 @@ fn a_field_the_schema_does_not_declare_is_refused_at_an_index() {
             matches!(code, DiagnosticCode::ExpressionUnsupportedConstruct)
                 && why.contains("`pairs[…].nope`")
                 && why.contains("a field the element's schema does not declare"),
+            "{}: {why}",
+            language.canonical_name()
+        );
+    }
+}
+
+/// What `language` writes for the element [`COPY`] copies whole: the
+/// parameter's checked read, Rust's element cloned out of the reference its
+/// read lends, C11's struct beside the zero of its type, Python's copy of the
+/// payload object.
+fn copied(language: Language) -> &'static [&'static str] {
+    match language {
+        Language::Rust => &["sce_forge_runtime::algorithm::at_ref(&pairs,at)?.clone()"],
+        Language::C11 => &[
+            "sce_forge_checked_index_from_u(&sce_failure_,at,pairs.len)",
+            "(__typeof__(pairs.data[at])){0}",
+        ],
+        Language::Cpp => &["SCE::Forge::Checked::at(sce_failure_,pairs,at)"],
+        Language::Go => &["scealgorithm.AtU(&sceFailure,pairs[:],uint64(at))"],
+        Language::Kotlin => &["com.sce.forge.runtime.SceChecked.at(pairs,at.toLong())"],
+        Language::Python => &["sce_algorithm.copied(sce_algorithm.at(pairs,at))"],
+        Language::Swift => &["(tryChecked.at(pairs,at))"],
+    }
+}
+
+/// Every backend that generates algorithms copies the element of a list of
+/// records read whole at an index into a record local of its record, by the
+/// checked read of the index, as it copies a record it holds. Turns red where
+/// the `RecordFromCall` arm of `lower_algorithm_stmt`
+/// (`sce-build/src/forge/generator.rs`) lowers the element as a call, where
+/// `reject_unnamed_record_elements` refuses it at `Position::ElementCopied`,
+/// where Rust's checked read copies the element out (`at`) instead of
+/// cloning it, where C11's filler is `0`, or where Python hands the list's
+/// own object.
+#[test]
+fn every_backend_copies_an_element_whole_into_a_record_local() {
+    let dir = written(&[("probe_copy", COPY)]);
+    let path = dir.path().join("probe_copy.scxml");
+    let mut missing = Vec::new();
+    for language in emitting_in_part(ForgeKind::Algorithm) {
+        let texts: Vec<String> = copied(language).iter().map(|t| t.to_string()).collect();
+        missing.extend(missing_in(&path, language, &texts));
+    }
+    assert!(
+        missing.is_empty(),
+        "an element copied whole is not read as each backend copies a record:\n{}",
+        missing.join("\n")
+    );
+}
+
+/// An element copied whole in a body that declares no failure is refused on
+/// every backend, though a guard holds its index inside: the copy is read by
+/// the checked read, whose failure only a `may-fail` body hands on. Turns red
+/// where `judge_record_element_copy` (`sce-build/src/forge/expr.rs`) admits
+/// a body that does not receive failures.
+#[test]
+fn an_element_is_copied_whole_only_in_a_body_that_may_fail() {
+    let dir = written(&[(
+        "probe_copy_unfailing",
+        &over_pairs("probe_copy_unfailing", COPY_UNFAILING),
+    )]);
+    let path: PathBuf = dir.path().join("probe_copy_unfailing.scxml");
+    for language in emitting_in_part(ForgeKind::Algorithm) {
+        let (code, why) = refusal_of(&path, language);
+        assert!(
+            matches!(code, DiagnosticCode::ExpressionUnsupportedConstruct)
+                && why.contains("`pairs[0]`, an element copied into a record local of record:Pair")
+                && why.contains("does not declare `may-fail`"),
+            "{}: {why}",
+            language.canonical_name()
+        );
+    }
+}
+
+/// An element of a list of another schema's records copied into a record
+/// local is refused on every backend, naming both records. Turns red where
+/// the judge of the copy compares no schema, or compares the aliases' spelling
+/// in place of the schema's identity it is handed.
+#[test]
+fn an_element_of_another_record_is_not_copied_into_a_record_local() {
+    let dir = written(&[("probe_copy_other", COPY_OTHER)]);
+    let path: PathBuf = dir.path().join("probe_copy_other.scxml");
+    for language in emitting_in_part(ForgeKind::Algorithm) {
+        let (code, why) = refusal_of(&path, language);
+        assert!(
+            matches!(code, DiagnosticCode::ExpressionUnsupportedConstruct)
+                && why.contains("an element of a list of record:Named, copied into a record local of record:Pair"),
             "{}: {why}",
             language.canonical_name()
         );

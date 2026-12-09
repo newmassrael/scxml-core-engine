@@ -1498,6 +1498,11 @@ impl<'b> Body<'b, '_> {
         };
         match expected {
             Some(ty) => expr::judged(text, ctx, Expected::Slot(ty)),
+            // A record local copied whole from the element of a list of its
+            // record at an index (SCE_FORGE.md §4.12), the one place an element
+            // stands whole, is typed as every lane types the copy; any other
+            // read at an index is typed as `resolve` types it.
+            None if expr::reads_an_element_whole(text) => expr::resolve_element_copy(text, ctx),
             None => expr::resolve(text, ctx),
         }
         .map_err(|refusal| format!("`{}`: {refusal}", text.trim()))
@@ -2044,6 +2049,73 @@ mod tests {
             "VariantGetUnsafe(\"Present\", ",
             ".vars.entries",
         ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// SCE_FORGE.md §4.12: a record local copied whole from the element of a
+    /// list of its record at an index holds the element of the sequence at that
+    /// index, which fails `out-of-range` outside it as every lane's checked read
+    /// does, and its field is read as a record local's is. Turns red if the
+    /// formal model types the copy as an expression no lane admits (the
+    /// algorithm then has no operator), or writes the local as anything but the
+    /// sequence's element.
+    #[test]
+    fn a_record_local_copied_from_an_element_holds_the_element() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fixtures = format!(
+            "{}/tests/fixtures/static_datamodel",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let schema = std::fs::read_to_string(format!("{fixtures}/schema_entry.scxml"))
+            .expect("the schema fixture is read");
+        std::fs::write(dir.path().join("schema_entry.scxml"), schema).expect("write the schema");
+        std::fs::write(
+            dir.path().join("algorithm_entry_at.scxml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="entry_at" version="1.0">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="pos" type="uint32"/>
+    <sce:return type="int32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="held" type="record:Entry" init="entries[pos]"/>
+    <sce:return expr="held.amount"/>
+  </sce:body>
+</scxml>
+"#,
+        )
+        .expect("write the algorithm");
+        std::fs::write(
+            dir.path().join("probe_entry_at.scxml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_entry_at">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:import kind="algorithm" src="algorithm_entry_at.scxml" as="EntryAt"/>
+  <datamodel>
+    <data id="entries" sce:type="list&lt;record:Entry&gt;[8]" sce:direction="out"/>
+    <data id="first" sce:type="int32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="ledger.entry" type="internal">
+      <assign location="first" expr="EntryAt(entries, 0)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+        )
+        .expect("write the statechart");
+        let written = translated_in(dir.path(), "probe_entry_at.scxml");
+        assert_eq!(operator(&written, "EntryAt"), "DocAlgorithm_entry_at");
+        for expected in ["ElementAt(", "!.vars.held = ", ".amount", ".vars.pos"] {
             assert!(
                 written.text.contains(expected),
                 "missing {expected:?} in\n{}",

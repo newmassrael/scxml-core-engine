@@ -16504,8 +16504,8 @@ pub(crate) fn parse_algorithm_stmt(
                                 value: init.into(),
                                 rule: format!(
                                     "omitted, or the <sce:set> children are — a record local \
-                                     of {alias} is received from a call or built field by \
-                                     field, not both"
+                                     of {alias} is received from a call, copied from an \
+                                     element or built field by field, not both"
                                 ),
                             },
                         ));
