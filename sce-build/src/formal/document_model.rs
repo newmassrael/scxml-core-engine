@@ -163,6 +163,11 @@ pub const CASE_TAG: &str = "Case_";
 /// this one.
 pub const SEND_TAG: &str = "Send";
 
+/// The tag of the output that is a send to an instance of an open machine
+/// (docs/adr/0214, the amendment of 2026-12-09, S17): the machine, the id of
+/// the instance and the event.
+pub const SEND_INSTANCE_TAG: &str = "SendInstance";
+
 /// The value of a variant that carries none, Variants.tla's `UNIT`, as TLC
 /// prints it.
 pub const UNIT_VALUE: &str = "U_OF_UNIT";
@@ -1910,6 +1915,17 @@ const UNDEFINED_TARGET: &str = "undefined";
 /// instance of an open machine (docs/adr/0113, D2).
 const INSTANCE_ROUTE: &str = "/{instance}";
 
+/// What a route of the Mesh begins with, the machine's name after it.
+const MESH_PREFIX: &str = "mesh://";
+
+/// The most characters of an instance's id (`origin_instance`,
+/// `backends/rust/runtime/src/helpers/send.rs`).
+const INSTANCE_ID_LONGEST: usize = 64;
+
+/// The code points an instance's id is made of, `A-Z a-z 0-9 . _ -`, as a
+/// TLA+ set (`origin_instance`, `backends/rust/runtime/src/helpers/send.rs`).
+const INSTANCE_ID_CODES: &str = "({45, 46, 95} \\cup 48..57 \\cup 65..90 \\cup 97..122)";
+
 /// Why a pair of a `<send>`'s data is refused where its event's schema
 /// declares no field of its name, or the event has no schema of fields.
 const NO_SCHEMA_FIELD: &str =
@@ -2247,6 +2263,11 @@ pub struct ModelTables {
     /// How the model's events carry their data: alone, or beside their
     /// origin (docs/adr/0214, the amendment of 2026-12-09, S13).
     pub carriage: Carriage,
+    /// Each send to an instance of an open machine a `sce-static` document
+    /// makes (docs/adr/0214, the amendment of 2026-12-09, S17): an output its
+    /// steps tell among their calls, which a product takes to the instance
+    /// that stands under the id.
+    pub instance_sends: BTreeSet<InstanceSent>,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -2288,6 +2309,18 @@ pub struct Sent {
     pub to: String,
     /// The `type` as written; empty for the SCXML Event I/O Processor.
     pub via: String,
+    /// The event's name.
+    pub event: String,
+}
+
+/// A send to an instance of an open machine a document makes
+/// (docs/adr/0214, the amendment of 2026-12-09, S17): the machine, and the
+/// event it carries, as the output `[machine, instance, event]` a step tells
+/// says them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InstanceSent {
+    /// The open machine's name in the deployment.
+    pub machine: String,
     /// The event's name.
     pub event: String,
 }
@@ -3041,6 +3074,9 @@ enum Destination<'a> {
     /// that processor, to the target as written, which is the host's to read
     /// and may be none.
     Served { to: &'a str, via: &'a str },
+    /// An instance of the open machine `machine`, the one whose id `id`, a
+    /// TLA+ text, computes (docs/adr/0214, the amendment of 2026-12-09, S17).
+    Instance { machine: &'a str, id: &'a str },
 }
 
 impl<'a> Destination<'a> {
@@ -3087,8 +3123,14 @@ impl<'a> Destination<'a> {
         if target == UNDEFINED_TARGET {
             return Route::Nowhere;
         }
+        // docs/adr/0214, the amendment of 2026-12-09, S17: the route of an
+        // open machine's instances is the instance whose id the text names
+        // after it; a processor of the host's reads its target itself.
         if target.ends_with(INSTANCE_ROUTE) {
-            return Route::Refused(COMPUTED_PEER);
+            return match instance_machine(target) {
+                Some(machine) if !action.send_type_host_served => Route::Instance(machine),
+                _ => Route::Refused(COMPUTED_PEER),
+            };
         }
         if action.send_type_host_served {
             return Route::To(Destination::Served {
@@ -3112,6 +3154,16 @@ impl<'a> Destination<'a> {
             _ => Route::Refused(COMPUTED_PEER),
         }
     }
+}
+
+/// The open machine whose instances `target`, a value of `sce:targets`,
+/// is the route of (`mesh://<machine>/{instance}`, docs/adr/0113, D2): its
+/// name, neither empty nor holding a `/`. None for any other value.
+fn instance_machine(target: &str) -> Option<&str> {
+    target
+        .strip_prefix(MESH_PREFIX)?
+        .strip_suffix(INSTANCE_ROUTE)
+        .filter(|machine| !machine.is_empty() && !machine.contains('/'))
 }
 
 /// The id `target` names a session by (docs/adr/0214, S11): what follows
@@ -3272,6 +3324,10 @@ enum Route<'a> {
     /// Nowhere: the value names nothing, and the send raises
     /// error.communication as it does for a value it does not declare.
     Nowhere,
+    /// The instance of the open machine, by its name, whose id the text
+    /// names after the machine's route (docs/adr/0214, the amendment of
+    /// 2026-12-09, S17).
+    Instance(&'a str),
     /// No translation, by the name of the part refused.
     Refused(&'static str),
 }
@@ -3352,6 +3408,16 @@ fn send_output(to: &str, via: &str, event: &str) -> String {
     format!(
         "Variant({}, [to |-> {to}, via |-> {via}, event |-> {event}])",
         tla_string(SEND_TAG)
+    )
+}
+
+/// The output that is the send of `event` to the instance of the open
+/// machine `machine`, a TLA+ string, whose id is the text `instance`
+/// (docs/adr/0214, the amendment of 2026-12-09, S17).
+fn instance_output(machine: &str, instance: &str, event: &str) -> String {
+    format!(
+        "Variant({}, [machine |-> {machine}, instance |-> {instance}, event |-> {event}])",
+        tla_string(SEND_INSTANCE_TAG)
     )
 }
 
@@ -4656,6 +4722,14 @@ impl<'m> Writer<'m> {
         if !self.values.sends.is_empty() {
             calls.push(format!("{SEND_TAG}({{to: Str, via: Str, event: $event}})"));
         }
+        // docs/adr/0214, the amendment of 2026-12-09, S17: a send to an
+        // instance of an open machine, its machine, its id and its event.
+        if !self.values.instance_sends.is_empty() {
+            calls.push(format!(
+                "{SEND_INSTANCE_TAG}({{machine: Str, instance: {}, event: $event}})",
+                static_terms::TEXT_TYPE
+            ));
+        }
         let variant = |alternatives: &[String], none: &str| {
             if alternatives.is_empty() {
                 none.to_string()
@@ -5004,6 +5078,31 @@ impl<'m> Writer<'m> {
                     .collect();
                 outputs.push(format!(
                     "({} = {send} /\\ ({}) /\\ {prefix}EventOK({told}.event))",
+                    tag("c"),
+                    written.join(" \\/ ")
+                ));
+            }
+            // docs/adr/0214, the amendment of 2026-12-09, S17: a send to an
+            // instance is one the document writes, to an instance of the
+            // machine it names, of an event of its own.
+            if !self.values.instance_sends.is_empty() {
+                let tagged = tla_string(SEND_INSTANCE_TAG);
+                let told = format!("VariantGetUnsafe({tagged}, c)");
+                let event = tag(&format!("{told}.event"));
+                let written: Vec<String> = self
+                    .values
+                    .instance_sends
+                    .iter()
+                    .map(|sent| {
+                        format!(
+                            "({told}.machine = {} /\\ {event} = {})",
+                            tla_string(&sent.machine),
+                            tla_string(&event_tag(&sent.event))
+                        )
+                    })
+                    .collect();
+                outputs.push(format!(
+                    "({} = {tagged} /\\ ({}) /\\ {prefix}EventOK({told}.event))",
                     tag("c"),
                     written.join(" \\/ ")
                 ));
@@ -8312,7 +8411,7 @@ impl<'m> Writer<'m> {
             return match Destination::written(action) {
                 Route::To(destination) => self.send_to(place, making, name, destination),
                 Route::Session(target) => self.send_to_session(place, making, name, target),
-                Route::Nowhere | Route::Refused(_) => None,
+                Route::Nowhere | Route::Refused(_) | Route::Instance(_) => None,
             };
         }
         let d = making.d;
@@ -8330,21 +8429,31 @@ impl<'m> Writer<'m> {
         } else {
             self.fresh_name("To")
         };
-        let mut routed: Vec<(&str, String)> = Vec::new();
+        // Each value with the condition under which the text is it, and the
+        // send to where it goes.
+        let mut routed: Vec<(&str, String, String)> = Vec::new();
         let mut whole = true;
         for target in &action.targets {
-            if routed.iter().any(|(taken, _)| *taken == target.as_str()) {
+            if routed.iter().any(|(taken, _, _)| *taken == target.as_str()) {
                 continue;
             }
+            let is = format!("{to} = {}", static_terms::code_points(target));
             // A value with no translation was refused before the send was
             // read ([`untranslated_send_parts`]).
             let sent = match Destination::computed(action, target) {
-                Route::To(destination) => self.send_to(place, making, name, destination),
-                Route::Session(named) => self.send_to_session(place, making, name, named),
+                Route::To(destination) => self
+                    .send_to(place, making, name, destination)
+                    .map(|sent| (is, sent)),
+                Route::Session(named) => self
+                    .send_to_session(place, making, name, named)
+                    .map(|sent| (is, sent)),
+                Route::Instance(machine) => {
+                    self.send_to_instance(place, making, name, machine, &to)
+                }
                 Route::Nowhere | Route::Refused(_) => continue,
             };
             match sent {
-                Some(sent) => routed.push((target.as_str(), sent)),
+                Some((is, sent)) => routed.push((target.as_str(), is, sent)),
                 None => whole = false,
             }
         }
@@ -8353,17 +8462,47 @@ impl<'m> Writer<'m> {
         }
         let unreached = self.unreached();
         let mut chosen = format!("Failed({d}, {unreached})");
-        for (target, sent) in routed.into_iter().rev() {
-            chosen = format!(
-                "IF {to} = {} THEN {sent} ELSE {chosen}",
-                static_terms::code_points(target)
-            );
+        for (_, is, sent) in routed.into_iter().rev() {
+            chosen = format!("IF {is} THEN {sent} ELSE {chosen}");
         }
         Some(if value.answer {
             self.binding(&value, d, &to, format!("({chosen})"))
         } else {
             format!("(LET {to} == {} IN {chosen})", value.text)
         })
+    }
+
+    /// The send of the event `name` that `making` reads to an instance of
+    /// the open machine `machine` (docs/adr/0214, the amendment of
+    /// 2026-12-09, S17), where the text `to` its `targetexpr` computes is
+    /// the machine's route, `mesh://<machine>/`, and an id after it as the
+    /// runtime reads an instance's: the condition under which it is, and the
+    /// output that tells the send to the instance of that id.
+    fn send_to_instance(
+        &mut self,
+        place: &str,
+        making: &Making<'_>,
+        name: &str,
+        machine: &str,
+        to: &str,
+    ) -> Option<(String, String)> {
+        let route = format!("{MESH_PREFIX}{machine}/");
+        let length = route.chars().count();
+        let is = format!(
+            "(Len({to}) > {length} /\\ Len({to}) <= {} /\\ SubSeq({to}, 1, {length}) = {} /\\ \\A \
+             i \\in {}..Len({to}) : {to}[i] \\in {INSTANCE_ID_CODES})",
+            length + INSTANCE_ID_LONGEST,
+            static_terms::code_points(&route),
+            length + 1
+        );
+        let id = format!("SubSeq({to}, {}, Len({to}))", length + 1);
+        let sent = self.send_to(
+            place,
+            making,
+            name,
+            Destination::Instance { machine, id: &id },
+        )?;
+        Some((is, sent))
     }
 
     /// The send of the event `name` that `making` reads to the session
@@ -8585,6 +8724,9 @@ impl<'m> Writer<'m> {
             _ if dropped => format!("Unchanged({d})"),
             Destination::Out(target) => self.output(place, making, (target, ""), name, &event),
             Destination::Served { to, via } => self.output(place, making, (to, via), name, &event),
+            Destination::Instance { machine, id } => {
+                self.instance_output(place, making, (machine, id), name, &event)
+            }
             Destination::Journal => {
                 self.values.sends.insert(Sent {
                     to: String::new(),
@@ -8774,6 +8916,34 @@ impl<'m> Writer<'m> {
             )
         } else {
             told_send(making.d, &told_to, &told_via, event)
+        }
+    }
+
+    /// The statement that tells the send of the event `name`, written
+    /// `event`, to the instance of the open machine `machine` whose id `id`
+    /// computes, that `making` reads (docs/adr/0214, the amendment of
+    /// 2026-12-09, S17): the output `SendInstance` among the step's calls,
+    /// named among the document's ([`ModelTables::instance_sends`]); one
+    /// that waits tells it when it comes due, as any send out of the session.
+    fn instance_output(
+        &mut self,
+        place: &str,
+        making: &Making<'_>,
+        (machine, id): (&str, &str),
+        name: &str,
+        event: &str,
+    ) -> String {
+        let told_machine = self.string(place, machine);
+        self.values.instance_sends.insert(InstanceSent {
+            machine: machine.to_string(),
+            event: name.to_string(),
+        });
+        let output = instance_output(&told_machine, id, event);
+        if making.delayed {
+            self.values.delays = true;
+            told_send_later(making.d, event, &output, (making.id, making.delay))
+        } else {
+            format!("Called({}, {output})", making.d)
         }
     }
 
@@ -13402,6 +13572,85 @@ topology:
         assert!(!reads_origin_in("_event.origintype"));
         assert!(!reads_origin_in("_event.origin_of"));
         assert!(!reads_origin_in("_event.data"));
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S17: a `targetexpr` over
+    /// the route of an open machine's instances is the output `SendInstance`
+    /// to the instance whose id the text names after the route, under the
+    /// condition that it is the route and an id as the runtime reads one;
+    /// any other text raises error.communication; the type of the calls and
+    /// their invariant gain the output, and the tables name it. Turns red if
+    /// the route is refused again, the id is read with the route, a text
+    /// past the longest id or of another character is taken, or the output
+    /// is told as a send to a target.
+    #[test]
+    fn a_send_to_the_route_of_an_open_machines_instances_is_an_output() {
+        let mut model = static_fixture(KNOCK);
+        {
+            let send =
+                &mut model.states.get_mut("idle").expect("the state").transitions[0].actions[2];
+            send.event = "answer".to_string();
+            send.targetexpr = "_event.origin".to_string();
+            send.targets = vec!["mesh://phone/{instance}".to_string()];
+        }
+        let origins = [ExploredOrigins {
+            name: "knock".to_string(),
+            origins: vec!["mesh://phone/1".to_string()],
+            line: None,
+        }];
+        let written = write(
+            &model,
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                given: Given {
+                    manifest: "exploration.scxml",
+                    origins: &origins,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(
+            written.tables.instance_sends,
+            BTreeSet::from([InstanceSent {
+                machine: "phone".to_string(),
+                event: "answer".to_string(),
+            }])
+        );
+        assert!(
+            written.tables.sends.is_empty(),
+            "{:?}",
+            written.tables.sends
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let route = static_terms::code_points("mesh://phone/");
+        for expected in [
+            format!("{SEND_INSTANCE_TAG}({{machine: Str, instance: Seq(Int), event: $event}})"),
+            " <= 77 /\\ SubSeq(".to_string(),
+            format!(", 1, 13) = {route} /\\ \\A i \\in 14..Len("),
+            format!("\\in {INSTANCE_ID_CODES})"),
+            "Variant(\"SendInstance\", [machine |-> \"phone\", instance |-> SubSeq(".to_string(),
+            format!("event |-> Variant(\"Ev_answer\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"),
+            "VariantGetUnsafe(\"SendInstance\", c).machine = \"phone\"".to_string(),
+            "ELSE Failed(".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S17: the route of an open
+    /// machine's instances names the machine between `mesh://` and
+    /// `/{instance}`, neither empty nor of a `/`. Turns red if any other
+    /// value is read as such a route.
+    #[test]
+    fn the_route_of_an_open_machines_instances_names_the_machine() {
+        assert_eq!(instance_machine("mesh://phone/{instance}"), Some("phone"));
+        assert_eq!(instance_machine("mesh:///{instance}"), None);
+        assert_eq!(instance_machine("mesh://a/b/{instance}"), None);
+        assert_eq!(instance_machine("mesh://phone"), None);
+        assert_eq!(instance_machine("#_phone"), None);
     }
 
     /// docs/adr/0214, S10 and S11: a target that names a session by its id
