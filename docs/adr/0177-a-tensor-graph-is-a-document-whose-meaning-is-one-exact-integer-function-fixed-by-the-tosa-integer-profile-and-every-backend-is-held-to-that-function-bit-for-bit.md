@@ -15,8 +15,8 @@
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
 - Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE, TRANSPOSE,
-  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER, SCATTER, AVG_POOL2D and MAX_POOL2D ("Order of work",
-  step 7).
+  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER, SCATTER, AVG_POOL2D, MAX_POOL2D, CONV2D, CONV3D,
+  DEPTHWISE_CONV2D and TRANSPOSE_CONV2D ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -548,6 +548,22 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        it is of the input, and the fold, the greatest or the sum scaled by the multiplier, rounding term and shift
        `reciprocal_scale` gives each window's number, picked by the window's place where they differ.
      - The numerical harness holds every lane to `tensor_graph_pool` (`tests/forge/resources/tensor_graph_pool.scxml`).
+   - Built 2026-12-09: CONV2D, CONV3D, DEPTHWISE_CONV2D and TRANSPOSE_CONV2D, the operators that sum a window of
+     their input by a weight.
+     - `pad` (TRANSPOSE_CONV2D's `out_pad`), `stride` and `dilation` are lists of `i32_t` attributes;
+       `acc_type` is not an argument a graph writes, the accumulator being the mode's `out_t`, and `local_bound`
+       is not one either, its integer result being the same function. A mode is the input's type and the weight's:
+       a weight of `i4_t` asks EXT-INT4, an input of `i16_t` EXT-INT16.
+     - A tap whose coordinate is outside the input adds nothing, as TOSA's integer result is exact; TRANSPOSE_CONV2D
+       reads the input spread `stride` apart under the window turned around, `out_pad` below 0 dropping the
+       outputs before the input's first element.
+     - Each partial sum and the bias's sum are a `REQUIRE` of `acc_t`; the interval analysis bounds them by the
+       window's products and refuses a window whose sum may leave the type (`tensor-graph/unpredictable-reachable`).
+     - The lowering's step is `Compute::Conv`: one loop over the taps of each element's window, the weight's
+       spatial coordinates and then its input channel, each spatial coordinate read on the padded input, or for
+       TRANSPOSE_CONV2D on the input spread from an origin that is a multiple of the stride, and kept where it is
+       of the input.
+     - The numerical harness holds every lane to `tensor_graph_conv` (`tests/forge/resources/tensor_graph_conv.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
