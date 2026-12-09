@@ -49,15 +49,15 @@ sce_main_build_dir
 BUILD_DIR="$SCE_MAIN_BUILD_DIR"
 
 # The options this suite's cases are registered under, read back from the
-# tree's cache. Both default OFF and the configure `sce_main_build_dir` writes
+# tree's cache. All default OFF and the configure `sce_main_build_dir` writes
 # turns them on (scripts/gates/lib.sh); a tree it did not configure, a
 # developer's or one kept from before an option joined that configure, may
 # have them off and then registers none of the cases they guard, which no
-# count below would notice for the dispatcher's one program
-# (OPTION_GUARDED_TESTS in tools/git-hooks/gate_registry.py). The tree is not
-# reconfigured here, as lib.sh does not reconfigure a build type either: the
-# command that fixes it is printed.
-for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do
+# count below would notice for the dispatcher's one program or the six
+# two-host cases (OPTION_GUARDED_TESTS in tools/git-hooks/gate_registry.py).
+# The tree is not reconfigured here, as lib.sh does not reconfigure a build
+# type either: the command that fixes it is printed.
+for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB SCE_ENABLE_NETNS_TESTS; do
     value="$(sed -n "s/^$option:[A-Z]*=//p" "$BUILD_DIR/CMakeCache.txt")"
     [[ "$value" == ON ]] \
         || sce_gate_fail "$BUILD_DIR is configured with $option='$value', not ON, so the cases it guards are not registered. Reconfigure with: cmake -B $BUILD_DIR -D$option=ON"
@@ -294,6 +294,23 @@ fi
 if (( disabled > 0 )); then
     sce_gate_step "$disabled disabled test(s) not run:"
     printf '      %s\n' $disabled_names >&2
+fi
+
+# A SKIPPED test is one that exited its SKIP_RETURN_CODE: it was started and
+# said this machine cannot run it. ctest counts it among the passes ("out of
+# N" holds it, and the run exits 0), so the partition above cannot see one.
+# The two-host mesh cases are the ones that can: their harness makes a user
+# namespace for each run (tests/mesh/run_two_host_fixture.sh) and exits 77
+# where the machine refuses one, with the reason in the case's output (ctest
+# keeps every case's output in Testing/Temporary/LastTest.log). A
+# suite with such a case did not run what this gate claims, and says so: 3,
+# could not run, naming the cases, whatever the others did.
+skipped_names="$(sed -n '/The following tests did not run:/,$p' "$LOG/ctest.log" \
+    | grep -E '\(Skipped\)' || true)"
+if [[ -n "$skipped_names" ]]; then
+    sce_gate_step "the cases this machine could not run ($BUILD_DIR/Testing/Temporary/LastTest.log holds each one's reason):"
+    printf '%s\n' "$skipped_names" >&2
+    sce_gate_cannot_run "ctest skipped $(printf '%s\n' "$skipped_names" | grep -c .) case(s): they exited their SKIP_RETURN_CODE, saying this machine cannot run them, so the suite${SHARD_PLAN:+ shard $SCE_CTEST_SHARD} is not judged here. The two-host mesh cases need a user namespace; 'bash tests/mesh/run_two_host_fixture.sh --probe' says why this machine refuses one."
 fi
 sce_gate_step "$executed C++ test(s) passed${SHARD_PLAN:+ in shard $SCE_CTEST_SHARD}"
 
