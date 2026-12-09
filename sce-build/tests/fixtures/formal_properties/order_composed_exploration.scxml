@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D15: the two machines of order_deploy.yaml judged by
+     composition. No product is searched: each member is judged alone with
+     the exploration named here, by the contract order_properties.scxml names
+     for it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="order_composed_exploration">
+  <sce:deployment src="order_deploy.yaml"/>
+  <sce:member machine="sender" exploration="order_sender_exploration.scxml"/>
+  <sce:member machine="receiver" exploration="order_receiver_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D15: a receiver that counts the firsts it holds open
+     (`open`, which it publishes) and closes one with each second. A second
+     that comes while none is open breaks it: what it assumes in
+     order_receiver_properties.scxml is that a second comes only after more
+     firsts than seconds came, the order it is given, which a wire that keeps
+     the order sent and loses nothing gives it of order_sender.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="order_receiver" initial="counting">
+  <datamodel>
+    <data id="open" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="counting">
+    <transition event="receiver.first">
+      <assign location="open" expr="open + 1"/>
+    </transition>
+    <transition event="receiver.second" cond="open &gt; 0">
+      <assign location="open" expr="open - 1"/>
+    </transition>
+    <transition event="receiver.second" target="broken"/>
+  </state>
+  <state id="broken"/>
+</scxml>

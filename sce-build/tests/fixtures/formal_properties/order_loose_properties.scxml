@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D15: order_properties.scxml of the line of
+     order_loose_deploy.yaml, whose binding promises neither the order sent
+     nor a durable receipt: the order the sender sends in is not the order the
+     receiver is given, so the discharge does not stand, the keys the binding
+     lacks named, and ORDER-1 is not judged by composition. Over the product
+     the receiver is given a second first, and breaks. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="order_loose_properties">
+  <sce:deployment src="order_loose_deploy.yaml"/>
+  <sce:contract machine="sender" properties="order_sender_properties.scxml"/>
+  <sce:contract machine="receiver" properties="order_receiver_properties.scxml"/>
+  <sce:discharge assume="RECEIVER-ENV-1" of="receiver" by="SENDER-1" from="sender"/>
+  <sce:guarantee>
+    <sce:always req="ORDER-1" cond="!receiver.In('broken')"/>
+  </sce:guarantee>
+</scxml>
