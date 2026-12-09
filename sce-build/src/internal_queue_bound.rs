@@ -196,21 +196,25 @@
 //!   engine evaluates is not proven: any expression can fail, in its data
 //!   bindings, its `<donedata>` and every guard.
 //! - `invoke_methods.rs.jinja2`, `invoke_macros.rs.jinja2`,
-//!   `param_macros.rs.jinja2`: std only. A local `<invoke type="scxml">`
-//!   raises `error.execution` as it starts, at the end of the macrostep that
-//!   entered its state: one for each argument the static lowering did not prove
-//!   computed (the child still starts), and one when its child runs a script
-//!   engine whose start fails. Counted with what the start of a macrostep can
-//!   raise before its first microstep, since the main event loop takes them
-//!   before it looks at the external queue (docs/adr/0168, stage 2, step 5).
-//!   An `idlocation` the static lowering wrote is a write the variable is
-//!   proven to hold, and raises nothing; one a script engine evaluates is
-//!   counted with the entry of its state. What the child sends `#_parent`, its
-//!   `done.invoke` and an `autoforward` copy reach an external queue and are
-//!   not counted. Any other invocation is not proven: a hybrid one, a host-run
-//!   one, a Mesh request or peer and one of an unsupported type raise their
-//!   errors in ways this bound does not count, and a `<finalize>` body runs
-//!   before the event it forwards.
+//!   `param_macros.rs.jinja2`: std only. An `<invoke>` raises `error.execution`
+//!   as it starts, at the end of the macrostep that entered its state. A local
+//!   `<invoke type="scxml">` raises one for each argument the static lowering
+//!   did not prove computed (the child still starts), and one when its child
+//!   runs a script engine whose start fails; any other kind (a hybrid one, a
+//!   host-run one, a Mesh request or peer, one of an unsupported type) one for
+//!   each argument that can fail to be computed, whose pair is left out, and at
+//!   most one more, which ends its start. Counted with what the start of a
+//!   macrostep can raise before its first microstep, since the main event loop
+//!   takes them before it looks at the external queue (docs/adr/0168, stage 2,
+//!   step 5; docs/adr/0076, amended 2026-12-09). An `idlocation` the static
+//!   lowering wrote is a write the variable is proven to hold, and raises
+//!   nothing; one a script engine evaluates is counted with the entry of its
+//!   state. What the child sends `#_parent`, its `done.invoke`, an
+//!   `autoforward` copy, a host-run invocation's completion and what a Mesh
+//!   peer answers reach an external queue and are not counted. A `<finalize>`
+//!   body runs before the event it forwards is processed, and is counted as one
+//!   more block of content; one the model holds only as script text is not
+//!   proven.
 //!
 //! The bare-metal drain of the delayed-send queue, `Engine::tick` under
 //! `no_std`: a delayed `<send>` to `#_internal` at the end of its delay, its
@@ -232,7 +236,7 @@
 //! - `refuse_unserved_http_send`: a BasicHTTP send in a build without
 //!   `http-send`, `error.execution` (counted with the send).
 //! - `perform_host_invoke`, `start_host_invoke`, `start_restored_host_invokes`:
-//!   a host-run `<invoke>` (not proven, above).
+//!   a host-run `<invoke>` as it starts (counted with the invocation, above).
 //!
 //! The door of a typed payload (`bind_lifted_payload`) raises nothing: a delivery
 //! whose data does not fit its type is refused whole where it is dequeued, and
