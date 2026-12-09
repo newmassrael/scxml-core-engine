@@ -44135,9 +44135,9 @@ fn render_procedure_swift(
                 h.name
             );
             let default_impl = if h.args.is_empty() {
-                format!("{{ fatalError(\"{message}\") }}")
+                format!("{{ Swift.fatalError(\"{message}\") }}")
             } else {
-                format!("{{ {ignored} in fatalError(\"{message}\") }}")
+                format!("{{ {ignored} in Swift.fatalError(\"{message}\") }}")
             };
             serde_json::json!({
                 "member": procedure_member(&h.name, Language::Swift),
@@ -47474,7 +47474,7 @@ fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> Str
         // it is what the unit's own proven reads do in a case the narrowing proved the value is
         // not in (`forge/swift/union.swift.jinja2`).
         Language::Swift => format!(
-            "{pad}preconditionFailure(\"{}\")",
+            "{pad}Swift.preconditionFailure(\"{}\")",
             filters::escape_swift(why)
         ),
         // `AssertionError`, what the unit's own proven reads raise in a case the

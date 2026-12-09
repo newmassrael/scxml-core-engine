@@ -145,7 +145,7 @@ fn a_helper_is_a_closure_that_stops_until_the_host_sets_it() {
     let code = swift_of("tests/forge/resources/procedure_security_access.scxml")
         .expect("a procedure is written");
     assert!(
-        code.contains("private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in fatalError(\"helper 'computeKey' not set"),
+        code.contains("private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in Swift.fatalError(\"helper 'computeKey' not set"),
         "{code}"
     );
     assert!(

@@ -146,7 +146,7 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
             "    fileprivate var sceTestContextBound: SceTestProfile.ComponentContext?\n"
                 .to_string(),
             "    private var sceTestContext: SceTestProfile.ComponentContext {\n".to_string(),
-            "preconditionFailure(\"a test component's context is bound before its machine \
+            "Swift.preconditionFailure(\"a test component's context is bound before its machine \
              starts\")"
                 .to_string(),
             format!(
@@ -163,7 +163,8 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
                 .to_string(),
             "guard let sent = request.value?.value as? any SceTestProfile.TestValue else {\n"
                 .to_string(),
-            "preconditionFailure(\"a test-port send carries its template's value\")".to_string(),
+            "Swift.preconditionFailure(\"a test-port send carries its template's value\")"
+                .to_string(),
             "context.send(request.target, SceTestProfile.Message(event: request.eventName, \
              value: sent))"
                 .to_string(),
@@ -303,7 +304,7 @@ fn taking_a_branch_runs_before_the_exits_and_its_content_after() {
     let checked = at(
         &asker,
         "guard let sceValue = sceMessage.valueAs(ReplyOk.Value.self) else { \
-         preconditionFailure(\"a receive branch takes the message its guard matched\") }; ",
+         Swift.preconditionFailure(\"a receive branch takes the message its guard matched\") }; ",
     );
     let bound = at(
         &asker,
@@ -714,7 +715,7 @@ fn a_message_with_an_enum_field_its_content_reads_is_copied_on_swift() {
         "self.pendingOrderLinePayload = ColorReaderOrderLinePayload(sku: sceValue.sku, \
          quantity: sceValue.quantity, color: { (sceName: String) -> ColorReaderColorEnum in \
          guard let sceCrossed = ColorReaderColorEnum(declaredName: sceName) else { \
-         preconditionFailure(\"the machine's enum of `color` declares every variant its \
+         Swift.preconditionFailure(\"the machine's enum of `color` declares every variant its \
          unit's does, \\(sceName) among them\") }; return sceCrossed \
          }(sceValue.color.declaredName)) }",
     ] {
