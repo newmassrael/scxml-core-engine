@@ -51,8 +51,9 @@ use crate::inbound::{
 };
 
 pub use crate::inbound::Standing;
+use crate::key;
 use crate::outbound::{Admitted, Outbound, OutboundBuffer, RetryPolicy};
-use crate::peers::{instance_of, instance_peer};
+use crate::peers::{instance_of, instance_peer, store_session, KeyFrom};
 use crate::rpc::{self, Answer, Correlation, Pending, MESH_DEADLINE_PARAM, MESH_EVENT_PARAM};
 use crate::signal::{Binding, Signal};
 
@@ -400,6 +401,16 @@ struct OpenMachine {
     durable: bool,
 }
 
+/// How the keyed pool of a machine bound over the store (docs/adr/0182, D1) keys what it is sent:
+/// its `sessions.key_from` and the most bytes one of its keys holds. A router reads the key of
+/// each envelope it sends the machine by it (D2), as the machine's pool reads the key of an
+/// envelope its server received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreKeying {
+    pub key_from: KeyFrom,
+    pub max_key_bytes: u32,
+}
+
 /// One machine's Mesh endpoint.
 pub struct Router {
     machine: String,
@@ -418,6 +429,9 @@ pub struct Router {
     /// What gives each instance of an open machine the window it takes a place in, by machine
     /// ([`Router::open_windows`]).
     windows: BTreeMap<String, OpenWindows>,
+    /// The machines bound over the store, by name, and how each keys what it is sent
+    /// ([`Router::store_machine`], docs/adr/0182, D1).
+    stores: BTreeMap<String, StoreKeying>,
 }
 
 /// What gives an instance of an open machine, by the name the router binds it under, the window
@@ -439,7 +453,46 @@ impl Router {
             bound_since: Vec::new(),
             instance: None,
             windows: BTreeMap::new(),
+            stores: BTreeMap::new(),
         })
+    }
+
+    /// Bind the peer `machine`, bound by its name already, over the store (docs/adr/0182, D1): a
+    /// keyed pool whose sessions keep their checkpoints in the store this machine's do, which keys
+    /// what it is sent by `keying`. A send to the machine (`#<machine>`) reaches the session the
+    /// envelope's key names, and a send to the origin of one of its sessions,
+    /// `mesh://<machine>/<key>`, that session (D4); either is held, as `<machine>/<key>`
+    /// ([`store_session`]), for the write that keeps the checkpoint that sent it, which appends
+    /// it to the queue of the two machines (D2), and is never released to a transport. So the
+    /// router checkpoints from now on ([`Self::enable_checkpoints`]). Refused for a peer the
+    /// router does not hold.
+    pub fn store_machine(&mut self, machine: &str, keying: StoreKeying) -> Result<(), RouterError> {
+        if !self.peers.contains_key(machine) {
+            return Err(RouterError::UnknownPeer(machine.to_string()));
+        }
+        self.enable_checkpoints();
+        self.stores.insert(machine.to_string(), keying);
+        Ok(())
+    }
+
+    /// The machine bound over the store that a send to `name` goes through, and the key the
+    /// name spells when it names a session of it (`<machine>/<key>`, docs/adr/0182, D4); `None`
+    /// for a name of no machine bound over the store.
+    fn store_target<'a>(&self, name: &'a str) -> Option<(&'a str, Option<&'a str>)> {
+        if self.stores.contains_key(name) {
+            return Some((name, None));
+        }
+        let (machine, segment) = name.split_once('/')?;
+        self.stores
+            .contains_key(machine)
+            .then_some((machine, Some(segment)))
+    }
+
+    /// Whether `name`, which an envelope was held for, is a session of a machine bound over the
+    /// store ([`store_session`]), which the write that keeps the checkpoint appends it for.
+    pub fn is_store_session(&self, name: &str) -> bool {
+        name.split_once('/')
+            .is_some_and(|(machine, _)| self.stores.contains_key(machine))
     }
 
     /// Every instance of the open machine `machine` takes the window `windows` gives it when it is
@@ -893,6 +946,11 @@ impl Router {
 
         let mut effects = Vec::new();
         for unreleased in released {
+            // docs/adr/0182, D2: what was held for a session of a machine bound over the store was
+            // appended to their queue by the write that made this checkpoint durable.
+            if self.is_store_session(&unreleased.peer) {
+                continue;
+            }
             // A peer unbound since took what was produced for it.
             let Some(bound) = self.peers.get_mut(&unreleased.peer) else {
                 continue;
@@ -1320,10 +1378,15 @@ impl Router {
     ) -> Result<Vec<Effect>, RouterError> {
         let peer_name = mesh_peer(&request.target)
             .ok_or_else(|| RouterError::NotMeshTarget(request.target.clone()))?;
+        // docs/adr/0182, D2 and D4: a send to a machine bound over the store, or to the origin of
+        // one of its sessions, goes through the machine's binding.
+        let stored = self.store_target(peer_name);
+        let bound_name = stored.map_or(peer_name, |(machine, _)| machine);
+        let keying = stored.and_then(|(machine, _)| self.stores.get(machine).copied());
         // docs/adr/0113, D3: a peer the one lookup cannot bind, unknown or past
         // its open machine's bound, is unreachable.
-        let bound = self.bind(peer_name);
-        let Some(peer) = self.peers.get_mut(peer_name).filter(|_| bound.is_ok()) else {
+        let bound = self.bind(bound_name);
+        let Some(peer) = self.peers.get_mut(bound_name).filter(|_| bound.is_ok()) else {
             return Ok(alloc::vec![Effect::Raise {
                 peer: Some(peer_name.to_string()),
                 signal: Signal::TransportUnavailable,
@@ -1368,6 +1431,35 @@ impl Router {
         if peer.config.causal.is_some() {
             return offer(peer_name, peer, envelope);
         }
+        // docs/adr/0182, D2: the session the send reaches, read before anything is written, so a
+        // send that names none is refused at admit, as `error.communication`, and takes no place.
+        let held_for = match (stored, keying) {
+            (Some((machine, addressed)), Some(keying)) => {
+                let key = match addressed {
+                    Some(segment) => key::addressed(segment, keying.key_from, keying.max_key_bytes),
+                    None => key::key_of(
+                        keying.key_from,
+                        keying.max_key_bytes,
+                        &self.machine,
+                        &envelope,
+                    ),
+                };
+                match key {
+                    Ok(key) => Some(store_session(machine, &key)),
+                    Err(reason) => {
+                        return Ok(alloc::vec![Effect::Raise {
+                            peer: Some(machine.to_string()),
+                            signal: Signal::SendFailed {
+                                transport_error: Some(alloc::format!(
+                                    "the send names no session of '{machine}': {reason}"
+                                )),
+                            },
+                        }])
+                    }
+                }
+            }
+            _ => None,
+        };
         let (bytes, sequence) = match write_envelope(peer, envelope) {
             Ok(written) => written,
             Err(signal) => {
@@ -1385,7 +1477,7 @@ impl Router {
         }
         Ok(hand_over(
             self.persist.as_mut(),
-            peer_name,
+            held_for.as_deref().unwrap_or(peer_name),
             peer,
             bytes,
             sequence,
@@ -1810,6 +1902,36 @@ impl Router {
         now_ms: i64,
     ) -> Result<Vec<Effect>, RouterError> {
         self.receive_from(peer, Some((made_under, standing)), bytes, now_ms)
+    }
+
+    /// Envelope `bytes` the session `key` of the machine `peer`, bound over the store, sent
+    /// this machine, read from the queue of the two at `now_ms` (docs/adr/0182, D3 and D4).
+    ///
+    /// As [`Self::receive`], the link being the machine `peer`, which the envelope's `source` is
+    /// held to; what it delivers is told as sent by the session, `<peer>/<key>`
+    /// ([`store_session`]), whose origin `mesh://<peer>/<key>` a document answers. A repeat is
+    /// the receiving session's to drop, by the position of the queue it keeps, and not the
+    /// router's. Refused for a peer not bound over the store.
+    pub fn receive_stored(
+        &mut self,
+        peer: &str,
+        key: &str,
+        bytes: Vec<u8>,
+        now_ms: i64,
+    ) -> Result<Vec<Effect>, RouterError> {
+        if !self.stores.contains_key(peer) {
+            return Err(RouterError::UnknownPeer(peer.to_string()));
+        }
+        let sender = store_session(peer, key);
+        let mut effects = self.receive_from(peer, None, bytes, now_ms)?;
+        for effect in &mut effects {
+            if let Effect::Deliver { source, .. } = effect {
+                if source.as_str() == peer {
+                    source.clone_from(&sender);
+                }
+            }
+        }
+        Ok(effects)
     }
 
     /// Take `standing`, the store's latest answer for the member whose instance
@@ -5593,5 +5715,159 @@ mod tests {
                 assert_eq!(layer.log_len(), 0, "seed {seed:#x}: the log is at the cut");
             }
         }
+    }
+
+    /// A binding over the store (docs/adr/0182, D1): the receiving session drops a repeat by the
+    /// position it keeps, so the core's window does not run.
+    const OVER_STORE: PeerConfig = PeerConfig {
+        transport: "store",
+        buffer: None,
+        stamp_sequence: false,
+        delivery: Delivery {
+            dedup: false,
+            ordered: false,
+        },
+        ..ORDERED
+    };
+
+    /// `machine`, bound over the store to `peer`, whose pool is keyed by `key_from` with keys of
+    /// at most sixteen bytes.
+    fn over_store(machine: &str, peer: &str, key_from: KeyFrom) -> Router {
+        let mut router = Router::new(machine, 8, 50).unwrap();
+        router.add_peer(peer, OVER_STORE);
+        router
+            .store_machine(
+                peer,
+                StoreKeying {
+                    key_from,
+                    max_key_bytes: 16,
+                },
+            )
+            .unwrap();
+        router
+    }
+
+    /// The names what `router` produced is held for, sealed into checkpoint `sequence`.
+    fn held_for(router: &mut Router, sequence: u64) -> Vec<String> {
+        router
+            .seal(sequence, CLOCKS)
+            .unwrap()
+            .unreleased
+            .into_iter()
+            .map(|unreleased| unreleased.peer)
+            .collect()
+    }
+
+    /// docs/adr/0182, D2: a send to a machine bound over the store is held, under the session the
+    /// machine's keying names, for the write that keeps the checkpoint, and is never released to a
+    /// transport; binding the machine makes the router checkpoint. Red if the router transmits
+    /// it, holds it under the machine's name, or does not checkpoint.
+    #[test]
+    fn a_send_over_the_store_is_held_for_the_session_its_key_names() {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        assert!(lobby.is_checkpointed());
+        let sent = lobby
+            .send(
+                &request("#rooms", "book", r#"{"room":"room 1"}"#),
+                [1; 16],
+                0,
+            )
+            .unwrap();
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(held_for(&mut lobby, 1), ["rooms/room%201"]);
+        assert!(lobby.is_store_session("rooms/room%201"));
+        assert_eq!(
+            lobby.durable(1, 1),
+            Ok(Vec::new()),
+            "appended by the write, never transmitted"
+        );
+        assert_eq!(
+            Router::new("lobby", 8, 50).unwrap().store_machine(
+                "rooms",
+                StoreKeying {
+                    key_from: KeyFrom::One,
+                    max_key_bytes: 0,
+                }
+            ),
+            Err(RouterError::UnknownPeer("rooms".to_string())),
+            "a machine bound by no name"
+        );
+    }
+
+    /// docs/adr/0182, D2 and D4: under `client` the key is the sending machine's name; a send to a
+    /// session's origin is held for that session, its key read from its one spelling; and a send
+    /// whose key names no session of the pool is refused at admit as `sendFailed` on the
+    /// machine's binding, and held for nothing. Red if the origin's key is read by the keying, or
+    /// a send that names no session is held.
+    #[test]
+    fn a_send_over_the_store_names_its_session_or_is_refused_at_admit() {
+        let mut by_client = over_store("lobby", "rooms", KeyFrom::Client);
+        by_client
+            .send(&request("#rooms", "book", "{}"), [1; 16], 0)
+            .unwrap();
+        assert_eq!(held_for(&mut by_client, 1), ["rooms/lobby"]);
+
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby
+            .send(&request("mesh://rooms/room%201", "book", "{}"), [2; 16], 0)
+            .unwrap();
+        for (target, data) in [
+            ("#rooms", r#"{"other":"r1"}"#),
+            ("#rooms", r#"{"room":"a-room-past-sixteen-bytes"}"#),
+            ("mesh://rooms/", "{}"),
+        ] {
+            let refused = lobby
+                .send(&request(target, "book", data), [3; 16], 0)
+                .unwrap();
+            assert!(
+                matches!(
+                    refused.as_slice(),
+                    [Effect::Raise {
+                        peer: Some(peer),
+                        signal: Signal::SendFailed {
+                            transport_error: Some(_)
+                        },
+                    }] if peer == "rooms"
+                ),
+                "{target} {data}: {refused:?}"
+            );
+        }
+        assert_eq!(held_for(&mut lobby, 1), ["rooms/room%201"]);
+    }
+
+    /// docs/adr/0182, D3 and D4: an envelope read from a queue is taken in as one from its sending
+    /// machine's link and told as sent by its session, whose origin a document answers: the
+    /// answer is held for that session. Red if the delivery names the machine alone, or a peer
+    /// not bound over the store is read from.
+    #[test]
+    fn an_envelope_read_from_a_queue_is_told_as_its_sessions_and_answered_there() {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby
+            .send(&request("#rooms", "book", r#"{"room":"r1"}"#), [1; 16], 0)
+            .unwrap();
+        let state = lobby.seal(1, CLOCKS).unwrap();
+        let bytes = state.unreleased[0].envelope.clone();
+
+        let mut rooms = over_store("rooms", "lobby", KeyFrom::Field("guest"));
+        let told = rooms.receive_stored("lobby", "guest 7", bytes, 0).unwrap();
+        let [Effect::Deliver { event, source, .. }] = told.as_slice() else {
+            panic!("one delivery: {told:?}");
+        };
+        assert_eq!(
+            (event.as_str(), source.as_str()),
+            ("book", "lobby/guest%207")
+        );
+        rooms
+            .send(
+                &request(&alloc::format!("mesh://{source}"), "booked", "{}"),
+                [2; 16],
+                1,
+            )
+            .unwrap();
+        assert_eq!(held_for(&mut rooms, 1), ["lobby/guest%207"]);
+        assert_eq!(
+            rooms.receive_stored("nowhere", "k", Vec::new(), 2),
+            Err(RouterError::UnknownPeer("nowhere".to_string()))
+        );
     }
 }

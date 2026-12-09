@@ -23,8 +23,17 @@
     "mesh://<machine>/<instance> (docs/adr/0113, D2), is routed by on the",
     "cores that serve an open machine (the Rust host core): the machine name",
     "a path segment as it stands, the instance id 1 to 64 of A-Z a-z 0-9 . _ -.",
-    "A case names a peer or an instance, never both. Every other core reads",
-    "`peer` alone, and answers an instance's origin as no peer."
+    "",
+    "`session` is the name the origin of a session of a keyed pool,",
+    "mesh://<machine>/<key> (docs/adr/0182, D4), is routed by on the cores that",
+    "serve a keyed pool (the Rust host core): the machine name a path segment as",
+    "it stands, the key a text of at most 256 bytes in its one spelling, each",
+    "unreserved character as it stands and every other byte as % and two",
+    "uppercase hexadecimal digits, the empty key the empty segment. An instance",
+    "id is spelled as it stands, so an instance's origin is a session's too.",
+    "",
+    "A case names a peer, or an instance or a session, never a peer and either.",
+    "Every other core reads `peer` alone, and answers both origins as no peer."
   ],
   "cases": [
     { "target": "#hmi", "peer": "hmi" },
@@ -38,12 +47,18 @@
     { "target": "hmi", "peer": null },
     { "target": "", "peer": null },
     { "target": "http://example.org/#hmi", "peer": null },
-    { "target": "mesh://phone/a1", "peer": null, "instance": "phone/a1" },
-    { "target": "mesh://phone.v2/A-z_9.b", "peer": null, "instance": "phone.v2/A-z_9.b" },
-    { "target": "mesh://phone", "peer": null, "instance": null },
-    { "target": "mesh://phone/", "peer": null, "instance": null },
-    { "target": "mesh://phone/a%31", "peer": null, "instance": null },
-    { "target": "mesh://phone/a1/x", "peer": null, "instance": null },
-    { "target": "mesh://ph one/a1", "peer": null, "instance": null }
+    { "target": "mesh://phone/a1", "peer": null, "instance": "phone/a1", "session": "phone/a1" },
+    { "target": "mesh://phone.v2/A-z_9.b", "peer": null, "instance": "phone.v2/A-z_9.b", "session": "phone.v2/A-z_9.b" },
+    { "target": "mesh://phone", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://phone/", "peer": null, "instance": null, "session": "phone/" },
+    { "target": "mesh://phone/a%31", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://phone/a1/x", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://ph one/a1", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://rooms/room%201", "peer": null, "instance": null, "session": "rooms/room%201" },
+    { "target": "mesh://rooms/%E2%82%AC~", "peer": null, "instance": null, "session": "rooms/%E2%82%AC~" },
+    { "target": "mesh://rooms/room%2f1", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://rooms/room%2", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://rooms/%FF", "peer": null, "instance": null, "session": null },
+    { "target": "mesh://rooms/room 1", "peer": null, "instance": null, "session": null }
   ]
 }

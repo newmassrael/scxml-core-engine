@@ -7,7 +7,7 @@
 //! deploy.yaml's `sessions:` says where the key of an envelope is read: a
 //! field of its data, or the name of the client whose link it arrived on; or
 //! that none is read, and the pool keeps one session, whose key is the empty
-//! key, which every input is for ([`KeyFrom::One`], docs/adr/0114, D4).
+//! key, which every input is for ([`KeyFrom::One`](crate::peers::KeyFrom::One), docs/adr/0114, D4).
 //! Every key names a session of the machine of its own: a session tree with
 //! its own engine, its own Mesh [`Endpoint`] and its own inbox (docs/adr/0084).
 //! [`Pool::receive`] places an envelope in the inbox of the session its key
@@ -211,9 +211,9 @@ use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::Principal;
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Change, Conflict, Expiry, Fact, FactData, Failure, Held, Journal,
-    JournalStore, LeaseError, MembershipStore, Read, SessionStore, Under, Write, WriteError,
-    LATEST_MOMENT,
+    AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
+    Journal, JournalStore, LeaseError, MembershipStore, QueueStore, Read, SessionStore, Under,
+    Write, WriteError, LATEST_MOMENT,
 };
 
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
@@ -227,16 +227,20 @@ use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::health::Health;
 use crate::inbound::ConfigError;
+use crate::key;
 use crate::outbound::Attempts;
 use crate::outbox::Outboxes;
-use crate::peers::{instance_of, KeyFrom, Machine, Sessions};
+use crate::peers::{instance_of, Machine, PeerLink, Sessions};
+use crate::queues::Queues;
 use crate::router::{payload_text, within, RouterError, Standing};
 use slot::{Door, Full, KeyLease};
 
 mod follow;
+mod queue;
 mod reader;
 
 pub use follow::{FOLLOW_PAGE, FOLLOW_WINDOW, JOURNAL_ORIGIN_TYPE};
+pub use queue::{QUEUE_PAGE, QUEUE_WINDOW};
 
 /// The most saved sessions one call of [`Pool::due`] loads, and one call of
 /// [`Pool::next_wake_ms`] reads, from the store's index of what comes due.
@@ -339,6 +343,12 @@ pub enum PoolConfigError {
     /// The machine is bound to an open machine (docs/adr/0113), whose members the pool keeps in
     /// its store and lets go when their leases end: it is pooled by [`Pool::with_members`].
     NoMembers { machine: String },
+    /// The machine is bound to a keyed pool over the store (docs/adr/0182, D1), whose queues the
+    /// pool appends to and reads in its store: it is pooled by [`Pool::over_store`].
+    NoQueues { machine: String },
+    /// The store the pool was given is not the one the pools of the process bound over the store
+    /// joined, or did not answer its identity (docs/adr/0182, D1), for `reason`.
+    StoreNotJoined { machine: String, reason: String },
 }
 
 /// What went wrong that only the host can act on. None of it reaches a
@@ -597,6 +607,9 @@ enum Input {
     /// An entry of a journal the machine follows (docs/adr/0114, D4; module `follow`); boxed, so
     /// that an inbox's inputs stay the size of an envelope.
     Followed(Box<follow::Followed>),
+    /// An envelope a session of a peer bound over the store sent this session, read from the
+    /// queue of the two (docs/adr/0182, D3; module `queue`); boxed as an entry is.
+    Queued(Box<queue::Queued>),
 }
 
 impl Input {
@@ -604,11 +617,13 @@ impl Input {
     /// entry of a followed journal, which waits as an envelope does so that a follower that cannot
     /// keep up stops the reader at the bound (docs/adr/0114, D4), unless it was told past the
     /// bound to a session whose envelopes wait for the reader (docs/adr/0116, D5;
-    /// `Followed::counted`). What the inbox's [`Door`] counts as `bounded` is decided here.
+    /// `Followed::counted`). An envelope of a queue waits as an entry does (docs/adr/0182, D3).
+    /// What the inbox's [`Door`] counts as `bounded` is decided here.
     fn waits_as_an_envelope(&self) -> bool {
         match self {
             Input::Envelope { .. } => true,
             Input::Followed(entry) => entry.counted,
+            Input::Queued(queued) => queued.counted,
             _ => false,
         }
     }
@@ -616,8 +631,10 @@ impl Input {
     /// Make the input one the inbox's bound does not count: a row a reader hands past the bound
     /// to a session whose envelopes wait for the reader of the journals (docs/adr/0116, D5).
     fn uncount(&mut self) {
-        if let Input::Followed(entry) = self {
-            entry.counted = false;
+        match self {
+            Input::Followed(entry) => entry.counted = false,
+            Input::Queued(queued) => queued.counted = false,
+            _ => {}
         }
     }
 
@@ -775,6 +792,9 @@ struct Live<M, T, E> {
     /// For each journal the session follows, the position of the last entry it
     /// took in (docs/adr/0114, D4): written with what it did, in the checkpoint.
     followed: BTreeMap<String, u64>,
+    /// For each queue the session receives from, by its sending machine, the position of the
+    /// last envelope it took in (docs/adr/0182, D3): written with what it did, in the checkpoint.
+    queues: BTreeMap<String, u64>,
     /// The incarnations the run since the last durable checkpoint was made under, each with its
     /// member's name (docs/adr/0113, D5): every checkpoint sealed since names them, and the write
     /// that keeps one keeps nothing once the store no longer holds one of them.
@@ -933,6 +953,9 @@ where
     /// The envelopes that wait for the reader, each by the position it carries and the key of
     /// its session, which [`Pool::follow`] answers once the mark passed the position.
     awaiting: Mutex<BTreeSet<(u64, String)>>,
+    /// The queues of the machine's store bindings (docs/adr/0182; [`Pool::over_store`]); `None`
+    /// for a machine bound over no store.
+    queue_side: Option<queue::QueueSide>,
 }
 
 impl<F, T, E> Pool<F, T, E>
@@ -986,6 +1009,7 @@ where
                 machine: machine.name.to_string(),
             });
         }
+        refuse_store_bindings(&machine)?;
         Self::assemble(
             machine,
             config,
@@ -1030,6 +1054,7 @@ where
         environment: E,
         metrics: Arc<dyn Metrics>,
     ) -> Result<Self, PoolConfigError> {
+        refuse_store_bindings(&machine)?;
         let sessions: Arc<dyn SessionStore> = store.clone();
         Self::assemble(
             machine,
@@ -1040,6 +1065,52 @@ where
             environment,
             metrics,
         )
+    }
+
+    /// [`Self::observed`] for a machine bound to keyed pools over the store (docs/adr/0182, D1),
+    /// its sessions kept in `store`, which keeps the queues of those bindings too: what a session
+    /// sends a peer bound over the store is appended to the queue of the two by the write that
+    /// keeps the checkpoint that sent it (D2), and [`Self::read_queues`] hands each session what
+    /// its peers' sessions queued for it (D3). `queues` is what the pools of the process bound
+    /// over one store share ([`Queues`]): a store whose identity is not the one they joined is
+    /// refused, as one that does not answer it is.
+    ///
+    /// Refused for a machine bound to an open machine, as [`Self::observed`] refuses one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn over_store(
+        machine: Machine,
+        config: PoolConfig,
+        factory: F,
+        store: Arc<dyn QueueStore>,
+        queues: Arc<Queues>,
+        transport: T,
+        environment: E,
+        metrics: Arc<dyn Metrics>,
+    ) -> Result<Self, PoolConfigError> {
+        if !machine.open_peers.is_empty() {
+            return Err(PoolConfigError::NoMembers {
+                machine: machine.name.to_string(),
+            });
+        }
+        queue::join(&*store, &queues).map_err(|reason| PoolConfigError::StoreNotJoined {
+            machine: machine.name.to_string(),
+            reason,
+        })?;
+        let sessions: Arc<dyn SessionStore> = store.clone();
+        let mut pool = Self::assemble(
+            machine,
+            config,
+            factory,
+            (sessions, None),
+            transport,
+            environment,
+            metrics,
+        )?;
+        pool.queue_side = Some(queue::QueueSide {
+            store,
+            readers: sync::Mutex::new(BTreeMap::new()),
+        });
+        Ok(pool)
     }
 
     /// The pool of `machine` over `stores`: the store its sessions are kept in, and the same
@@ -1104,6 +1175,7 @@ where
             reader: sync::Mutex::new(reader::Reader::new()),
             read_mark: AtomicU64::new(0),
             awaiting: Mutex::new(BTreeSet::new()),
+            queue_side: None,
         })
     }
 
@@ -1903,12 +1975,12 @@ where
     /// The key `envelope`, which arrived on `peer`'s link, names, or why it
     /// names none.
     fn key_of(&self, peer: &str, envelope: &Envelope<'_>) -> Result<String, String> {
-        match self.sessions.key_from {
-            KeyFrom::Client => self.bounded_key(peer.to_string()),
-            KeyFrom::Field(field) => self.bounded_key(field_key(envelope, field)?),
-            // docs/adr/0114, D4: the one session of the pool, whatever the envelope carries.
-            KeyFrom::One => Ok(String::new()),
-        }
+        key::key_of(
+            self.sessions.key_from,
+            self.sessions.max_key_bytes,
+            peer,
+            envelope,
+        )
     }
 
     /// The position of the journals the machine follows that `envelope` carries in the field
@@ -1982,23 +2054,6 @@ where
             .into_iter()
             .map(|(_, key)| key)
             .collect()
-    }
-
-    /// `key`, read from an envelope or a followed entry, or why it names no session of this pool:
-    /// it is empty, or longer than a key of the pool holds. The empty key is the one session's of
-    /// a pool that keeps one ([`KeyFrom::One`]), which no key read is taken for.
-    fn bounded_key(&self, key: String) -> Result<String, String> {
-        if key.is_empty() {
-            return Err("its key is empty".to_string());
-        }
-        let most = usize::try_from(self.sessions.max_key_bytes).unwrap_or(usize::MAX);
-        if key.len() > most {
-            return Err(alloc::format!(
-                "its key is {} bytes, more than the {most} a key of this pool holds",
-                key.len()
-            ));
-        }
-        Ok(key)
     }
 
     /// Put the envelope `input` in the inbox of the session `key`, which the
@@ -2465,6 +2520,10 @@ where
                 .as_ref()
                 .map(|loaded| loaded.checkpoint.followed.clone())
                 .unwrap_or_default(),
+            queues: loaded
+                .as_ref()
+                .map(|loaded| loaded.checkpoint.queues.clone())
+                .unwrap_or_default(),
             under: BTreeSet::new(),
             fenced: false,
         })
@@ -2795,6 +2854,26 @@ where
                             session.unsaved.push(entry.receipt);
                         }
                     }
+                    // docs/adr/0182, D3 and D4: an envelope of a queue above the position the
+                    // session took in of it is taken in as one from its sending machine's link,
+                    // told as sent by the session that sent it, and the position written with what
+                    // it did; one at or below it is a repeat, settled once what holds its position
+                    // is durable.
+                    Input::Queued(queued) => {
+                        let taken = session.queues.get(&queued.from).copied();
+                        if taken.is_some_and(|taken| queued.position <= taken) {
+                            if session.dirty {
+                                session.unsaved.push(queued.receipt);
+                            } else {
+                                queued.receipt.settle(Fate::Settled);
+                            }
+                        } else {
+                            event = true;
+                            endpoint.receive_stored(&queued.from, &queued.sender, queued.envelope);
+                            session.queues.insert(queued.from, queued.position);
+                            session.unsaved.push(queued.receipt);
+                        }
+                    }
                 }
                 let mut calls = endpoint.take_calls();
                 calls.extend(followed);
@@ -2945,8 +3024,9 @@ where
             Err(error) => return not_saved(error.to_string()),
         };
         // docs/adr/0114, D4: the position of each followed journal is written with what its
-        // entries did.
+        // entries did; docs/adr/0182, D3: so is the position of each queue.
         taken.followed.clone_from(&session.followed);
+        taken.queues.clone_from(&session.queues);
         // Sealed: the endpoint is never sealed with this number again, whether
         // or not the write lands, and a later checkpoint holds what this one
         // holds.
@@ -2955,6 +3035,9 @@ where
         // appended to the client's outbox by the write that keeps it, the
         // transactional outbox: both are durable or neither is.
         let outbound = self.outbound(&mut taken.endpoints);
+        // docs/adr/0182, D2: what it holds for a session of a peer bound over the store is
+        // appended to the queue of the two by the same write.
+        let outgoing = self.outgoing(&mut taken.endpoints);
         let written = {
             let incarnation = if outbound.is_empty() {
                 String::new()
@@ -2970,6 +3053,7 @@ where
                     envelope: &unreleased.envelope,
                 })
                 .collect();
+            let enqueues = enqueues_of(&outgoing);
             let document = taken.to_json();
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
@@ -2994,7 +3078,7 @@ where
                     sessions: &[],
                     under: &under,
                     values: &[],
-                    queue: &[],
+                    queue: &enqueues,
                 },
             )
         };
@@ -3087,6 +3171,12 @@ where
                 Some(section) => self.outbound(core::slice::from_mut(section)),
                 None => Vec::new(),
             };
+            // docs/adr/0182, D2: and what they sent a session of a peer bound over the store is
+            // appended to the queue of the two by it.
+            let outgoing = match sealed.as_mut() {
+                Some(section) => self.outgoing(core::slice::from_mut(section)),
+                None => Vec::new(),
+            };
             let now = self.wall_now();
             // docs/adr/0109, D13: the sessions of the machine's tree that
             // started a host-run invoke, whose first results of the key-value
@@ -3098,10 +3188,12 @@ where
             // run finished, docs/adr/0109, D1) has nothing to remove, and what
             // it sent leaves at once: nothing durable changed, unless a
             // durable client's outbox is appended to, a host operation of it
-            // kept a first result, or it said a fact (docs/adr/0114, D1),
-            // which the removal appends.
+            // kept a first result, it said a fact (docs/adr/0114, D1), or it
+            // sent over a store binding (docs/adr/0182, D2), which the removal
+            // appends.
             let facts = facts_of(&finished.facts);
-            let nothing_kept_by_the_removal = host_sessions.is_empty() && facts.is_empty();
+            let nothing_kept_by_the_removal =
+                host_sessions.is_empty() && facts.is_empty() && outgoing.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
                     Ok(None)
@@ -3120,6 +3212,7 @@ where
                             envelope: &unreleased.envelope,
                         })
                         .collect();
+                    let enqueues = enqueues_of(&outgoing);
                     self.committer
                         .write(
                             key,
@@ -3129,6 +3222,7 @@ where
                                 now_ms: now,
                                 sessions: &host_session_ids,
                                 under: &under,
+                                queue: &enqueues,
                                 ..Write::delete(finished.version, fence)
                             },
                         )
@@ -3257,9 +3351,14 @@ where
                     receipt,
                     ..
                 } => (peer, bytes, receipt),
-                // docs/adr/0114, D4: an entry no session took in is handed again by the reader.
+                // docs/adr/0114, D4: an entry no session took in is handed again by the reader;
+                // docs/adr/0182, D3: so is an envelope of a queue.
                 Input::Followed(entry) => {
                     entry.receipt.settle(Fate::Lost);
+                    continue;
+                }
+                Input::Queued(queued) => {
+                    queued.receipt.settle(Fate::Lost);
                     continue;
                 }
                 _ => continue,
@@ -3466,30 +3565,6 @@ fn remove_slot<M, T, E>(table: &mut Table<M, T, E>, slot: &Slot<M, T, E>) {
     }
 }
 
-/// The key the field `field` of `envelope`'s data holds: a text as it is, an
-/// integer as its digits.
-fn field_key(envelope: &Envelope<'_>, field: &str) -> Result<String, String> {
-    let text = payload_text(envelope).map_err(|codec| {
-        alloc::format!("its data is in the {codec} codec, which the pool does not read")
-    })?;
-    key_in(&text, field)
-}
-
-/// The key the field `field` of `text`, a JSON object, holds: a text as it is,
-/// an integer as its digits. What an envelope's data and an entry of a followed
-/// journal (docs/adr/0114, D4) are keyed by alike.
-fn key_in(text: &str, field: &str) -> Result<String, String> {
-    let data = json::parse(text).map_err(|error| alloc::format!("its data is {error}"))?;
-    match data.member(field) {
-        Some(Value::Text(text)) => Ok(text.clone()),
-        Some(Value::Number(digits)) if is_integer(digits) => Ok(digits.clone()),
-        Some(_) => Err(alloc::format!(
-            "its field '{field}' is neither a text nor an integer"
-        )),
-        None => Err(alloc::format!("its data has no field '{field}'")),
-    }
-}
-
 /// The position of a journal the field `field` of `text`, a JSON object, holds
 /// (docs/adr/0116, D5): `None` when it has no such field or holds `null` in it; refused when it
 /// holds anything but an unsigned integer that fits a position.
@@ -3506,10 +3581,32 @@ fn position_in(text: &str, field: &str) -> Result<Option<u64>, String> {
     }
 }
 
-/// Whether a JSON number's spelling is an integer: digits, after a sign.
-fn is_integer(digits: &str) -> bool {
-    let unsigned = digits.strip_prefix('-').unwrap_or(digits);
-    !unsigned.is_empty() && unsigned.bytes().all(|byte| byte.is_ascii_digit())
+/// The appends to queues `outgoing` makes (docs/adr/0182, D2), in its order.
+fn enqueues_of(outgoing: &[queue::Outgoing]) -> Vec<Enqueue<'_>> {
+    outgoing
+        .iter()
+        .map(|outgoing| Enqueue {
+            receiver: &outgoing.receiver,
+            key: &outgoing.key,
+            envelope: FactData::Bytes(&outgoing.envelope),
+        })
+        .collect()
+}
+
+/// Refuse `machine` when it is bound to a keyed pool over the store, which only
+/// [`Pool::over_store`] pools (docs/adr/0182, D1): what its sessions send such a peer is appended
+/// to a queue of the pool's store, and nothing else would append it.
+fn refuse_store_bindings(machine: &Machine) -> Result<(), PoolConfigError> {
+    if machine
+        .peers
+        .iter()
+        .any(|peer| matches!(peer.link, PeerLink::Store { .. }))
+    {
+        return Err(PoolConfigError::NoQueues {
+            machine: machine.name.to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// The request `envelope` is, if it is one.
@@ -3584,7 +3681,7 @@ mod tests {
     use super::*;
     use crate::endpoint::{MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE};
     use crate::inbound::Delivery;
-    use crate::peers::{Instances, OpenPeer, Peer, PeerLink};
+    use crate::peers::{Instances, KeyFrom, OpenPeer, Peer, PeerLink};
     use crate::router::{PeerConfig, Responders};
     use crate::rpc::MESH_EVENT_PARAM;
     use alloc::vec;
@@ -3598,6 +3695,7 @@ mod tests {
 
     mod following;
     mod journal;
+    mod queuing;
     mod reading;
 
     /// The wall clock every test starts at.
@@ -3727,6 +3825,8 @@ mod tests {
         answers: Mutex<Vec<(String, String)>>,
         /// The events a room was told and has no transition for.
         unhandled: Mutex<Vec<String>>,
+        /// Whom each of those came from: its `_event.origin` past `mesh://`.
+        unhandled_from: Mutex<Vec<String>>,
     }
 
     impl Probe {
@@ -3863,8 +3963,25 @@ mod tests {
                         self.reminders.push((wall_now_ms + after, peer));
                     }
                     "ask" => self.ask_other(),
+                    // docs/adr/0182: ask the peer `to` names to admit to the room `join` names.
+                    "forward" => {
+                        let field = |name: &str| {
+                            json::parse(&event.metadata.data)
+                                .ok()
+                                .and_then(|data| match data.member(name) {
+                                    Some(Value::Text(text)) => Some(text.clone()),
+                                    _ => None,
+                                })
+                                .unwrap_or_default()
+                        };
+                        let join = alloc::format!(r#"{{"room":{}}}"#, json::quote(&field("join")));
+                        self.send(&field("to"), "service.request.join", &join, "");
+                    }
                     "close" => self.closed = true,
-                    other => lock(&self.probe.unhandled).push(other.to_string()),
+                    other => {
+                        lock(&self.probe.unhandled).push(other.to_string());
+                        lock(&self.probe.unhandled_from).push(peer);
+                    }
                 }
             }
             let (due, waiting): (Vec<_>, Vec<_>) = core::mem::take(&mut self.reminders)

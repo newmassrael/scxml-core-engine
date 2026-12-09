@@ -95,6 +95,11 @@ pub struct Checkpoint {
     /// with what each entry did, so an entry at or below it is a repeat, which the session drops.
     /// Empty for a session that follows none, and then not written.
     pub followed: BTreeMap<String, u64>,
+    /// For each queue the session receives from over a store binding (docs/adr/0182, D3), by the
+    /// machine that sends on it, the position of the last of its envelopes the session took in:
+    /// written with what each envelope did, so one at or below it is a repeat, which the session
+    /// drops. Empty for a session that took in none, and then not written.
+    pub queues: BTreeMap<String, u64>,
 }
 
 /// What one endpoint holds at a checkpoint, under the machine name it speaks for.
@@ -374,15 +379,11 @@ impl Checkpoint {
         // docs/adr/0114, D4: written only for a session that follows a journal, so the
         // checkpoint of one that follows none is what it was.
         if !self.followed.is_empty() {
-            members.push((
-                "followed",
-                Value::Object(
-                    self.followed
-                        .iter()
-                        .map(|(journal, position)| (journal.clone(), count(*position)))
-                        .collect(),
-                ),
-            ));
+            members.push(("followed", positions(&self.followed)));
+        }
+        // docs/adr/0182, D3: written only for a session that took in an envelope of a queue.
+        if !self.queues.is_empty() {
+            members.push(("queues", positions(&self.queues)));
         }
         json::write(&object(members))
     }
@@ -413,22 +414,39 @@ impl Checkpoint {
                     EndpointSection::from_value(section, &format!("endpoints[{i}]"))
                 })
                 .collect::<Result<_, _>>()?,
-            followed: match value.member("followed") {
-                None => BTreeMap::new(),
-                Some(Value::Object(journals)) => journals
-                    .iter()
-                    .map(|(journal, position)| {
-                        as_count(position, &format!("followed.{journal}"))
-                            .map(|position| (journal.clone(), position))
-                    })
-                    .collect::<Result<_, _>>()?,
-                Some(_) => {
-                    return Err(CheckpointError::Malformed(
-                        "'followed' is not an object".to_string(),
-                    ))
-                }
-            },
+            followed: as_positions(value.member("followed"), "followed")?,
+            queues: as_positions(value.member("queues"), "queues")?,
         })
+    }
+}
+
+/// A map of positions by the name of what they are positions of (`followed`, `queues`), as the
+/// checkpoint writes it.
+fn positions(positions: &BTreeMap<String, u64>) -> Value {
+    Value::Object(
+        positions
+            .iter()
+            .map(|(name, position)| (name.clone(), count(*position)))
+            .collect(),
+    )
+}
+
+/// The map of positions `member` holds, the checkpoint's member `name`: empty when it is absent.
+fn as_positions(
+    member: Option<&Value>,
+    name: &str,
+) -> Result<BTreeMap<String, u64>, CheckpointError> {
+    match member {
+        None => Ok(BTreeMap::new()),
+        Some(Value::Object(positions)) => positions
+            .iter()
+            .map(|(of, position)| {
+                as_count(position, &format!("{name}.{of}")).map(|position| (of.clone(), position))
+            })
+            .collect(),
+        Some(_) => Err(CheckpointError::Malformed(format!(
+            "'{name}' is not an object"
+        ))),
     }
 }
 
@@ -1673,6 +1691,7 @@ mod tests {
                 state: saved(&[], dues.iter().map(|due| tick_at(*due)).collect()),
                 endpoints: Vec::new(),
                 followed: BTreeMap::new(),
+                queues: BTreeMap::new(),
             };
             sink(&store, key, 0).write(&checkpoint).unwrap();
         }
@@ -1715,6 +1734,7 @@ mod tests {
             state,
             endpoints: Vec::new(),
             followed: BTreeMap::new(),
+            queues: BTreeMap::new(),
         };
         assert_eq!(checkpoint.earliest_due(), Some(400));
     }
@@ -2336,6 +2356,7 @@ mod tests {
             clean: true,
             state: saved(&[r#"{"n":1}"#.to_string()], vec![tick_at(1_000_100)]),
             followed: BTreeMap::from([("directory".to_string(), 3), ("rooms".to_string(), 12)]),
+            queues: BTreeMap::from([("lobby".to_string(), 5)]),
             endpoints: vec![EndpointSection {
                 machine: "server".to_string(),
                 router: RouterState {
@@ -2574,6 +2595,7 @@ mod tests {
             state: saved(&[], Vec::new()),
             endpoints: Vec::new(),
             followed: BTreeMap::new(),
+            queues: BTreeMap::new(),
         };
         let text = checkpoint.to_json();
         assert!(matches!(

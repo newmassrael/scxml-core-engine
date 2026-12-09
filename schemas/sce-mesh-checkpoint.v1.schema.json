@@ -34,6 +34,11 @@
       "description": "For each journal the session follows (docs/adr/0114, D4), by its name, the position of the last of its entries the session took in, written with what each entry did: an entry at or below it is a repeat. Absent for a session that follows none.",
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/count" }
+    },
+    "queues": {
+      "description": "For each queue the session receives from over a store binding (docs/adr/0182, D3), by the machine that sends on it, the position of the last of its envelopes the session took in, written with what each envelope did: an envelope at or below it is a repeat. Absent for a session that took in none.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/count" }
     }
   },
   "definitions": {
