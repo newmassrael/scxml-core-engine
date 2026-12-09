@@ -15,8 +15,11 @@
     looks each group up as a node and throws NotFound for one that is gone,
     which aborts the whole privilege check.
 
-  The walk ends: each group is appended at most once and there are at most
-  as many as `edges`. `user` 0 (no one) has no groups.
+  The walk ends: each principal is looked up once, so each membership is
+  queued at most once, and a group queued again is passed over, found where
+  it was first queued. A walk that queues more than 256 memberships fails
+  `capacity-exceeded`, which `edges` of at most 256 never does. `user` 0
+  (no one) has no groups.
 
   edges {1∈10, 10∈20, 20∈1, 1∈30}, user 1 → {10, 30, 20}.
 -->
@@ -28,38 +31,40 @@
     <sce:param name="edges" type="list&lt;record:Edge&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
-    <!-- A call costs at most about 257 * |edges| * 256 * 18 ticks, 2.9e8 at the
-         bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="1073741824"/>
   </sce:signature>
   <sce:body>
     <sce:var name="found" type="list&lt;uint32&gt;[256]"/>
-    <sce:var name="next" type="uint32" init="0"/>
-    <sce:var name="current" type="uint32" init="user"/>
-    <sce:var name="more" type="bool" init="user !== 0"/>
-    <!-- A pass for the user and one for each group found, which holds at
-         most 256 (docs/adr/0169, D2). -->
-    <sce:while cond="more" max-iter="257">
+    <!-- The walk's queue: the group of every membership of a principal the
+         walk looks up, in the order it meets them, a group as often as
+         memberships lead to it. Each principal is looked up once, so each
+         membership is queued at most once. -->
+    <sce:var name="queue" type="list&lt;uint32&gt;[256]"/>
+    <sce:if cond="user !== 0">
       <sce:foreach item="e" in="edges">
-        <sce:if cond="e.member === current &amp;&amp; e.group !== user &amp;&amp; e.group !== 0">
-          <sce:var name="seen" type="bool" init="false"/>
-          <sce:var name="k" type="uint32" init="0"/>
-          <sce:while cond="k &lt; len(found)" max-iter="256">
-            <sce:if cond="found[k] === e.group">
-              <sce:assign target="seen" expr="true"/>
-            </sce:if>
-            <sce:assign target="k" expr="k + 1"/>
-          </sce:while>
-          <sce:if cond="!seen">
-            <sce:append target="found" expr="e.group"/>
-          </sce:if>
+        <sce:if cond="e.member === user &amp;&amp; e.group !== user &amp;&amp; e.group !== 0">
+          <sce:append target="queue" expr="e.group"/>
         </sce:if>
       </sce:foreach>
-      <sce:assign target="more" expr="next &lt; len(found)"/>
-      <sce:if cond="more">
-        <sce:assign target="current" expr="found[next]"/>
-        <sce:assign target="next" expr="next + 1"/>
+    </sce:if>
+    <sce:var name="next" type="uint32" init="0"/>
+    <sce:while cond="next &lt; len(queue)" max-iter="256">
+      <sce:var name="current" type="uint32" init="queue[next]"/>
+      <sce:assign target="next" expr="next + 1"/>
+      <!-- A group queued again was found, and looked up, where it was first
+           queued. -->
+      <sce:var name="seen" type="bool" init="false"/>
+      <sce:foreach item="f" in="found">
+        <sce:if cond="f === current">
+          <sce:assign target="seen" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:if cond="!seen">
+        <sce:append target="found" expr="current"/>
+        <sce:foreach item="d" in="edges">
+          <sce:if cond="d.member === current &amp;&amp; d.group !== user &amp;&amp; d.group !== 0">
+            <sce:append target="queue" expr="d.group"/>
+          </sce:if>
+        </sce:foreach>
       </sce:if>
     </sce:while>
     <sce:return expr="found"/>

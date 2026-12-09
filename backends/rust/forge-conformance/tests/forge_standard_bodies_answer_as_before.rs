@@ -11,6 +11,10 @@
 //!   decides each privilege from its own grants and its parent's verdict, where
 //!   the earlier body walked up from each privilege and judged every entry of
 //!   `acl` again at each step.
+//! - `acl_membership_answers_as_its_rescanning_body`: `sce:std/acl/acl_membership`
+//!   queues every membership of a principal it looks up and passes over a group
+//!   queued again, where the earlier body looked each group up in what it had
+//!   found for every membership of every principal.
 //!
 //! Gated on `alloc`, as the numerical harness is.
 #![cfg(feature = "alloc")]
@@ -22,8 +26,14 @@ mod generated {
     pub mod acl_ace {
         include!(concat!(env!("OUT_DIR"), "/acl_ace.rs"));
     }
+    pub mod acl_edge {
+        include!(concat!(env!("OUT_DIR"), "/acl_edge.rs"));
+    }
     pub mod acl_granted {
         include!(concat!(env!("OUT_DIR"), "/acl_granted.rs"));
+    }
+    pub mod acl_membership {
+        include!(concat!(env!("OUT_DIR"), "/acl_membership.rs"));
     }
     pub mod acl_privilege {
         include!(concat!(env!("OUT_DIR"), "/acl_privilege.rs"));
@@ -31,6 +41,7 @@ mod generated {
 }
 
 use generated::acl_ace::AclAcePayload;
+use generated::acl_edge::AclEdgePayload;
 use generated::acl_privilege::AclPrivilegePayload;
 
 /// What a call answers: the list it returns, or the name of its failure in the
@@ -294,6 +305,95 @@ fn acl_granted_answers_as_its_climbing_body_at_its_bounds() {
             granted(&tree, &acl, user, &groups, owner),
             granted_by_the_earlier_body(&tree, &acl, user, &groups, owner),
             "round {round}"
+        );
+    }
+}
+
+// sce:std/acl/acl_membership
+
+/// The groups `sce:std/acl/acl_membership` lists for `user` over `edges`, each
+/// a member and its group.
+fn membership(edges: &[(u32, u32)], user: u32) -> Answer<u32> {
+    let edges: Vec<AclEdgePayload> = edges
+        .iter()
+        .map(|&(member, group)| AclEdgePayload { member, group })
+        .collect();
+    let mut found = <Inline as ListStorage>::empty_list();
+    generated::acl_membership::acl_membership(&edges, user, &mut found)
+        .map_err(|failure| failure.contract_name())?;
+    Ok(found.as_slice().to_vec())
+}
+
+/// The groups listed as the body before the walk queued its memberships listed
+/// them, written here as it was: a breadth-first walk whose queue is what it
+/// has found, each membership of the principal it looks up checked against
+/// every group found so far.
+fn membership_by_the_earlier_body(edges: &[(u32, u32)], user: u32) -> Answer<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let mut next = 0;
+    let mut current = user;
+    let mut more = user != 0;
+    while more {
+        for &(member, group) in edges {
+            if member == current && group != user && group != 0 && !found.contains(&group) {
+                if found.len() == 256 {
+                    return Err(CAPACITY_EXCEEDED);
+                }
+                found.push(group);
+            }
+        }
+        more = next < found.len();
+        if more {
+            current = found[next];
+            next += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// `sce:std/acl/acl_membership` against the body before it on random graphs:
+/// a few principals or many, cycles, memberships of no one and in no group,
+/// a membership given twice, asked of every principal and of no one; and on a
+/// chain of 256 groups and a full graph of 16 principals, its bounds. Red if a
+/// group queued again is looked up again (a group is listed twice), if a group
+/// is listed where it is looked up rather than where it is first met (the order
+/// moves), or if the user is listed among its own groups.
+#[test]
+fn acl_membership_answers_as_its_rescanning_body() {
+    let mut rng = Rng(0x5EED_0AC1_0003);
+    let mut held = 0;
+    for round in 0..30_000 {
+        let principals = 2 + rng.below(12);
+        let edges: Vec<(u32, u32)> = (0..rng.below(30))
+            .map(|_| (rng.below(principals) as u32, rng.below(principals) as u32))
+            .collect();
+        let user = rng.below(principals + 1) as u32;
+        let earlier = membership_by_the_earlier_body(&edges, user);
+        held += usize::from(earlier.as_ref().is_ok_and(|found| found.len() > 1));
+        assert_eq!(
+            membership(&edges, user),
+            earlier,
+            "round {round}: edges {edges:?}, user {user}"
+        );
+    }
+    assert!(
+        held > 5_000,
+        "a walk meets more than one group often enough to be judged: {held}"
+    );
+    let chain: Vec<(u32, u32)> = (1..=256).map(|member| (member, member + 1)).collect();
+    for user in [1, 2, 128, 256, 257] {
+        assert_eq!(
+            membership(&chain, user),
+            membership_by_the_earlier_body(&chain, user),
+            "the chain, from {user}"
+        );
+    }
+    let full: Vec<(u32, u32)> = (0..256).map(|at| (1 + at / 16, 1 + at % 16)).collect();
+    for user in [1, 9, 16] {
+        assert_eq!(
+            membership(&full, user),
+            membership_by_the_earlier_body(&full, user),
+            "the full graph, from {user}"
         );
     }
 }
