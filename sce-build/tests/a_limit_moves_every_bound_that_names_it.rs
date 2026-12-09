@@ -949,17 +949,17 @@ fn an_algorithm_reads_a_bound_by_its_name() {
     assert!(out.contains("rooms"), "the refusal names the read:\n{out}");
 }
 
-/// A working list that holds what the list an algorithm returns holds names that
-/// list's bound and moves with it: `sce:std/merge/merkle_prune` reads its digest
-/// into two working lists of `merge_digest`, the bound of the digest it returns,
-/// so a build that holds a larger digest prunes one. A working list of a number of
-/// its own would stay at 2048 while the digest moved, and fail
-/// `capacity-exceeded` on the bounded backends for a digest the result holds.
-/// The walks of `sce:std/acl`, whose entries and memberships no bound states,
-/// hold no working list beside the answer at all, so they fail only where the
-/// answer does.
+/// A standard walk holds no list its input's length sizes beside its answer, so
+/// it fails only where the answer does, at the bound the build gives it:
+/// `sce:std/merge/merkle_prune` reads its digest at an index where it stands,
+/// holding only where each of its 31 depths begins, and its answer, of
+/// `merge_digest`, moves to 4096 when the build does. A working list of the
+/// digest's nodes would fail `capacity-exceeded` on the bounded backends for a
+/// digest longer than the answer whose kept nodes fit, at any bound. The walks
+/// of `sce:std/acl`, whose entries and memberships no bound states, hold no
+/// working list at all.
 #[test]
-fn a_working_list_moves_with_the_bound_of_the_list_it_is_read_beside() {
+fn a_standard_walk_holds_no_list_its_input_sizes() {
     let generated = |document: &str, language: Language| -> String {
         let document = repo_root().join("stdlib").join(document);
         let limits = sce_build::limits::Limits::none()
@@ -976,19 +976,40 @@ fn a_working_list_moves_with_the_bound_of_the_list_it_is_read_beside() {
             .join("\n")
     };
     let c11 = generated("merge/merkle_prune.scxml", Language::C11);
-    for held in ["uint64_t items[4096];", "uint32_t items[4096];"] {
-        assert!(c11.contains(held), "the work holds `{held}`:\n{c11}");
-    }
+    let answer = c11
+        .split("typedef struct {")
+        .find(|declared| declared.contains("} merkle_prune_list_t;"))
+        .unwrap_or_else(|| panic!("the answer is declared:\n{c11}"));
+    assert!(
+        answer.contains("items[4096];"),
+        "the answer moves with `merge_digest`:\n{c11}"
+    );
     assert!(
         !c11.contains("items[2048]"),
         "a list stayed at the bound the document writes:\n{c11}"
     );
+    let work = c11
+        .split("typedef struct {")
+        .find(|declared| declared.contains("} merkle_prune_work_t;"))
+        .unwrap_or_else(|| panic!("the work is declared:\n{c11}"));
+    assert!(
+        work.contains("uint32_t items[32];") && !work.contains("items[4096]"),
+        "the work holds where each depth begins, and nothing the digest sizes:\n{work}"
+    );
     let rust = generated("merge/merkle_prune.scxml", Language::Rust);
-    for held in [
-        "BoundedList::<u64, 4096, SceStorage>::with_capacity(4096)",
-        "BoundedList::<u32, 4096, SceStorage>::with_capacity(4096)",
-    ] {
-        assert!(rust.contains(held), "the body holds `{held}`:\n{rust}");
+    assert!(
+        rust.contains("BoundedList::<u32, 32, SceStorage>::with_capacity(32)"),
+        "the body holds where each depth begins:\n{rust}"
+    );
+    assert!(
+        rust.contains(", 4096, SceStorage>"),
+        "the answer moves with `merge_digest`:\n{rust}"
+    );
+    for held in ["BoundedList::<u64", "BoundedList::<u32, 4096"] {
+        assert!(
+            !rust.contains(held),
+            "merkle_prune holds a list the digest sizes, `{held}`:\n{rust}"
+        );
     }
     for walk in ["acl/acl_granted.scxml", "acl/acl_membership.scxml"] {
         let c11 = generated(walk, Language::C11);

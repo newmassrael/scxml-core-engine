@@ -21,11 +21,12 @@
 //!   and the items of `state` between them, where the earlier body chose each
 //!   item of the answer anew from every row and item, each judged by a walk of
 //!   the whole log.
-//! - `merkle_prune_answers_as_its_counting_body`: `sce:std/merge/merkle_prune`
-//!   reads the siblings after a node from where it stands and an ancestor's
-//!   place by a binary search, ending the walk at an ancestor that is a node,
-//!   where the earlier body counted the siblings at each step of the walk over
-//!   the whole digest.
+//! - `merkle_prune_answers_as_its_counting_body` and
+//!   `merkle_prune_prunes_a_digest_longer_than_its_answer`:
+//!   `sce:std/merge/merkle_prune` reads the siblings after a node from where it
+//!   stands and an ancestor's place by a binary search of the digest itself,
+//!   holding no list the digest's length sizes, where the earlier body counted
+//!   the siblings at each step of the walk over the whole digest.
 //! - `undo_field_plan_answers_as_its_rescanning_body`:
 //!   `sce:std/merge/undo_field_plan` reads the batch's writes once and plans a
 //!   step from each, where the earlier body walked every version to find them,
@@ -774,9 +775,8 @@ fn digest_of(rng: &mut Rng) -> Vec<Node> {
 /// type, a node given twice, and every `keep` from 0 to past any sibling count;
 /// then digests of forty changes over the whole clock, about a thousand
 /// nodes, at `keep` 1 and 2. Red if the siblings after a node are read past
-/// the next two, if an ancestor's place is the first prefix at or above it
-/// rather than above it (a node then reads as its own ancestor's sibling), or
-/// if a node whose parent is a node is decided without its parent's verdict.
+/// the next two, or if an ancestor's place is the first prefix at or above it
+/// rather than above it (a node then reads as its own ancestor's sibling).
 #[test]
 fn merkle_prune_answers_as_its_counting_body() {
     let mut rng = Rng(0x5EED_3E2C_0001);
@@ -806,17 +806,7 @@ fn merkle_prune_answers_as_its_counting_body() {
         "a list is refused often enough to be judged: {refused}"
     );
     for keep in [1, 2] {
-        let mut keys: BTreeSet<(u8, u64)> = BTreeSet::new();
-        for _ in 0..40 {
-            let minute = rng.step() % 153_722_867_280_912;
-            for depth in 0..=30u8 {
-                keys.insert((depth, minute / 3u64.pow(30 - u32::from(depth))));
-            }
-        }
-        let nodes: Vec<Node> = keys
-            .into_iter()
-            .map(|(depth, prefix)| (depth, prefix, hash_of(depth, prefix)))
-            .collect();
+        let nodes = digest_of_changes(&mut rng, 40);
         assert!(nodes.len() > 800, "{} nodes", nodes.len());
         assert_eq!(
             pruned(&nodes, keep),
@@ -824,6 +814,66 @@ fn merkle_prune_answers_as_its_counting_body() {
             "forty changes over the whole clock, keep {keep}"
         );
     }
+}
+
+/// The digest of `changes` random changes over the whole clock: each node of
+/// each change's path, from the root to depth 30.
+fn digest_of_changes(rng: &mut Rng, changes: usize) -> Vec<Node> {
+    let mut keys: BTreeSet<(u8, u64)> = BTreeSet::new();
+    for _ in 0..changes {
+        let minute = rng.step() % 153_722_867_280_912;
+        for depth in 0..=30u8 {
+            keys.insert((depth, minute / 3u64.pow(30 - u32::from(depth))));
+        }
+    }
+    keys.into_iter()
+        .map(|(depth, prefix)| (depth, prefix, hash_of(depth, prefix)))
+        .collect()
+}
+
+/// A digest of more nodes than the answer holds (`merge_digest`, 2048) is
+/// pruned as the earlier body pruned it when the nodes it keeps fit: at
+/// `keep` 1 at most one node of each depth, at `keep` 2 whatever the earlier
+/// body kept, and every node at a `keep` above any sibling count, which fails
+/// `capacity-exceeded` as it did. Red if the body holds a list of the
+/// digest's nodes in a bound of the answer's, which fails the digest itself.
+///
+/// One answer differs from the earlier body's, on purpose: a list that is no
+/// digest fails `precondition` before a node is decided, where the earlier
+/// body judged each node as it met it and so failed `capacity-exceeded`
+/// first when more than 2048 nodes were kept before the one out of order.
+#[test]
+fn merkle_prune_prunes_a_digest_longer_than_its_answer() {
+    let mut rng = Rng(0x5EED_3E2C_0002);
+    let nodes = digest_of_changes(&mut rng, 120);
+    assert!(nodes.len() > 2048, "{} nodes", nodes.len());
+    let one = pruned(&nodes, 1);
+    assert!(
+        one.as_ref()
+            .is_ok_and(|out| !out.is_empty() && out.len() <= 31),
+        "at most one node of each depth is kept: {one:?}"
+    );
+    assert_eq!(
+        one,
+        pruned_by_the_earlier_body(&nodes, 1),
+        "keep 1 over {} nodes",
+        nodes.len()
+    );
+    assert_eq!(
+        pruned(&nodes, 2),
+        pruned_by_the_earlier_body(&nodes, 2),
+        "keep 2 over {} nodes",
+        nodes.len()
+    );
+    assert_eq!(pruned(&nodes, u32::MAX), Err(CAPACITY_EXCEEDED));
+    assert_eq!(
+        pruned_by_the_earlier_body(&nodes, u32::MAX),
+        Err(CAPACITY_EXCEEDED)
+    );
+    let mut broken = nodes.clone();
+    broken.push(nodes[nodes.len() - 1]);
+    assert_eq!(pruned(&broken, 1), Err(PRECONDITION));
+    assert_eq!(pruned(&broken, u32::MAX), Err(PRECONDITION));
 }
 
 // sce:std/merge/undo_field_plan
