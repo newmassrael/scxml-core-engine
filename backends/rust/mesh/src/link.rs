@@ -76,6 +76,15 @@ pub enum LinkEvent {
     /// known, and none is sent again. Each request waiting on `peer` that left ends with that
     /// outcome, raised as SCE_MESH.md section 16.7 row 20, and the link joins anew.
     Fenced(String, Vec<Vec<u8>>),
+    /// A value `peer` publishes, which this machine subscribed to over the binding, changed
+    /// (docs/adr/0152, D6): the value's name and the whole value, as the JSON data of the event
+    /// `field.notify.<value>` the machine is told. Told by the client core for each unit, or
+    /// completed reset, it took in that changed the value.
+    Notified(String, String, String),
+    /// `peer` ended this machine's subscription to a value, which this machine did not ask it to
+    /// end, or what it sent of the value could not be read (docs/adr/0152, D6): the value's name
+    /// and why, which the machine is told as `error.communication`.
+    Unsubscribed(String, String, String),
 }
 
 /// Hand a link's event to the endpoint it concerns.
@@ -105,6 +114,10 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
         LinkEvent::Unauthenticated(peer, _) => endpoint.peer_unauthenticated(&peer),
         LinkEvent::Carried(peer, envelopes) => endpoint.peer_carried(&peer, &envelopes),
         LinkEvent::Fenced(peer, envelopes) => endpoint.peer_fenced(&peer, &envelopes),
+        LinkEvent::Notified(peer, value, data) => endpoint.peer_notified(&peer, &value, data),
+        LinkEvent::Unsubscribed(peer, value, why) => {
+            endpoint.peer_unsubscribed(&peer, &value, &why);
+        }
     }
 }
 

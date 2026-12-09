@@ -649,7 +649,9 @@ impl Watched {
             | LinkEvent::Unsent(named, _, _)
             | LinkEvent::Refused(named, _, _, _)
             | LinkEvent::Carried(named, _)
-            | LinkEvent::Fenced(named, _) => named == peer,
+            | LinkEvent::Fenced(named, _)
+            | LinkEvent::Notified(named, _, _)
+            | LinkEvent::Unsubscribed(named, _, _) => named == peer,
         })
     }
 

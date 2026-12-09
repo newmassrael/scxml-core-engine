@@ -151,7 +151,9 @@ fn peer_of(event: &LinkEvent) -> &str {
         | LinkEvent::Restarted(p)
         | LinkEvent::Unauthenticated(p, _)
         | LinkEvent::Carried(p, _)
-        | LinkEvent::Fenced(p, _) => p,
+        | LinkEvent::Fenced(p, _)
+        | LinkEvent::Notified(p, _, _)
+        | LinkEvent::Unsubscribed(p, _, _) => p,
     }
 }
 

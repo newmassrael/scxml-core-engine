@@ -629,6 +629,12 @@ fn told(event: LinkEvent) -> Value {
                 .collect();
             json!({ "tell": "fenced", "peer": peer, "envelopes": envelopes })
         }
+        LinkEvent::Notified(peer, value, data) => {
+            json!({ "tell": "notified", "peer": peer, "value": value, "data": data })
+        }
+        LinkEvent::Unsubscribed(peer, value, words) => {
+            json!({ "tell": "unsubscribed", "peer": peer, "value": value, "words": words })
+        }
     }
 }
 
