@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D16: two invariants of the locker's own state that hold,
+     judged again over each alteration of the machine, as a guarantee is.
+     Taking out the count of a take breaks the first; no alteration of the
+     closed list makes the count below zero, so nothing breaks the second,
+     which says nothing of what the machine does and must be refused by
+     name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_invariant_coverage_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:invariant id="takes_counted" cond="takes === slot.number"/>
+  <sce:invariant id="takes_unsigned" cond="takes &gt;= 0"/>
+</scxml>

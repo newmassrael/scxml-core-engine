@@ -816,6 +816,13 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "COV-2 (<sce:always>): holds within: the most events from outside (4) reached" \
         "the machine altered in 10 ways" \
         "no guarantee notices: transition 0 of state \`locked\` taken out"
+    # docs/adr/0115, D16: an invariant is held to the alterations of the
+    # machine as a guarantee is. Each of the locker's invariants and its
+    # guarantee is broken by an alteration, so the judgement holds; an
+    # invariant no alteration breaks fails it, refused by name.
+    judge_properties published_values_invariant_properties.scxml published_values_exploration.scxml 0 \
+        "every property holds as judged"
+    judge_properties published_values_invariant_coverage_properties.scxml published_values_exploration.scxml 1
     PROPERTIES_FLAGS=()
 fi
 
