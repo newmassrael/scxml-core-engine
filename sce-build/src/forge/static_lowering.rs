@@ -23828,6 +23828,29 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
     }
 }
 
+/// Whether a C11 map whose value is of `ty` is put a value no local of the
+/// statement holds (docs/adr/0175, D11, [`StaticTarget::map_write`]): a text,
+/// a byte string and a record, which are as wide as their bounds, are made in
+/// the machine's scratch and put where the map holds them; a number, a `bool`
+/// and a value of an enum are narrow. No other value is put this way: a value
+/// held in place is put by `_put_entry` already, and an optional value and a
+/// union are no value a map holds.
+fn c11_map_value_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
+    use crate::forge::value_type::ValueType;
+    match ty {
+        ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::Record { .. } => true,
+        ValueType::Scalar(_)
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
+    }
+}
+
 /// The statements that reach the place at the end of `path` from the map
 /// variable `root` for a C11 statement that writes through it (docs/adr/0108,
 /// D12 rules 1 to 3), and that place as an lvalue: each key computed into a
@@ -24919,6 +24942,29 @@ impl CTarget {
             }
         };
         self.spelled(text, whole)
+    }
+
+    /// The value `value` a map whose value is of `ty` is put, as the
+    /// machine's scratch takes it whole ([`StaticTarget::map_write`]): a text and a
+    /// byte string, already held to the bound of `ty`, as the buffer of that
+    /// bound filled where it stands ([`c11_fill_text`], [`c11_fill_bytes`]),
+    /// and a record as it is (docs/adr/0175, D11).
+    fn map_value_whole(&self, ty: &crate::forge::value_type::ValueType, value: &str) -> String {
+        use crate::forge::value_type::ValueType;
+        match ty {
+            ValueType::Text { max } => self.record_string_runtime(max.max, value),
+            ValueType::Bytes { max } => self.bytes_made(max.max, value),
+            ValueType::Scalar(_)
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => value.to_string(),
+        }
     }
 
     /// The whole value `value` spells, where this target spelled it.
@@ -27572,8 +27618,11 @@ impl StaticTarget for CTarget {
         ))
     }
     // A block of its own, as an append is ([`Self::append`]): the key and the
-    // value are computed into locals of the slot's types first, and a failure
-    // of either ends the block before the map is written. What a put or a
+    // value are computed first, the key into a local of its slot's type and a
+    // number or a value of an enum into one of the value's, and a failure of
+    // either ends the block before the map is written. A text, a byte string
+    // and a record are no local's: each is made in the machine's scratch and
+    // put where the map holds it (docs/adr/0175, D11). What a put or a
     // remove did is the runtime's outcome, written into the variable `outcome`
     // names as the variant of the same name of its standard enum; a put that
     // names none fails into a full map, and a remove that names none does
@@ -27610,6 +27659,10 @@ impl StaticTarget for CTarget {
         lines.push(format!("{prefix}_key_t sce_key = {key};"));
         let failure = || format!("if (sce_failure_.failed) {{ {} return; }}", write.failed);
         let mut failure_checked = false;
+        let wide_value = write
+            .place
+            .map_value()
+            .is_some_and(|value| c11_map_value_is_wide(&value.ty));
         let call = match write.op {
             MapOp::Put { value: Some(value) } if write.in_place => {
                 lines.push(failure());
@@ -27632,6 +27685,23 @@ impl StaticTarget for CTarget {
                     };
                     lines.push(format!("if (sce_entry != NULL) {{ {taken} }}"));
                 }
+                "sce_put_".to_string()
+            }
+            // docs/adr/0175, D11: a text, a byte string or a record is made
+            // where the machine holds the value of the map's type, its failure
+            // read before the map is touched, and then put where the map holds
+            // it; never a local of the statement, nor a value handed to `_put`.
+            MapOp::Put { value: Some(value) } if wide_value => {
+                let value = self.map_value_whole(&write.place.map_value()?.ty, value);
+                let made = self.made_place(&format!("{prefix}_value_t"));
+                lines.push(self.put(&made, &value));
+                lines.push(failure());
+                failure_checked = true;
+                lines.push("sce_map_put_outcome_t sce_put_;".to_string());
+                lines.push(format!(
+                    "{prefix}_value_t *sce_entry = {prefix}_put_entry(&({map}), sce_key, &sce_put_);"
+                ));
+                lines.push(format!("if (sce_entry != NULL) {{ *sce_entry = {made}; }}"));
                 "sce_put_".to_string()
             }
             MapOp::Put { value: Some(value) } => {
@@ -37985,20 +38055,105 @@ mod tests {
         let put = write(MapOp::Put {
             value: Some("m_record_face_to_unit(sm->policy.v_face)"),
         });
-        for held in [
+        // docs/adr/0175, D11: the record is made where the machine holds a value
+        // of the map's type, the failure read, and then put where the map holds
+        // it: no local of the statement and no value handed to `_put`.
+        let made = "sm->scratch.made.of_sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value";
+        let ordered = [
             format!("sce_static_map_MapPeerKeyPayload_MapFacePayload_2_key_t sce_key = {key};"),
-            "sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value_t sce_value = \
-             m_record_face_to_unit(sm->policy.v_face);"
+            format!("{made} = m_record_face_to_unit(sm->policy.v_face);"),
+            "if (sce_failure_.failed) { ".to_string(),
+            "sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value_t *sce_entry = \
+             sce_static_map_MapPeerKeyPayload_MapFacePayload_2_put_entry(&(sm->policy.v_faces), \
+             sce_key, &sce_put_);"
                 .to_string(),
-        ] {
-            assert!(put.contains(&held), "no `{held}` in:\n{put}");
+            format!("if (sce_entry != NULL) {{ *sce_entry = {made}; }}"),
+        ];
+        let mut from = 0;
+        for held in &ordered {
+            let at = put[from..]
+                .find(held.as_str())
+                .unwrap_or_else(|| panic!("no `{held}` after the part before it in:\n{put}"));
+            from += at + held.len();
         }
+        assert!(
+            !put.contains("sce_value") && !put.contains("_2_put(&("),
+            "no local of the value and no value handed to `_put`:\n{put}"
+        );
         // No type named by `__typeof__`, a GNU extension under `-std=c11`.
         assert!(!put.contains("__typeof__"), "{put}");
         let removed = write(MapOp::Remove);
         assert!(
             removed.contains(&format!("sce_key = {key};")) && !removed.contains("sce_value"),
             "{removed}"
+        );
+    }
+
+    /// docs/adr/0175, D11: a text a C11 map holds is put from the buffer the
+    /// machine's scratch fills where it stands, from the text held to its
+    /// bound, and the map takes it from there once the failure is read: no
+    /// `_of` of the buffer is returned into a local, and no value is handed to
+    /// `_put`. The scratch declares the member of the map's value type.
+    #[test]
+    fn a_c11_map_write_fills_a_text_in_the_scratch_before_the_map_takes_it() {
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let names = c11_place("map<uint32, string[262140]>[3]");
+        let ty = "sce_static_map_uint32_sce_static_string_262140_3";
+        let put = target
+            .map_write(&MapWrite {
+                map: "sm->policy.v_names",
+                path: &[],
+                ty: &format!("{ty}_t"),
+                place: &names,
+                types: None,
+                capacity: 3,
+                key: "sm->policy.v_at",
+                op: MapOp::Put {
+                    value: Some(
+                        "sce_forge_bounded_string(&sce_failure_, sm->policy.v_name, 262140u)",
+                    ),
+                },
+                empty: false,
+                outcome: None,
+                outcome_enum: None,
+                full: "FULL();",
+                failed: "FAILED();",
+                absent: "",
+                in_place: false,
+                value_ty: "",
+                feeds: &[],
+            })
+            .expect("C11 holds a map of texts");
+        let made = format!("sm->scratch.made.of_{ty}_value");
+        let ordered = [
+            "const char *const sce_text_ = \
+             sce_forge_bounded_string(&sce_failure_, sm->policy.v_name, 262140u);"
+                .to_string(),
+            format!("({made}).data[sce_at_] = sce_text_[sce_at_];"),
+            "if (sce_failure_.failed) { FAILED(); return; }".to_string(),
+            format!("{ty}_value_t *sce_entry = {ty}_put_entry(&(sm->policy.v_names), sce_key, &sce_put_);"),
+            format!("if (sce_entry != NULL) {{ *sce_entry = {made}; }}"),
+            "if (sce_put_ == SCE_MAP_PUT_FULL) { FULL(); return; }".to_string(),
+        ];
+        let mut from = 0;
+        for held in &ordered {
+            let at = put[from..]
+                .find(held.as_str())
+                .unwrap_or_else(|| panic!("no `{held}` after the part before it in:\n{put}"));
+            from += at + held.len();
+        }
+        assert!(
+            !put.contains("sce_static_string_262140_of(") && !put.contains("sce_value"),
+            "no buffer returned by value and no local of the value:\n{put}"
+        );
+        let scratch = target
+            .scratch("m", &[])
+            .expect("a value made before the map takes it");
+        assert_eq!(
+            scratch.members,
+            vec![format!(
+                "    union {{\n        {ty}_value_t of_{ty}_value;\n    }} made;"
+            )]
         );
     }
 

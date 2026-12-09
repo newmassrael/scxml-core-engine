@@ -1018,7 +1018,11 @@ fn a_c11_map_holds_its_records_in_the_types_their_units_declare() {
          map_faces_record_peer_key_to_unit(map_faces_record_peer_key_t from)",
         "return (MapPeerKeyPayload_t){ .low = from.low, .high = from.high };",
         "sce_key = map_faces_record_peer_key_to_unit(sm->policy.v_peer);",
-        "sce_value = map_faces_record_face_to_unit(sm->policy.v_face);",
+        // docs/adr/0175, D11: the record a put holds is made in the machine's
+        // scratch and taken where the map holds it.
+        "_value = map_faces_record_face_to_unit(sm->policy.v_face);",
+        "sm->scratch.made.of_sce_static_map_",
+        "if (sce_entry != NULL) { *sce_entry = sm->scratch.made.of_sce_static_map_",
         "map_faces_record_face_of_unit(SCE_MAP_VALUE_OF(sm->policy.v_faces, ",
         "map_faces_record_face_of_unit(f)",
         "sce_map_holds(&sm->policy.v_faces, &k, NULL)",
@@ -1177,7 +1181,8 @@ fn c11_copies_a_maps_record_with_a_bounded_byte_string_as_it_is() {
          map_frames_record_frame_to_unit(map_frames_record_frame_t from)",
         "return (map_frames_record_frame_t){ .id = from.id, .body = from.body };",
         "return (MapFramePayload_t){ .id = from.id, .body = from.body };",
-        "sce_value = map_frames_record_frame_to_unit(sm->policy.v_frame);",
+        "_value = map_frames_record_frame_to_unit(sm->policy.v_frame);",
+        "if (sce_entry != NULL) { *sce_entry = sm->scratch.made.of_sce_static_map_",
         "map_frames_record_frame_of_unit(SCE_MAP_VALUE_OF(sm->policy.v_frames, ",
     ] {
         assert!(
