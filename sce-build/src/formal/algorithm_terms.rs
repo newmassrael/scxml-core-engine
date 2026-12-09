@@ -1212,8 +1212,9 @@ impl<'b> Body<'b, '_> {
             // The field of the element read at an index is the expression it
             // is, the element of the sequence where the index puts it, which
             // fails `out-of-range` outside it as every lane's checked read
-            // does (SCE_FORGE.md §4.12).
-            TextSource::ElementField { .. } => self.computed(text, proven, None)?,
+            // does (SCE_FORGE.md §4.12), typed where it stands as every lane
+            // types the copy (`expr::resolve_lent_record_text`).
+            TextSource::ElementField { .. } => self.lent_record_text(text, proven)?,
             TextSource::Field { record, field } => field_of(record, field),
             TextSource::PresentField { record, field } => {
                 Computation::Value(Box::new(field_of(record, field)))
@@ -1582,6 +1583,23 @@ impl<'b> Body<'b, '_> {
         param: &crate::forge::types::ListParam,
     ) -> Result<Computation, String> {
         let (tree, _) = expr::lent_list_argument(text, callee, param, self.ctx)
+            .map_err(|refusal| format!("`{}`: {refusal}", text.trim()))?;
+        self.computation_of(&tree, text)
+    }
+
+    /// The text field `text` reads of the element of a list of records at an
+    /// index, copied whole into a record's text field, typed where `proven`
+    /// holds as every lane types the copy: as a text that stands there whole
+    /// (`expr::resolve_lent_record_text`), never as a value read alone.
+    fn lent_record_text(&mut self, text: &str, proven: &Facts) -> Result<Computation, String> {
+        let proving;
+        let ctx = if proven.is_empty() {
+            self.ctx
+        } else {
+            proving = self.ctx.proving(proven.clone());
+            &proving
+        };
+        let tree = expr::resolve_lent_record_text(text, ctx)
             .map_err(|refusal| format!("`{}`: {refusal}", text.trim()))?;
         self.computation_of(&tree, text)
     }
