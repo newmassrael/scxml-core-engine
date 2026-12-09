@@ -1950,6 +1950,25 @@ pub(crate) fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<T
     Ok(ast)
 }
 
+/// `written` typed against `ctx` as [`transpile_lent_record_text`] types it:
+/// a record's text field copied whole into another record's text field, which
+/// stands there as a text ([`Position::LentRecordText`]), the field of the
+/// element of a list of records read at an index among them. For a reader that
+/// judges the copy apart from its lowering: the formal model. The caller judged
+/// the write ([`crate::forge::generator::judge_text_write`]).
+pub(crate) fn resolve_lent_record_text(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+) -> Result<TypedExpr, Refusal> {
+    let written = written.trim();
+    if written.is_empty() {
+        return Err(ExprError::Empty { what: "expression" }.at(None));
+    }
+    let mut ast = parse_to_ast(written)?;
+    resolve_names(&mut ast, ctx, written, Position::LentRecordText)?;
+    Ok(ast)
+}
+
 /// Judge the `init` written `written` of a union local of `union:<alias>`
 /// copied whole (docs/adr/0099, section 5.2): an element of a list of that
 /// union read at an index, `xs[i]`, where `xs` is a `list<union:…>` parameter
