@@ -83,6 +83,6 @@ PY
 # the generated overlay names it; the bare field is the optional value itself.
 mutation_case "the present value is read as the field that may be absent" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "            widened_text(lang, bound, &present_text_of(lang, &member))",
-     "            widened_text(lang, bound, &member)")
+     "            widened_text(lang, ctx.wholes, bound, &present_text_of(lang, &member))",
+     "            widened_text(lang, ctx.wholes, bound, &member)")
 PY

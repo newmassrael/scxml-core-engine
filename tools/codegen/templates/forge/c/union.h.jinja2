@@ -13,8 +13,8 @@
 
 {# docs/adr/0092, section 7, the C11 row, and its items 1 and 3. The tag's enum
    and each case's record through the header of its document, and only the
-   documents the type names. `memset` zeroes a value before its case is written
-   and a variant's name is compared as text (`sce/text.h`), and
+   documents the type names. `memset` zeroes a value where it stands before its
+   case is written and a variant's name is compared as text (`sce/text.h`), and
    `SCE_UNREACHED` is what an algorithm over the union ends in where every case
    of it returned (docs/adr/0092, section 6.1 item 4; `sce/portability.h`), so a
    unit that names the union has both, and neither from the hosted library
@@ -46,8 +46,9 @@ static const char {{ c_const_prefix }}_JSON_SCHEMA[] = {{ json_schema_chars }};
 
 /* A value of `{{ union_name }}`: exactly one case, told apart by its tag `{{ tag }}`, a value of
  * `{{ kind_type }}`, the record of its case held in `{{ cases_member }}`; an empty case holds none. Its
- * storage is the tag and the largest case's record. A value is built only whole, by the constructor of
- * its case. */
+ * storage is the tag and the largest case's record. A value is started where it stands by the
+ * constructor of its case, and the record of a case that holds one is then written into its member
+ * there, so no value of the union is handed back by a function (docs/adr/0175, D11). */
 typedef struct {
     {{ kind_type }} {{ tag_member }};
     union {
@@ -70,19 +71,14 @@ static inline const char *{{ union_stem }}_variant(const {{ union_type }} *value
 {% for c in cases %}
 
 {% if c.record %}
-/* The case `{{ c.variant }}`, holding `record`; the rest of the value zeroed. */
-static inline {{ union_type }} {{ union_stem }}_case_{{ c.ident }}({{ c.record }} record) {
+/* The case `{{ c.variant }}` started where `value` stands, the rest of it zeroed; its record is then
+ * written into `value->{{ cases_member }}.{{ c.ident }}`. */
 {% else %}
-/* The case `{{ c.variant }}`, its tag alone; the rest of the value zeroed. */
-static inline {{ union_type }} {{ union_stem }}_case_{{ c.ident }}(void) {
+/* The case `{{ c.variant }}` started where `value` stands, its tag alone; the rest of it zeroed. */
 {% endif %}
-    {{ union_type }} value;
-    memset(&value, 0, sizeof(value));
-    value.{{ tag_member }} = {{ c.kind }};
-{% if c.record %}
-    value.{{ cases_member }}.{{ c.ident }} = record;
-{% endif %}
-    return value;
+static inline void {{ union_stem }}_case_{{ c.ident }}({{ union_type }} *value) {
+    memset(value, 0, sizeof(*value));
+    value->{{ tag_member }} = {{ c.kind }};
 }
 {% endfor %}
 

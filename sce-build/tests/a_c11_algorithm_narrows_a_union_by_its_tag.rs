@@ -9,8 +9,9 @@
 //! * `union_shape_minimal.scxml` generates a struct of its tag and a C `union`
 //!   of one member per case that holds a record, in the tag enum's order, each
 //!   the payload struct of its case's event schema; the declared name of the
-//!   case a value is in; and a constructor per case, which zeroes the rest of
-//!   the value.
+//!   case a value is in; and a constructor per case, which starts a value
+//!   where it stands, zeroed and tagged, and hands none back (docs/adr/0175,
+//!   D11).
 //! * `algorithm_shape_extent.scxml` takes that struct, lent by a const pointer
 //!   (docs/adr/0175, D11), and reads each case's fields through it where a test
 //!   of the tag proves the case: the tag as its member, a case's field as that
@@ -19,9 +20,9 @@
 //!   with `abort`.
 //! * `algorithm_shape_grown.scxml` returns a union, written through the
 //!   pointer its caller hands it after the arguments: the one it was given, by
-//!   name, or a union local it builds as the case its tag names, by the
-//!   constructor of the case around a compound literal of the record's payload
-//!   struct, built where that pointer names (docs/adr/0175, D11).
+//!   name, or a union local it builds as the case its tag names, started by
+//!   the constructor of the case where that pointer names and its record
+//!   written into the case's member there field by field (docs/adr/0175, D11).
 //!
 //! What the generated units do when they run is not run here, as on the other
 //! lanes: no committed tree and no CMake target holds these documents.
@@ -76,17 +77,20 @@ fn a_c11_unit_holds_a_union_as_a_struct_of_its_tag_and_its_cases() {
          as;\n} union_shape_minimal_t;\n",
         "static inline const char *union_shape_minimal_variant(const union_shape_minimal_t \
          *value) {\n    if (value->tag == SHAPE_KIND_DOT) {\n        return \"dot\";\n    }\n",
-        "static inline union_shape_minimal_t union_shape_minimal_case_dot(void) {\n    \
-         union_shape_minimal_t value;\n    memset(&value, 0, sizeof(value));\n    value.tag = \
-         SHAPE_KIND_DOT;\n    return value;\n}\n",
-        "static inline union_shape_minimal_t \
-         union_shape_minimal_case_circle(ShapeRadiusMinimalPayload_t record) {\n",
-        "    value.as.circle = record;\n",
+        "static inline void union_shape_minimal_case_dot(union_shape_minimal_t *value) {\n    \
+         memset(value, 0, sizeof(*value));\n    value->tag = SHAPE_KIND_DOT;\n}\n",
+        "static inline void union_shape_minimal_case_circle(union_shape_minimal_t *value) {\n    \
+         memset(value, 0, sizeof(*value));\n    value->tag = SHAPE_KIND_CIRCLE;\n}\n",
     ] {
         holds(&text, needle);
     }
     // An empty case holds no member.
     assert!(!text.contains(" dot;"), "{text}");
+    // docs/adr/0175, D11: no constructor hands a value of the union back.
+    assert!(
+        !text.contains("static inline union_shape_minimal_t union_shape_minimal_case_"),
+        "{text}"
+    );
 }
 
 /// Pinned by `c11_unit_union_read` (`sce-build/src/forge/composed_lowering/c11.rs`),
@@ -131,11 +135,19 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
         &text,
         "if (sce_out_ != NULL) {\n            (*sce_out_) = (*shape);\n        }\n        return;",
     );
-    // docs/adr/0175, D11: the union local it returns is built where its
-    // caller's place stands, and returned by nothing more than a return.
+    // docs/adr/0175, D11: the union local it returns is started where its
+    // caller's place stands and its record written into the case's member
+    // there, field by field, and returned by nothing more than a return.
     holds(
         &text,
-        "(*sce_out_) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = ",
+        "    { union_shape_minimal_case_circle(&((*sce_out_))); \
+         memset(&(((*sce_out_)).as.circle), 0, sizeof(((*sce_out_)).as.circle)); \
+         (((*sce_out_)).as.circle).radius = ",
+    );
+    assert!(
+        !text.contains("= union_shape_minimal_case_circle(")
+            && !text.contains("(ShapeRadiusMinimalPayload_t){"),
+        "no case and no record of the union handed through the frame:\n{text}"
     );
     holds(&text, ";\n    return;\n}");
     assert!(

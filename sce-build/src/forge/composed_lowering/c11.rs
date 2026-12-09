@@ -1920,16 +1920,7 @@ impl ComposedSpelling for C11Composed<'_> {
     // a place takes where it stands (docs/adr/0175, D11), never one handed
     // back by value.
     fn union_value(&self, ty: &str, _tag: &str, case: &str, record: Option<&str>) -> String {
-        let start = format!("{}_case_{case}", stem(ty));
-        self.spelled(
-            format!("{start}({})", record.unwrap_or_default()),
-            crate::forge::static_lowering::CWhole::Case {
-                ty: ty.to_string(),
-                start,
-                member: case.to_string(),
-                record: record.map(str::to_string),
-            },
-        )
+        crate::forge::static_lowering::c11_union_case(Some(&self.wholes), ty, case, record)
     }
     // The tag first, against the names its enum declares, by the runtime's
     // `sce_payload_union_open`, which refuses a value that is no object before

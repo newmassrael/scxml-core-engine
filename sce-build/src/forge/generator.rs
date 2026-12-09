@@ -6489,8 +6489,11 @@ fn render_union_python(
 /// holds a record, named as the variant in snake case and holding the payload
 /// struct of the case's event schema; the declared name of the case a value is
 /// in (`<snake>_variant`); and one constructor per case
-/// (`<snake>_case_<case>`), the only way a value is built, which zeroes the
-/// rest of the value first, so two equal values are the same bytes. Beside it
+/// (`<snake>_case_<case>`), which starts a value where its place stands: it
+/// zeroes the value and writes its tag, and the record of a case that holds
+/// one is written into its member after it, so two equal values are the same
+/// bytes and no value of the union is handed back by a function
+/// (docs/adr/0175, D11). Beside it
 /// the constants of [`UnionUnit::context`], under the prefix an event schema's
 /// unit declares its own by.
 ///
@@ -47618,10 +47621,12 @@ pub(crate) fn union_unit_type(document: &str, lang: crate::generator::Language) 
 /// which no `switch` takes apart, Swift's the case of the unit's enum
 /// (lowerCamelCase), called with the record or named alone, Python's the call
 /// of the class of the case, spelled alike
-/// ([`crate::forge::composed_lowering::python_case_ident`]), and C11's the call
-/// of the constructor the unit declares beside its typedef,
+/// ([`crate::forge::composed_lowering::python_case_ident`]), and C11's the
+/// spelling of the constructor the unit declares beside its typedef,
 /// `<snake>_case_<case>(r)` or `<snake>_case_<case>()`
-/// ([`crate::forge::composed_lowering::c11_case_ident`]).
+/// ([`crate::forge::composed_lowering::c11_case_ident`]), which starts the
+/// value where its place stands and is no expression of a value: a place takes
+/// it where it stands ([`crate::forge::static_lowering::c11_union_case`]).
 pub(crate) fn algorithm_union_case(
     lang: crate::generator::Language,
     union_type: &str,
@@ -47669,14 +47674,16 @@ pub(crate) fn algorithm_union_case(
             )
         }
         // The constructor of the case the union's unit declares beside its
-        // typedef, `<snake>_case_<case>(r)` or `<snake>_case_<case>()`, as a
-        // machine's union is built.
+        // typedef and the record after it, spelled `<snake>_case_<case>(r)` or
+        // `<snake>_case_<case>()`, as a machine's union is built: a value a
+        // place takes where it stands
+        // ([`crate::forge::static_lowering::c11_union_case`]).
         Language::C11 => {
-            return format!(
-                "{}_case_{}({})",
-                union_type.trim_end_matches("_t"),
-                crate::forge::composed_lowering::c11_case_ident(variant),
-                record.unwrap_or_default()
+            return crate::forge::static_lowering::c11_union_case(
+                None,
+                union_type,
+                &crate::forge::composed_lowering::c11_case_ident(variant),
+                record,
             )
         }
     };
@@ -49281,10 +49288,7 @@ fn lower_text_write(
                     "::sce_forge_runtime::portable::sce_text!({bound}, {}, {literal})",
                     crate::forge::composed_lowering::RUST_STORAGE
                 ),
-                Language::C11 => format!(
-                    "{}({literal})",
-                    crate::forge::static_lowering::c_string_storage_of(bound)
-                ),
+                Language::C11 => c11_text_whole(ctx.wholes, bound, &literal),
                 // The schema unit's `OwnedText<N>` (docs/adr/0086, section 7.4),
                 // built from the literal by a construction the compiler judges
                 // against the bound, as the build judged it here.
@@ -49313,7 +49317,7 @@ fn lower_text_write(
                 | Language::Kotlin
                 | Language::Swift => member,
             };
-            widened_text(lang, bound, &text)
+            widened_text(lang, ctx.wholes, bound, &text)
         }
         // The field of the element read at an index, read as the backend reads
         // the element, with the failure of an index outside the list, and the
@@ -49345,14 +49349,14 @@ fn lower_text_write(
                 | Language::Kotlin
                 | Language::Swift => read,
             };
-            widened_text(lang, bound, &text)
+            widened_text(lang, ctx.wholes, bound, &text)
         }
         // The present value, read where a test proves it present, as the bare
         // field is read: one widening, from the bound of the field it is the
         // value of.
         TextSource::PresentField { record, field } => {
             let member = record_text_member(ctx, &record, field);
-            widened_text(lang, bound, &present_text_of(lang, &member))
+            widened_text(lang, ctx.wholes, bound, &present_text_of(lang, &member))
         }
         // `null`: Kotlin's and Python's absent value. Every other backend was refused
         // above, for a field of `optional<string>` is the only one `null` is written to.
@@ -49410,27 +49414,55 @@ fn present_text_of(lang: crate::generator::Language, member: &str) -> String {
 /// `bound` ([`judge_text_write`]), as a field of `bound` holds it. Rust the
 /// runtime's bounded text, widened from a borrow of the source's, a copy whose
 /// widening is a build error where it does not fit; C11 the bounded buffer of
-/// the bound, filled by the bound's own helper from the characters; C++ the
-/// field's `OwnedText<N>`, widened, the source's bound at most `N` as the build
-/// judged it, which the widening asserts again by its bounds; every other
-/// backend the language's string as it is.
-fn widened_text(lang: crate::generator::Language, bound: u32, text: &str) -> String {
+/// the bound filled from the characters, a whole value `wholes` keeps
+/// ([`c11_text_whole`]); C++ the field's `OwnedText<N>`, widened, the
+/// source's bound at most `N` as the build judged it, which the widening
+/// asserts again by its bounds; every other backend the language's string as
+/// it is.
+fn widened_text(
+    lang: crate::generator::Language,
+    wholes: Option<&crate::forge::static_lowering::CWholes>,
+    bound: u32,
+    text: &str,
+) -> String {
     use crate::generator::Language;
     match lang {
         Language::Rust => format!(
             "::sce_forge_runtime::portable::SceString::<{bound}, {}>::widened({text})",
             crate::forge::composed_lowering::RUST_STORAGE
         ),
-        Language::C11 => format!(
-            "{}({text})",
-            crate::forge::static_lowering::c_string_storage_of(bound)
-        ),
+        Language::C11 => c11_text_whole(wholes, bound, text),
         Language::Cpp => format!(
             "{}({text})",
             crate::forge::composed_lowering::cpp_text_type(bound)
         ),
         Language::Go | Language::Python | Language::Kotlin | Language::Swift => text.to_string(),
     }
+}
+
+/// The buffer of a text of at most `bound` bytes filled from the characters
+/// `text`, held to the bound already, spelled as the bound's own helper fills
+/// one (`sce_static_string_<bound>_of(text)`) and kept by `wholes` as a whole
+/// a place takes where it stands ([`crate::forge::static_lowering::CWhole::Text`],
+/// docs/adr/0175, D11): the helper answers the buffer by value, a value of the
+/// bound in the frame of whatever called it.
+fn c11_text_whole(
+    wholes: Option<&crate::forge::static_lowering::CWholes>,
+    bound: u32,
+    text: &str,
+) -> String {
+    use crate::forge::static_lowering::{
+        c11_spelled, c_string_storage_of, c_string_storage_type, CWhole,
+    };
+    c11_spelled(
+        wholes,
+        format!("{}({text})", c_string_storage_of(bound)),
+        CWhole::Text {
+            ty: c_string_storage_type(bound),
+            capacity: bound,
+            text: text.to_string(),
+        },
+    )
 }
 
 /// The statement that writes `rhs` into `target`, a field of the present value of
@@ -50722,6 +50754,9 @@ struct AlgorithmBodyCfg<'a> {
     /// The locals a C11 body builds where its caller's place stands
     /// ([`LangCtx::in_place`]).
     in_place: &'a std::collections::BTreeSet<String>,
+    /// The whole values a C11 body spells, kept so a place takes each where it
+    /// stands ([`AlgorithmLowerCtx::wholes`]); `None` on every other backend.
+    wholes: Option<&'a crate::forge::static_lowering::CWholes>,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -50777,6 +50812,7 @@ fn lower_algorithm_body(
         searches: searches.as_ref().filter(|plan| !plan.is_empty()),
         maps: cfg.maps,
         ticks: cfg.ticks,
+        wholes: cfg.wholes,
     };
     lower_algorithm_block(
         stmts,
@@ -50946,6 +50982,13 @@ struct AlgorithmLowerCtx<'a> {
     /// The ticks each statement counts where the build counts them
     /// ([`AlgorithmBodyCfg::ticks`]).
     ticks: Option<&'a TickCount<'a>>,
+    /// The whole values a C11 body spells, a record, an optional value, a text
+    /// of a record's field and a case of a union, by their spelling
+    /// ([`crate::forge::static_lowering::CWhole`]), so a statement writes each
+    /// part by part where its place stands ([`c11_written`], docs/adr/0175,
+    /// D11), as a machine's code writes the values it keeps. `None` on every
+    /// other backend.
+    wholes: Option<&'a crate::forge::static_lowering::CWholes>,
 }
 
 impl AlgorithmLowerCtx<'_> {
@@ -51328,16 +51371,32 @@ fn c11_whole_optional(
         C11Place::Assigned(target) => c11_assigned_optional(ctx, target)?,
     };
     let stem = ty.trim_end_matches("_t");
+    // docs/adr/0175, D11: the absent value and a present one are kept as wholes
+    // a place takes where it stands ([`c11_written`]), its flag and its value
+    // written there, never the constructor that answers the struct by value.
+    let present = |value: String| {
+        crate::forge::static_lowering::c11_spelled(
+            ctx.wholes,
+            format!("{stem}_some({value})"),
+            crate::forge::static_lowering::CWhole::Present {
+                ty: ty.clone(),
+                value,
+            },
+        )
+    };
     if rhs.trim() == "null" {
-        return Ok(Some(format!("{stem}_none()")));
+        return Ok(Some(crate::forge::static_lowering::c11_spelled(
+            ctx.wholes,
+            format!("{stem}_none()"),
+            crate::forge::static_lowering::CWhole::Zero { ty: ty.clone() },
+        )));
     }
     // A record put in by its name — a record parameter, local or loop item — is the
     // local itself, which C copies by value: the expression layer refuses a bare
     // record name as a value, so the name is not lowered as an expression.
     let name = rhs.trim();
     if ctx.records.contains_key(name) {
-        let local = ctx.l.local_id(name);
-        return Ok(Some(format!("{stem}_some({local})")));
+        return Ok(Some(present(ctx.l.local_id(name))));
     }
     // An optional value, a parameter, a local or a field, is written as it is.
     let held = expr::infer_expr_type(rhs, type_ctx).map_err(|refusal| site.place(refusal))?;
@@ -51352,7 +51411,7 @@ fn c11_whole_optional(
         InferredType::Unknown,
     )
     .map_err(|refusal| site.place(refusal))?;
-    Ok(Some(format!("{stem}_some({value})")))
+    Ok(Some(present(value)))
 }
 
 /// The C11 statement that writes `rhs`, whole a call of a generated algorithm
@@ -52278,6 +52337,7 @@ fn lower_algorithm_stmt(
         searches: _,
         maps,
         ticks: _,
+        wholes,
     } = ctx;
     // The statement's expressions are read where `proven` holds: a `.value` the
     // narrowing admitted is a proven read here too.
@@ -52557,8 +52617,14 @@ fn lower_algorithm_stmt(
                     "{pad}let {mut_kw}{local}: {ty} = {init_lowered};\n",
                     mut_kw = rust_mut,
                 ),
-                // docs/adr/0175, D11: written where the caller's place stands.
-                Language::C11 if in_place => format!("{pad}{local} = {init_lowered};\n"),
+                // docs/adr/0175, D11: written where the caller's place stands,
+                // and a whole value the body kept where the local stands, after
+                // its declaration ([`c11_written`]).
+                Language::C11 if in_place => c11_written(wholes, pad, &local, &init_lowered),
+                Language::C11 if c11_kept(wholes, &init_lowered) => format!(
+                    "{pad}{ty} {local};\n{}",
+                    c11_written(wholes, pad, &local, &init_lowered)
+                ),
                 Language::Cpp | Language::C11 => {
                     format!("{pad}{ty} {local} = {init_lowered};\n")
                 }
@@ -52631,21 +52697,43 @@ fn lower_algorithm_stmt(
                     let positional = cpp_positional_init(&inits);
                     format!("{pad}{ty} {local}{{{positional}}};\n")
                 }
-                // docs/adr/0175, D11: a local built where the caller's place
-                // stands ([`c11_returned_in_place`]) is written there field by
-                // field, every field of the schema given once, so no compound
-                // literal of it stands in the frame.
-                Language::C11 if l.builds_in_place(name) => inits
-                    .iter()
-                    .map(|(field, value)| format!("{pad}{local}.{field} = {value};\n"))
-                    .collect(),
+                // docs/adr/0175, D11: the record is kept as a whole a place
+                // takes where it stands ([`c11_written`]), each field written
+                // there and a text filled in its buffer, so no compound literal
+                // of it and no buffer a helper answers stands in the frame: where
+                // the caller's place stands for a local built there
+                // ([`c11_returned_in_place`]), and where the local stands after
+                // its declaration. A record one field of which no place takes is
+                // the initializer it is spelled as, and one built in place is
+                // then written a field at a time.
                 Language::C11 => {
                     let designated = inits
                         .iter()
                         .map(|(field, value)| format!(".{field} = {value}"))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("{pad}{ty} {local} = {{{designated}}};\n")
+                    let whole = crate::forge::static_lowering::c11_spelled(
+                        wholes,
+                        format!("({ty}){{ {designated} }}"),
+                        crate::forge::static_lowering::CWhole::Record {
+                            ty: ty.to_string(),
+                            fields: inits.clone(),
+                        },
+                    );
+                    match (l.builds_in_place(name), c11_kept(wholes, &whole)) {
+                        (true, true) => c11_written(wholes, pad, &local, &whole),
+                        (true, false) => inits
+                            .iter()
+                            .map(|(field, value)| format!("{pad}{local}.{field} = {value};\n"))
+                            .collect(),
+                        (false, true) => {
+                            format!(
+                                "{pad}{ty} {local};\n{}",
+                                c11_written(wholes, pad, &local, &whole)
+                            )
+                        }
+                        (false, false) => format!("{pad}{ty} {local} = {{{designated}}};\n"),
+                    }
                 }
                 Language::Go => format!("{pad}{local} := {ty}{{{}}}\n", joined(": ")),
                 Language::Python => format!("{pad}{local} = {ty}({})\n", joined("=")),
@@ -52848,39 +52936,68 @@ fn lower_algorithm_stmt(
                         // The record's own initializer, its labels the fields in the
                         // schema's order, which `record_field_inits` yields.
                         Language::Swift => format!("{ty}({})", joined(": ")),
-                        // A compound literal of its fields by designator, as a
-                        // record local is initialised.
+                        // A compound literal of its fields by designator, kept
+                        // as a whole a place takes field by field where the
+                        // case's member stands (docs/adr/0175, D11), as a
+                        // record local is.
                         Language::C11 => {
                             let designated = inits
                                 .iter()
                                 .map(|(field, value)| format!(".{field} = {value}"))
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            format!("({ty}){{ {designated} }}")
+                            crate::forge::static_lowering::c11_spelled(
+                                wholes,
+                                format!("({ty}){{ {designated} }}"),
+                                crate::forge::static_lowering::CWhole::Record {
+                                    ty: ty.to_string(),
+                                    fields: inits.clone(),
+                                },
+                            )
                         }
                         Language::Rust => format!("{ty} {{ {} }}", joined(": ")),
                     })
                 }
             };
-            let value = algorithm_union_case(
-                lang,
-                &union_type,
-                &built.case.variant.name,
-                record.as_deref(),
-            );
+            // C11's case is started where its place stands and its record
+            // written into its member after, a whole value no expression of it
+            // answers ([`crate::forge::static_lowering::c11_union_case`]).
+            let value = if lang == Language::C11 {
+                crate::forge::static_lowering::c11_union_case(
+                    wholes,
+                    &union_type,
+                    &crate::forge::composed_lowering::c11_case_ident(&built.case.variant.name),
+                    record.as_deref(),
+                )
+            } else {
+                algorithm_union_case(
+                    lang,
+                    &union_type,
+                    &built.case.variant.name,
+                    record.as_deref(),
+                )
+            };
             let local = l.local_id(name);
             // The local is never written, so Kotlin declares it `val`, at the
             // union's type rather than the case's class, so a test of its case
             // reads it as a value of the union, as Swift's `let` does, and C++
-            // and C11 `const`; Go's constructor answers the union's type, which
-            // the short declaration takes, and Python's case is a value of the
-            // union's class, which its name is bound to.
+            // `const`; Go's constructor answers the union's type, which the
+            // short declaration takes, and Python's case is a value of the
+            // union's class, which its name is bound to. C11 starts the case
+            // where the local stands, after its declaration, or where the
+            // caller's place stands for a local built there
+            // ([`c11_returned_in_place`]), so the local is no `const`
+            // (docs/adr/0175, D11).
             let line = match lang {
                 Language::Kotlin => format!("{pad}val {local}: {union_type} = {value}\n"),
-                // docs/adr/0175, D11: written where the caller's place stands
-                // ([`c11_returned_in_place`]).
-                Language::C11 if l.builds_in_place(name) => format!("{pad}{local} = {value};\n"),
-                Language::Cpp | Language::C11 => {
+                Language::C11 if l.builds_in_place(name) => {
+                    c11_written(wholes, pad, &local, &value)
+                }
+                Language::C11 => format!(
+                    "{pad}{union_type} {local};\n{}",
+                    c11_written(wholes, pad, &local, &value)
+                ),
+                Language::Cpp => {
                     format!("{pad}const {union_type} {local} = {value};\n")
                 }
                 Language::Swift => format!("{pad}let {local}: {union_type} = {value}\n"),
@@ -53131,10 +53248,17 @@ fn lower_algorithm_stmt(
                 if let Some((root, field)) = present_field {
                     let value =
                         lower_field_write(rhs, expr_spelling.as_ref(), field, ctx, type_ctx)?;
-                    out.push_str(&format!(
-                        "{pad}{}.value.{} = {value};\n",
-                        l.local_id(root),
-                        event_schema_field_ident(&field.id, lang)
+                    // docs/adr/0175, D11: a text filled in the field's buffer
+                    // where it stands ([`c11_written`]).
+                    out.push_str(&c11_written(
+                        wholes,
+                        pad,
+                        &format!(
+                            "{}.value.{}",
+                            l.local_id(root),
+                            event_schema_field_ident(&field.id, lang)
+                        ),
+                        &value,
                     ));
                     return Ok(());
                 }
@@ -53205,7 +53329,10 @@ fn lower_algorithm_stmt(
                     Language::Python | Language::Swift => {
                         format!("{pad}{local}.{member} = {value}\n")
                     }
-                    Language::Rust | Language::Cpp | Language::C11 | Language::Go => {
+                    // docs/adr/0175, D11: the text filled in the field's buffer
+                    // where it stands ([`c11_written`]).
+                    Language::C11 => c11_written(wholes, pad, &format!("{local}.{member}"), &value),
+                    Language::Rust | Language::Cpp | Language::Go => {
                         format!("{pad}{local}.{member} = {value};\n")
                     }
                 });
@@ -53295,6 +53422,13 @@ fn lower_algorithm_stmt(
                     }
                 },
             };
+            // docs/adr/0175, D11: a whole value the body kept, an optional
+            // value among them, is written where the place stands
+            // ([`c11_written`]).
+            if lang == Language::C11 {
+                out.push_str(&c11_written(wholes, pad, &lhs, &rhs_lowered));
+                return Ok(());
+            }
             let semi = statement_terminator(lang);
             out.push_str(&format!("{pad}{lhs} = {rhs_lowered}{semi}\n"));
         }
@@ -56713,6 +56847,11 @@ struct ReturnChannel<'a> {
     /// capacity failure of that room, and `<symbol>`, over the whole
     /// destination, is where the proof is read.
     appends_proven: bool,
+    /// The whole values a C11 body spells ([`AlgorithmLowerCtx::wholes`]):
+    /// a wide value the body returns is written where its caller's place
+    /// stands, part by part ([`c11_written`]). `None` on every other
+    /// backend.
+    c11_wholes: Option<&'a crate::forge::static_lowering::CWholes>,
 }
 
 /// The name of the Rust parameter an algorithm that returns a text writes it
@@ -56966,6 +57105,61 @@ fn c11_place_of(local: &str, in_place: bool) -> String {
     }
 }
 
+/// The local a C11 statement makes a whole value in first where a part of the
+/// value reads the place the statement writes ([`c11_written`]).
+const C11_MADE_LOCAL: &str = "sce_made_";
+
+/// The variable a place a C11 body writes is of, as the body spells the place:
+/// the leading name of a local (`next` of `next.total`), and the pointer of a
+/// place reached through one (`sce_out_` of `(*sce_out_).count`). No other
+/// pointer of the body reaches what that pointer does: a parameter the body is
+/// lent is never written, and a call that would hand the caller's place to a
+/// body lent an argument that reads it is refused
+/// ([`GenerateError::CodegenC11WideAssignmentAliasesArgument`]).
+fn c11_written_root(place: &str) -> &str {
+    let place = place.trim().trim_start_matches(['(', '*']);
+    let end = place
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(place.len());
+    &place[..end]
+}
+
+/// The C11 statement, after `pad`, that writes `value` into `dest`, a place
+/// of the body (docs/adr/0175, D11): a whole value the body kept
+/// ([`AlgorithmLowerCtx::wholes`]) part by part where `dest` stands, as a
+/// machine's code writes one
+/// ([`crate::forge::static_lowering::c11_write_whole`]), and any other value
+/// by assignment. A body has no scratch, so a whole value a part of which
+/// reads the variable `dest` is of ([`c11_written_root`]) is made first in a
+/// local of the statement's block ([`C11_MADE_LOCAL`]), the one frame value
+/// such a write holds.
+fn c11_written(
+    wholes: Option<&crate::forge::static_lowering::CWholes>,
+    pad: &str,
+    dest: &str,
+    value: &str,
+) -> String {
+    let written = crate::forge::static_lowering::c11_write_whole(
+        wholes,
+        (dest, c11_written_root(dest)),
+        value,
+        &|ty| {
+            (
+                format!("{ty} {C11_MADE_LOCAL};"),
+                C11_MADE_LOCAL.to_string(),
+            )
+        },
+    );
+    format!("{pad}{written}\n")
+}
+
+/// Whether `value` is a whole value a C11 body kept
+/// ([`AlgorithmLowerCtx::wholes`]), which a local takes after it is declared
+/// ([`c11_written`]) rather than as its initializer.
+fn c11_kept(wholes: Option<&crate::forge::static_lowering::CWholes>, value: &str) -> bool {
+    crate::forge::static_lowering::c11_whole_of(wholes, value).is_some()
+}
+
 /// The Rust statement that makes the append `call`, whose `Result` is the
 /// capacity failure of what the body writes (§4.12): handed on by `?`, a
 /// buffer of the body's own frame or the room of a collection its caller
@@ -57079,11 +57273,19 @@ impl ReturnChannel<'_> {
             // return lowers it): it is written where the caller's pointer
             // names, unless the caller keeps none of it and hands no place
             // ([`c11_called_for_nothing`]), and the body answers that it was.
+            // A whole value the body kept is written there part by part
+            // ([`c11_written`]), so no value of its type stands in the frame.
             Language::C11 if self.c11_out => format!(
                 "{pad}if ({C11_OUT} != NULL) {{\n\
-                 {pad}    (*{C11_OUT}) = {value};\n\
+                 {}\
                  {pad}}}\n\
                  {pad}{}\n",
+                c11_written(
+                    self.c11_wholes,
+                    &format!("{pad}    "),
+                    &format!("(*{C11_OUT})"),
+                    value
+                ),
                 if self.may_fail {
                     "return true;"
                 } else {
@@ -59816,6 +60018,9 @@ fn render_algorithm(
     // and takes the caller's failure record last. A buffer, a text built in a
     // text buffer and a map are written into the caller's destination already.
     let c11_wide_return = declared_return.is_some_and(c11_lends);
+    // docs/adr/0175, D11: the whole values a C11 body spells, kept so a place
+    // takes each where it stands ([`AlgorithmLowerCtx::wholes`]).
+    let c11_wholes = (lang == Language::C11).then(crate::forge::static_lowering::CWholes::default);
     let c11_out = lang == Language::C11
         && declared_return.is_some()
         && destination_buffer.is_none()
@@ -59865,6 +60070,7 @@ fn render_algorithm(
         rust_text_destination,
         appends_proven: appends_proven
             && (lang == Language::C11 || (lang == Language::Rust && return_list.is_some())),
+        c11_wholes: c11_wholes.as_ref(),
     };
     // Kotlin and C++ wrap every return, a buffer's included — their buffers
     // grow and have no failure of their own (§4.12).
@@ -60190,6 +60396,7 @@ fn render_algorithm(
             ticks: ticks.as_ref(),
             lent: &lent,
             in_place: &in_place,
+            wholes: c11_wholes.as_ref(),
         },
         body_indent,
     )?;
@@ -60389,6 +60596,12 @@ fn render_algorithm(
     );
     // Read before the body is handed to the template below.
     let c11_body_reads_text = lang == Language::C11 && body.contains("sce_text_");
+    // docs/adr/0175, D11: a C11 body that writes a whole value where its place
+    // stands zeroes the place and copies a text's characters through the memory
+    // functions `sce/mem.h` declares, read off the body that calls them as the
+    // text routines are.
+    let c11_body_writes_memory =
+        lang == Language::C11 && (body.contains("memset(") || body.contains("memcpy("));
     ctx.insert("body".into(), body.into());
     ctx.insert("after_function".into(), c11_after_function.into());
     ctx.insert("may_fail".into(), may_fail.into());
@@ -60397,6 +60610,7 @@ fn render_algorithm(
     // `sce/c/forge/map.h` (docs/adr/0108, D8), the header the core it is lent by
     // and the seed it derives one from are declared in.
     ctx.insert("needs_map".into(), c11_maps.is_some().into());
+    ctx.insert("needs_mem".into(), c11_body_writes_memory.into());
     // C11 compares and copies text with the routines of `sce/text.h`: a record's
     // text field, and a text parameter, local or literal the body compares
     // directly (`text !== ''` with no record beside it). Read off the body

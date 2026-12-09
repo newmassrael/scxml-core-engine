@@ -1350,16 +1350,22 @@ fn c11_spells_an_algorithms_optional_record_local_and_return() {
             "SCE_OPTIONAL_DECLARE_RECORD(record_SchemaItemPickPayload, SchemaItemPickPayload_t)",
             // docs/adr/0175, D11: the local the algorithm returns is built
             // where its caller's place stands, from its declaration on.
-            "(*sce_out_) = sce_optional_record_SchemaItemPickPayload_none();",
+            "{ memset(&((*sce_out_)), 0, sizeof((*sce_out_))); }",
             "!(*sce_out_).present",
-            // The record by name is lifted into the place that names the type.
-            "(*sce_out_) = sce_optional_record_SchemaItemPickPayload_some(it);",
+            // The record by name is lifted into the place that names the type,
+            // its value and its flag written there.
+            "((*sce_out_)).value = it; ((*sce_out_)).present = true;",
             "    return;\n}",
         ],
     );
     assert!(
         !written.contains("SchemaItemPickPayload_t found") && !written.contains("= found;"),
         "the local is declared nowhere and returned by no copy:\n{written}"
+    );
+    assert!(
+        !written.contains("= sce_optional_record_SchemaItemPickPayload_none()")
+            && !written.contains("= sce_optional_record_SchemaItemPickPayload_some("),
+        "no optional record handed back by its constructor:\n{written}"
     );
 }
 
@@ -1397,11 +1403,16 @@ fn c11_reads_and_writes_the_fields_of_an_algorithms_optional_record() {
             // the pointer.
             "const sce_optional_record_SchemaItemPickPayload_t *x",
             "return (*x).value.count;",
-            "held = sce_optional_record_SchemaItemPickPayload_some(it);",
+            "(held).value = it; (held).present = true;",
             "held.value.count = ",
-            // A text goes into the buffer of its bound, as a record's field does.
-            "held.value.title = sce_static_string_16_of(",
+            // A text is filled where the buffer of its bound stands, as a
+            // record's field is (docs/adr/0175, D11).
+            "(held.value.title).data[sce_at_] = sce_text_[sce_at_];",
         ],
+    );
+    assert!(
+        !written.contains("= sce_static_string_16_of("),
+        "no buffer handed back by its fill function:\n{written}"
     );
 }
 

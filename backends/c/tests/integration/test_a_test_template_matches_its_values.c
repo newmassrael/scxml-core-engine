@@ -368,14 +368,15 @@ static void a_byte_string_literal_is_its_octets(void) {
 
 // docs/adr/0092, section 7: a union-match holds the case it names, whatever the
 // record the case holds where its matcher takes any, and no other case. Each value
-// is built by the constructor of its case, as the union's unit builds one.
+// is started where it stands by the constructor of its case and its record written
+// into the case's member after, as the union's unit builds one (docs/adr/0175, D11).
 static void a_union_match_holds_the_case_it_names_and_no_other(void) {
-    ShapeRadiusMinimalPayload_t radius;
-    memset(&radius, 0, sizeof(radius));
-    radius.radius = 3u;
-    const union_shape_minimal_t circle = union_shape_minimal_case_circle(radius);
+    union_shape_minimal_t circle;
+    union_shape_minimal_case_circle(&circle);
+    circle.as.circle.radius = 3u;
     CHECK(shape_is_circle_matches(&circle), "a circle matches");
-    const union_shape_minimal_t dot = union_shape_minimal_case_dot();
+    union_shape_minimal_t dot;
+    union_shape_minimal_case_dot(&dot);
     CHECK(!shape_is_circle_matches(&dot), "a dot does not match");
 }
 

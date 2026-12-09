@@ -1249,8 +1249,10 @@ already states; none changes a document, a wire or a diagnostic code.
    composition over it is named by that type (`union_<document>`).
 7. **An algorithm reads its union on the unit's struct** as a statechart reads its own: the tag by `.tag`, a field
    of the one case left as its member, and a field several cases leave by a conditional over the tag, the holder a
-   parameter or a local read once per case. A union local is `const`, built by the constructor of its case around
-   a compound literal of the case's payload struct. The end no path reaches is `abort();`, which returns nothing,
+   parameter or a local read once per case. A union local is started where it stands by the constructor of its case,
+   `<document>_case_<case>(T *value)`, which zeroes it and writes its tag, and the case's record is then written
+   into its member where it stands; no constructor hands a value of the union back (docs/adr/0175, D11, amended
+   2026-12-09: no frame holds a value of a bound). The end no path reaches is `abort();`, which returns nothing,
    so the compiler asks the body for no value after it; the union's unit includes `<stdlib.h>` for it. A
    `may-fail` body hands a failure on through `sce_failure_`, never by ending the process.
 8. **The crossing is a function per direction beside the adapter** ("Decided while landing step 5 on Kotlin" item
@@ -1449,8 +1451,9 @@ template, a component and a configuration that reach a union are generated on al
    build error, as a union's crossing is; and read by the runtime's `FromCanonical::unionCase`, a view of the one
    member held by value, then a branch per variant, the end no variant reaches `std::abort();`.
 3. **C11 tells a case apart by its `tag`**, compared with the constant of the tag's enum that names the case, and
-   reads its record as the case's member of `as` only where `&&` has proved the tag; a value is built by the
-   constructor of its case, the record given as a compound literal of its type, since C passes no initializer.
+   reads its record as the case's member of `as` only where `&&` has proved the tag; a value is a designated
+   initializer of the union's struct, its tag and the case's member of `as`, since the constructor of its case
+   starts a value where it stands and hands none back (docs/adr/0175, D11, amended 2026-12-09).
    Its form is written through a pointer to the union by the branch its tag chooses, a tag that names no case
    refusing the form as a closed enum's undeclared value does (`sce_test_canonical_caseless_union`); and read by
    the index of the variant `sce_test_from_canonical_union_case` answers, the case's record into its member of

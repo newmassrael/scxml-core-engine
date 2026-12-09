@@ -450,15 +450,24 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
     );
     // docs/adr/0175, D11: the local it returns is built where its caller's
     // place stands from its declaration on, so no frame holds it, and its
-    // return writes nothing more (`c11_returned_in_place`).
+    // return writes nothing more (`c11_returned_in_place`). Its absent value
+    // and the present one are written there part by part, never a value the
+    // optional's constructor hands back (`c11_written`).
     holds(
         &picked,
-        "    (*sce_out_) = sce_optional_record_WidePagePayload_none();\n",
+        "    { memset(&((*sce_out_)), 0, sizeof((*sce_out_))); }\n",
     );
     holds(
         &picked,
-        "(*sce_out_) = sce_optional_record_WidePagePayload_some(",
+        "{ memset(&((*sce_out_)), 0, sizeof((*sce_out_))); ((*sce_out_)).value = (*page); \
+         ((*sce_out_)).present = true; }",
     );
+    assert!(
+        !picked.contains("= sce_optional_record_WidePagePayload_none()")
+            && !picked.contains("= sce_optional_record_WidePagePayload_some("),
+        "no optional record handed back by its constructor:\n{picked}"
+    );
+    holds(&picked, "#include \"sce/mem.h\"");
     holds(&picked, "    return;\n}");
     assert!(
         !picked.contains("WidePagePayload_t found") && !picked.contains("= found;"),

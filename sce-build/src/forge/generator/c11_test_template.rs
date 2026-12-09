@@ -56,8 +56,8 @@
 //! the C11 row; [`crate::forge::codegen_matrix::TEST_PROFILE_UNION_BACKENDS`]):
 //! a case is told apart by its `tag`, compared with the constant of the tag's
 //! enum that names the case, its record read as the case's member of `as`
-//! where that test proved it, a value built by the constructor of its case
-//! (`<union>_case_<case>`), and its form written and read a case at a time,
+//! where that test proved it, a value built as the initializer of its tag and
+//! of its case's member, and its form written and read a case at a time,
 //! chosen by the tag and by the variant read.
 //!
 //! What C11 refuses by name: a reference, inside a list, to a template of an
@@ -771,10 +771,13 @@ impl TemplateSpelling for CSpelling {
         )
     }
 
-    /// The call of the constructor of the case the union's unit declares
-    /// ([`algorithm_union_case`]), the only way the unit builds a value, given
-    /// the case's record as a compound literal of the record's type, since C
-    /// passes no initializer as an argument, or nothing.
+    /// The initializer of the value of the union in the case `variant`: its
+    /// tag, the constant of the case (`c11_tag_constant`), and the case's
+    /// record, given as its initializer, in the case's member of the cases'
+    /// `union`, each designator in the order of its member, as the
+    /// conformance fragment bakes a value of the union. The unit's
+    /// constructor starts a value where its place stands and hands none back
+    /// (docs/adr/0175, D11), so no initializer calls it.
     fn case_value(
         &self,
         _at: &Position<'_, CAt>,
@@ -782,37 +785,26 @@ impl TemplateSpelling for CSpelling {
         variant: &str,
         record: Option<String>,
     ) -> Result<String, String> {
-        let record = match record {
+        let tag = c11_tag_constant(union, variant)?;
+        Ok(match record {
             Some(initializer) => {
-                let alias = union
+                if !union
                     .cases
                     .iter()
-                    .find(|case| case.variant.name == variant)
-                    .and_then(|case| case.record.as_deref())
-                    .ok_or_else(|| {
-                        format!(
-                            "the case `{variant}` of `union:{}` holds no record",
-                            union.name
-                        )
-                    })?;
-                let declared = union
-                    .scope
-                    .records
-                    .get(alias)
-                    .ok_or_else(|| unimported("record", alias))?;
-                Some(format!(
-                    "({}){initializer}",
-                    event_schema_payload_type(&declared.name, Language::C11)
-                ))
+                    .any(|case| case.variant.name == variant && case.record.is_some())
+                {
+                    return Err(format!(
+                        "the case `{variant}` of `union:{}` holds no record",
+                        union.name
+                    ));
+                }
+                format!(
+                    "{{ .{C11_UNION_TAG} = {tag}, .{C11_UNION_CASES} = {{ .{} = {initializer} }} }}",
+                    c11_case_ident(variant)
+                )
             }
-            None => None,
-        };
-        Ok(algorithm_union_case(
-            Language::C11,
-            &union_unit_type(&union.name, Language::C11),
-            variant,
-            record.as_deref(),
-        ))
+            None => format!("{{ .{C11_UNION_TAG} = {tag} }}"),
+        })
     }
 }
 

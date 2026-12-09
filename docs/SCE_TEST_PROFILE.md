@@ -1367,8 +1367,9 @@ declares it, which the unit includes, and a referenced template's functions are 
 the tests as Rust, Kotlin, Go and Python do. A template whose type reaches a union at any depth matches it through
 the union's unit, a struct of its tag and a C `union` of its cases' records (ADR 0092, section 7;
 `codegen_matrix::TEST_PROFILE_UNION_BACKENDS`): a case is told apart by its `tag`, compared with the constant of the
-tag's enum, its record read as the case's member of `as` only where `&&` has proved the tag, a value built by the
-constructor of its case (`<union>_case_<case>`), and a union's form written through a pointer to it by the branch
+tag's enum, its record read as the case's member of `as` only where `&&` has proved the tag, a value a designated
+initializer of its tag and its case's member of `as` (the constructor `<union>_case_<case>` starts a value where it
+stands and hands none back, ADR 0175 D11), and a union's form written through a pointer to it by the branch
 its tag chooses (`sce_test_canonical_begin_union_case`) and read by the index of the variant read
 (`sce_test_from_canonical_union_case`). The C11 unit of an event schema holds a byte string of one
 entry in the buffer of its bound beside its length (`sce_static_bytes_<N>_t`), as a composition holds one inside a

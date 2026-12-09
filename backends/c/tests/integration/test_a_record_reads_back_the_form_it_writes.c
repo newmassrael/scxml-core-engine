@@ -142,26 +142,35 @@ static OrderPlacedPayload_t placed(order_payment_t payment) {
     return made;
 }
 
-// The payment by card, a case that holds a record, built by the constructor
-// of its case.
+// The payment by card, a case that holds a record, started by the constructor
+// of its case where it stands and its record written into the case's member
+// after, as the union's unit builds one (docs/adr/0175, D11).
 static order_payment_t paid_by_card(void) {
-    CardPaymentPayload_t card;
-    memset(&card, 0, sizeof(card));
-    card.last4 = sce_static_string_4_of("4242");
-    card.amount = 1u;
-    return order_payment_case_card(card);
+    order_payment_t payment;
+    order_payment_case_card(&payment);
+    payment.as.card.last4 = sce_static_string_4_of("4242");
+    payment.as.card.amount = 1u;
+    return payment;
+}
+
+// The payment in cash, a case that holds no record, its tag alone.
+static order_payment_t paid_in_cash(void) {
+    order_payment_t payment;
+    order_payment_case_cash(&payment);
+    return payment;
 }
 
 // The payment by the voucher of the three octets of VOUCHER, a case that holds
-// a byte string, built by the constructor of its case.
+// a byte string, started by the constructor of its case and its record written
+// after.
 static order_payment_t paid_by_voucher(void) {
-    VoucherPaymentPayload_t voucher;
-    memset(&voucher, 0, sizeof(voucher));
+    order_payment_t payment;
+    order_payment_case_voucher(&payment);
     for (size_t i = 0u; i < sizeof(VOUCHER); ++i) {
-        voucher.voucher_code.data[i] = VOUCHER[i];
+        payment.as.voucher.voucher_code.data[i] = VOUCHER[i];
     }
-    voucher.voucher_code.len = sizeof(VOUCHER);
-    return order_payment_case_voucher(voucher);
+    payment.as.voucher.voucher_code.len = sizeof(VOUCHER);
+    return payment;
 }
 
 static JobStatusPayload_t status(bool first) {
@@ -292,7 +301,7 @@ static void a_record_reads_back_a_value_of_each_form_from_its_canonical_text(voi
 // it held.
 static void a_record_reads_back_each_case_of_a_union_in_its_case(void) {
     const OrderPlacedPayload_t by_card = placed(paid_by_card());
-    const OrderPlacedPayload_t by_cash = placed(order_payment_case_cash());
+    const OrderPlacedPayload_t by_cash = placed(paid_in_cash());
     const OrderPlacedPayload_t by_voucher = placed(paid_by_voucher());
     round_trip("an order paid by card", &by_card, WRITE_PLACED, read_placed, &read_placed_value);
     CHECK(read_placed_value.payment.tag == PAYMENT_KIND_CARD, "the card reads back as the card");
@@ -407,8 +416,7 @@ static void a_record_refuses_a_malformed_spelling_of_each_form_by_name(void) {
 
     // A union's value, an object of one member naming one of its cases, by
     // card (0), in cash (1) and by voucher (2).
-    const OrderPlacedPayload_t paid_by[] = {placed(paid_by_card()), placed(order_payment_case_cash()),
-                                            placed(paid_by_voucher())};
+    const OrderPlacedPayload_t paid_by[] = {placed(paid_by_card()), placed(paid_in_cash()), placed(paid_by_voucher())};
 
     static const struct {
         size_t paid_by;

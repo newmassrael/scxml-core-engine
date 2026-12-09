@@ -264,13 +264,17 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
             "    const char *const variant = \
              statechart_shape_crossing_union_union_shape_minimal_variant(value);\n    if (variant \
              == NULL) {\n        SCE_UNREACHED();\n    }\n",
+            // The unit's case started where the call's storage holds it and
+            // its record written into its member there, as the machine's own
+            // case is (docs/adr/0175, D11).
             "    if (sce_text_compare(variant, \"dot\") == 0) {\n        \
-             (*made) = union_shape_minimal_case_dot();\n        return;\n    }\n",
+             union_shape_minimal_case_dot(&((*made)));\n        return;\n    }\n",
             "    if (sce_text_compare(variant, \"circle\") == 0) {\n        \
              const statechart_shape_crossing_record_radius_t *const sce_case = \
              &value->as.circle;\n        \
-             (*made) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = \
-             (*sce_case).radius });\n        return;\n    }\n",
+             union_shape_minimal_case_circle(&((*made))); \
+             memset(&(((*made)).as.circle), 0, sizeof(((*made)).as.circle)); \
+             (((*made)).as.circle).radius = (*sce_case).radius;\n        return;\n    }\n",
             // Made in the call's storage the machine holds (docs/adr/0175,
             // D11), never in the adapter's frame ...
             "call_Extent__v_storage_t *s) {\n    call_Extent__v_union_in0(&s->l0, p0);\n",
@@ -301,6 +305,11 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
     );
     assert!(!code.contains("__typeof__(value.as."), "{code}");
     assert!(!code.contains("sce_made;"), "{code}");
+    // No case of the unit is handed back by value.
+    assert!(
+        !code.contains("(*made) = union_shape_minimal_case_"),
+        "{code}"
+    );
     assert!(!code.contains("p0_crossed"), "{code}");
     // The storage of each call, which the machine's header declares: the
     // unit's union lent, and the one the algorithm writes back.

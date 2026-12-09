@@ -1626,7 +1626,7 @@ impl AdapterSpec<'_> {
         binding: &str,
         record: &dyn Fn(&str, &str) -> Option<String>,
     ) -> Option<(String, Vec<CrossedCase>)> {
-        use crate::forge::generator::{algorithm_union_case, union_unit_type};
+        use crate::forge::generator::union_unit_type;
         let lang = self.lang?;
         let spelling = target.composed_spelling(self.machine)?;
         let machine = spelling.union_type(&union.document);
@@ -1641,7 +1641,7 @@ impl AdapterSpec<'_> {
                     None => None,
                 };
                 let unit_case =
-                    |held: Option<&str>| algorithm_union_case(lang, &unit, &case.variant, held);
+                    |held: Option<&str>| target.unit_union_case(lang, &unit, &case.variant, held);
                 let (from, to) = match crossing {
                     Crossing::ToAlgorithm => (
                         spelling.union_value(&machine, &union.tag, &ident, None),
@@ -3740,6 +3740,20 @@ pub trait StaticTarget {
     /// A record value built whole from `(field identifier, value)` pairs, one
     /// for every schema field, in the schema's order.
     fn record_value(&self, ty: &str, fields: &[(String, String)]) -> String;
+    /// The value of `unit`, the type a union's unit declares, in the case
+    /// `variant`, holding `record` or nothing, as an adapter builds it on the
+    /// side the algorithm holds ([`AdapterSpec::union_crossing`]): the
+    /// backend's own case of the unit
+    /// ([`crate::forge::generator::algorithm_union_case`]).
+    fn unit_union_case(
+        &self,
+        lang: Language,
+        unit: &str,
+        variant: &str,
+        record: Option<&str>,
+    ) -> String {
+        crate::forge::generator::algorithm_union_case(lang, unit, variant, record)
+    }
     /// The type a variable declared `enum:<alias>` is held in, declared in
     /// `machine`'s own file — or `None` for a target with no enum type of its
     /// own, which refuses the variable and every reference to a variant rather
@@ -24703,6 +24717,98 @@ pub(crate) fn c11_fill_bytes(dest: &str, capacity: u32, view: &str) -> String {
     )
 }
 
+/// Whether a part of `whole`, as `wholes` kept its parts, reads the variable
+/// `root` ([`c11_names_place`]).
+pub(crate) fn c11_reads_place(wholes: Option<&CWholes>, whole: &CWhole, root: &str) -> bool {
+    let part = |text: &str| match c11_whole_of(wholes, text) {
+        Some(inner) => c11_reads_place(wholes, &inner, root),
+        None => c11_names_place(text, root),
+    };
+    match whole {
+        CWhole::Zero { .. } | CWhole::TextLiteral { .. } => false,
+        CWhole::Record { fields, .. } => fields.iter().any(|(_, value)| part(value)),
+        CWhole::Text { text, .. } => part(text),
+        CWhole::Bytes { view, .. } => part(view),
+        CWhole::Present { value, .. } => part(value),
+        CWhole::List { data, len, .. } => part(data) || part(len),
+        CWhole::Choice {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => part(cond) || part(then) || part(otherwise),
+        CWhole::Case { record, .. } => record.as_deref().is_some_and(part),
+        CWhole::Made { from, .. } => part(from),
+    }
+}
+
+/// The statements that write `value` into the place `dest` of the variable
+/// `root`, a place a statement writes (docs/adr/0175, D11): a whole value
+/// `wholes` kept where it stands ([`c11_put`]), and any other value by
+/// assignment. A whole value a part of which reads `root` would change under
+/// that part before the part read it, as the place is zeroed or started first:
+/// such a value is made first where `made` names for its type, after the
+/// declaration `made` gives with it (none for a place the code holds
+/// already), and the place takes it whole from there. A text and a byte string
+/// written alone are filled forward from characters no write before reaches
+/// and nothing zeroes first ([`c11_fill_text`], [`c11_fill_bytes`]), so they
+/// are written where they stand whatever they read.
+///
+/// The statements are one block, a statement where an assignment is.
+pub(crate) fn c11_write_whole(
+    wholes: Option<&CWholes>,
+    (dest, root): (&str, &str),
+    value: &str,
+    made: &dyn Fn(&str) -> (String, String),
+) -> String {
+    match c11_whole_of(wholes, value) {
+        None => format!("{dest} = {value};"),
+        Some(CWhole::Text { .. } | CWhole::Bytes { .. }) => {
+            format!("{{ {} }}", c11_put(wholes, dest, value))
+        }
+        Some(whole) if c11_reads_place(wholes, &whole, root) => {
+            let (declared, at) = made(whole.ty());
+            let declared = if declared.is_empty() {
+                declared
+            } else {
+                format!("{declared} ")
+            };
+            format!(
+                "{{ {declared}{} {dest} = {at}; }}",
+                c11_put(wholes, &at, value)
+            )
+        }
+        Some(_) => format!("{{ {} }}", c11_put(wholes, dest, value)),
+    }
+}
+
+/// The value of the C11 union of the type `ty` in the case whose member of
+/// `as` is `case`, holding `record` or nothing for an empty case
+/// (docs/adr/0092, section 7, the C11 row, and its item 3), kept by `wholes`
+/// as a whole a place takes where it stands ([`CWhole::Case`]): the case's
+/// constructor, `<stem>_case_<case>`, which zeroes the value and writes its
+/// tag where it stands, and then the record written into its member. A
+/// machine's own union and the type a union's unit declares are both built so
+/// (docs/adr/0175, D11), and neither constructor hands a value back.
+pub(crate) fn c11_union_case(
+    wholes: Option<&CWholes>,
+    ty: &str,
+    case: &str,
+    record: Option<&str>,
+) -> String {
+    let start = format!("{}_case_{case}", ty.trim_end_matches("_t"));
+    c11_spelled(
+        wholes,
+        format!("{start}({})", record.unwrap_or_default()),
+        CWhole::Case {
+            ty: ty.to_string(),
+            start,
+            member: case.to_string(),
+            record: record.map(str::to_string),
+        },
+    )
+}
+
 impl CWhole {
     /// Whether a place takes each part of the value as [`c11_put`] writes it
     /// ([`c11_puts_part`]): a value one part of which no place takes is not
@@ -25018,46 +25124,18 @@ impl CTarget {
         c11_put(self.wholes.as_ref(), dest, value)
     }
 
-    /// Whether a part of `whole` reads the variable `root` ([`c11_place_root`]).
-    fn reads_place(&self, whole: &CWhole, root: &str) -> bool {
-        let part = |text: &str| match self.whole_of(text) {
-            Some(inner) => self.reads_place(&inner, root),
-            None => c11_names_place(text, root),
-        };
-        match whole {
-            CWhole::Zero { .. } | CWhole::TextLiteral { .. } => false,
-            CWhole::Record { fields, .. } => fields.iter().any(|(_, value)| part(value)),
-            CWhole::Text { text, .. } => part(text),
-            CWhole::Bytes { view, .. } => part(view),
-            CWhole::Present { value, .. } => part(value),
-            CWhole::List { data, len, .. } => part(data) || part(len),
-            CWhole::Choice {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => part(cond) || part(then) || part(otherwise),
-            CWhole::Case { record, .. } => record.as_deref().is_some_and(part),
-            CWhole::Made { from, .. } => part(from),
-        }
-    }
-
     /// The statements that write `value` into `dest`, a place a statement
-    /// writes (docs/adr/0175, D11): where it stands ([`Self::put`]), unless a
-    /// part of the value reads the place, which writing it part by part would
-    /// change before the part read it. Such a value is made in the machine
-    /// first ([`Self::made_place`]), and the place takes it whole from there.
-    ///
-    /// The statements are one block, a statement where an assignment is.
+    /// writes (docs/adr/0175, D11), as [`c11_write_whole`] writes it: a value
+    /// a part of which reads the variable `dest` is of ([`c11_place_root`])
+    /// is made in the machine first ([`Self::made_place`]), and the place
+    /// takes it whole from there.
     fn write_whole(&self, dest: &str, value: &str) -> String {
-        match self.whole_of(value) {
-            None => format!("{dest} = {value};"),
-            Some(whole) if self.reads_place(&whole, c11_place_root(dest)) => {
-                let made = self.made_place(whole.ty());
-                format!("{{ {} {dest} = {made}; }}", self.put(&made, value))
-            }
-            Some(_) => format!("{{ {} }}", self.put(dest, value)),
-        }
+        c11_write_whole(
+            self.wholes.as_ref(),
+            (dest, c11_place_root(dest)),
+            value,
+            &|ty| (String::new(), self.made_place(ty)),
+        )
     }
 
     /// Where the machine makes a value of the type `ty` before a place takes it
@@ -26870,6 +26948,22 @@ impl StaticTarget for CTarget {
                 ty: ty.to_string(),
                 fields: fields.to_vec(),
             },
+        )
+    }
+    // docs/adr/0175, D11: started where the place stands and its record written
+    // into its member after, as the machine's own union is ([`c11_union_case`]).
+    fn unit_union_case(
+        &self,
+        _lang: Language,
+        unit: &str,
+        variant: &str,
+        record: Option<&str>,
+    ) -> String {
+        c11_union_case(
+            self.wholes.as_ref(),
+            unit,
+            &crate::forge::composed_lowering::c11_case_ident(variant),
+            record,
         )
     }
     // A union, and one that may be absent, is plain data copied by assignment,
