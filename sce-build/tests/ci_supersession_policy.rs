@@ -544,6 +544,11 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // figure in its own workflow, as a long lane must. Replace it after 25 runs of its own and delete
     // this paragraph.
     ("windows-msvc.yml", 23.7, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-09, for a lane of no history: it builds the Zenoh binding with upstream's
+    // client, the server suite and sce-build's suite of the collision rule, then runs the server at
+    // ten thousand sessions, guessed at half an hour and above the gap. Replace it after 25 runs of
+    // its own and delete this paragraph.
+    ("workspace-ignored.yml", 30.0, 0, 0, 0),
 ];
 
 fn repo_root() -> PathBuf {

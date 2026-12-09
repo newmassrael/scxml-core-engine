@@ -64,7 +64,8 @@
 # TypeScript to scripts/install_typescript.sh,
 # wasm-bindgen to scripts/install_wasm_bindgen.sh,
 # Bazel to scripts/install_bazel.sh, the mesh SDKs to
-# scripts/install_mesh_transports.sh, and the Python packages to
+# scripts/install_mesh_transports.sh, the Zenoh router to the client the Zenoh
+# binding pins in backends/rust/mesh/Cargo.toml, and the Python packages to
 # scripts/install_sce_python.sh and backends/python/runtime/pyproject.toml,
 # the Kotlin compiler to gradle/libs.versions.toml, and Swift to
 # `[platform.linux.tools.swift]` of bx.toml, as the swift image's is.
@@ -227,6 +228,48 @@ RUN prefix=/opt/sce-mesh-transports \
     && printf '#!/bin/sh\necho "sce-mesh-transports %s"\n' "${MESH_TRANSPORTS_REV}" >"$prefix/bin/sce-mesh-transports" \
     && chmod +x "$prefix/bin/sce-mesh-transports" \
     && rm -rf /tmp/mesh
+
+# ── The reference Zenoh router, built apart ─────────────────────────────
+#
+# Upstream's zenohd, which the Zenoh binding's test across a real router runs
+# (backends/rust/mesh/tests/zenoh_through_a_router.rs, run by name by the gate
+# workspace-ignored). Its release is the protocol version the binding pins
+# (`zenoh = "=X"` in backends/rust/mesh/Cargo.toml, SCE_MESH.md section 20.4), and the
+# registry's self-test holds the two to one
+# (`an-image-installs-the-releases-the-tree-pins`). It is the crate crates.io
+# publishes, checked against the SHA-256 the registry's index gives for it, and
+# built with the lock file the crate carries (`--locked`), so every dependency
+# is the one its publisher resolved, each held to its own checksum. It is a
+# Rust build, so this stage holds the Rust release zenoh's rust-toolchain.toml
+# names at the same tag (1.97.1), installed by rustup-init of the release and
+# SHA-256 the stage above pins; the image copies the program and nothing of
+# this stage's toolchain.
+FROM base AS zenoh-router
+
+ARG RUSTUP_INIT_RELEASE=1.28.2
+ARG RUSTUP_INIT_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+ARG ZENOHD_RUST=1.97.1
+ARG ZENOHD_RELEASE=1.10.1
+ARG ZENOHD_SHA256=083d233996c5f958ded7b920ea7a90554598dac8249dba299b4de06ef08cf235
+ARG BUILD_JOBS=
+ENV RUSTUP_HOME=/tmp/sce-rust/rustup \
+    CARGO_HOME=/tmp/sce-rust/cargo \
+    PATH=/tmp/sce-rust/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_RELEASE}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum --check --strict - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${ZENOHD_RUST}" \
+    && rm /tmp/rustup-init
+RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/zenohd.crate \
+        "https://static.crates.io/crates/zenohd/zenohd-${ZENOHD_RELEASE}.crate" \
+    && echo "${ZENOHD_SHA256}  /tmp/zenohd.crate" | sha256sum --check --strict - \
+    && mkdir -p /tmp/zenohd \
+    && tar -xzf /tmp/zenohd.crate -C /tmp/zenohd --strip-components=1 \
+    && cargo install --locked --path /tmp/zenohd --root /opt/zenohd \
+        --jobs "${BUILD_JOBS:-$(nproc)}" \
+    && [[ "$(/opt/zenohd/bin/zenohd --version)" == *"${ZENOHD_RELEASE}"* ]] \
+    && rm -rf /tmp/zenohd /tmp/zenohd.crate /tmp/sce-rust
 
 # ── The image the gates run in ──────────────────────────────────────
 FROM base
@@ -462,6 +505,10 @@ RUN archive="swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
 # The mesh transport SDKs, built in the stage above.
 COPY --from=mesh-transports /opt/sce-mesh-transports /opt/sce-mesh-transports
 
+# The reference Zenoh router, built in its stage above; ZENOH_ROUTER_BIN below
+# names it to the test that runs it.
+COPY --from=zenoh-router /opt/zenohd /opt/zenohd
+
 # The Python environment the Python suites run in: what
 # scripts/install_sce_python.sh puts in the repository's environment (the
 # runtime's `lupa`, pytest, PyYAML, jsonschema, pypdfium2), every distribution
@@ -495,6 +542,7 @@ ENV PATH=/opt/sce-python/bin:/opt/arm-gnu-toolchain/bin:/opt/node/bin:/opt/jdk-1
     TYPESCRIPT_ROOT=/opt/typescript \
     WASM_BINDGEN_ROOT=/opt/wasm-bindgen \
     BAZEL_ROOT=/opt/bazel \
+    ZENOH_ROUTER_BIN=/opt/zenohd/bin/zenohd \
     CMAKE_PREFIX_PATH=/opt/sce-mesh-transports \
     LD_LIBRARY_PATH=/opt/sce-mesh-transports/lib \
     LANG=C.UTF-8

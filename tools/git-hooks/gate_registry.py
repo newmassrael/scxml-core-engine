@@ -594,8 +594,10 @@ COST_MEASURED: dict[str, str] = {
 # its cost and no timing of its script. Its first run reads it.
 # 45 -> 46 on 2026-12-09, the same direction: `formal-theorems` arrived when
 # the formal judge's tests that need TLAPS were bound to a gate that builds it,
-# with a guess for its cost. Its first run reads it.
-UNMEASURED_COST_CEILING = 46
+# with a guess for its cost. Its first run reads it. 46 -> 47 the same day:
+# `workspace-ignored` arrived when the workspace's other ignored tests were
+# bound to a gate, with a guess for its cost.
+UNMEASURED_COST_CEILING = 47
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -1449,6 +1451,12 @@ def image_release_failures(repo_root: Path) -> list[str]:
                         f"scripts/install_mesh_transports.sh; the reader is broken")
     for name, release in mesh_pins:
         held(host, args, name, release, "scripts/install_mesh_transports.sh")
+    # The reference Zenoh router the Zenoh binding's test runs, at the protocol
+    # version of the client the binding pins: a router of another release is
+    # another protocol, and the test would judge the pair, not the binding.
+    held(host, args, "ZENOHD_RELEASE",
+         first(r'^zenoh = \{ version = "=([0-9.]+)"', read("backends/rust/mesh/Cargo.toml")),
+         "backends/rust/mesh/Cargo.toml")
 
     def canonical(name: str) -> str:
         return re.sub(r"[-_.]+", "-", name).lower()

@@ -4,10 +4,11 @@
 //! How many inputs a keyed pool takes in a second on the reference store, and how many
 //! transactions it pays for them, as the clients that send at once grow (docs/adr/0109, D15).
 //!
-//! A measurement, not a gate: it is ignored by default, its numbers depend on the machine and its
-//! disk, and they are recorded in docs/SCE_SERVER_DEPLOY.md, section 3, "Group commit", where the
-//! procedure to run it is written. It asserts only what holds on any machine: every input is
-//! answered, and no input costs more than one transaction.
+//! A measurement: it is ignored by default, its numbers depend on the machine and its disk, and
+//! they are recorded in docs/SCE_SERVER_DEPLOY.md, section 3, "Group commit", where the procedure
+//! to run it is written. It asserts only what holds on any machine: every input is answered, and no
+//! input costs more than one transaction. The gate workspace-ignored runs it by name for those
+//! assertions alone, and reads none of its numbers.
 //!
 //! Each client is a thread of its own with a key of its own, which hands the pool its requests one
 //! after another and runs the session they name, as a server's per-client delivery does
@@ -182,7 +183,7 @@ fn counts_from(variable: &str, default: &[u64]) -> Vec<u64> {
 /// Measure, for each count of clients, the inputs taken in a second and the inputs a transaction
 /// held, and print one line per count. Run it as docs/SCE_SERVER_DEPLOY.md section 3 says.
 #[test]
-#[ignore = "a measurement whose numbers are recorded in docs/SCE_SERVER_DEPLOY.md, not a gate"]
+#[ignore = "a measurement whose numbers are recorded in docs/SCE_SERVER_DEPLOY.md; the gate workspace-ignored runs it for its checks"]
 fn group_commit_throughput() {
     let clients = counts_from(CLIENTS_VARIABLE, &[1, 4, 16, 64]);
     let requests = sce_server_suite::count_from(REQUESTS_VARIABLE, 200);
