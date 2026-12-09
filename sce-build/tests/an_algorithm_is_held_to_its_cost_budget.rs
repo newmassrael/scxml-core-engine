@@ -15,6 +15,8 @@
 //!   ticks, refused.
 //! * `pairs_budgeted`: the same body, which declares 2^27 ticks: generated.
 //! * `xor_framed`: a call of `xor_all` read at the frame it hands it.
+//! * `pairs_relayed`: a call of `pairs_checked`, which calls `pairs_budgeted`,
+//!   a document only `pairs_checked` imports: refused.
 
 use std::path::{Path, PathBuf};
 
@@ -231,6 +233,73 @@ fn a_body_past_the_default_budget_is_refused_with_its_term() {
             Some(PAIRS_VALUE.to_string().as_str())
         );
     }
+}
+
+/// What `pairs_relayed` costs: a call of `pairs_checked`, whose own call of
+/// `pairs_budgeted` is read through the document `pairs_checked` imports, each
+/// call its tick, its argument's read and its return's tick besides.
+const RELAYED_TERM: &str = "7*|known|^2 + 3*|known| + 12";
+
+/// A callee's cost holds what its own callees cost, read through the
+/// documents it imports, which the caller does not import: `pairs_checked`,
+/// within the 2^28 it declares, calls `pairs_budgeted`, and `pairs_relayed`,
+/// which imports only `pairs_checked`, costs both calls and is refused past
+/// the default budget of a call, on every backend and in the Interpreter. A
+/// callee read as costing nothing would admit it.
+#[test]
+fn a_callee_that_calls_an_expensive_import_refuses_its_caller() {
+    let read = |name: &str| std::fs::read_to_string(fixture(name)).expect("the fixture reads");
+    let checked = cost_of(&read("pairs_checked"));
+    assert_eq!(checked.budget, Some(1 << 28));
+    assert_eq!(checked.term.to_string(), "7*|known|^2 + 3*|known| + 9");
+    let within = checked.term.at_build().expect("a value at the build");
+    assert_eq!(within, PAIRS_VALUE + 3);
+    assert!(within <= 1 << 28, "{within} is within the 2^28 it declares");
+
+    let relayed = cost_of(&read("pairs_relayed"));
+    assert_eq!(relayed.budget, None);
+    assert_eq!(relayed.term.to_string(), RELAYED_TERM);
+    let value = relayed.term.at_build().expect("a value at the build");
+    assert_eq!(value, PAIRS_VALUE + 6);
+    assert!(value > u128::from(DEFAULT_CALL_BUDGET));
+
+    for &language in Language::ALL {
+        let refusal = match sce_build::compile_forge_file(
+            &fixture("pairs_relayed"),
+            language,
+            &[],
+            &ForgeCompileOptions {
+                go_module_prefix: Some("example.com/probe".to_string()),
+                ..ForgeCompileOptions::default()
+            },
+        ) {
+            Ok(_) => panic!("pairs_relayed generated on {}", language.canonical_name()),
+            Err(refusal) => refusal,
+        };
+        let record = refusal.error.to_diagnostics().remove(0);
+        let why = refusal.error.to_string();
+        assert!(
+            matches!(record.code, DiagnosticCode::ObligationCostOverBudget),
+            "{}: {:?}: {why}",
+            language.canonical_name(),
+            record.code
+        );
+        assert!(why.contains(&format!("`{RELAYED_TERM}`")), "{why}");
+        assert_eq!(record.actual.as_deref(), Some(value.to_string().as_str()));
+    }
+
+    let path = fixture("pairs_relayed");
+    let refusal = match lower_algorithm_document(path.to_str().expect("a utf-8 path")) {
+        Ok(_) => panic!("the Interpreter lowered pairs_relayed"),
+        Err(refusal) => refusal,
+    };
+    let record = refusal.error.to_diagnostics().remove(0);
+    assert!(
+        matches!(record.code, DiagnosticCode::ObligationCostOverBudget),
+        "{:?}: {}",
+        record.code,
+        refusal.error
+    );
 }
 
 /// The Interpreter refuses the body every backend refuses, for the same
