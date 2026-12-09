@@ -12474,8 +12474,10 @@ fn algorithm_record_slots(
     // ([`forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]): its element,
     // every bound in it stated, and, for a return, its `returns-max-size`, read
     // in the callee's own scope, which a list the caller lends or takes is held
-    // to. A parameter states no bound: it is a view of whatever list it is lent
-    // (SCE_FORGE.md §4.12). Read once, for a callee with a list slot.
+    // to. A parameter is a view of the list it is lent (SCE_FORGE.md §4.12),
+    // and the bound it states is the most that list holds (docs/adr/0169,
+    // D2.4), set below where the parameter is read. Read once, for a callee
+    // with a list slot.
     let lists_cross = forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS.contains(&language);
     let has_list = am
         .signature
@@ -12500,6 +12502,7 @@ fn algorithm_record_slots(
         let mut slot = forge::types::ListParam {
             elem,
             returned,
+            taken: None,
             written: ty.as_attr(),
             scope: scope.clone(),
         };
@@ -12570,8 +12573,14 @@ fn algorithm_record_slots(
         .params
         .iter()
         .map(|p| {
-            slot(&p.sce_type, true)
-                .ok_or_else(|| format!("takes {} `{}`", p.sce_type.as_attr(), p.name))
+            let mut filled = slot(&p.sce_type, true)
+                .ok_or_else(|| format!("takes {} `{}`", p.sce_type.as_attr(), p.name));
+            // The list lent to a list parameter is held to the bound the
+            // parameter states (docs/adr/0169, D2.4).
+            if let Ok(CalleeSlot::List(list)) = &mut filled {
+                list.taken = p.bound.clone();
+            }
+            filled
         })
         .collect::<Result<Vec<_>, _>>()?;
     let ret = sig

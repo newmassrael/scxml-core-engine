@@ -56213,8 +56213,8 @@ pub(crate) struct AlgorithmTypes<'a> {
     list_params: Vec<(String, AlgorithmValueType)>,
     /// Every list the body holds — a list parameter, a list local and the list
     /// field of a record parameter — by its place, with the type of its element
-    /// ([`crate::forge::types::TypeCtx::held_lists`]).
-    list_elems: Vec<(String, crate::forge::value_type::ValueType)>,
+    /// and its bound ([`crate::forge::types::TypeCtx::held_lists`]).
+    list_elems: Vec<(String, crate::forge::types::HeldList)>,
     /// Every list field of a record parameter (docs/adr/0086, section 7.3): its
     /// place (`order.lines`), the place of its element (`order.lines[]`) and
     /// the element, read as a list parameter's is.
@@ -56506,15 +56506,22 @@ impl<'a> AlgorithmTypes<'a> {
             .filter_map(|p| p.sce_type.list_elem().map(|t| (p.name.clone(), t.clone())))
             .collect();
         // Each list the body holds, by its place, with the type of its
-        // element: what a list lent to another algorithm's list parameter, a
-        // view of a list of any bound, is held to
-        // ([`crate::forge::types::TypeCtx::held_lists`]).
+        // element and its bound: what a list lent to another algorithm's list
+        // parameter is held to, the element and the bound that parameter states
+        // ([`crate::forge::types::TypeCtx::held_lists`]). A list parameter
+        // holds the bound it states (docs/adr/0169, D2.4).
         let held_elem = |ty: &AlgorithmValueType| ty.list_elem()?.clone().bounded().ok();
-        let mut list_elems: Vec<(String, crate::forge::value_type::ValueType)> = m
+        let mut list_elems: Vec<(String, crate::forge::types::HeldList)> = m
             .signature
             .params
             .iter()
-            .filter_map(|p| Some((p.name.clone(), held_elem(&p.sce_type)?)))
+            .filter_map(|p| {
+                let held = crate::forge::types::HeldList {
+                    elem: held_elem(&p.sce_type)?,
+                    max: p.bound.clone(),
+                };
+                Some((p.name.clone(), held))
+            })
             .collect();
         // An optional parameter is a value that may be absent, read as one.
         let mut optionals: Vec<(String, crate::forge::types::OptionalElem)> = m
@@ -56628,7 +56635,11 @@ impl<'a> AlgorithmTypes<'a> {
                         Some(t) => t.clone(),
                         None => {
                             if let Some(elem) = held_elem(sce_type) {
-                                list_elems.push((name.to_string(), elem));
+                                let held = crate::forge::types::HeldList {
+                                    elem,
+                                    max: sce_type.stated_outer_bound().cloned(),
+                                };
+                                list_elems.push((name.to_string(), held));
                             }
                             match sce_type.list_elem() {
                                 Some(AlgorithmValueType::Scalar(elem)) => {
@@ -56873,6 +56884,10 @@ impl<'a> AlgorithmTypes<'a> {
                     },
                 };
                 if let Ok(held) = elem.clone().bounded() {
+                    let held = crate::forge::types::HeldList {
+                        elem: held,
+                        max: field.ty.outermost_bound().map(|(bound, _)| bound.clone()),
+                    };
                     list_elems.push((path.clone(), held));
                 }
                 record_lists.push((
@@ -57253,8 +57268,8 @@ impl<'a> AlgorithmTypes<'a> {
         }
         // Each list the body holds, in the scope its imports name types in:
         // what a list lent to another algorithm's list parameter is held to.
-        for (path, elem) in &self.list_elems {
-            type_ctx.held_lists.insert(path.as_str(), elem.clone());
+        for (path, held) in &self.list_elems {
+            type_ctx.held_lists.insert(path.as_str(), held.clone());
         }
         if !self.list_elems.is_empty() {
             type_ctx.list_scope = Some(&self.scope);
@@ -57329,10 +57344,11 @@ impl<'a> AlgorithmTypes<'a> {
                 );
             }
         }
-        // A parameter that states the bound of the text or byte string it takes
-        // holds at most it (docs/adr/0192, D3): what a value read from it is
-        // bounded by. A bound of bound parameters has no number before its
-        // instance, whose body is the one judged.
+        // A parameter holds at most the bound it states (docs/adr/0192, D3;
+        // docs/adr/0169, D2.4): what a value read from a text or a byte string
+        // is bounded by, and what a list, a map or a set lent on is held to. A
+        // bound of bound parameters has no number before its instance, whose
+        // body is the one judged.
         for param in &m.signature.params {
             if let Some(bound) = param.bound.as_ref().filter(|bound| bound.expr.is_none()) {
                 type_ctx

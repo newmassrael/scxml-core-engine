@@ -8302,8 +8302,9 @@ holds what is accepted and each refusal, and
 `backends/rust/scenarios/tests/graph.rs` holds what the machines answer.
 
 **An algorithm's map slot.** An algorithm takes a `map<K, T>` or `set<K>` slot,
-a parameter that is a view of its argument and states no bound
-(`<sce:param name="faces" type="map&lt;record:Zid, record:Face&gt;"/>`), and may
+a parameter that is a view of its argument and states the most entries it holds
+(`<sce:param name="faces" type="map&lt;record:Zid, record:Face&gt;[64]"/>`,
+docs/adr/0169, D2.4), which a map lent to it is held to, and may
 declare a map local and a map return, each of which states its bound
 (docs/adr/0108, D5). A key and a value are held as every slot holds them, so a
 map inside a map, a list or an optional value is refused by name. The body reads a

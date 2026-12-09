@@ -1381,11 +1381,11 @@ pub struct UnionParam {
 /// typed by no operand type in the expression pipeline, so which list a slot
 /// takes is said here, beside the slot's type ([`FuncSig::lists`]).
 ///
-/// A parameter is a view of its argument and holds the argument's bound
-/// (SCE_FORGE.md §4.12), so it states none, and a list lent to it is held to
-/// its element alone by the relation "fits" (docs/adr/0086, section 5.1), each
-/// record, enum and union of the argument read in the caller's scope and each
-/// of the slot in this one. A returned list holds its `returns-max-size`, which
+/// A parameter is a view of its argument (SCE_FORGE.md §4.12) and states the
+/// most elements it takes ([`Self::taken`], docs/adr/0169, D2.4): a list lent
+/// to it is held to that bound and to its element by the relation "fits"
+/// (docs/adr/0086, section 5.1), each record, enum and union of the argument
+/// read in the caller's scope and each of the slot in this one. A returned list holds its `returns-max-size`, which
 /// the list local that takes it whole holds it to, element and bound.
 #[derive(Debug, Clone)]
 pub struct ListParam {
@@ -1394,6 +1394,10 @@ pub struct ListParam {
     /// The most elements a returned list holds; `None` for a parameter, a view
     /// of whatever list it is lent.
     pub returned: Option<crate::forge::value_type::Bound>,
+    /// The most elements a parameter takes, the bound it states
+    /// (docs/adr/0169, D2.4), which the list lent to it is held to; `None`
+    /// for a return.
+    pub taken: Option<crate::forge::value_type::Bound>,
     /// The type as the callee's document spells it, the bound of a returned
     /// list included, which a refusal names.
     pub written: String,
@@ -1410,6 +1414,18 @@ impl ListParam {
             max: self.returned.clone()?,
         })
     }
+}
+
+/// A list an algorithm's body holds ([`TypeCtx::held_lists`]): the type of
+/// its element and the most elements it holds.
+#[derive(Debug, Clone)]
+pub struct HeldList {
+    /// The type of one element, every bound in it stated.
+    pub elem: ValueType,
+    /// The most elements the place holds: the bound its type states, or the
+    /// one its parameter states (docs/adr/0169, D2.4); `None` where neither
+    /// is stated.
+    pub max: Option<crate::forge::value_type::Bound>,
 }
 
 /// Signature of a function that may appear in a SCXML expression as
@@ -1838,10 +1854,12 @@ pub struct TypeCtx<'a> {
     /// keeps every other context's string concatenation exactly what it was: a
     /// name with no bound here has a size nothing declares.
     pub string_capacities: HashMap<&'a str, usize>,
-    /// The most bytes each parameter of an algorithm holds where it states the
-    /// bound of the text or byte string it takes (docs/adr/0192, D3): what the
-    /// bound of a value read from it is ([`crate::forge::text_bound`]). Empty
-    /// everywhere but such an algorithm's body.
+    /// The most each parameter of an algorithm holds where it states a bound
+    /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4): the bytes of a
+    /// text or a byte string, what the bound of a value read from it is
+    /// ([`crate::forge::text_bound`]), and the elements or entries of a list,
+    /// a map or a set, what an argument it is lent as is held to. Empty
+    /// everywhere but an algorithm's body.
     pub stated_lengths: HashMap<&'a str, u64>,
     /// Where a join of strings is written, into a part of the buffer the
     /// machine holds for joins sized from the bounds of its operands
@@ -1923,14 +1941,15 @@ pub struct TypeCtx<'a> {
     /// statechart's own ([`crate::forge::value_path::statechart_scope`]).
     pub value_scope: Option<&'a crate::forge::value_type::TypeScope>,
     /// Each list an algorithm's body holds, by the place it is read at, with
-    /// the type of its element in the scope of [`TypeCtx::list_scope`]: a list
-    /// parameter, a list local and the list field of a record parameter
-    /// (`<record>.<field>`). What an argument handed to an imported algorithm's
-    /// list parameter is held to ([`FuncSig::lists`]): its element, since the
-    /// parameter is a view of a list of any bound.
+    /// the type of its element in the scope of [`TypeCtx::list_scope`] and the
+    /// most elements it holds: a list parameter, a list local and the list
+    /// field of a record parameter (`<record>.<field>`). What an argument
+    /// handed to an imported algorithm's list parameter is held to
+    /// ([`FuncSig::lists`]): its element, and the bound the parameter states
+    /// (docs/adr/0169, D2.4).
     ///
     /// Empty everywhere but an algorithm's body.
-    pub held_lists: HashMap<&'a str, ValueType>,
+    pub held_lists: HashMap<&'a str, HeldList>,
     /// The scope the types of [`TypeCtx::held_lists`] name their records, enums
     /// and unions in: the algorithm's own imports. `None` wherever
     /// [`TypeCtx::held_lists`] is empty.
