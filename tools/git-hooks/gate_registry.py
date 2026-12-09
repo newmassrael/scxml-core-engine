@@ -129,7 +129,10 @@ from trigger_globs import (  # noqa: E402
 # whose text says what the gate reads of the tracked tree ("What a gate's
 # own script reads" there), and `reads_declared_by` the program that says
 # what a run of it reads ("What a gate's program says it reads"); either
-# joins the gate's key and never its trigger.
+# joins the gate's key and never its trigger. `ignored_tests` names, by the
+# file each is in, the tests marked `#[ignore]` that the gate's script runs
+# by name with `--ignored`, since they need what only that gate has; the
+# self-test (`ignored-tests-are-run`) holds each to its file and the script.
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -7698,6 +7701,62 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             "include-str-coverage: no `include_str!` target was found under "
             "the declared roots — the case read nothing")
+
+    # ignored-tests-are-run. A test marked `#[ignore]` is skipped by every
+    # `cargo test` that does not ask for it, and a skip reads as a pass: the
+    # test a gate names in `ignored_tests` is run by that gate alone, with the
+    # tools the gate has and no lane does. So each one named must still be
+    # ignored in its file (one that is not runs in the Rust lanes, and the
+    # entry is stale), its file must start the gate (an edit of the test
+    # selects the gate that runs it), and the gate's script must run it by
+    # name with `--ignored` from its suite (`--test <stem>`).
+    cases += 1
+    named_ignored = 0
+    for slug, spec in sorted(GATES.items()):
+        declared = spec.get("ignored_tests") or {}
+        if not declared:
+            continue
+        script = gate_script(repo_root, slug)
+        code = script_code(script) if script.is_file() else ""
+        triggers = [glob_to_regex(g)
+                    for g in gate_triggers(repo_root, [slug]).get(slug, [])]
+        for source, names in sorted(declared.items()):
+            try:
+                text = (repo_root / source).read_text(encoding="utf-8")
+            except OSError as exc:
+                failures.append(f"ignored-tests: {slug} names tests of {source}, "
+                                f"which cannot be read: {exc}")
+                continue
+            if not any(p.match(source) for p in triggers):
+                failures.append(
+                    f"ignored-tests: {slug} runs tests of {source}, which does "
+                    f"not start it: an edit of the test selects no gate that "
+                    f"runs it — add it to {slug}'s `extra`")
+            stem = Path(source).stem
+            if "--ignored" not in code or f"--test {stem}" not in code:
+                failures.append(
+                    f"ignored-tests: scripts/gates/{slug}.sh does not run "
+                    f"`cargo test ... --test {stem} -- --ignored`, so the "
+                    f"tests {slug} names of {source} run nowhere")
+            for name in names:
+                named_ignored += 1
+                ignored = re.search(
+                    r"#\[ignore\b[^\n]*\n(?:[ \t]*#\[[^\n]*\n)*[ \t]*fn "
+                    + re.escape(name) + r"\s*\(", text)
+                if not ignored:
+                    failures.append(
+                        f"ignored-tests: {slug} names {name} of {source}, which "
+                        f"is no test marked #[ignore] there: one that is not "
+                        f"ignored runs in the Rust lanes, and one that is gone "
+                        f"is run by name over nothing")
+                if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(name)
+                                 + r"(?![A-Za-z0-9_])", code):
+                    failures.append(
+                        f"ignored-tests: {slug} names {name} of {source}, and "
+                        f"scripts/gates/{slug}.sh does not run it by that name")
+    if named_ignored < 1:
+        failures.append("ignored-tests: no gate names a test in "
+                        "`ignored_tests` — the case read nothing")
 
     # The same question one layer down, for the gates that ARE a shell
     # script. `include-str-coverage` above asks it of a Rust suite's

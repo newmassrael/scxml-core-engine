@@ -46,6 +46,7 @@ on:
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-models.sh'
       - 'scripts/gates/formal-parse.sh'
+      - 'sce-build/tests/formal_judge.rs'
       - '.github/workflows/formal-models.yml'
   pull_request:
     branches: [ main ]
@@ -64,6 +65,7 @@ on:
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-models.sh'
       - 'scripts/gates/formal-parse.sh'
+      - 'sce-build/tests/formal_judge.rs'
       - '.github/workflows/formal-models.yml'
   # A clock beside the change set. The lane is audited after landing (the gate
   # formal-models is `ci_only`), and a run of main that ends red is read in the
