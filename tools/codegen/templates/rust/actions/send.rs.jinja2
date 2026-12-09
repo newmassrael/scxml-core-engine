@@ -523,6 +523,15 @@
 {% endif %}
 {% endfor %}
 {% set names_no_invocation = static_target is startingwith('#_') and static_target not in ['#_parent', '#_internal'] and not static_target is startingwith('#_scxml_') and not child_ns.invoke %}
+{# §scxml-C-1: a written target that names a session by its id, `#_scxml_<id>` or a
+   published `sce://scxml/<id>`. It is read as the same value computed is, by the
+   runtime's one reading of a session address (`helpers::send::session_address`,
+   which `classify_target` takes): on `std` it is routed by `Engine::send_to_target`
+   as a `targetexpr` is, so the parent and a running child are reached by it too
+   (docs/adr/0214, the amendment of 2026-12-09). #}
+{% set session_literal = static_target is startingwith('#_scxml_') or static_target is startingwith('sce://scxml/') %}
+{% set routed_target_rs = '_rt' if computed_target else '"' ~ (static_target | escape_rust) ~ '"' %}
+{% set target_words = 'targetexpr' if computed_target else 'target' %}
 {# The send the BasicHTTP delivery arm below posts. Whether the build has that
    processor is the runtime's `http-send` feature (docs/adr/0053), which the
    generator cannot see, so the refusal of a build without it is a run-time
@@ -979,12 +988,13 @@
         }
 {% endif %}
     }
-{% elif computed_target %}
+{% elif computed_target or (session_literal and not no_std) %}
 {% if action.event or dyn_event %}
     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
     // the same value written in `target` is, at once or after the delay, by
     // the table `helpers::send::classify_target` holds (C++
-    // `SendHelper::classifyTarget`).
+    // `SendHelper::classifyTarget`). A written session target is routed by it
+    // too, so it reaches what the same value computed reaches.
     {
         let __sce_routed = sce_rust_runtime::Engine::send_to_target(
             self,
@@ -996,7 +1006,7 @@
             Self::resolve_event_by_name(&_send_event_name),
             &_send_event_name,
 {% endif %}
-            _rt,
+            {{ routed_target_rs }},
             &{{ self_sender_owned(no_std) }},
             {% if delay_rs %}Some({{ delay_rs }}){% else %}None{% endif %},
             &send_id,
@@ -1005,7 +1015,7 @@
         );
         if __sce_routed == sce_rust_runtime::TargetSendOutcome::Unsupported {
 {% if 'error.execution' in model.events %}
-            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send> targetexpr produced a value that is not a target");
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send> {{ target_words }} {{ 'produced a value that ' if computed_target else '' }}is not a target");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -1013,7 +1023,7 @@
         }
         if __sce_routed == sce_rust_runtime::TargetSendOutcome::Unreachable {
 {% if 'error.communication' in model.events %}
-            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> targetexpr names a session this processor cannot reach");
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::TargetUnreachable, "<send> {{ target_words }} names a session this processor cannot reach");
 {% endif %}
 {% if in_block %}
             break 'action_block;  // W3C SCXML 4.9: the error ends the block
@@ -1113,13 +1123,15 @@
         break 'action_block;
 {% endif %}
     }
-{% elif static_target is startingwith('#_scxml_') %}
-    // W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only one
-    // this processor reaches by that name is its own — the bare prefix names
-    // it too (test 190). Any other is not reachable: error.communication,
-    // nothing delivered, the block ended (W3C SCXML 4.9).
+{% elif session_literal %}
+    // W3C SCXML C.1: a session named by its id, read by the one reading of a
+    // session address (`helpers::send::session_address`). A no_std machine is
+    // invoked by no session and invokes none (its build refuses `<invoke>`), so
+    // the one session it reaches by an id is its own — the bare prefix names it
+    // too (test 190). Any other is not reachable: error.communication, nothing
+    // delivered, the block ended (W3C SCXML 4.9).
 {% if static_target != '#_scxml_' %}
-    if {% if no_std %}self.session_id != "{{ static_target | slice_from(8) | escape_rust }}"{% else %}self.session_id.as_deref() != Some("{{ static_target | slice_from(8) | escape_rust }}"){% endif %} {
+    if ::sce_rust_runtime::helpers::send::session_address("{{ static_target | escape_rust }}", self.session_id) != Some(::sce_rust_runtime::helpers::send::SessionAddress::Sender) {
         {% call raise_send_error(machine_name, 'error.communication', '::sce_rust_runtime::ErrorReason::TargetUnreachable', model.needs_script_engine) %}"<send target='{{ static_target | escape_rust }}'> names a session this processor cannot reach"{% endcall %}
 {% if in_block %}
         break 'action_block;
