@@ -349,6 +349,7 @@
         "view/parameter-type-mismatch",
         "view/page-mismatch",
         "view/parameterized-view-read",
+        "view/parameterized-view-subscribed",
         "view/backend-unsupported",
         "view/binding-mismatch",
         "view/assigned",

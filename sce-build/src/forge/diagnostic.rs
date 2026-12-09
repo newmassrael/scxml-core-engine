@@ -2178,6 +2178,10 @@ pub enum DiagnosticCode {
     /// A view reads a view with parameters as a table (docs/adr/0194, D10).
     #[serde(rename = "view/parameterized-view-read")]
     ViewParameterizedViewRead,
+    /// A value of a machine's `subscribable:` names a variable holding a view
+    /// with parameters (docs/adr/0194, D10). `actual` is the value.
+    #[serde(rename = "view/parameterized-view-subscribed")]
+    ViewParameterizedViewSubscribed,
     /// A valid view document for a backend that does not lower a view
     /// (docs/adr/0151, D11). `actual` is absent: the language is the target.
     #[serde(rename = "view/backend-unsupported")]
@@ -5293,6 +5297,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewParameterTypeMismatch,
         ViewPageMismatch,
         ViewParameterizedViewRead,
+        ViewParameterizedViewSubscribed,
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
@@ -5967,7 +5972,7 @@ impl DiagnosticCode {
             ViewParameterUnused => Some("ADR 0194 D1"),
             ViewParameterNotKeyed | ViewParameterTypeMismatch => Some("ADR 0194 D2"),
             ViewPageMismatch => Some("ADR 0194 D4"),
-            ViewParameterizedViewRead => Some("ADR 0194 D10"),
+            ViewParameterizedViewRead | ViewParameterizedViewSubscribed => Some("ADR 0194 D10"),
             InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
                 Some("ADR 0164 D2")
             }
@@ -7829,6 +7834,7 @@ impl DiagnosticCode {
             | ViewParameterTypeMismatch
             | ViewPageMismatch
             | ViewParameterizedViewRead
+            | ViewParameterizedViewSubscribed
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
@@ -8357,6 +8363,7 @@ impl DiagnosticCode {
             ViewParameterTypeMismatch => "view/parameter-type-mismatch",
             ViewPageMismatch => "view/page-mismatch",
             ViewParameterizedViewRead => "view/parameterized-view-read",
+            ViewParameterizedViewSubscribed => "view/parameterized-view-subscribed",
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
@@ -25881,6 +25888,16 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:6bed07615d25b95c","code":"mesh/codegen-subscribable-mismatch","stage":"mesh-codegen","spec":"ADR 0152 D1","message":"machine 'rooms': `subscribable:` entry 'board' in deploy.yaml names no variable of the machine's document (docs/adr/0152, D1).","actual":"board"}"#,
             ),
             (
+                "view/parameterized-view-subscribed",
+                CodegenError::ParameterizedViewSubscribed {
+                    machine: "rooms".into(),
+                    value: "my_tasks".into(),
+                    view: "Tasks".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6eefda3f992b8d6e","code":"view/parameterized-view-subscribed","stage":"mesh-codegen","spec":"ADR 0194 D10","message":"machine 'rooms': `subscribable:` entry 'my_tasks' in deploy.yaml names a variable that holds the view 'Tasks', which has parameters: a subscription names one value and keeps its changelog, and the view has a value per binding of its parameters (docs/adr/0194, D10). Remove the entry, or hold a view without parameters in the variable.","actual":"my_tasks"}"#,
+            ),
+            (
                 "mesh/codegen-subscribable-cursors-exceed-body",
                 CodegenError::SubscribableCursorsExceedBody {
                     machine: "rooms".into(),
@@ -28240,6 +28257,7 @@ mod tests {
             | ViewParameterTypeMismatch
             | ViewPageMismatch
             | ViewParameterizedViewRead
+            | ViewParameterizedViewSubscribed
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
@@ -29121,6 +29139,7 @@ mod tests {
                 | ViewParameterTypeMismatch
                 | ViewPageMismatch
                 | ViewParameterizedViewRead
+                | ViewParameterizedViewSubscribed
                 | ViewBackendUnsupported
                 | ViewBindingMismatch
                 | ViewAssigned
@@ -29171,9 +29190,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            736,
+            737,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 736 distinct variants to match the DiagnosticCode \
+             expected 737 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30483,6 +30502,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewParameterTypeMismatch
             | ViewPageMismatch
             | ViewParameterizedViewRead
+            | ViewParameterizedViewSubscribed
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned

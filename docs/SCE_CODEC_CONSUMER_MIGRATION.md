@@ -7600,3 +7600,13 @@ and the Swift static-datamodel tree move with `stdlib/mesh/pattern_kind.scxml`.
   Kotlin and Swift Mesh trees.
 - **The Rust, Kotlin and Swift routers drop an envelope of one of the four** before its engine, as they drop a
   `causalVector` on a binding that is not causal.
+
+## A view with parameters is not subscribed (ADR 0194, D10)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`CodegenError` gains `ParameterizedViewSubscribed { machine, value, view }`**,
+  `view/parameterized-view-subscribed` at the `mesh-codegen` stage: a `subscribable:` value that names a variable
+  holding a view with parameters. A consumer that matches the enum exhaustively adds the arm.
+- **`ResolvedView` gains `parameters: bool`**, whether the view declares parameters. A consumer that builds one by its
+  fields writes it.
