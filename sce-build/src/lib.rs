@@ -16370,8 +16370,8 @@ topology:
 
         // Header guard pin (mirrors `algorithm.h` / `codec.h` shape).
         assert!(
-            body.contains("#ifndef SCE_FORGE_UDP_SCOUT_H"),
-            "header must declare the SCE_FORGE_UDP_SCOUT_H guard; full source:\n{body}",
+            body.contains("#ifndef SCE_C_GENERATED_UDP_SCOUT_H"),
+            "header must declare the SCE_C_GENERATED_UDP_SCOUT_H guard; full source:\n{body}",
         );
 
         // `sce/c/forge/link.h` is the contract anchor — a drift here
@@ -19591,7 +19591,7 @@ topology:
         // that crosses an interface.
         for needle in [
             "#include \"rx_pool_sram1.h\"",
-            "#ifndef SCE_FORGE_RX_POOL_SRAM1_OVER_H",
+            "#ifndef SCE_C_GENERATED_RX_POOL_SRAM1_OVER_H",
             "} rx_pool_sram1_over_t;",
             "static inline bool rx_pool_sram1_init_over(rx_pool_sram1_over_t *pool, uint8_t *bytes, size_t len, size_t count, size_t slot_len)",
             "static inline sce_slot_handle_t rx_pool_sram1_over_pool_acquire_for_encode(rx_pool_sram1_over_t *pool, size_t len, size_t headroom)",
@@ -20476,7 +20476,7 @@ int main(void) {
             .filter_map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next())
             .collect();
         let expected_defines: std::collections::BTreeSet<&str> = [
-            "SCE_FORGE_RX_POOL_SRAM1_H",
+            "SCE_C_GENERATED_RX_POOL_SRAM1_H",
             "RX_POOL_SRAM1_SLOT_COUNT",
             "RX_POOL_SRAM1_SLOT_SIZE",
             "RX_POOL_SRAM1_SECTION",

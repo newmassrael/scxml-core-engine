@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LINK_TX_H
-#define SCE_FORGE_LINK_TX_H
+#ifndef SCE_C_GENERATED_LINK_TX_H
+#define SCE_C_GENERATED_LINK_TX_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -198,4 +198,4 @@ int link_tx_enter_tx(struct link_tx_caller *sce_seam_caller, const uint8_t *fram
 }
 #endif
 
-#endif  /* SCE_FORGE_LINK_TX_H */
+#endif  /* SCE_C_GENERATED_LINK_TX_H */

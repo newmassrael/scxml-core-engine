@@ -143,7 +143,7 @@ fn c11_happy_compile_const_no_index_by() {
     );
 
     // Header guard + sibling include (§synth-5-L).
-    assert!(code.contains("#ifndef SCE_FORGE_LOCAL_SUB_TABLE_H"));
+    assert!(code.contains("#ifndef SCE_C_GENERATED_LOCAL_SUB_TABLE_H"));
     assert!(code.contains("#include \"subscription_entry.h\""));
 
     // Capacity literal + drift guard (§synth-5-L).

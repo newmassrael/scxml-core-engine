@@ -2049,7 +2049,7 @@ fn c11_generates_a_log_over_the_runtime_sized_from_its_element() {
         &[
             r#"/* SCE Forge: Auto-generated from Extended SCXML (sce:kind="broadcast-log") */"#,
             "/* Runtime: sce/c/forge/broadcast_log.h */",
-            "#ifndef SCE_FORGE_EVENT_RING_H",
+            "#ifndef SCE_C_GENERATED_EVENT_RING_H",
             "#include <sce/c/forge/broadcast_log.h>",
             "#include <sce/c/forge/codec.h>",
             "#include \"event_record.h\"",
