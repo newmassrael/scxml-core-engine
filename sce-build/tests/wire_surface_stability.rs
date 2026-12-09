@@ -88,6 +88,8 @@ const JSON_SURFACES: &[&str] = &[
     "tools/authoring/schema/ledger-report.v1.schema.json",
     "tools/authoring/schema/carry-report.v1.schema.json",
     "schemas/sce-formal-grandfathered.v1.schema.json",
+    "schemas/sce-discharge-judgment.v1.schema.json",
+    "schemas/sce-formal-executors.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -513,6 +515,16 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "a_grandfather_list_validates_against_the_wire_schema",
         "sce-build/src/formal/grandfather.rs",
     ),
+    (
+        "schemas/sce-discharge-judgment.v1.schema.json",
+        "a_judgment_validates_against_the_wire_schema",
+        "sce-build/src/formal/attestation.rs",
+    ),
+    (
+        "schemas/sce-formal-executors.v1.schema.json",
+        "an_executors_file_validates_against_the_wire_schema",
+        "sce-build/src/formal/attestation.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -757,6 +769,16 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-grandfathered.v1.schema.json",
         "the_grandfather_schema_rejects_what_the_reader_refuses",
         "sce-build/src/formal/grandfather.rs",
+    ),
+    (
+        "schemas/sce-discharge-judgment.v1.schema.json",
+        "the_judgment_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/formal/attestation.rs",
+    ),
+    (
+        "schemas/sce-formal-executors.v1.schema.json",
+        "the_executors_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/formal/attestation.rs",
     ),
 ];
 
@@ -1080,6 +1102,13 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          judge holds each to the derivation of the revision the repository \
          pins.",
         "grandfather list deliberately does",
+    ),
+    (
+        "schemas/sce-formal-executors.v1.schema.json",
+        "written by hand by the repository whose judge trusts the keys it \
+         names, never by a run of SCE, so there is no SCE run to stamp; the \
+         judge that reads it is named by the revision the repository pins.",
+        "executors file deliberately does",
     ),
 ];
 

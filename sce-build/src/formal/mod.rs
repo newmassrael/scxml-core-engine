@@ -103,6 +103,9 @@
 //!   as it starts and how far its search has gone.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
+//! - `attestation` (the `cli` feature's): the integrator's namespace of that
+//!   cache, each record an in-toto statement of one obligation's judgment
+//!   signed by an executor, its revocation and its sampling (ADR 0169, D6).
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
@@ -126,6 +129,8 @@
 mod algorithm_terms;
 pub mod allowlist;
 pub mod apalache;
+#[cfg(feature = "cli")]
+pub mod attestation;
 pub mod behaviour;
 pub mod cbmc;
 pub mod costs;

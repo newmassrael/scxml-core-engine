@@ -40,12 +40,12 @@
 //! blocks written in, the pinned release and the version of the reader of
 //! Verus's output (docs/adr/0170, the amendment in order step 7).
 //!
-//! What is built is a machine's own namespace (`local`), written and read by
-//! the judges run on it. ADR 0169 D6's namespace of the integrator, whose
-//! records are signed by the executor that wrote them, the sample of records a
-//! judge recomputes, and certificates a small checker reads are not built: a
-//! record of the local namespace is a machine's memory of its own runs, and
-//! never evidence for another machine.
+//! This module is a machine's own namespace (`local`), written and read by
+//! the judges run on it: a record of it is a machine's memory of its own runs,
+//! and never evidence for another machine. ADR 0169 D6's namespace of the
+//! integrator, whose records are signed by the executor that wrote them, and
+//! the sample of records a judge recomputes, are [`super::attestation`]'s;
+//! certificates a small checker reads are not built.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -250,7 +250,7 @@ impl Record {
 }
 
 /// The name of the host, as its kernel gives it.
-fn host_name() -> Option<String> {
+pub(super) fn host_name() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|name| name.trim().to_string())

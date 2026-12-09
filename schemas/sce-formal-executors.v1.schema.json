@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-executors.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE executors of the integrator and revocations (wire schema v1)",
+  "description": "The Ed25519 public keys of the integrator's executors, the only keys whose signature makes a record of the discharge cache evidence (docs/adr/0169, D6 and the settlement of its open question 4), and what is revoked: an executor from the record a recomputation disagreed at, and a tool found unsound by its digest, every record of which is void. Written by hand and committed (this repository's at docs/formal/executors.json); the signing keys stay on the integrator's hosts. Authoritative reader is sce-build/src/formal/attestation.rs, which refuses a key it does not know, another version, a key id named twice, a public key that is not 32 bytes in lowercase hex, a revocation without its reason and a revoked tool named twice as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "executors",
+    "revoked_tools"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "The version of this format."
+    },
+    "executors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/executor"
+      }
+    },
+    "revoked_tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/revokedTool"
+      }
+    }
+  },
+  "definitions": {
+    "executor": {
+      "type": "object",
+      "required": [
+        "keyid",
+        "public_key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "keyid": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The id a signature of the executor names."
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Its Ed25519 public key, in lowercase hex."
+        },
+        "revoked_since": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The first of its records that is void: every record it signed from there on."
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Why it is revoked."
+        }
+      },
+      "dependencies": {
+        "revoked_since": [
+          "reason"
+        ],
+        "reason": [
+          "revoked_since"
+        ]
+      }
+    },
+    "revokedTool": {
+      "type": "object",
+      "required": [
+        "sha256",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 its pin admitted it by."
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Why it is found unsound."
+        }
+      }
+    }
+  }
+}

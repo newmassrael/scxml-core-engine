@@ -252,6 +252,10 @@
         # `a_grandfather_list_validates_against_the_wire_schema` compiles in
         # and holds to its schema and its reader.
         "docs/formal/grandfathered.json",
+        # The keys of the integrator's executors and the revocations
+        # (docs/adr/0169, D6), which
+        # `an_executors_file_validates_against_the_wire_schema` compiles in.
+        "docs/formal/executors.json",
         # The generated diff's renderer and the locator it resolves the
         # generator through, which
         # `a_change_shows_what_it_does_to_the_generated_code` copies into

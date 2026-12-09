@@ -317,6 +317,20 @@ pub enum FormalError {
         entries.join("; ")
     )]
     GrandfatherStale { list: String, entries: Vec<String> },
+
+    /// A record of the integrator's namespace of the discharge cache that no
+    /// executor of the integrator attests (`formal/discharge-unattested`;
+    /// docs/adr/0169, D6): signed by a key the executors file does not name,
+    /// signed more than once, or with a signature that does not verify. It is
+    /// advice, never evidence. `problems` says how.
+    #[error(
+        "{record}: no executor of the integrator attests the record: {}",
+        problems.join("; ")
+    )]
+    DischargeUnattested {
+        record: String,
+        problems: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -394,7 +408,8 @@ impl ToDiagnostics for FormalError {
             | FormalError::ImportChanged { .. }
             | FormalError::DischargeMismatch { .. }
             | FormalError::GrandfatherGrew { .. }
-            | FormalError::GrandfatherStale { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::GrandfatherStale { .. }
+            | FormalError::DischargeUnattested { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. }
             | FormalError::OutOfMemory { .. }
             | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
@@ -535,6 +550,11 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalGrandfatherStale,
                 entries.clone(),
                 Some(list.clone()),
+            ),
+            FormalError::DischargeUnattested { record, problems } => (
+                DiagnosticCode::FormalDischargeUnattested,
+                problems.clone(),
+                Some(record.clone()),
             ),
         };
         DiagnosticPayload {

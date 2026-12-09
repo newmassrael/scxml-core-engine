@@ -120,6 +120,13 @@ clap = { version = "4", features = ["derive"], optional = true }
 # the crate that reads it, so the program and its build-script client state one number. It
 # depends on nothing, and only the `cli` feature takes it.
 sce-codegen-build = { path = "../sce-codegen-build", optional = true }
+# The one Ed25519 of the workspace's hosts, which checks the signature of a discharge an executor
+# of the integrator attests (docs/adr/0169, D6, `formal::attestation`), and RustCrypto's base64
+# its envelope is written in. Only the `cli` feature takes them: the judge is the command
+# line's, and the crypto crate draws the operating system's randomness, which a browser build of
+# this crate has none of.
+sce-rust-crypto = { path = "../backends/rust/crypto", optional = true }
+base64ct = { version = "1.8", features = ["alloc"], optional = true }
 # ELF symbol-table reader for `addr2sce --pc` / `--hardfault`
 # (SCE Protocol-Synthesis RFC §synth-5-O). The spec's
 # resolution contract is PC -> function symbol -> sourcemap; the
@@ -191,7 +198,7 @@ sha2 = { workspace = true }
 # success as a validating one.
 default = ["xsd", "swift-reader"]
 xsd = ["libxml"]
-cli = ["clap", "object", "sce-codegen-build"]
+cli = ["clap", "object", "sce-codegen-build", "sce-rust-crypto", "base64ct"]
 # The Swift output for every build of a product line (ADR 0057 §10).
 swift-reader = ["tree-sitter", "tree-sitter-swift"]
 # The client of the fleet's REAPI action cache (`action::store::RemoteStore`)
@@ -2553,6 +2560,14 @@ required-features = ["cli"]
 [[test]]
 name = "the_grandfather_list_only_shrinks"
 path = "tests/the_grandfather_list_only_shrinks.rs"
+required-features = ["cli"]
+
+# Reads the integrator's namespace of the discharge cache through
+# `formal::attestation`, the `cli` feature's, and spawns `sce-codegen formal
+# obligations` for the keys it is held to.
+[[test]]
+name = "a_discharge_is_found_by_the_hash_of_what_it_read"
+path = "tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs"
 required-features = ["cli"]
 
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream

@@ -3941,6 +3941,7 @@ dependencies = [
 name = "sce-build"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "clap",
  "http",
  "jsonschema",
@@ -3957,6 +3958,7 @@ dependencies = [
  "rustix",
  "sce-codegen-build",
  "sce-decimal",
+ "sce-rust-crypto",
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",

@@ -3796,6 +3796,12 @@ pub enum DiagnosticCode {
     /// that makes it pass takes it off (docs/adr/0169, D9).
     #[serde(rename = "formal/grandfather-stale")]
     FormalGrandfatherStale,
+    /// A record of the integrator's namespace of the discharge cache that no
+    /// executor of the integrator attests: signed by a key the executors file
+    /// does not name, or by one whose signature does not verify
+    /// (docs/adr/0169, D6).
+    #[serde(rename = "formal/discharge-unattested")]
+    FormalDischargeUnattested,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5595,6 +5601,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalDischargeMismatch,
         FormalGrandfatherGrew,
         FormalGrandfatherStale,
+        FormalDischargeUnattested,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6083,6 +6090,7 @@ impl DiagnosticCode {
             FormalDischargeMismatch => Some("ADR 0169 D5"),
             FormalGrandfatherGrew => Some("ADR 0169 D9"),
             FormalGrandfatherStale => Some("ADR 0169 D9"),
+            FormalDischargeUnattested => Some("ADR 0169 D6"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7702,6 +7710,7 @@ impl DiagnosticCode {
             | FormalDischargeMismatch
             | FormalGrandfatherGrew
             | FormalGrandfatherStale
+            | FormalDischargeUnattested
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8560,6 +8569,7 @@ impl DiagnosticCode {
             FormalDischargeMismatch => "formal/discharge-mismatch",
             FormalGrandfatherGrew => "formal/grandfather-grew",
             FormalGrandfatherStale => "formal/grandfather-stale",
+            FormalDischargeUnattested => "formal/discharge-unattested",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26417,6 +26427,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:e89d3decaaa1add9","code":"formal/grandfather-stale","stage":"formal","spec":"ADR 0169 D9","message":"docs/formal/grandfathered.json: 1 stale entr(y/ies): inductive:lamp.scxml:/scxml:Safe:On: grandfathered, and it passes now: take it off the list","actual":"docs/formal/grandfathered.json"}"#,
             ),
+            (
+                "formal/discharge-unattested",
+                FormalError::DischargeUnattested {
+                    record: "/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json".into(),
+                    problems: vec![r#"is signed by "laptop", which is no executor of the integrator: a record it signs is advice, never evidence"#.into()],
+                },
+                r#"{"v":1,"id":"fnv1a:4654ec09ce2c0af0","code":"formal/discharge-unattested","stage":"formal","spec":"ADR 0169 D6","message":"/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json: no executor of the integrator attests the record: is signed by \"laptop\", which is no executor of the integrator: a record it signs is advice, never evidence","actual":"/cache/judged/4c/4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c.json"}"#,
+            ),
         ]
     }
 
@@ -28070,6 +28088,9 @@ mod tests {
             | FormalGrandfatherGrew
             // The repair is the list's: take the entry off: no candidate list.
             | FormalGrandfatherStale
+            // The repair is the integrator's: discharge the obligation on one of
+            // its executors: no candidate list.
+            | FormalDischargeUnattested
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -29169,6 +29190,7 @@ mod tests {
                 | FormalDischargeMismatch
                 | FormalGrandfatherGrew
                 | FormalGrandfatherStale
+                | FormalDischargeUnattested
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -29467,9 +29489,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            748,
+            749,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 748 distinct variants to match the DiagnosticCode \
+             expected 749 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30502,6 +30524,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | FormalDischargeMismatch
             | FormalGrandfatherGrew
             | FormalGrandfatherStale
+            | FormalDischargeUnattested
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.
