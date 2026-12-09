@@ -18741,6 +18741,14 @@ fn cmd_formal(judge: FormalCommand) {
         }
     }
 
+    // Each run of TLC is shown as it starts and as its search goes on, on
+    // stderr, where the human form shows what a long judgement does as it
+    // goes; the form of records leaves stderr to records alone and stdout to
+    // the answer (SCE_ERROR_CONTRACT.md §10.2).
+    if matches!(current_error_format(), ErrorFormat::Human) {
+        crate::formal::progress::show_with(|line| eprintln!("{line}"));
+    }
+
     match judge {
         FormalCommand::Models {
             manifest,

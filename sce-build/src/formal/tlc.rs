@@ -61,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::toolchain::{self, Toolchain};
-use super::{ending, stage_modules, FormalError, MemoryLimit, WorkDir};
+use super::{ending, progress, stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// TLC's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -630,16 +630,19 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         tool: "a working directory".to_string(),
         detail: format!("cannot create {}: {e}", temporary.display()),
     })?;
-    let ran =
-        ending::output(&mut java_command(run, work.path()), &|_line: &str| {}).map_err(|e| {
-            FormalError::ToolUnavailable {
-                tool: "Java".to_string(),
-                detail: format!(
-                    "cannot run the pinned runtime's {}: {e}",
-                    run.tools.java.display()
-                ),
-            }
-        })?;
+    // Each run is shown as it starts, and what TLC says of how far its
+    // search has gone as it says it (`super::progress`).
+    let number = progress::tlc_started(run.module, run.config_name);
+    let ran = ending::output(&mut java_command(run, work.path()), &|line: &str| {
+        progress::tlc_printed(number, line)
+    })
+    .map_err(|e| FormalError::ToolUnavailable {
+        tool: "Java".to_string(),
+        detail: format!(
+            "cannot run the pinned runtime's {}: {e}",
+            run.tools.java.display()
+        ),
+    })?;
     let graph = if run.write_graph {
         std::fs::read_to_string(work.path().join("graph.dot")).ok()
     } else {

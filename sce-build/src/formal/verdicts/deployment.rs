@@ -109,7 +109,13 @@ pub fn judge(
         (report_to.out)(&format!("{PROGRESS_LINE}: {}", written.fair.join("; ")));
     }
     let mut verdicts = Vec::with_capacity(written.guarantees.len());
-    for guarantee in &written.guarantees {
+    for (at, guarantee) in written.guarantees.iter().enumerate() {
+        let _step = crate::formal::progress::step(format!(
+            "guarantee {} of {}, {}",
+            at + 1,
+            written.guarantees.len(),
+            guarantee.req
+        ));
         let mut verdict = runner.verdict(guarantee.judged, &guarantee.operator, &holding)?;
         if verdict.holds() {
             for stronger in &guarantee.strengthened {

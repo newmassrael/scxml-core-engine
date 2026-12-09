@@ -1860,6 +1860,15 @@ pub fn check(
     let mut judged_runs = 0usize;
     let mut recorded: Vec<(String, Measured)> = Vec::new();
     let mut recorded_subsets: Vec<houdini::Recorded> = Vec::new();
+    // The runs this judgement makes, which each run's line counts among.
+    let taken_runs = manifest
+        .models
+        .iter()
+        .filter(|model| options.only.is_none_or(|only| only == model.module))
+        .flat_map(|model| model.runs.iter().map(move |run| (model, run)))
+        .filter(|(model, run)| mine.contains(&(model.module.clone(), run.config.clone())))
+        .count();
+    let mut runs_started = 0usize;
     for (model_at, model) in manifest.models.iter().enumerate() {
         if options.only.is_some_and(|only| only != model.module) {
             continue;
@@ -1869,6 +1878,8 @@ pub fn check(
                 continue;
             }
             judged_runs += 1;
+            runs_started += 1;
+            let _step = super::progress::step(format!("run {runs_started} of {taken_runs}"));
             let read_config = read(&formal.join(&run.config));
             // The events from outside the run states are given the model by a
             // module that extends it, which every run of this configuration
