@@ -110,7 +110,6 @@ class UnitTests(unittest.TestCase):
             self.m["mesh-16.7"]["title"], "`error.communication` raise policy"
         )
 
-    @unittest.skipUnless(MESH_MD.exists(), "SCE_MESH.md missing")
     def test_real_doc_ids_numeric_and_citation_safe(self):
         manifest = conv.convert(MESH_MD.read_text(encoding="utf-8"), "GENERATED.md")
         self.assertGreater(len(manifest), 0)
@@ -120,7 +119,6 @@ class UnitTests(unittest.TestCase):
             # condition the §-citation extractor requires to keep the dot.
             self.assertRegex(leaf, r"^[0-9]+(\.[0-9]+)*$", e["section_id"])
 
-    @unittest.skipUnless(MESH_MD.exists(), "SCE_MESH.md missing")
     def test_real_doc_parent_refs_resolve_no_dups(self):
         manifest = conv.convert(MESH_MD.read_text(encoding="utf-8"), "GENERATED.md")
         ids = [e["section_id"] for e in manifest]
@@ -132,7 +130,6 @@ class UnitTests(unittest.TestCase):
 
 
 @unittest.skipUnless(MNEMOSYNE_CLI, skip_reason())
-@unittest.skipUnless(MESH_MD.exists(), "SCE_MESH.md missing")
 class ClosedLoopTest(unittest.TestCase):
     """mesh manifest -> real import-sections (namespace=mesh) -> §mesh cited in
     code -> validate-code-refs. Proves the mesh ids survive the extractor whole

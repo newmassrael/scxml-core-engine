@@ -176,7 +176,6 @@ class UnitTests(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(SNAPSHOT.exists(), "vendored TOSA snapshot missing")
 class SnapshotTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -232,7 +231,6 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(f"{m.group('ns')}-{m.group('leaf')}", sid)
 
 
-@unittest.skipUnless(SNAPSHOT.exists() and STORE.exists(), "TOSA snapshot or store missing")
 class StoreLockstep(unittest.TestCase):
     def test_the_store_holds_what_the_converter_derives(self):
         sections, scanner = conv.convert(SNAPSHOT.read_text(encoding="utf-8"))
@@ -264,7 +262,6 @@ class StoreLockstep(unittest.TestCase):
 
 
 @unittest.skipUnless(MNEMOSYNE_CLI, skip_reason())
-@unittest.skipUnless(SNAPSHOT.exists(), "vendored TOSA snapshot missing")
 class ClosedLoopTest(unittest.TestCase):
     def test_cited_ids_survive_the_extractor_whole(self):
         sections, _ = conv.convert(SNAPSHOT.read_text(encoding="utf-8"))

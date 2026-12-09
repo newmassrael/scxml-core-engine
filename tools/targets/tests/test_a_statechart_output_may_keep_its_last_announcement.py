@@ -26,8 +26,7 @@ from jsonschema import Draft202012Validator
 from sce_author.pack import load_pack
 from sce_author.verify import verify
 
-from tests.support import (CHIME_FIXTURE, Working, codegen_is_built, compiler,
-                           runtime_is_present)
+from tests.support import CHIME_FIXTURE, Working, codegen_is_built, compiler
 
 
 class Chime(Working):
@@ -79,7 +78,6 @@ class TheKeepingIsPlacedInTheInterface(Chime):
 
 @unittest.skipUnless(codegen_is_built(), "the product's code generator is not built in this tree")
 @unittest.skipUnless(compiler(), "no C++ compiler")
-@unittest.skipUnless(runtime_is_present(), "the runtime sources and headers are not in this tree")
 class TheLibraryKeepsTheAnnouncement(Chime):
     def test_it_passes_where_verify_passes_and_counts_what_was_never_announced(self):
         self.assertEqual(set(), self.failed_in_verify())
