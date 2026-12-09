@@ -10370,12 +10370,16 @@ mod tests {
         );
     }
 
-    /// The C++ refusals that are not the build-time ones every backend shares:
-    /// a `#_scxml_` session a machine with no script engine cannot compare
-    /// its own id with, and a delayed send to the parent of a machine a mesh
-    /// peer invokes. Each ends its block on every path, so nothing after it
-    /// is written — not the delivery, not the check of a `<param>` that could
-    /// not be read, and not the list's next element.
+    /// A delayed send to the parent of a machine a mesh peer invokes is a C++
+    /// refusal that is not one of the build-time ones every backend shares: it
+    /// ends its block on every path, so nothing after it is written — not the
+    /// delivery, not the check of a `<param>` that could not be read, and not
+    /// the list's next element. A `#_scxml_<id>` session, which a machine
+    /// with no script engine once refused whatever its id, is routed by
+    /// `engine.sendToTarget` as a `targetexpr` is (docs/adr/0214, the
+    /// amendment of 2026-12-09): its refusal is a run-time answer, so the
+    /// element after it is written, and nothing is written after a
+    /// terminating statement either way.
     #[test]
     fn cpp_writes_nothing_after_a_send_no_route_reaches() {
         let session = r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -10399,13 +10403,19 @@ mod tests {
             "statements after a terminating statement: {unreachable:?}\n{cpp}"
         );
         assert!(
-            cpp.contains("names a session this processor cannot reach"),
-            "the send still raises\n{cpp}"
+            cpp.contains("<send> target names a session this processor cannot reach"),
+            "the send still raises when the session is not reached\n{cpp}"
+        );
+        assert!(
+            cpp.lines()
+                .any(|line| line.contains("engine.sendToTarget(")
+                    && line.contains("\"#_scxml_other\"")),
+            "the written session target is routed as a computed one\n{cpp}"
         );
         assert_eq!(
             raises_of(&cpp, "engine.raise(", "(Event::Never)"),
-            0,
-            "an element after the send\n{cpp}"
+            1,
+            "the element after a send whose refusal is a run-time answer\n{cpp}"
         );
 
         let delayed = r##"<?xml version="1.0" encoding="UTF-8"?>

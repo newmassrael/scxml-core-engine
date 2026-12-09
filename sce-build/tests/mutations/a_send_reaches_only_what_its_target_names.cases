@@ -71,11 +71,17 @@ edit("tools/codegen/templates/actions/send.jinja2",
 PY
 
 # ── C++ AOT: any session id reads as this one ──────────────────────
+#
+# A written session target is handed to `engine.sendToTarget` as written,
+# whose classifier reaches this session only for its own id; handing it the
+# bare `#_scxml_` instead reads every id as this one.
 
 mutation_case "the C++ AOT delivers to itself an event addressed to another session" <<'PY'
 edit("tools/codegen/templates/actions/send.jinja2",
-     """if (sessionId_.value_or("") != "{{ action.target | slice_from(8) | escape_cpp }}") {""",
-     """if (sessionId_.value_or("") == "{{ action.target | slice_from(8) | escape_cpp }}") {""")
+     """{% else %}"{{ action.target | escape_cpp }}"{% endif %},
+                                            {{ own_session_cpp }},""",
+     """{% else %}"#_scxml_"{% endif %},
+                                            {{ own_session_cpp }},""")
 PY
 
 # ── C11: the child gets the event but not its payload ──────────────

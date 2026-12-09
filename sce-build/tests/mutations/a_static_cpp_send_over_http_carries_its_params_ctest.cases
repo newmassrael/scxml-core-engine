@@ -39,6 +39,6 @@ PY
 
 mutation_case "a BasicHTTP request is handed no pairs" <<'PY'
 edit("tools/codegen/templates/actions/send.jinja2",
-     "{% endif %}, params, sendId);\n{% endif %}\n{% elif action.targetexpr and (action.event or dyn_event) %}",
-     "{% endif %}, std::map<std::string, std::vector<std::string>>{}, sendId);\n{% endif %}\n{% elif action.targetexpr and (action.event or dyn_event) %}")
+     "{% endif %}, params, sendId);\n{% endif %}\n{% elif (action.targetexpr or session_target) and (action.event or dyn_event) %}",
+     "{% endif %}, std::map<std::string, std::vector<std::string>>{}, sendId);\n{% endif %}\n{% elif (action.targetexpr or session_target) and (action.event or dyn_event) %}")
 PY

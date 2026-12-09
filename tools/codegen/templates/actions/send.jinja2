@@ -348,6 +348,12 @@ engine.raiseExternal({{ event_cpp }}, eventData, std::nullopt, {{ target_cpp }})
    holds one sends with its published location as the origin even when no
    script engine binds `_event` (docs/adr/0090). #}
 {% set holds_session_id = model.needs_script_engine or model.invokes | scxml or model.invokes | hybrid or model.invokes | scxml_remote or static_saved_shape or model.host_invoker_types %}
+{# §scxml-C-1: this session's own id, which a target naming a session is read
+   against: the script engine's session, else the id the machine binds — every
+   machine that holds one, and every `sce-static` root, which binds one whether
+   or not it saves (`state_machine_inl.jinja2` defines `sessionIdText` for
+   them) — else none. #}
+{% set own_session_cpp = 'sessionId_.value_or("")' if (model.needs_script_engine or model.needs_event_origin) else ('sessionIdText()' if (holds_session_id or model.datamodel == "sce-static") else '""') %}
 {% set dyn_event = action.eventexpr and not action.event %}
 {% set is_http = action.send_type == 'http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor' %}
 {% set event_name_cpp = 'eventName' if dyn_event else '"' ~ action.event ~ '"' %}
@@ -653,27 +659,12 @@ engine.raise(Engine::EventWithMetadata::platformError(
 {% else %}
 {# ── The payload ── #}
 {{ send_event_data(action, model, block_end) }}
-{% set session_target = not action.targetexpr and action.target.startswith('#_scxml_') %}
-{% if session_target and action.target != '#_scxml_' %}
-// W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only one this
-// processor reaches by that name is its own. Any other is not reachable:
-// error.communication, nothing delivered, the block ended (W3C SCXML 4.9).
-{% if has_script %}
-if (sessionId_.value_or("") != "{{ action.target | slice_from(8) | escape_cpp }}") {
-{% else %}
-{
-{% endif %}
-    engine.raise(Engine::EventWithMetadata::platformError(
-        Event::Error_communication, ::SCE::Common::ErrorReason::TargetUnreachable, "<send target='{{ action.target | escape_cpp }}'> names a session this processor cannot reach", sendId));
-    {{ block_end or 'return;' }}
-}
-{# With no script engine there is no session id to compare, so the block
-   above ends the element on every path: nothing after it is emitted — not
-   the delivery, and not the list's next element (`block_flow`). #}
-{% if not has_script %}
-{% set block_flow.ended = true %}
-{% endif %}
-{% endif %}
+{# §scxml-C-1: a written target that names a session by its id, `#_scxml_<id>`
+   or a published `sce://scxml/<id>`, is routed by `engine.sendToTarget` as a
+   `targetexpr` is, so it is read by the one `SendHelper::classifyTarget` and
+   reaches this session, the parent or a running child as the same value
+   computed does (docs/adr/0214, the amendment of 2026-12-09). #}
+{% set session_target = not action.targetexpr and (action.target.startswith('#_scxml_') or action.target.startswith('sce://scxml/')) %}
 {% if not block_flow.ended %}
 {# ── The delivery ── #}
 {% if not action.targetexpr and action.target == '#_parent' %}
@@ -861,24 +852,25 @@ engine.scheduleHttpSend({% if action.targetexpr %}dynamicTarget{% else %}"{{ act
 {% else %}
 engine.performHttpSend({% if action.targetexpr %}dynamicTarget{% else %}"{{ action.target }}"{% endif %}, {{ event_name_cpp }}, {% if action.native_content_value %}contentText{% elif action.contentexpr and not (action.params or action.namelist or action.content) %}eventData{% else %}{{ action.content | cpp_text_expr }}{% endif %}, params, sendId);
 {% endif %}
-{% elif action.targetexpr and (action.event or dyn_event) %}
+{% elif (action.targetexpr or session_target) and (action.event or dyn_event) %}
 {% if dyn_event %}
 if (sendEvent) {
 {% endif %}
 {
     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
     // the same value written in `target` is, at once or after the delay, by
-    // the table SendHelper::classifyTarget holds for every C++ path.
-    const auto routed = engine.sendToTarget({{ event_enum_cpp }}, {{ event_name_cpp }}, dynamicTarget,
-                                            {% if has_script %}sessionId_.value_or(""){% else %}""{% endif %},
+    // the table SendHelper::classifyTarget holds for every C++ path. A written
+    // target that names a session by its id is routed by it too.
+    const auto routed = engine.sendToTarget({{ event_enum_cpp }}, {{ event_name_cpp }}, {% if action.targetexpr %}dynamicTarget{% else %}"{{ action.target | escape_cpp }}"{% endif %},
+                                            {{ own_session_cpp }},
                                             {% if has_delay %}delayUs{% else %}std::chrono::microseconds{0}{% endif %},
                                             sendId, eventData, {% if has_script %}sessionId_.value_or(""){% else %}""{% endif %});
     if (routed == Engine::TargetSendOutcome::Unsupported) {
-{{ send_arg_error('SendTargetInvalid', "<send> targetexpr produced a value that is not a target", block_end, '        ') }}
+{{ send_arg_error('SendTargetInvalid', "<send> targetexpr produced a value that is not a target" if action.targetexpr else "<send> target is not a target", block_end, '        ') }}
     }
     if (routed == Engine::TargetSendOutcome::Unreachable) {
         engine.raise(Engine::EventWithMetadata::platformError(
-            Event::Error_communication, ::SCE::Common::ErrorReason::TargetUnreachable, "<send> targetexpr names a session this processor cannot reach", sendId));
+            Event::Error_communication, ::SCE::Common::ErrorReason::TargetUnreachable, "<send> {{ 'targetexpr' if action.targetexpr else 'target' }} names a session this processor cannot reach", sendId));
         {{ block_end or 'return;' }}
     }
 }
