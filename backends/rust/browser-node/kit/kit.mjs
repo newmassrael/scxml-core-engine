@@ -364,6 +364,50 @@ const CASES = [
     },
   },
   {
+    // ADR 0152 D7 and D6, of the store alone: what the core holds of its subscriptions is kept
+    // with what was presented of the values, in one transaction, under the incarnation the store
+    // holds; what was kept while it held none is kept under the incarnation it then takes; and a
+    // fence of that incarnation deletes it, answering the values it presented.
+    name: "what is held of the values is kept under the incarnation",
+    async run(env) {
+      const store = await env.platform().openStore(storeName(OPEN, unique(env)));
+      try {
+        check((await store.restored()).values === null, "a new store holds values");
+        await store.keepNonce("n1");
+        await store.keepValues("h1", [["board", { id: 1 }]]);
+        await store.keepOffer("5", "n1");
+        const taken = await store.restored();
+        check(
+          taken.membership.incarnation === "5" && taken.values?.incarnation === "5" && taken.values.held === "h1",
+          `what was held before the join is not kept under its incarnation: ${JSON.stringify(taken)}`,
+        );
+        await store.keepValues("h2", [
+          ["board", { id: 2 }],
+          ["chat", { id: 3 }],
+        ]);
+        await store.keepValues("h3", [["chat", null]]);
+        const { values } = await store.restored();
+        check(
+          values.held === "h3" && JSON.stringify(values.presented) === JSON.stringify({ board: { id: 2 } }),
+          `the store does not present what was kept last: ${JSON.stringify(values)}`,
+        );
+        const stale = await store.keepFenced("4");
+        check(
+          !stale.ended && (await store.restored()).values !== null,
+          "the fence of another incarnation deleted the values",
+        );
+        const fenced = await store.keepFenced("5");
+        check(
+          fenced.ended && fenced.values.length === 1 && fenced.values[0] === "board",
+          `the fence did not answer the values it deleted: ${JSON.stringify(fenced.values)}`,
+        );
+        check((await store.restored()).values === null, "the store kept the values of the incarnation a fence ended");
+      } finally {
+        store.close();
+      }
+    },
+  },
+  {
     // D5, BrowserNode.tla's `PNonce` and `PJoin`: two pages that both believe they hold the lock
     // both speak and both join, with the one nonce the store kept first, so the server offers
     // them one incarnation, which the store takes once, and neither fences the other: they lose

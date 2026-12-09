@@ -10,6 +10,8 @@
 // shell's IndexedDB store's is: what it reads and what it writes in one turn of the event loop.
 // In a browser the kit runs on the platform's own.
 
+import { heldWith } from "../js/node.mjs";
+
 /** What a store that holds no membership holds. */
 const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
 
@@ -19,7 +21,7 @@ export function memoryStores() {
   return async (name) => {
     let held = stores.get(name);
     if (!held) {
-      held = { pair: undefined, outbox: new Map(), next: 1, membership: NO_MEMBERSHIP };
+      held = { pair: undefined, outbox: new Map(), next: 1, membership: NO_MEMBERSHIP, values: null };
       stores.set(name, held);
     }
     return memoryStore(held);
@@ -56,6 +58,12 @@ function memoryStore(held) {
     async membership() {
       return { ...held.membership };
     },
+    async restored() {
+      return { membership: { ...held.membership }, values: structuredClone(held.values) };
+    },
+    async keepValues(heldText, changes) {
+      held.values = heldWith(held.values, held.membership.incarnation, heldText, structuredClone(changes));
+    },
     async keepNonce(nonce) {
       if (held.membership.incarnation === null && held.membership.nonce === null) {
         held.membership = { incarnation: null, nonce };
@@ -68,6 +76,7 @@ function memoryStore(held) {
         return { kept: { ...membership }, recorded: false };
       }
       held.membership = { incarnation, nonce: null };
+      if (held.values?.incarnation === null) held.values = { ...held.values, incarnation };
       for (const entry of held.outbox.values()) {
         if (entry.incarnation === null) entry.incarnation = incarnation;
       }
@@ -75,9 +84,14 @@ function memoryStore(held) {
     },
     async keepFenced(incarnation) {
       if (held.membership.incarnation !== incarnation) {
-        return { kept: { ...held.membership }, ended: false, dropped: [] };
+        return { kept: { ...held.membership }, ended: false, dropped: [], values: [] };
       }
       held.membership = NO_MEMBERSHIP;
+      let values = [];
+      if (held.values?.incarnation === incarnation) {
+        values = Object.keys(held.values.presented);
+        held.values = null;
+      }
       const dropped = [];
       for (const [number, entry] of [...held.outbox]) {
         if (entry.incarnation === incarnation) {
@@ -85,7 +99,7 @@ function memoryStore(held) {
           held.outbox.delete(number);
         }
       }
-      return { kept: { ...held.membership }, ended: true, dropped };
+      return { kept: { ...held.membership }, ended: true, dropped, values };
     },
     async release(numbers) {
       for (const number of numbers) held.outbox.delete(number);
