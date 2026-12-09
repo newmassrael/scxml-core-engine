@@ -8,8 +8,8 @@
 - Amends: nothing a document says. ADR 0108 D3 and D6 keep every read and statement as they are; this record decides
   how a lane lowers them.
 - Scope: the generator's analysis of an algorithm's body (lane-independent), the Rust runtime's map
-  (`sce_portable_bytes::map`) and the Rust lowering of an algorithm's map reads and puts. C11 is step 4; the
-  Interpreter and the heap lanes are not changed (D5).
+  (`sce_portable_bytes::map`) and the Rust lowering of an algorithm's map reads and puts, and the same for C11
+  (`sce/forge/map.h`, step 4, built 2026-12-09). The Interpreter and the heap lanes are not changed (D5).
 - Related: ADR 0108 (a map; D3 its reads and statements, D6 item 2 the proof a key is held, D8 no operation moves an
   entry), ADR 0154 D2 (an entry stays in its slot from the put that inserts it to the remove that takes it out).
 
@@ -102,6 +102,26 @@ would make every author do by hand what a compiler does for all of them.
 - What the generated code does is what it did: the same answers, the same outcome, the same failure where a read of an
   absent key fails (the read through `Vacant` answers `None`, which `found` fails as before).
 
+### D3a. The C11 runtime and lowering (built 2026-12-09)
+
+- **`sce_map_search_t`**, a value: the probe of the index the search made (the key's entry, or the cell an insert of
+  the key takes, or that the map has no cell for it) and the hash an insert keeps. `sce_map_find(map, key, feed)` makes
+  it, and through it `sce_map_found_holds(search)`, `sce_map_found_lookup(map, search)` (the `sce_map_found_t`
+  `sce_map_lookup` answers for the same key) and `sce_map_put_found(map, &search, key, key_size, value, value_size)`,
+  which writes the value at the entry (`REPLACED`) or inserts the key at the cell with the hash it kept, in every
+  storage and in a map whose type names its order (`INSERTED`, or `FULL` with the map and the search as they were),
+  and leaves the search naming the entry. `sce_map_holds`, `sce_map_lookup` and `sce_map_put` are these over a search
+  made at the call, so there is one probe and one insert.
+- Before the statement where a search is first made the body declares
+  `[const] sce_map_search_t sce_found_<n> = sce_map_find(&m, probe, feed);`, the probe and the feed those a read of
+  the key hands its lookup (the `has(m, k)` the search stands for, lowered as every `has` is), `const` where no put
+  goes through it. `has(m, k)` is `sce_map_found_holds(sce_found_<n>)`, `m[k]` and `m[k].f` read the value
+  `sce_map_found_lookup` finds as their reads by key read `sce_map_lookup`'s (proven, or taken with its failure),
+  and the put is `sce_map_put_found` with the key and the value written as before.
+- The C runtime carries no debug check of the plan: its headers hold no `assert` on any target, the freestanding
+  ones among them. The plan is held by the generator's tests, and the runtime by a unit check that a search made once
+  answers, step by step, what a search made each time answers in every storage.
+
 ### D4. The analysis is the generator's, once, for every lane
 
 The analysis is one module of `sce-build` (`forge::map_searches`) over `AlgorithmStmt`, using what a statement
@@ -110,15 +130,15 @@ reads one plan. A lane that does not lowers every search as before.
 
 ### D5. Lanes
 
-Rust lands with this record. C11 follows (Order of work, step 4): `sce_map_find` and the reads and put through what it
-found, in `sce/forge/map.h`, lowered from the same plan. The Interpreter's `Map` and the heap lanes' maps search with
-their language's own map and are not changed.
+Rust lands with this record. C11 follows (Order of work, step 4, D3a): `sce_map_find` and the reads and put through
+what it found, in `sce/forge/map.h`, lowered from the same plan. The Interpreter's `Map` and the heap lanes' maps
+search with their language's own map and are not changed.
 
 ## Consequences
 
 - The consumer's rule above searches the table once on every path.
-- A generated Rust algorithm reads a `sce_found_<n>` local where it searched its map more than once; nothing a document,
-  a scenario or a saved state shows changes.
+- A generated Rust or C11 algorithm reads a `sce_found_<n>` local where it searched its map more than once; nothing a
+  document, a scenario or a saved state shows changes.
 - A wrong plan would be a wrong program, not a slow one: a debug build asserts the plan where it is used, and the
   analysis is held by tests of what it keeps available and what it kills.
 
@@ -141,4 +161,5 @@ their language's own map and are not changed.
 3. Rust: `MapFound`, `find`, the reads and the put through it, a set's; the lowering of D3; a test that a body which
    tests, reads and puts one key searches once, and that the conformance and the numerical reference run unchanged.
 4. C11: `sce_map_find` and the reads and put through it in `sce/forge/map.h`, lowered from the same plan, measured on
-   the consumer's C image before it lands.
+   the consumer's C image before it lands. Built 2026-12-09 (D3a); the measurement on the consumer's C image is the
+   integrating session's, not the build's, and is still owed before it lands.

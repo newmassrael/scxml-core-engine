@@ -50100,11 +50100,11 @@ fn lower_algorithm_body(
     let mut assigned: std::collections::HashSet<String> = std::collections::HashSet::new();
     collect_algorithm_assigned_roots(stmts, &mut assigned);
     let reads = crate::forge::algorithm_reads::names_read(stmts);
-    // docs/adr/0161, D3: a Rust body makes once a search of a map it would make
-    // again with nothing between that can move the key's entry.
+    // docs/adr/0161, D3 and D4: a body on a lane that holds maps, Rust or C11,
+    // makes once a search of a map it would make again with nothing between that
+    // can move the key's entry.
     let searches = cfg
         .maps
-        .and_then(HeldMaps::rust)
         .map(|maps| crate::forge::map_searches::SearchPlan::of(stmts, &|name| maps.holds(name)));
     let ctx = AlgorithmLowerCtx {
         lang: cfg.lang,
@@ -50513,15 +50513,20 @@ fn lower_algorithm_stmt_and_check(
     let ctx = match ctx.searches {
         Some(plan) => {
             for opened in plan.opened_before(s) {
-                lower_rust_map_stmt(
-                    RustMapItem::Search(opened),
-                    ctx,
-                    ctx.type_ctx,
-                    pad,
-                    indent,
-                    proven,
-                    out,
-                )?;
+                match ctx.maps {
+                    Some(HeldMaps::C11(_)) => {
+                        out.push_str(&c11_algorithm_map_search(opened, ctx, pad)?)
+                    }
+                    Some(HeldMaps::Rust(_)) | None => lower_rust_map_stmt(
+                        RustMapItem::Search(opened),
+                        ctx,
+                        ctx.type_ctx,
+                        pad,
+                        indent,
+                        proven,
+                        out,
+                    )?,
+                }
             }
             let through = plan.through(s).cloned().unwrap_or_default();
             if through == ctx.type_ctx.found {
@@ -50556,6 +50561,29 @@ fn lower_algorithm_stmt_and_check(
         out.push_str(&ctx.channel.check(pad));
     }
     Ok(())
+}
+
+/// The search `opened` a C11 algorithm makes once, before the statement that
+/// first makes it (docs/adr/0161, D3): a local of `sce_map_search_t` that holds
+/// what `sce_map_find` found of the map for the key, searched by the probe and
+/// the feed a read of the key hands its lookup
+/// ([`expr::transpile_c_map_search`]), read where the scope before the
+/// statement holds. The reads and the put of the key the plan reaches go through
+/// it, and a put through it writes it, so it is `const` only where none does.
+fn c11_algorithm_map_search(
+    opened: &crate::forge::map_searches::Opened,
+    ctx: &AlgorithmLowerCtx<'_>,
+    pad: &str,
+) -> Result<String, ForgeError> {
+    let source = format!("has({}, {})", opened.search.map, opened.search.key);
+    let site = ExpressionSite::new(&source, None);
+    let found = expr::transpile_c_map_search(&source, ctx.type_ctx, ctx.renames)
+        .map_err(|refusal| site.place(refusal))?;
+    let held = if opened.put_through { "" } else { "const " };
+    Ok(format!(
+        "{pad}{held}sce_map_search_t {} = {found};\n",
+        opened.local
+    ))
 }
 
 /// The place a statement writes an optional value of an enum or of a record to on
@@ -50903,10 +50931,26 @@ fn c11_algorithm_map_write(
                     .into())
                 }
             };
-            let call = format!(
-                "sce_map_put({}, &sce_key_, sizeof(sce_key_), {value})",
-                map.at
-            );
+            // docs/adr/0161, D3: a put through the search made once before it.
+            let through = ctx
+                .searches
+                .and_then(|plan| plan.through(s))
+                .and_then(|through| {
+                    crate::forge::map_searches::put_search(s, &|held| {
+                        ctx.maps.is_some_and(|maps| maps.holds(held))
+                    })
+                    .and_then(|search| through.get(&search))
+                });
+            let call = match through {
+                Some(local) => format!(
+                    "sce_map_put_found({}, &{local}, &sce_key_, sizeof(sce_key_), {value})",
+                    map.at
+                ),
+                None => format!(
+                    "sce_map_put({}, &sce_key_, sizeof(sce_key_), {value})",
+                    map.at
+                ),
+            };
             match outcome.as_deref().map(str::trim) {
                 Some(outcome) => {
                     text.push_str(&format!(
