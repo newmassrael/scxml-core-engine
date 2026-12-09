@@ -1901,8 +1901,10 @@ const ERROR_EXECUTION: &str = "error.execution";
 
 /// The event a send no target takes raises, on the internal queue, where the
 /// document declares it: the value its `targetexpr` computed is none its
-/// `sce:targets` declare, or names nothing.
-const ERROR_COMMUNICATION: &str = "error.communication";
+/// `sce:targets` declare, or names nothing. A product gives it a sender
+/// whose send to an instance the router has no room to bind
+/// (docs/adr/0214, the amendment of 2026-12-09, S18).
+pub const ERROR_COMMUNICATION: &str = "error.communication";
 
 /// The target that names the session's internal queue.
 const INTERNAL_TARGET: &str = "#_internal";
@@ -1915,8 +1917,10 @@ const UNDEFINED_TARGET: &str = "undefined";
 /// instance of an open machine (docs/adr/0113, D2).
 const INSTANCE_ROUTE: &str = "/{instance}";
 
-/// What a route of the Mesh begins with, the machine's name after it.
-const MESH_PREFIX: &str = "mesh://";
+/// What a route of the Mesh begins with, the machine's name after it, as
+/// the address of a session a product delivers an event from does
+/// (docs/adr/0214, the amendment of 2026-12-09, S14).
+pub const MESH_PREFIX: &str = "mesh://";
 
 /// The most characters of an instance's id (`origin_instance`,
 /// `backends/rust/runtime/src/helpers/send.rs`).
@@ -2042,10 +2046,18 @@ impl Carriage {
     /// The event `name` carrying no data and no origin, as a model writes it:
     /// an event the document raises, or the platform gives.
     pub fn event(self, name: &str) -> String {
+        self.event_from(name, NO_ORIGIN)
+    }
+
+    /// The event `name` carrying no data, from the origin `origin`, a TLA+
+    /// text: an event the platform gives that names where it comes from, as
+    /// the router's error.communication names the sender's machine
+    /// (docs/adr/0214, the amendment of 2026-12-09, S18).
+    pub fn event_from(self, name: &str, origin: &str) -> String {
         format!(
             "Variant({}, {})",
             tla_string(&event_tag(name)),
-            self.value("UNIT", NO_ORIGIN)
+            self.value("UNIT", origin)
         )
     }
 }

@@ -807,6 +807,10 @@ struct AsMember<'a> {
     /// it off their wires and never from the exploration: its table of names
     /// holds each, and none is an event the exploration gives none of.
     wired: &'a [String],
+    /// Whether the machine's events carry their origin whatever its document
+    /// reads: the product holds an open machine, or a member reads
+    /// `_event.origin` (docs/adr/0214, the amendment of 2026-12-09, S13).
+    originated: bool,
 }
 
 /// The module of `documents`' properties as [`write_meeting`] writes it, of
@@ -829,6 +833,7 @@ fn write_as(
             module: member.module,
             events: &exploration.outside,
             wired: member.wired,
+            originated: member.originated,
             given: document_model::Given {
                 manifest: &exploration_label,
                 payloads: &exploration.payloads,
