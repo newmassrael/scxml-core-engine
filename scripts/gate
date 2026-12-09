@@ -801,8 +801,9 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # set, and unable to look up name of current user", embed-vendor, 2026-12-02).
 #
 # A gate whose entry asks for more of its image than every gate gets
-# (`container_user_namespaces`, which lifts the seccomp filter so its cases
-# can make their own user and network namespaces) has the image started with
+# (`container_user_namespaces`, a seccomp profile that is Docker's default and
+# the two rules that let its cases make their own user and network namespaces)
+# has the image started with
 # the arguments `gate_table.py container-options <slug>` names, and no other
 # gate's image is.
 #
