@@ -220,6 +220,53 @@
                 "pattern": "^[0-9a-f]{64}$"
               }
             }
+          },
+          "state_bound": {
+            "description": "The bound of a statechart's state (docs/adr/0169, D2 item 4): the depth of its internal queue, read from the model the static lowering leaves, as the generator judges it where it writes the machine; absent for a document of another kind. `unbounded` is a loop that grows the queue or the macrostep, which the generator refuses (`obligation/state-unbounded`); `not-judged` names in `cause` the construct the bound does not count, or `lowering-refused`.",
+            "type": "object",
+            "required": [
+              "verdict"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "verdict": {
+                "enum": [
+                  "proven",
+                  "unbounded",
+                  "not-judged"
+                ]
+              },
+              "depth": {
+                "description": "The most events the internal queue holds, where proven.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "cause": {
+                "description": "`loop` where a loop grows the state; where it is not judged, what leaves it so.",
+                "enum": [
+                  "loop",
+                  "script-engine",
+                  "non-local-invoke",
+                  "finalize",
+                  "delayed-send",
+                  "computed-event",
+                  "unbounded-foreach",
+                  "uncounted-statement",
+                  "eventless-reads-event",
+                  "raises-after-internal-event",
+                  "past-queue-count",
+                  "guarded-internal-cycle",
+                  "eventless-cycle",
+                  "eventless-without-target",
+                  "lowering-refused"
+                ]
+              },
+              "reason": {
+                "description": "Why no depth is proven, in the bound's words.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }

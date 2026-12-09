@@ -83,10 +83,12 @@ use super::toolchain;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
 use crate::forge::model::{ForgeDocument, ForgeKind};
+use crate::internal_queue_bound::{InternalQueueBound, Unproven};
 use crate::manifest::DocumentKind;
 use crate::mesh::deploy::{
     parse_deploy, BindingConfig, DeliveryMode, OrderingRequirement, ReceiptMode,
 };
+use crate::model::SCXMLModel;
 use crate::DocumentLabel;
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
@@ -178,7 +180,7 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
     (
         "bounded",
         "ADR 0169 D2.4",
-        "derived by order steps 1 and 14: a parameter's bound and a machine's state",
+        "judged by the generator where it reads a parameter (order step 1) and where it writes a machine (order step 14, `obligation/state-unbounded`), a statechart's verdict in its `state_bound`, not a record here until order step 4 counts it",
     ),
     (
         "within-budget",
@@ -284,6 +286,96 @@ pub struct Document {
     /// are stated of, where the set holds an exploration that composes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composition: Option<CompositionRecord>,
+    /// The bound of a statechart's state (docs/adr/0169, D2 item 4), as the
+    /// generator judges it where it writes the machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_bound: Option<StateBound>,
+}
+
+/// What a state bound says of the machine's state: proven, a loop that grows
+/// it (the generator refuses the machine, `obligation/state-unbounded`), or
+/// not judged.
+pub const PROVEN: &str = "proven";
+/// See [`PROVEN`].
+pub const UNBOUNDED: &str = "unbounded";
+/// See [`PROVEN`].
+pub const NOT_JUDGED: &str = "not-judged";
+
+/// The cause of a state bound that is not judged because the static lowering
+/// refuses the document, which the generator then refuses on its own.
+pub const LOWERING_REFUSED: &str = "lowering-refused";
+
+/// The cause of a state that a loop grows.
+pub const LOOP: &str = "loop";
+
+/// The bound of a statechart's state (docs/adr/0169, D2 item 4): the depth of
+/// its internal queue, read from the model the static lowering leaves
+/// ([`InternalQueueBound::of_document`]), the reading the generator refuses a
+/// machine by. A construct the bound does not count leaves the state not
+/// judged, named by its cause, so a manifest never reads it as bounded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StateBound {
+    /// [`PROVEN`], [`UNBOUNDED`] or [`NOT_JUDGED`].
+    pub verdict: &'static str,
+    /// The most events the internal queue holds, where proven.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<usize>,
+    /// [`LOOP`] where a loop grows the state; where it is not judged, the
+    /// construct the bound does not count
+    /// ([`crate::internal_queue_bound::Uncounted::name`]) or
+    /// [`LOWERING_REFUSED`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<&'static str>,
+    /// Why no depth is proven, in the bound's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl StateBound {
+    /// The bound of `model`'s state, `model` as the parser and the analyzer
+    /// leave it.
+    pub fn of(model: &SCXMLModel) -> Self {
+        let unproven = |verdict, cause, reason| Self {
+            verdict,
+            depth: None,
+            cause: Some(cause),
+            reason: Some(reason),
+        };
+        match InternalQueueBound::of_document(model) {
+            Ok(InternalQueueBound::Proven { bound, .. }) => Self {
+                verdict: PROVEN,
+                depth: Some(bound),
+                cause: None,
+                reason: None,
+            },
+            Ok(InternalQueueBound::NotProven {
+                reason,
+                kind: Unproven::Loop,
+            }) => unproven(UNBOUNDED, LOOP, reason),
+            Ok(InternalQueueBound::NotProven {
+                reason,
+                kind: Unproven::Uncounted(cause),
+            }) => unproven(NOT_JUDGED, cause.name(), reason),
+            Err(refused) => unproven(NOT_JUDGED, LOWERING_REFUSED, refused.to_string()),
+        }
+    }
+
+    /// The line a person reads of the bound, below its document's.
+    fn line(&self) -> String {
+        let reason = self.reason.as_deref().unwrap_or_default();
+        match (self.verdict, self.depth, self.cause) {
+            (PROVEN, Some(depth), _) => format!(
+                "  bounded (ADR 0169 D2.4): the internal queue holds at most {depth} event(s)"
+            ),
+            (UNBOUNDED, _, _) => format!(
+                "  unbounded (ADR 0169 D2.4), refused by the generator as obligation/state-unbounded: {reason}"
+            ),
+            (_, _, cause) => format!(
+                "  not judged: bounded (ADR 0169 D2.4), {}: {reason}",
+                cause.unwrap_or_default()
+            ),
+        }
+    }
 }
 
 /// The module of the discharges a composition's obligations are stated of
@@ -494,6 +586,7 @@ pub fn derive(
                 source_hash,
                 model: None,
                 composition: None,
+                state_bound: None,
             });
             continue;
         }
@@ -541,6 +634,7 @@ pub fn derive(
                 kind,
                 model: None,
                 composition: None,
+                state_bound: None,
             });
             continue;
         }
@@ -619,6 +713,7 @@ pub fn derive(
             source_hash: document_hash,
             model: Some(record),
             composition: None,
+            state_bound: Some(StateBound::of(&model)),
         });
     }
     // docs/adr/0214, D15: the properties of a deployment with the one
@@ -1200,8 +1295,8 @@ fn semantics_digest() -> String {
 }
 
 /// The lines a person reads of `manifest`: each document with the count of
-/// its obligations, each obligation by its name and its statement, the kinds
-/// not derived, and the count of the whole.
+/// its obligations, a statechart's state bound, each obligation by its name
+/// and its statement, the kinds not derived, and the count of the whole.
 pub fn listing(manifest: &Manifest) -> Vec<String> {
     let mut lines = Vec::new();
     for document in &manifest.documents {
@@ -1241,6 +1336,9 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                 "{}: a document of sce:kind=\"{}\", of which no obligation is derived yet",
                 document.document, document.kind
             )),
+        }
+        if let Some(bound) = &document.state_bound {
+            lines.push(bound.line());
         }
         for obligation in of {
             match &obligation.why {
@@ -1383,7 +1481,7 @@ mod tests {
             held.validate(&valid).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 9] = [
+        let cases: [Mutation; 10] = [
             ("a manifest without the generator stamp", |m| {
                 m.as_object_mut()
                     .expect("a manifest is an object")
@@ -1402,6 +1500,12 @@ mod tests {
             ("a member the manifest does not have", |m| {
                 m["note"] = serde_json::json!("x");
             }),
+            (
+                "a state bound of a verdict the generator does not write",
+                |m| {
+                    m["documents"][0]["state_bound"]["verdict"] = serde_json::json!("maybe");
+                },
+            ),
             ("an obligation with no statement", |m| {
                 m["obligations"][0]
                     .as_object_mut()
@@ -1481,6 +1585,7 @@ mod tests {
         assert_eq!(manifest.documents.len(), 1);
         assert_eq!(manifest.documents[0].kind, "enum");
         assert!(manifest.documents[0].model.is_none());
+        assert!(manifest.documents[0].state_bound.is_none());
         assert_eq!(manifest.documents[0].source_hash.len(), 64);
     }
 
@@ -2313,6 +2418,95 @@ mod tests {
             Err(Unread::Formal(err)) => panic!("refused: {err}"),
         };
         assert!(guaranteeing.obligations.is_empty());
+    }
+
+    /// A `sce-static` statechart whose handler of `error.execution` counts
+    /// by `count`, read as `formal obligations` reads it.
+    fn counting(count: &str) -> SCXMLModel {
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="m">
+  <datamodel>
+    <data id="count" sce:type="uint8" expr="0"/>
+    <data id="errors" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="tick">
+      <assign location="count" expr="count + 1"/>
+    </transition>
+    <transition event="error.execution">
+      <assign location="errors" expr="{count}"/>
+    </transition>
+  </state>
+</scxml>"#
+        );
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(&text, "m")
+            .expect("parses");
+        crate::analyzer::analyze(&mut model, "m.scxml");
+        model
+    }
+
+    /// Turns red if a statechart's state bound reads a loop as anything but
+    /// unbounded, a proven depth as anything but proven, or a construct the
+    /// bound does not count as bounded: each verdict and its line
+    /// (`StateBound::of`, `StateBound::line`).
+    #[test]
+    fn a_statechart_carries_the_bound_of_its_state() {
+        let looping = StateBound::of(&counting("errors + 1"));
+        assert_eq!(looping.verdict, UNBOUNDED, "{looping:?}");
+        assert_eq!(looping.cause, Some(LOOP));
+        assert!(looping.line().contains("obligation/state-unbounded"));
+
+        let proven = StateBound::of(&counting("saturatingAdd(errors, 1)"));
+        assert_eq!(proven.verdict, PROVEN, "{proven:?}");
+        assert!(proven.depth.is_some());
+        assert!(proven.reason.is_none());
+        assert!(proven.line().starts_with("  bounded (ADR 0169 D2.4)"));
+
+        let mut scripted = counting("saturatingAdd(errors, 1)");
+        scripted.datamodel = crate::model::Datamodel::EcmaScript;
+        scripted.needs_script_engine = true;
+        let unjudged = StateBound::of(&scripted);
+        assert_eq!(unjudged.verdict, NOT_JUDGED, "{unjudged:?}");
+        assert_eq!(unjudged.cause, Some("script-engine"));
+        assert!(unjudged
+            .line()
+            .starts_with("  not judged: bounded (ADR 0169 D2.4), script-engine: "));
+    }
+
+    /// Turns red if the schema's causes of a state bound and the ones the
+    /// generator writes part: every cause the bound of the internal queue
+    /// names, a loop and a refused lowering, and no other.
+    #[test]
+    fn the_schema_names_every_cause_of_a_state_bound() {
+        let schema = schema();
+        let listed: std::collections::BTreeSet<&str> = schema["properties"]["documents"]["items"]
+            ["properties"]["state_bound"]["properties"]["cause"]["enum"]
+            .as_array()
+            .expect("the causes are an enumeration")
+            .iter()
+            .map(|cause| cause.as_str().expect("a cause is a text"))
+            .collect();
+        let written: std::collections::BTreeSet<&str> = crate::internal_queue_bound::Uncounted::ALL
+            .iter()
+            .map(|cause| cause.name())
+            .chain([LOOP, LOWERING_REFUSED])
+            .collect();
+        assert_eq!(listed, written);
+    }
+
+    /// Turns red if a statechart is listed without its state bound, or a
+    /// document of another kind with one.
+    #[test]
+    fn a_manifest_lists_a_statecharts_state_bound() {
+        let dir = WorkDir::new("obligations-state").expect("a scratch directory");
+        let manifest = lamp(&dir, no_limits());
+        let bound = manifest.documents[0]
+            .state_bound
+            .as_ref()
+            .expect("a statechart has a state bound");
+        assert!(listing(&manifest).contains(&bound.line()));
     }
 
     /// Turns red if a step's statement drops a parameter's range or the
