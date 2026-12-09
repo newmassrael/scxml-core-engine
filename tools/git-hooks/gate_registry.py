@@ -53,6 +53,7 @@ import io
 import json
 import os
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
@@ -109,6 +110,7 @@ from trigger_globs import (  # noqa: E402
     script_with_sources,
     searched_pathspecs_in,
     searched_reads,
+    shell_code,
     tracked_paths,
     workflow_paths,
 )
@@ -4246,6 +4248,204 @@ def bx_action_runs(repo_root: Path, kind: str = "actions") -> dict[str, str]:
     return runs
 
 
+# ── What an action that builds the generator reads ────────────────
+#
+# An action of bx.toml whose run builds or runs the generator compiles in every
+# file the generator witness names (`generator_witness_globs`: WITNESS_FILES,
+# WITNESS_TREES, RUN_TIME_TREE and RUN_TIME_SCHEMAS of GENERATOR_WITNESS). bx
+# keys the action's result on its `inputs`, so a member they leave out is an
+# edit after which the action hands back the result of the generator before it.
+# The inputs are written by hand, a block of them in each action, and the
+# witness grows in its own file: on 2026-12-09 every action but one missed the
+# eight modules of docs/formal the generator compiles in, the six crates it
+# links beside the runtime and the content model, and eight of them named the
+# Kotlin harness at a path it had left. Held here as a set inclusion, member by
+# member and file by file, so a member added to the witness without its line in
+# each block is refused by name.
+#
+# The one member left out on purpose is the generator's committed bootstrap:
+# the tree the action named for it writes, whose bytes are a function of what
+# every such action reads already (bx.toml, "WHAT LOOKS LIKE A READ-AFTER-WRITE
+# AND IS NOT ONE"). Naming it would put every action in that action's chain. A
+# bootstrap is held to be a witness member that its action writes, so the
+# exemption cannot outlive either.
+GENERATOR_BOOTSTRAP = {
+    "backends/rust/runtime/generated/**": "regen-runtime-rust",
+}
+# A cargo command's package (`-p sce-build`, `--package=sce-build`).
+_CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
+_CARGO_DEV_DEP_TABLE = re.compile(
+    r"^\[(?:target\.[^\]]+\.)?dev-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
+_CARGO_PACKAGE_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
+
+
+def bx_action_tables(repo_root: Path) -> dict[str, dict]:
+    """Each `[actions.<name>]` table of bx.toml, by name: its `run` and its
+    `inputs` and `outputs` patterns.
+
+    Read by its lines, as `bx_action_runs` reads the run: a run is one quoted
+    string on one line, and a list of patterns is on its line or one
+    double-quoted pattern a line up to the line that closes it, with comment
+    lines between them skipped.
+    """
+    tables: dict[str, dict] = {}
+    current = None
+    open_list = None
+    for raw in (repo_root / "bx.toml").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if open_list is not None:
+            tables[current][open_list].extend(re.findall(r'"([^"]*)"', line))
+            if line.endswith("]"):
+                open_list = None
+            continue
+        if line.startswith("["):
+            header = re.fullmatch(r"\[actions\.([A-Za-z0-9_.-]+)\]", line)
+            current = header.group(1) if header else None
+            if current is not None:
+                tables[current] = {"run": "", "inputs": [], "outputs": []}
+            continue
+        if current is None:
+            continue
+        pair = re.fullmatch(r"run\s*=\s*(['\"])(.*)\1", line)
+        if pair:
+            tables[current]["run"] = pair.group(2)
+            continue
+        listed = re.fullmatch(r"(inputs|outputs)\s*=\s*(.*)", line)
+        if listed:
+            key, value = listed.groups()
+            tables[current][key].extend(re.findall(r'"([^"]*)"', value))
+            if not value.endswith("]"):
+                open_list = key
+    return tables
+
+
+def cargo_package_dirs(repo_root: Path) -> dict[str, str]:
+    """The directory of each package of the workspace, by the name its
+    manifest's `[package]` table gives it (`sce-build`: `sce-build`)."""
+    dirs: dict[str, str] = {}
+    for manifest in cargo_workspace_manifests(repo_root):
+        try:
+            text = (repo_root / manifest).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        table = ""
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                table = stripped
+                continue
+            found = _CARGO_PACKAGE_NAME.match(line)
+            if table == "[package]" and found:
+                dirs[found.group(1)] = posixpath.dirname(manifest) or "."
+                break
+    return dirs
+
+
+def cargo_dev_path_deps(repo_root: Path, crate: str) -> list[str]:
+    """The directories of the path dependencies `crate/Cargo.toml` names
+    under `[dev-dependencies]`: what `cargo test` of the crate compiles
+    beside its dependencies (`cargo_path_deps`)."""
+    try:
+        text = (repo_root / crate / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    found: list[str] = []
+    in_deps = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_deps = bool(_CARGO_DEV_DEP_TABLE.match(stripped))
+            continue
+        if in_deps and not stripped.startswith("#"):
+            found.extend(posixpath.normpath(f"{crate}/{rel}")
+                         for rel in re.findall(r'\bpath\s*=\s*"([^"]+)"', stripped))
+    return found
+
+
+def builds_the_generator(repo_root: Path, run: str, tracked, packages) -> bool:
+    """Whether a run builds or runs the generator: the run line, or the code
+    of a script it names and of what that script sources
+    (`script_with_sources`), names the generator (`NAMES_THE_GENERATOR`) or
+    hands cargo a package whose build compiles the generator crate.
+
+    A package's dev-dependencies count as well as its dependencies: `cargo
+    test` compiles them, and naming more than a build reads costs the action a
+    result it could have kept, never a stale one.
+    """
+    texts = [run]
+    for script in named_files_in(run, tracked):
+        text = script_with_sources(repo_root, script, tracked)
+        if text is not None:
+            texts.append(shell_code(text))
+    for text in texts:
+        if NAMES_THE_GENERATOR.search(text):
+            return True
+        for package in _CARGO_PACKAGE.findall(text):
+            crate = packages.get(package)
+            if crate is None:
+                continue
+            crates = [crate] + cargo_path_deps(repo_root, crate) \
+                + cargo_dev_path_deps(repo_root, crate)
+            if "sce-build" in cargo_build_closure(repo_root, crates):
+                return True
+    return False
+
+
+def generator_action_input_failures(repo_root: Path, tables=None,
+                                    bootstrap=None) -> list[str]:
+    """What `an-action-that-builds-the-generator-reads-what-it-compiles-in`
+    refuses, as sentences: an action of `tables` (bx.toml's, by default)
+    whose run builds or runs the generator (`builds_the_generator`) and whose
+    inputs hold no pattern for a file the generator compiles in, read as the
+    witness members (`generator_witness_globs`) but those of `bootstrap`
+    (GENERATOR_BOOTSTRAP, by default), each tree as the tracked files under
+    it; and a bootstrap that is no witness member or that the action it names
+    does not write.
+    """
+    tables = bx_action_tables(repo_root) if tables is None else tables
+    bootstrap = GENERATOR_BOOTSTRAP if bootstrap is None else bootstrap
+    witness = generator_witness_globs(repo_root)
+    failures: list[str] = []
+    for glob, writer in sorted(bootstrap.items()):
+        if glob not in witness:
+            failures.append(
+                f"GENERATOR_BOOTSTRAP names {glob}, which the generator witness "
+                f"({GENERATOR_WITNESS}) does not, so it exempts nothing the "
+                f"generator compiles in")
+        elif glob not in tables.get(writer, {}).get("outputs", []):
+            failures.append(
+                f"GENERATOR_BOOTSTRAP leaves {glob} out of every action that "
+                f"builds the generator as what [actions.{writer}] writes, and "
+                f"that action does not write it")
+    members = [g for g in witness if g not in bootstrap]
+    trees = [g[:-3] for g in members if g.endswith("/**")]
+    under = tracked_paths(repo_root, *trees) if trees else []
+    tracked = set(tracked_paths(repo_root))
+    packages = cargo_package_dirs(repo_root)
+    for name, table in sorted(tables.items()):
+        if not builds_the_generator(repo_root, table["run"], tracked, packages):
+            continue
+        held = [glob_to_regex(p) for p in table["inputs"]]
+        for member in members:
+            if member.endswith("/**"):
+                paths = [p for p in under if p.startswith(member[:-2])] or [member]
+            else:
+                paths = [member]
+            missing = [p for p in paths if not any(r.match(p) for r in held)]
+            if missing:
+                more = f" and {len(missing) - 1} more" if len(missing) > 1 else ""
+                failures.append(
+                    f"[actions.{name}] builds or runs the generator, which "
+                    f"compiles in {member} ({GENERATOR_WITNESS}), and its inputs "
+                    f"hold no pattern for {missing[0]}{more}: bx keys the "
+                    f"action's result on its inputs, so after an edit of it the "
+                    f"action hands back the result of the generator before the "
+                    f"edit; name it in the action's generator block")
+    return failures
+
+
 def go_gates_by_scan(repo_root: Path) -> set[str]:
     """The gates whose own script runs a go command (GO_COMMAND)."""
     return {slug for slug in GATES
@@ -7549,6 +7749,83 @@ def self_test(repo_root: Path) -> int:
                     f"generator-schemas-select-alike: {slug} builds the "
                     f"generator, which {schema} is compiled into, and its "
                     f"trigger does not hold the schema")
+
+    # an-action-that-builds-the-generator-reads-what-it-compiles-in. bx keys an
+    # action's result on its inputs, and an action of bx.toml that builds or
+    # runs the generator compiles in every member of the generator witness, so
+    # its inputs hold each (`generator_action_input_failures`; "What an action
+    # that builds the generator reads" above). Held over bx.toml, after the
+    # reader is shown to find the actions that build it and none other, and
+    # then over a table of its own: actions that name every member pass, one
+    # without a member is refused for that member alone, an action that builds
+    # nothing is never asked, and a bootstrap no action writes is refused.
+    cases += 1
+    action_tables = bx_action_tables(repo_root)
+    every_tracked = set(tracked_paths(repo_root))
+    packages = cargo_package_dirs(repo_root)
+    building = sorted(name for name, table in action_tables.items()
+                      if builds_the_generator(repo_root, table["run"],
+                                              every_tracked, packages))
+    for name in ("regen-runtime-rust", "regen-formal-models",
+                 "regen-forge-goldens", "capture-cbor-pin"):
+        if name not in building:
+            failures.append(
+                f"generator-action-inputs: [actions.{name}] runs "
+                f"scripts/regen_all_committed_trees.sh or capture_cbor_pin.sh, "
+                f"which build the generator, and was not read as building it "
+                f"(read as building it: {building})")
+    for name in ("conformance-cases", "regen-mesh-https-corpora"):
+        if name in building:
+            failures.append(
+                f"generator-action-inputs: [actions.{name}] builds no generator "
+                f"and was read as building it")
+    if len(building) < 20:
+        failures.append(
+            f"generator-action-inputs: {len(building)} action(s) of bx.toml "
+            f"were read as building the generator, and 26 were when this case "
+            f"was written; the reader of bx.toml or of the scripts reads nothing")
+    failures.extend(f"generator-action-inputs: {f}"
+                    for f in generator_action_input_failures(repo_root, action_tables))
+    whole = [g for g in generator_witness_globs(repo_root)
+             if g not in GENERATOR_BOOTSTRAP]
+    writer = next(iter(GENERATOR_BOOTSTRAP.values()))
+    action_fixture = {
+        "fixture-script": {"run": "scripts/regen_all_committed_trees.sh x",
+                           "inputs": list(whole), "outputs": ["fixture/a/**"]},
+        "fixture-cargo": {"run": "cargo test -p sce-build --test x",
+                          "inputs": list(whole), "outputs": ["fixture/b/**"]},
+        "fixture-elsewhere": {"run": "python3 tests/forge/conformance/gen_cases.py",
+                              "inputs": [], "outputs": ["fixture/c/**"]},
+        writer: {"run": "true", "inputs": [],
+                 "outputs": list(GENERATOR_BOOTSTRAP)},
+    }
+    refused = generator_action_input_failures(repo_root, action_fixture)
+    if refused:
+        failures.append(
+            f"generator-action-inputs: actions that name every member of the "
+            f"generator witness were refused: {refused}")
+    action_fixture["fixture-script"]["inputs"].remove("docs/formal/Map.tla")
+    action_fixture["fixture-cargo"]["inputs"].remove("stdlib/**")
+    refused = generator_action_input_failures(repo_root, action_fixture)
+    expected_refusals = (("fixture-script", "docs/formal/Map.tla"),
+                         ("fixture-cargo", "stdlib/**"))
+    for name, member in expected_refusals:
+        if not any(f.startswith(f"[actions.{name}] ") and f" {member} (" in f
+                   for f in refused):
+            failures.append(
+                f"generator-action-inputs: [actions.{name}] builds the "
+                f"generator and its inputs leave out {member}, and the check "
+                f"did not refuse it: {refused}")
+    if len(refused) != len(expected_refusals):
+        failures.append(
+            f"generator-action-inputs: two members were left out of two "
+            f"actions and the check refused {len(refused)} time(s): {refused}")
+    del action_fixture[writer]
+    refused = generator_action_input_failures(repo_root, action_fixture)
+    if not any(f.startswith("GENERATOR_BOOTSTRAP ") for f in refused):
+        failures.append(
+            f"generator-action-inputs: the bootstrap's action writes nothing "
+            f"in the table and the exemption was not refused: {refused}")
 
     # an-entry-is-data. An entry is read, never run: literals and the names of
     # `ENTRY_NAMES` are its values, and anything else is refused, so an
