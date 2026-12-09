@@ -29,6 +29,8 @@ use crate::outbox::{
 };
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
+use crate::subscriptions::rules as subscription_rules;
+use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
@@ -159,6 +161,10 @@ struct Records {
     /// (module [`crate::membership`]), by the member's name.
     members: BTreeMap<String, Member>,
     offers: BTreeMap<String, Offer>,
+    /// The live subscriptions of members (module [`crate::subscriptions`]) by their incarnation
+    /// and number, and the highest number each incarnation made.
+    subscriptions: BTreeMap<(u64, u64), Subscription>,
+    subscriptions_highest: BTreeMap<u64, u64>,
     /// How far each reader of the journal has taken it in, by its name.
     readers: BTreeMap<String, u64>,
     /// The changelogs of published values (module [`crate::values`]): each one's head by what
@@ -195,6 +201,26 @@ fn drawn_identity() -> String {
 }
 
 impl Records {
+    /// Whether `member` stands under `incarnation` at `now_ms`.
+    fn stands_under(&self, member: &str, incarnation: u64, now_ms: u64) -> bool {
+        self.members.get(member).is_some_and(|held| {
+            held.incarnation == incarnation && judge::member_stands(held, now_ms)
+        })
+    }
+
+    /// Drop what the store holds of the subscriptions of `incarnation`, which ended.
+    fn end_subscriptions(&mut self, incarnation: u64) {
+        let numbers: Vec<(u64, u64)> = self
+            .subscriptions
+            .range((incarnation, 0)..=(incarnation, u64::MAX))
+            .map(|(place, _)| *place)
+            .collect();
+        for place in numbers {
+            self.subscriptions.remove(&place);
+        }
+        self.subscriptions_highest.remove(&incarnation);
+    }
+
     fn next_number(&mut self) -> u64 {
         self.last += 1;
         self.last
@@ -1202,10 +1228,14 @@ impl MembershipStore for MemoryStore {
                 records.members.insert(member.to_string(), renewed);
             }
             Judged::Confirm {
-                member: confirmed, ..
+                member: confirmed,
+                ended,
             } => {
                 records.members.insert(member.to_string(), confirmed);
                 records.offers.remove(member);
+                if let Some(ended) = ended {
+                    records.end_subscriptions(ended);
+                }
             }
             Judged::Refuse(_) => {}
         }
@@ -1238,8 +1268,9 @@ impl MembershipStore for MemoryStore {
             .collect();
         offers.sort();
         offers.truncate(limit);
-        for (_, name, _) in &members {
+        for (_, name, incarnation) in &members {
             records.members.remove(name);
+            records.end_subscriptions(*incarnation);
         }
         for (_, name) in &offers {
             records.offers.remove(name);
@@ -1266,6 +1297,7 @@ impl MembershipStore for MemoryStore {
             .collect();
         for gone in &ended {
             records.members.remove(&gone.member);
+            records.end_subscriptions(gone.incarnation);
         }
         Ok(ended)
     }
@@ -1856,6 +1888,99 @@ impl QueueStore for MemoryStore {
 
 /// The changelogs, kept beside the sessions so that a write keeps its state and its values under
 /// the one lock that is its transaction, and a read answers them at one version of the session.
+/// The subscriptions, kept beside the members whose incarnations they belong to, under the one
+/// lock that is a transaction.
+impl SubscriptionStore for MemoryStore {
+    fn subscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        named: Named<'_>,
+        max_subscriptions: u64,
+        now_ms: u64,
+    ) -> Result<Subscribing, Failure> {
+        let mut records = self.records();
+        let standing = records.stands_under(member, incarnation, now_ms);
+        let highest = records
+            .subscriptions_highest
+            .get(&incarnation)
+            .copied()
+            .unwrap_or(0);
+        let live = records
+            .subscriptions
+            .range((incarnation, 0)..=(incarnation, u64::MAX))
+            .count() as u64;
+        let judged = subscription_rules::subscribe(
+            standing,
+            highest,
+            records.subscriptions.get(&(incarnation, number)),
+            live,
+            number,
+            named,
+            max_subscriptions,
+        );
+        if let Some(highest) = judged.highest {
+            records.subscriptions_highest.insert(incarnation, highest);
+        }
+        if judged.make {
+            records.subscriptions.insert(
+                (incarnation, number),
+                Subscription {
+                    number,
+                    machine: named.machine.to_string(),
+                    key: named.key.to_string(),
+                    value: named.value.to_string(),
+                    viewer: named.viewer.to_string(),
+                },
+            );
+        }
+        Ok(judged.answer)
+    }
+
+    fn unsubscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, Failure> {
+        let mut records = self.records();
+        if !records.stands_under(member, incarnation, now_ms) {
+            return Ok(false);
+        }
+        let highest = records
+            .subscriptions_highest
+            .get(&incarnation)
+            .copied()
+            .unwrap_or(0);
+        records
+            .subscriptions_highest
+            .insert(incarnation, subscription_rules::ended(highest, number));
+        Ok(records
+            .subscriptions
+            .remove(&(incarnation, number))
+            .is_some())
+    }
+
+    fn subscriptions(
+        &self,
+        member: &str,
+        incarnation: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Subscription>, Failure> {
+        let records = self.records();
+        if !records.stands_under(member, incarnation, now_ms) {
+            return Ok(Vec::new());
+        }
+        Ok(records
+            .subscriptions
+            .range((incarnation, 0)..=(incarnation, u64::MAX))
+            .map(|(_, held)| held.clone())
+            .collect())
+    }
+}
+
 impl ValueStore for MemoryStore {
     fn changelog(&self, key: &str, of: Published<'_>) -> Result<Option<Changelog>, Failure> {
         let records = self.records();

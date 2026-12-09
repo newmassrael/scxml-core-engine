@@ -442,17 +442,18 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
-- **Its layout.** The database's `user_version` names the layout, `16` today. A file of layout `1` to `15` is brought to
-  `16` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `17` today. A file of layout `1` to `16` is brought to
+  `17` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
   earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
   keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
   layout 14 keeps what each fact was decided having read (ADR 0116, D5), and an entry of an earlier file read nothing;
   layout 15 keeps the changelogs of the values a session publishes to its subscribers (ADR 0152, D2), and an earlier
   file publishes none; layout 16 keeps the queues of store bindings and the store's identity (ADR 0182, D1 to D3), and
-  an earlier file is given an identity when it is brought to it and holds no queue. A file of a layout this build does
-  not know, or one that holds tables the store did not make, is refused. A later build that changes the layout makes a
-  rollback to an earlier build refuse the file: a build before layout 16 refuses a file this one opened.
+  an earlier file is given an identity when it is brought to it and holds no queue; layout 17 keeps the subscriptions
+  of members to the values sessions publish (ADR 0152, D3), and an earlier file holds none. A file of a layout this
+  build does not know, or one that holds tables the store did not make, is refused. A later build that changes the
+  layout makes a rollback to an earlier build refuse the file: a build before layout 17 refuses a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than

@@ -34,6 +34,8 @@ use crate::outbox::{
 };
 use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
+use crate::subscriptions::rules as subscription_rules;
+use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
     Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
@@ -46,7 +48,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 16;
+const LAYOUT_VERSION: i64 = 17;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -440,6 +442,26 @@ const LAYOUT_16: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// What layout 17 adds to layout 16: the subscriptions of members (ADR 0152, D3). A live
+/// subscription is a row by its incarnation and its number, naming the machine, the key of the
+/// session, the value and the viewer; the highest number each incarnation made is a row of its
+/// own, which outlives the subscriptions it counts. Both are deleted where the incarnation ends.
+const LAYOUT_17: &str = "
+    CREATE TABLE subscriptions (
+        incarnation INTEGER NOT NULL,
+        number INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        session TEXT NOT NULL,
+        value TEXT NOT NULL,
+        viewer TEXT NOT NULL,
+        PRIMARY KEY (incarnation, number)
+    ) WITHOUT ROWID;
+    CREATE TABLE subscription_heads (
+        incarnation INTEGER PRIMARY KEY NOT NULL,
+        highest INTEGER NOT NULL
+    );
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -542,9 +564,9 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 16] = [
+    const ADDITIONS: [&str; 17] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
-        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16,
+        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1213,6 +1235,74 @@ fn member_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<M
 }
 
 /// The offer that waits for `member`, whether or not it still stands.
+/// Whether `member` stands under `incarnation` at `now_ms`.
+fn stands_under(
+    connection: &Connection,
+    member: &str,
+    incarnation: u64,
+    now_ms: u64,
+) -> rusqlite::Result<bool> {
+    Ok(member_of(connection, member)?
+        .is_some_and(|held| held.incarnation == incarnation && judge::member_stands(&held, now_ms)))
+}
+
+/// Delete what the store holds of the subscriptions of `incarnation`, which ended.
+fn end_subscriptions(connection: &Connection, incarnation: u64) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached("DELETE FROM subscriptions WHERE incarnation = ?1")?
+        .execute((incarnation,))?;
+    connection
+        .prepare_cached("DELETE FROM subscription_heads WHERE incarnation = ?1")?
+        .execute((incarnation,))?;
+    Ok(())
+}
+
+/// The highest number `incarnation` made, 0 for none.
+fn highest_subscription(connection: &Connection, incarnation: u64) -> rusqlite::Result<u64> {
+    Ok(connection
+        .prepare_cached("SELECT highest FROM subscription_heads WHERE incarnation = ?1")?
+        .query_row((incarnation,), |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Keep `highest` as the highest number `incarnation` made.
+fn put_highest_subscription(
+    connection: &Connection,
+    incarnation: u64,
+    highest: u64,
+) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached(
+            "INSERT OR REPLACE INTO subscription_heads (incarnation, highest) VALUES (?1, ?2)",
+        )?
+        .execute((incarnation, highest))?;
+    Ok(())
+}
+
+/// The live subscription of `incarnation` numbered `number`.
+fn subscription_of(
+    connection: &Connection,
+    incarnation: u64,
+    number: u64,
+) -> rusqlite::Result<Option<Subscription>> {
+    connection
+        .prepare_cached(
+            "SELECT machine, session, value, viewer FROM subscriptions \
+             WHERE incarnation = ?1 AND number = ?2",
+        )?
+        .query_row((incarnation, number), |row| {
+            Ok(Subscription {
+                number,
+                machine: row.get(0)?,
+                key: row.get(1)?,
+                value: row.get(2)?,
+                viewer: row.get(3)?,
+            })
+        })
+        .optional()
+}
+
 fn offer_of(connection: &Connection, member: &str) -> rusqlite::Result<Option<Offer>> {
     connection
         .prepare_cached(
@@ -1903,12 +1993,16 @@ impl MembershipStore for SqliteStore {
         match &judged {
             Judged::Renew { member: renewed } => put_member(&transaction, member, renewed)?,
             Judged::Confirm {
-                member: confirmed, ..
+                member: confirmed,
+                ended,
             } => {
                 put_member(&transaction, member, confirmed)?;
                 transaction
                     .prepare_cached("DELETE FROM member_offers WHERE member = ?1")?
                     .execute((member,))?;
+                if let Some(ended) = ended {
+                    end_subscriptions(&transaction, *ended)?;
+                }
             }
             Judged::Refuse(_) => {}
         }
@@ -1945,6 +2039,7 @@ impl MembershipStore for SqliteStore {
             transaction
                 .prepare_cached("DELETE FROM members WHERE member = ?1")?
                 .execute((&ended.member,))?;
+            end_subscriptions(&transaction, ended.incarnation)?;
         }
         transaction
             .prepare_cached(
@@ -1984,6 +2079,7 @@ impl MembershipStore for SqliteStore {
                 transaction
                     .prepare_cached("DELETE FROM members WHERE member = ?1")?
                     .execute((&name,))?;
+                end_subscriptions(&transaction, held.incarnation)?;
                 ended.push(Ended {
                     member: name,
                     incarnation: held.incarnation,
@@ -3293,6 +3389,109 @@ fn keyed_of(
     statement
         .query_map(params, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect()
+}
+
+/// The subscriptions, in the same file as the members, so that one is made or read in the
+/// transaction that judges its incarnation.
+impl SubscriptionStore for SqliteStore {
+    fn subscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        named: Named<'_>,
+        max_subscriptions: u64,
+        now_ms: u64,
+    ) -> Result<Subscribing, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        let standing = stands_under(&transaction, member, incarnation, now_ms)?;
+        let highest = highest_subscription(&transaction, incarnation)?;
+        let held = subscription_of(&transaction, incarnation, number)?;
+        let live: i64 = transaction
+            .prepare_cached("SELECT count(*) FROM subscriptions WHERE incarnation = ?1")?
+            .query_row((incarnation,), |row| row.get(0))?;
+        let judged = subscription_rules::subscribe(
+            standing,
+            highest,
+            held.as_ref(),
+            u64::try_from(live).unwrap_or(0),
+            number,
+            named,
+            max_subscriptions,
+        );
+        if let Some(highest) = judged.highest {
+            put_highest_subscription(&transaction, incarnation, highest)?;
+        }
+        if judged.make {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO subscriptions (incarnation, number, machine, session, value, \
+                     viewer) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute((
+                    incarnation,
+                    number,
+                    named.machine,
+                    named.key,
+                    named.value,
+                    named.viewer,
+                ))?;
+        }
+        transaction.commit()?;
+        Ok(judged.answer)
+    }
+
+    fn unsubscribe(
+        &self,
+        member: &str,
+        incarnation: u64,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        if !stands_under(&transaction, member, incarnation, now_ms)? {
+            return Ok(false);
+        }
+        let highest = highest_subscription(&transaction, incarnation)?;
+        put_highest_subscription(
+            &transaction,
+            incarnation,
+            subscription_rules::ended(highest, number),
+        )?;
+        let removed = transaction
+            .prepare_cached("DELETE FROM subscriptions WHERE incarnation = ?1 AND number = ?2")?
+            .execute((incarnation, number))?;
+        transaction.commit()?;
+        Ok(removed == 1)
+    }
+
+    fn subscriptions(
+        &self,
+        member: &str,
+        incarnation: u64,
+        now_ms: u64,
+    ) -> Result<Vec<Subscription>, Failure> {
+        let connection = self.connection();
+        if !stands_under(&connection, member, incarnation, now_ms)? {
+            return Ok(Vec::new());
+        }
+        let mut statement = connection.prepare_cached(
+            "SELECT number, machine, session, value, viewer FROM subscriptions \
+             WHERE incarnation = ?1 ORDER BY number",
+        )?;
+        let rows = statement.query_map((incarnation,), |row| {
+            Ok(Subscription {
+                number: row.get(0)?,
+                machine: row.get(1)?,
+                key: row.get(2)?,
+                value: row.get(3)?,
+                viewer: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<Subscription>>>()?)
+    }
 }
 
 impl ValueStore for SqliteStore {

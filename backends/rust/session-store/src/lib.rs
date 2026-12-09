@@ -102,6 +102,12 @@
 //! [`MemoryStore`] in memory, and `SqliteStore` in the same file (layout 16), held to
 //! [`queue_conformance`].
 //!
+//! The subscriptions of members to those values (ADR 0152, D3; module [`subscriptions`]) are
+//! kept behind [`SubscriptionStore`]: each live one by its incarnation and the number its instance
+//! gave it, with the highest number each incarnation made, ended with the incarnation.
+//! [`MemoryStore`] in memory, and `SqliteStore` in the same file (from layout 17), held to
+//! [`subscription_conformance`].
+//!
 //! # Building the SQLite store
 //!
 //! The reference store links the system's SQLite (3.14 or later), found through `pkg-config`, or
@@ -148,6 +154,8 @@ pub mod queue_conformance;
 mod rules;
 #[cfg(feature = "sqlite")]
 mod sqlite;
+pub mod subscription_conformance;
+pub mod subscriptions;
 pub mod value_conformance;
 pub mod values;
 
@@ -177,6 +185,7 @@ pub use outbox::{
 pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
+pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 pub use values::{
     Address, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Published, Removed, Row,
     ValueRow, ValueStore, ValueWrite, ValuesRefused,
