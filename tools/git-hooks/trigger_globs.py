@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_table import glob_to_regex
+from gate_table import USER_NAMESPACE_PROFILE, glob_to_regex
 
 
 def workflow_paths(repo_root: Path, name: str) -> list[str]:
@@ -1080,6 +1080,10 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # Containerfile is a change the gate judges (ADR 0145, D3), so the
         # image's build context selects the gate as its sources do.
         globs.append(image_context(spec["container"]))
+    if spec.get("container_user_namespaces"):
+        # The seccomp profile the image is started with is its environment
+        # as much as the image is (`container_options` in gate_table.py).
+        globs.append(USER_NAMESPACE_PROFILE)
     for built in spec.get("builds", []):
         globs.extend(built_inputs(repo_root, built))
     if spec.get("enrolled_by"):
