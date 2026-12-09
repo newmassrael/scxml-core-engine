@@ -93,7 +93,7 @@ SCE_SM_FN static void {{ walk.fn }}process_internal_queue({{ csym_prefix }}{{ mo
            `error.execution` taken in its place, or, in a document that
            declares none, nothing is taken and the next event is: a refused
            delivery took no microstep and moved nothing. */
-        sm->pending_payload = evt.payload;
+        {{ csym_prefix }}{{ model.name }}_payload_keep(&sm->pending_payload, &evt.payload);
         const {{ csym_prefix }}{{ model.name }}_door_t _door = {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
         /* docs/adr/0124, D1: what every reader reads the event's data through. */
         sm->event_data = {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
@@ -261,7 +261,7 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
            place, and the delivery is not dropped unseen: it is counted as a
            discarded external event, the hook every lane shares for an external
            event that moved nothing. */
-        sm->pending_payload = evt.payload;
+        {{ csym_prefix }}{{ model.name }}_payload_keep(&sm->pending_payload, &evt.payload);
         {% if link_coupling and link_coupling.kept %}
         /* docs/adr/0086, section 8, item 8: the entry of a row a post kept
            holds the bytes its record's views name, and the machine holds them

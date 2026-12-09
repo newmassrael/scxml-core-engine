@@ -56,13 +56,20 @@ edit("sce-build/src/forge/composed_lowering/c11.rs",
 PY
 
 # A composed payload is lifted into a copy of its size on the stack, which the
-# machine's own storage exists to keep off it (section 8.5 (d)).
+# machine's own storage exists to keep off it (section 8.5 (d); docs/adr/0175,
+# D11, lifts every payload where the machine holds it).
 mutation_case "a composed payload is lifted into a copy" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''            owned_payload: String::new(),
-            in_place: true,''',
-     r'''            owned_payload: String::new(),
-            in_place: false,''')
+     r'''memset(&sm->pending_payload.as.{member}, 0, sizeof(sm->pending_payload.as.{member}));\n        \
+if (!{sm}_lift_{member}(sm, evt->data, &sm->pending_payload.as.{member}, _message,\n                \
+SCE_SCRATCH_CAP(message))) {{\n            \
+break;\n        }}\n        \
+sm->pending_payload.tag = {tag_const};\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"''',
+     r'''{struct_name} _payload;\n        memset(&_payload, 0, sizeof(_payload));\n        \
+if (!{sm}_lift_{member}(sm, evt->data, &_payload, _message, SCE_SCRATCH_CAP(message))) {{\n            \
+break;\n        }}\n        \
+sm->pending_payload.tag = {tag_const};\n        \
+sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"''')
 PY
 
 # An element of a list of lists, read through an index outside the list,

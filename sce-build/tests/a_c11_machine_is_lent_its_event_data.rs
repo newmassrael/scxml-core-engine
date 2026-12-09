@@ -157,3 +157,87 @@ fn lent_data_is_held_to_the_bounds_a_delivery_is_held_to() {
     let bytes = generate("statechart_bytes");
     at(&bytes, "    if (_lent->raw_len > 8u) {\n        _refusal = SCE_PAYLOAD_REFUSE_PAST_BOUND;\n    }\n");
 }
+
+/// docs/adr/0175, D11: no event handed on holds a payload's struct by value. The
+/// event handed in carries a view of its payload, the tag and a pointer to its
+/// struct, and the entry that owns the event holds the struct, copied through
+/// the view; the inject seam hands on a view of the caller's struct, and the
+/// lift reads a delivery into the payload the machine holds, where it stands.
+#[test]
+fn an_event_handed_on_carries_a_view_of_its_payload_and_its_holder_the_struct() {
+    let code = generate("statechart_minimal");
+    let handed = at(&code, "typedef struct statechart_minimal_event_with_meta {");
+    let handed_end = at(&code, "} statechart_minimal_event_with_meta_t;");
+    assert!(
+        code[handed..handed_end].contains("\n    statechart_minimal_event_data_t payload;\n")
+            && !code[handed..handed_end].contains("statechart_minimal_payload_t payload;"),
+        "the event handed in carries a view of its payload:\n{}",
+        &code[handed..handed_end]
+    );
+    let owned = at(&code, "typedef struct statechart_minimal_queued_event {");
+    let owned_end = at(&code, "} statechart_minimal_queued_event_t;");
+    assert!(
+        code[owned..owned_end].contains("\n    statechart_minimal_payload_t payload;\n"),
+        "the entry that owns the event holds its payload:\n{}",
+        &code[owned..owned_end]
+    );
+    // The copy through a view, a struct per event.
+    at(
+        &code,
+        "static void statechart_minimal_payload_keep(statechart_minimal_payload_t *dst, \
+         const statechart_minimal_event_data_t *src) {\n    \
+         dst->tag = src->tag;\n    \
+         switch (src->tag) {\n    \
+         case STATECHART_MINIMAL_PAYLOAD_JOB_COMPLETED:\n        \
+         if (src->as.job_completed == NULL) {\n            \
+         dst->tag = STATECHART_MINIMAL_PAYLOAD_NONE;\n        } else {\n            \
+         dst->as.job_completed = *src->as.job_completed;\n        }\n        break;\n",
+    );
+    at(
+        &code,
+        "    statechart_minimal_payload_keep(&dst->payload, &src->payload);\n",
+    );
+    assert_eq!(
+        code.matches(
+            "        statechart_minimal_payload_keep(&sm->pending_payload, &evt.payload);\n"
+        )
+        .count(),
+        2,
+        "the event taken off either queue is held through its view:\n{code}"
+    );
+    at(
+        &code,
+        "    view.payload = statechart_minimal_event_data_of(&src->payload);\n",
+    );
+    // The mark of the event a call lent its data to rides in the view's tag.
+    at(
+        &code,
+        "    case STATECHART_MINIMAL_PAYLOAD_LENT:\n        break;\n    default:\n        \
+         data.tag = STATECHART_MINIMAL_PAYLOAD_NONE;",
+    );
+    // The inject seam hands on the caller's struct, or one that is no frame's.
+    let seam = at(
+        &code,
+        "SCE_SM_FN bool statechart_minimal_raise_job_completed_typed(",
+    );
+    let zero = at(
+        &code,
+        "    static const statechart_minimal_job_completed_payload_t _zero = {0};\n",
+    );
+    let viewed = at(&code, "    evt.payload.as.job_completed = payload;\n");
+    assert!(seam < zero && zero < viewed, "{code}");
+    assert!(
+        !code.contains("evt.payload.as.job_completed = *payload;"),
+        "no event holds a copy of the struct:\n{code}"
+    );
+    // The lift reads the delivery where the machine holds it.
+    at(
+        &code,
+        "        memset(&sm->pending_payload.as.job_completed, 0, sizeof(sm->pending_payload.as.job_completed));\n        \
+         if (!statechart_minimal_lift_job_completed(sm, evt->data, &sm->pending_payload.as.job_completed, _message,",
+    );
+    assert!(
+        !code.contains("statechart_minimal_job_completed_payload_t _payload;"),
+        "no frame of the lift holds the struct:\n{code}"
+    );
+}
