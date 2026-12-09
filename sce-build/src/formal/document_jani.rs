@@ -1302,7 +1302,7 @@ pub fn write(
     }
     let mut variables = Vec::with_capacity(tables.data.len());
     for (data, ty, initial) in &tables.data {
-        let Some(type_name) = jani_type(*ty) else {
+        let Some(type_name) = jani_type(ty) else {
             return Err(refused(format!(
                 "the <data> `{data}`: {}, which no variable of the second encoding holds",
                 ty.word()
@@ -1373,7 +1373,7 @@ pub fn write(
         data: tables
             .data
             .iter()
-            .map(|(name, ty, _)| (name.clone(), *ty))
+            .map(|(name, ty, _)| (name.clone(), ty.clone()))
             .collect(),
         controls,
         transitions_of,
@@ -1395,13 +1395,14 @@ struct Variable<'t> {
 }
 
 /// The JANI type of a variable that holds a `<data>` of type `ty`, or none
-/// for a type no `<data>` holds: an event name is a value a property reads,
-/// never one of the model's data.
-fn jani_type(ty: Ty) -> Option<&'static str> {
+/// for a type no variable of the second encoding holds: an event name is a
+/// value a property reads, never one of the model's data, and a value of a
+/// `sce-static` document's other kinds has no JANI type.
+fn jani_type(ty: &Ty) -> Option<&'static str> {
     match ty {
         Ty::Int => Some("int"),
         Ty::Bool => Some("bool"),
-        Ty::Name => None,
+        Ty::Name | Ty::Value(_) => None,
     }
 }
 
@@ -1894,9 +1895,9 @@ mod tests {
     /// declare, or a `<data>` an event name, which no variable holds.
     #[test]
     fn a_variable_holds_an_integer_or_a_boolean() {
-        assert_eq!(jani_type(Ty::Int), Some("int"));
-        assert_eq!(jani_type(Ty::Bool), Some("bool"));
-        assert_eq!(jani_type(Ty::Name), None);
+        assert_eq!(jani_type(&Ty::Int), Some("int"));
+        assert_eq!(jani_type(&Ty::Bool), Some("bool"));
+        assert_eq!(jani_type(&Ty::Name), None);
     }
 
     /// A `sce-static` document of two uint64 data and a uint32 counter.

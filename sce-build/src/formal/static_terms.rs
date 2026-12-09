@@ -1399,13 +1399,10 @@ fn call(
                             text: false,
                         })
                     }
-                    _ => Err(why(
-                        "`len()` of a value that is no byte string, text, list, map or set the \
-                         model holds",
-                    )),
+                    _ => Err(why(LEN_OF_NO_LENGTH)),
                 }
             }
-            _ => Err(why("`len()` of other than one value")),
+            _ => Err(why(LEN_OF_OTHER_THAN_ONE)),
         };
     }
     // An imported algorithm: the operator its body is written as, of its
@@ -1457,6 +1454,76 @@ fn call(
 const TEXT_FUNCTION: &str =
     "a function of texts, whose form (docs/adr/0156, D17) no translation writes yet";
 
+/// Why `len()` is refused of a value of no length.
+pub const LEN_OF_NO_LENGTH: &str =
+    "`len()` of a value that is no byte string, text, list, map or set the model holds";
+
+/// Why `len()` is refused of other than one value.
+pub const LEN_OF_OTHER_THAN_ONE: &str = "`len()` of other than one value";
+
+/// Why texts are not ordered.
+const TEXTS_UNORDERED: &str =
+    "orders texts, an order (docs/adr/0151, D2) no translation of the model writes yet";
+
+/// Why byte strings are not ordered.
+const BYTES_UNORDERED: &str =
+    "orders byte strings, an order no translation of the model writes yet";
+
+/// `l` compared with `r` by `relation` where neither reads the document:
+/// each the value of a term written already with its kind
+/// ([`Computation::Local`]), a literal or `null`, as a property reads an
+/// observation (`super::properties`). The comparison of the document's own
+/// expressions ([`compare`]): a text, a byte string, a record and a union
+/// are ordered by none, and each is compared by equality alone. Its refusal
+/// is in the words of the document's own.
+pub fn compare_read(
+    relation: Relation,
+    l: Computation,
+    r: Computation,
+) -> Result<Computation, String> {
+    let (variables, unheld, states, enums, algorithms) = (
+        BTreeMap::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeMap::new(),
+        Callees::new(),
+    );
+    let reading = Reading {
+        variables: &variables,
+        unheld: &unheld,
+        inputs: &[],
+        payload: None,
+        states: &states,
+        enums: &enums,
+        algorithms: &algorithms,
+        locals: &NO_LOCALS,
+        state: NO_STATE_CALLS,
+    };
+    if relation.orders() {
+        for side in [&l, &r] {
+            let refused = match (side, side.held(&reading)) {
+                (Computation::Text(_), _) | (_, Some(Held::Text { .. })) => Some(TEXTS_UNORDERED),
+                (Computation::Bytes(_), _) | (_, Some(Held::Bytes { .. })) => Some(BYTES_UNORDERED),
+                (_, Some(Held::Record { .. } | Held::Union { .. })) => {
+                    Some("orders a record or a union, which the model compares by equality alone")
+                }
+                _ => None,
+            };
+            if let Some(refused) = refused {
+                return Err(refused.to_string());
+            }
+        }
+    }
+    compare(relation, l, r, &reading).map_err(|untranslated| match untranslated {
+        Untranslated::Why(why) => why,
+        // A comparison computes no binary floating number and reads no input
+        // and no instant: it compares what was read.
+        Untranslated::Real | Untranslated::Input(_) | Untranslated::Instant => {
+            format!("{untranslated:?}")
+        }
+    })
+}
+
 /// A binary operator: a comparison, a logical operator, or an integer
 /// operation at the node's width.
 fn binary(
@@ -1480,15 +1547,10 @@ fn binary(
     let texts = left.ty == InferredType::Str || right.ty == InferredType::Str;
     if let Some(relation) = relation {
         if texts && relation.orders() {
-            return Err(why(
-                "orders texts, an order (docs/adr/0151, D2) no translation of the model writes \
-                 yet",
-            ));
+            return Err(why(TEXTS_UNORDERED));
         }
         if (is_byte_string(left.ty) || is_byte_string(right.ty)) && relation.orders() {
-            return Err(why(
-                "orders byte strings, an order no translation of the model writes yet",
-            ));
+            return Err(why(BYTES_UNORDERED));
         }
         return compare(relation, l, r, reading);
     }
