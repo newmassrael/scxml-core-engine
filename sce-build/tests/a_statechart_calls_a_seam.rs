@@ -1235,10 +1235,14 @@ fn the_c11_machine_passes_an_enumeration_as_the_value_it_is() {
 /// type's `ToUnderlying`; the answer is taken as a number, and is a value of
 /// the machine's type only when the carrier holds the number and a variant
 /// declares it, so an answer that is neither is refused before the completion
-/// is built, as `error.execution` where the document declares that event and
-/// in silence where it does not. Red if the number is narrowed before it is
-/// compared, so that 256 is taken for the variant 0, or if the completion is
-/// filled from a number no variant declares.
+/// is built, as `error.execution`. A machine that makes a call of a seam has
+/// that event whether or not a transition of it names the event: the call is
+/// an `<invoke>` of a type no SCXML processor runs, and every such invocation
+/// gives the machine `error.execution` (`analyzer::add_system_events`), so
+/// the refusal is raised by the document as written and by one that takes the
+/// event by name alike. Red if the number is narrowed before it is compared,
+/// so that 256 is taken for the variant 0, if the completion is filled from a
+/// number no variant declares, or if the refusal is dropped in silence.
 #[test]
 fn the_cpp_machine_crosses_an_enumeration_as_its_number_and_checks_the_answer() {
     let doc = relay_caller(STD_TX_RESULT, "level");
@@ -1266,21 +1270,23 @@ fn the_cpp_machine_crosses_an_enumeration_as_its_number_and_checks_the_answer() 
         );
     }
     let why = "relay.send answered a number no variant of the enumeration of 'result' declares";
-    assert!(
-        !code.contains(why),
-        "a document that declares no error.execution raises none:\n{code}"
-    );
     let raising = doc.replace(
         r#"<transition event="error.seam.contract" target="broken"/>"#,
         r#"<transition event="error.seam.contract" target="broken"/>
     <transition event="error.execution" target="broken"/>"#,
     );
-    assert_ne!(raising, doc, "the document declares error.execution");
-    let code = generated_cpp_beside(BESIDE_RELAY, &raising).expect("the C++ machine is written");
-    assert!(
-        code.contains("::SCE::Common::ErrorReason::PayloadRefused") && code.contains(why),
-        "an answer no variant declares is refused as error.execution:\n{code}"
-    );
+    assert_ne!(raising, doc, "the document takes error.execution by name");
+    let named = generated_cpp_beside(BESIDE_RELAY, &raising).expect("the C++ machine is written");
+    for (code, written) in [
+        (&code, "as written"),
+        (&named, "that names error.execution"),
+    ] {
+        assert!(
+            code.contains("::SCE::Common::ErrorReason::PayloadRefused") && code.contains(why),
+            "an answer no variant declares is refused as error.execution by the document \
+             {written}:\n{code}"
+        );
+    }
 }
 
 /// Item 1: the enumeration a call carries is the document the seam imports,
