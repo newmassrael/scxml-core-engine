@@ -1,0 +1,87 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "rust", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="view")
+// Runtime: {{ runtime_dep }} with its `view-maintenance` feature
+// Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0151, D5: the unit of a document of relations, printed from its plan
+   by `forge::view::rust`: its rules and strata over the runtime's relations,
+   kept by delete and rederive as its tuples change. A circuit of a view with a
+   viewer that reads it holds it, and grants and refuses its viewers the
+   objects each change names. #}
+use ::sce_forge_runtime::view_maintenance as vm;
+use vm::Atom;
+
+/// The relations of `{{ view_name }}`, in the order of the plan.
+const RULES: &[vm::RelationRule] = &[
+{% for r in rules %}
+    {{ r }},
+{% endfor %}
+];
+
+/// The strata the relations are evaluated in, each the places of its relations
+/// among `RULES`, a relation after every one it excludes from.
+const STRATA: &[&[usize]] = &[{{ strata }}];
+{% for n in names %}
+
+/// The name of each variant of the enum a tuple's field names it by.
+const {{ n.name }}: &[(i128, &str)] = &[{{ n.items }}];
+{% endfor %}
+
+/// The document of relations `{{ view_name }}` (docs/adr/0151, D5): what its rules
+/// derive from its tuples, kept as they change. It is derived and never saved:
+/// a restore builds it again by giving it every tuple.
+{{ circuit_derives_attr }}
+pub struct {{ struct_name }} {
+    relations: vm::Relations,
+    work: vm::ViewWork,
+}
+
+impl Default for {{ struct_name }} {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+{# The unit's methods are its API, read or not (see the enum's template). #}
+#[allow(dead_code)]
+impl {{ struct_name }} {
+    /// No tuple, so no relation holds.
+    pub fn new() -> Self {
+        Self {
+            relations: vm::Relations::new(RULES, STRATA),
+            work: vm::ViewWork::default(),
+        }
+    }
+{% for m in methods %}
+
+    /// {{ m.doc }}
+    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> {{ m.returns }} {
+{% for line in m.lines %}
+        {{ line }}
+{% endfor %}
+    }
+{% endfor %}
+
+    /// What the relations derive, as the tuples are now.
+    pub fn relations(&self) -> &vm::Relations {
+        &self.relations
+    }
+
+    /// The tuples and facts the unit has read and written (docs/adr/0151, D4).
+    pub fn work(&self) -> vm::ViewWork {
+        self.work
+    }
+}
+{% for c in converters %}
+
+/// {{ c.doc }}
+#[allow(dead_code)]
+fn {{ c.name }}{% if c.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}({{ c.param }}) -> {{ c.ret }} {
+    {{ c.body }}
+}
+{% endfor %}

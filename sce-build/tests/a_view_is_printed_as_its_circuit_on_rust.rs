@@ -4,10 +4,12 @@
 //! The Rust lane of the `view` kind (docs/adr/0151, step 5 of its order of
 //! work, D4 and D11): a view with no viewer is printed as the circuit that
 //! maintains it, over the operators of `sce_forge_runtime::view_maintenance`,
-//! from the plan its compile carries; a view with a viewer, and a route that
-//! compiles the document alone and so has no plan, are refused by name. What
-//! the circuit computes is held to the reference evaluator by the forge
-//! conformance crate (`backends/rust/forge-conformance/tests/forge_view.rs`).
+//! from the plan its compile carries; a view with a viewer as the circuit
+//! lifted over its viewers, and a document of relations as a unit of its own
+//! (D5, D6); a route that compiles the document alone and so has no plan is
+//! refused by name. What the circuit computes is held to the reference
+//! evaluator by the forge conformance crate
+//! (`backends/rust/forge-conformance/tests/forge_view.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -117,30 +119,69 @@ fn rust_prints_the_circuit_of_two_joins_a_group_and_a_nest() {
     );
 }
 
-/// A view with a viewer is lifted over its viewers, who are persons, and the
-/// Rust lane refuses it by name rather than print a circuit of none.
+/// A view with a viewer is lifted over its viewers (D6, D9): each table's
+/// filter gives its rows to the viewers kept that may read them, each join
+/// meets one viewer's rows alone, the group carries the viewer first and the
+/// order is cut for each viewer apart. The unit keeps and lets go of a viewer,
+/// follows the relations its filters read with a position, takes the change of
+/// their tuples, and gives the value of one viewer.
 #[test]
-fn rust_refuses_a_view_with_a_viewer_by_name() {
-    let refusal = match sce_build::compile_forge_file(
-        &fixture("board.scxml"),
-        Language::Rust,
-        &[],
-        &ForgeCompileOptions::default(),
-    ) {
-        Ok(_) => panic!("a view with a viewer generated on Rust"),
-        Err(refusal) => refusal,
-    };
-    let diagnostic = &refusal.to_diagnostics()[0];
-    assert!(
-        matches!(diagnostic.code, DiagnosticCode::GenerateUnsupportedFeature),
-        "{:?}: {}",
-        diagnostic.code,
-        refusal.error
+fn rust_prints_the_circuit_of_a_view_lifted_over_its_viewers() {
+    let unit = rust_unit("board.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Filter::new()",
+            "vm::Join::lifted(false, 1)",
+            "vm::Join::lifted(true, 1)",
+            "vm::Cuts::new(200)",
+            "viewers: vm::KeptViewers,",
+            "read_access: super::access::Access,",
+            "vm::Aggregate::Field(&viewer)",
+            "pub fn keep(&mut self, viewer: Atom) -> vm::Updates {",
+            "if !self.viewers.insert(viewer.clone()) {",
+            "pub fn release(&mut self, viewer: &Atom) -> vm::Updates {",
+            "vm::principal(\"person\", &viewer)",
+            "pub fn follow_access(&mut self, position: u64) -> vm::Updates {",
+            "pub fn access_tuples",
+            "let changes = self.read_access.tuples(",
+            "if change.principal.0 != \"person\" || !self.viewers.contains(&change.principal.1) {",
+            "pub fn viewer_atom(viewer: &u64) -> Atom {",
+            "(&self, viewer: &Atom) -> BoardValue<SceStorage> {",
+            "rows: vm::list_in(self.op",
+        ],
     );
+    // A public table is read by every viewer kept, as the rows of no object.
     assert!(
-        refusal.error.to_string().contains("has a viewer"),
-        "{}",
-        refusal.error
+        unit.contains(".grant(Atom::Absent, viewer.clone(),"),
+        "{unit}"
+    );
+    // No operator of it keeps one value for every viewer.
+    assert!(!unit.contains("vm::Cut::new("), "{unit}");
+    assert!(!unit.contains("vm::Join::new("), "{unit}");
+}
+
+/// A document of relations is a unit of its own (D5): its rules and strata as
+/// constants over the runtime's relations, a but-not and an intersection
+/// among them, and the method of its table of tuples, which gives the change
+/// of what the relations derive.
+#[test]
+fn rust_prints_the_unit_of_a_document_of_relations() {
+    let unit = rust_unit("access.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "const RULES: &[vm::RelationRule] = &[",
+            "vm::RelationRule { object: \"project\", name: \"viewer\", rewrite: vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Direct { subjects: &[(\"group\", \"member\")] }, vm::RewriteTerm::Computed { relation: \"editor\" }, vm::RewriteTerm::Through { relation: \"parent\", then: \"viewer\" }], excluded: Some(&vm::Rewrite { intersect: false, terms: &[vm::RewriteTerm::Computed { relation: \"banned\" }], excluded: None }) } }",
+            "vm::RewriteTerm::All(vm::Rewrite { intersect: true,",
+            "const STRATA: &[&[usize]] = &[&[",
+            "pub struct Access {",
+            "relations: vm::Relations::new(RULES, STRATA),",
+            "pub fn tuples",
+            "-> vm::PairChanges {",
+            "self.relations.apply(removed, added, &mut self.work)",
+            "pub fn relations(&self) -> &vm::Relations {",
+        ],
     );
 }
 

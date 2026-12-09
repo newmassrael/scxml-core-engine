@@ -29,6 +29,10 @@ pub struct {{ struct_name }}Value<SceStorage: ::sce_forge_runtime::portable::Lis
 /// change of a table it reads is carried through its operators, which hold
 /// the state they look a change up in. The state is derived and never saved:
 /// a restore builds it again by giving the circuit every row of its tables.
+{% if lifted %}
+/// It is lifted over its viewers (D6, D9): each viewer it keeps has a value of
+/// its own, of the rows that viewer may read.
+{% endif %}
 {{ circuit_derives_attr }}
 pub struct {{ struct_name }} {
 {% for f in fields %}
@@ -56,12 +60,29 @@ impl {{ struct_name }} {
 {% for m in methods %}
 
     /// {{ m.doc }}
-    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> vm::Updates {
+    pub fn {{ m.name }}{% if m.generic %}<SceStorage: ::sce_forge_runtime::portable::ListStorage>{% endif %}(&mut self, {{ m.params }}) -> {{ m.returns }} {
 {% for line in m.lines %}
         {{ line }}
 {% endfor %}
     }
 {% endfor %}
+{% if lifted %}
+
+    /// The atom of the viewer `viewer`, as `keep`, `release` and `value` take
+    /// it: its identity, of the type a tuple's subject is (docs/adr/0151, D5).
+    pub fn viewer_atom(viewer: &{{ viewer_type }}) -> Atom {
+        {{ viewer_atom }}
+    }
+
+    /// The value of the view for `viewer`, as the tables are now: no row where
+    /// it is not kept, or may read none (docs/adr/0151, D9).
+    pub fn value<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self, viewer: &Atom) -> {{ struct_name }}Value<SceStorage> {
+        {{ struct_name }}Value {
+            rows: vm::list_in(self.op{{ cut }}.rows(viewer), |row| {{ result_of_atom }}(&Self::record_of_row(row))),
+            total: vm::count(self.op{{ cut }}.total(viewer)),
+        }
+    }
+{% else %}
 
     /// The value of the view, as the tables are now.
     pub fn value<SceStorage: ::sce_forge_runtime::portable::ListStorage>(&self) -> {{ struct_name }}Value<SceStorage> {
@@ -70,6 +91,7 @@ impl {{ struct_name }} {
             total: vm::count(self.op{{ cut }}.total()),
         }
     }
+{% endif %}
 
     /// The rows the circuit, and every circuit of a view it reads, has read
     /// from its state and written to its changes (docs/adr/0151, D4).

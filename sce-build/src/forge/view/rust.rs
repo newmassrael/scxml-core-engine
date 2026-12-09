@@ -33,9 +33,26 @@
 //! are of one kind, whose equality is the equality of their atoms; the
 //! condition, whole, decides each pair the index meets.
 //!
-//! A view with a viewer is refused by name, and so is a view that reads one:
-//! its circuit is lifted over its viewers, who are persons (docs/adr/0116).
-//! So is a route that compiles the document alone, which has no plan.
+//! A view with a viewer is lifted over its viewers (D6, D9): every row after a
+//! filter carries its viewer as its first part, a filter gives a table's rows
+//! to the viewers kept that may read them, a join indexes each side by the
+//! viewer first, a group groups by it first and the order is cut for each
+//! viewer apart. Its unit declares, beside the methods of its tables, `keep`
+//! and `release`, which add a viewer to the viewers it computes for and take
+//! one away, each giving the change of that viewer's first rows; `follow_<a>`
+//! for each document of relations `a` a filter reads with a position, which
+//! gives the position the relations were followed to; `viewer_atom`, the atom
+//! of a viewer's identity, an integer of the type a tuple's subject is; and a
+//! `value` of one viewer. A viewer of no row is given the empty value.
+//!
+//! A document of relations (D5) is a unit of its own, `<R>`: its rules and
+//! strata as constants, and the method of its table of tuples, which gives the
+//! change of what the relations derive ([`render_relations`]). A circuit that
+//! reads it holds it, and grants and refuses its filters' viewers the objects
+//! the change names.
+//!
+//! A route that compiles the document alone, which has no plan, is refused by
+//! name, and so is a view read by pages.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,14 +60,16 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, Unary
 use sce_view_reference::Value;
 
 use super::plan::{
-    Accumulator, Operator, OperatorId, PlanAggregate, PlanBody, PlanNode, PlanOrderKey, QueryPlan,
-    TableSource, ViewPlan,
+    Accumulator, Operator, OperatorId, PlanAggregate, PlanBody, PlanExpr, PlanNode, PlanOrderKey,
+    PlanTable, PlanVisibility, QueryPlan, RelationsPlan, TableSource, ViewPlan, VIEWER,
 };
 use super::{TableRow, TableTyping, Typing};
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::generator::{event_schema_field_ident, ImportContext, LangCtx};
-use crate::forge::model::{SceType, ViewJoinKind, ViewModel};
+use crate::forge::model::{
+    RelationRewrite, RewriteCombine, RewriteTerm, SceType, ViewJoinKind, ViewModel,
+};
 use crate::forge::schema_unit_type::{
     rust_enum_type, rust_holds_storage, rust_payload_path, rust_record_holds_storage,
     rust_record_type, rust_scope_type, rust_unit_module,
@@ -60,7 +79,20 @@ use crate::generator::Language;
 use crate::rust_derive_policy::RustDeriveCategory;
 
 /// The names of a circuit's own methods, which no table's method may take.
-const OWN_METHODS: &[&str] = &["new", "default", "value", "work", "record_of_row"];
+const OWN_METHODS: &[&str] = &[
+    "new",
+    "default",
+    "value",
+    "work",
+    "record_of_row",
+    "keep",
+    "release",
+    "viewer_atom",
+];
+
+/// The names of a document of relations' own methods, which its table's
+/// method may not take.
+const RELATIONS_METHODS: &[&str] = &["new", "default", "work", "relations"];
 
 /// The unit of the view `view`, from the plan `options` carries
 /// ([`crate::ForgeCompileOptions::view_plan`]).
@@ -88,11 +120,25 @@ pub(crate) fn render(
                 .to_string(),
         ));
     };
-    let circuit = Circuit::new(&typed.plan, &typed.typing, options).map_err(&refused)?;
     let mut converters = Converters::new(options);
     let lang = LangCtx::new(Language::Rust, imports);
     let mut ctx = lang.base_context(&view.name);
-    circuit.fill(&mut ctx, &mut converters).map_err(&refused)?;
+    let template = match &typed.plan.body {
+        PlanBody::Relations(relations) => {
+            let unit = RelationsUnit {
+                view: &view.name,
+                plan: relations,
+                typing: &typed.typing,
+            };
+            render_relations(&unit, options, &mut ctx, &mut converters).map_err(&refused)?;
+            "view_relations"
+        }
+        PlanBody::Query(_) => {
+            let circuit = Circuit::new(&typed.plan, &typed.typing, options).map_err(&refused)?;
+            circuit.fill(&mut ctx, &mut converters).map_err(&refused)?;
+            "view"
+        }
+    };
     ctx.insert(
         "converters".into(),
         serde_json::to_value(&converters.defs).map_err(|e| refused(e.to_string()))?,
@@ -106,32 +152,188 @@ pub(crate) fn render(
         "circuit_derives_attr".into(),
         RustDeriveCategory::ViewCircuit.derives_attr().into(),
     );
-    lang.render(env, "view", ctx)
+    lang.render(env, template, ctx)
+}
+
+/// Put in `ctx` what the template prints the unit of a document of relations
+/// from (D5): its rules and strata as constants, the names of the enums a
+/// tuple's fields name a type or a relation by, and the method of its table of
+/// tuples, which gives the change of what the relations derive.
+fn render_relations(
+    unit: &RelationsUnit<'_>,
+    options: &crate::ForgeCompileOptions,
+    ctx: &mut serde_json::Map<String, serde_json::Value>,
+    converters: &mut Converters<'_>,
+) -> Result<(), String> {
+    let plan = unit.plan;
+    let signature = unit.signature(options)?;
+    let record = unit.record()?;
+    let key = unit
+        .tuples()?
+        .key
+        .as_ref()
+        .ok_or_else(|| format!("the table '{}' has no key", plan.tuples.name))?;
+    let key_atom =
+        converters.atom_expr(key, &unit.typing.types, Place::Ref("key".to_string()), 0)?;
+    let part = |field: &str| -> Result<usize, String> {
+        record
+            .fields
+            .iter()
+            .position(|(name, _)| name == field)
+            .ok_or_else(|| format!("a tuple of '{}' has no field {field}", unit.view))
+    };
+    // A field that names a type or a relation, by its text or by the
+    // variant of its enum.
+    let mut names = Vec::new();
+    let mut named = |field: &str| -> Result<String, String> {
+        let at = part(field)?;
+        Ok(match plan.tuples.names.get(field) {
+            Some(variants) => {
+                let constant = format!("{}_NAMES", field.to_ascii_uppercase());
+                names.push(serde_json::json!({
+                    "name": constant,
+                    "items": variants
+                        .iter()
+                        .map(|(number, name)| format!(
+                            "({number}, \"{}\")",
+                            filters::escape_rust(name.clone())
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                }));
+                format!("vm::name_of(tuple.part({at}), {constant})")
+            }
+            None => format!("vm::name_of(tuple.part({at}), &[])"),
+        })
+    };
+    let lines = vec![
+        format!("let tuple = {key_atom};"),
+        format!(
+            "let tuple = vm::Tuple {{ object_type: {}, object_id: tuple.part({}).clone(), \
+             relation: {}, subject_type: {}, subject_id: tuple.part({}).clone(), \
+             subject_relation: {} }};",
+            named("object_type")?,
+            part("object_id")?,
+            named("relation")?,
+            named("subject_type")?,
+            part("subject_id")?,
+            named("subject_relation")?
+        ),
+        "let removed: &[vm::Tuple] = if was && !is { core::slice::from_ref(&tuple) } else { &[] };"
+            .to_string(),
+        "let added: &[vm::Tuple] = if is && !was { core::slice::from_ref(&tuple) } else { &[] };"
+            .to_string(),
+        "self.relations.apply(removed, added, &mut self.work)".to_string(),
+    ];
+    let method = Method {
+        doc: format!(
+            "The change of the table '{}' at one tuple, whether it was there and whether it \
+             is; gives the change of what the relations derive, each fact that moves once.",
+            plan.tuples.name
+        ),
+        name: signature.name.clone(),
+        generic: signature.generic,
+        params: signature
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        returns: "vm::PairChanges".to_string(),
+        lines,
+    };
+    let rules: Vec<String> = plan
+        .relations
+        .iter()
+        .map(|rule| {
+            format!(
+                "vm::RelationRule {{ object: \"{}\", name: \"{}\", rewrite: {} }}",
+                filters::escape_rust(rule.object.clone()),
+                filters::escape_rust(rule.name.clone()),
+                rewrite_code(&rule.rewrite)
+            )
+        })
+        .collect();
+    let strata = plan
+        .strata
+        .iter()
+        .map(|stratum| {
+            let places = stratum
+                .iter()
+                .map(|id| {
+                    unit.place(&id.object, &id.name)
+                        .map(|place| place.to_string())
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(format!("&[{}]", places.join(", ")))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let json =
+        |value: Result<serde_json::Value, serde_json::Error>| value.map_err(|e| e.to_string());
+    ctx.insert("methods".into(), json(serde_json::to_value([&method]))?);
+    ctx.insert("rules".into(), rules.into());
+    ctx.insert("strata".into(), strata.join(", ").into());
+    ctx.insert("names".into(), names.into());
+    Ok(())
+}
+
+/// The constant of the rewrite `rewrite`, over the runtime's types.
+fn rewrite_code(rewrite: &RelationRewrite) -> String {
+    let terms: Vec<String> = rewrite.terms.iter().map(term_code).collect();
+    let excluded = match &rewrite.excluded {
+        Some(excluded) => format!("Some(&{})", rewrite_code(excluded)),
+        None => "None".to_string(),
+    };
+    format!(
+        "vm::Rewrite {{ intersect: {}, terms: &[{}], excluded: {excluded} }}",
+        matches!(rewrite.combine, RewriteCombine::Intersection),
+        terms.join(", ")
+    )
+}
+
+/// The constant of the term `term` of a rewrite.
+fn term_code(term: &RewriteTerm) -> String {
+    let quoted = |text: &str| format!("\"{}\"", filters::escape_rust(text.to_string()));
+    match term {
+        RewriteTerm::Direct { subjects } => format!(
+            "vm::RewriteTerm::Direct {{ subjects: &[{}] }}",
+            subjects
+                .iter()
+                .map(|set| format!("({}, {})", quoted(&set.object), quoted(&set.relation)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        RewriteTerm::Computed { relation } => {
+            format!(
+                "vm::RewriteTerm::Computed {{ relation: {} }}",
+                quoted(relation)
+            )
+        }
+        RewriteTerm::Through { relation, then } => format!(
+            "vm::RewriteTerm::Through {{ relation: {}, then: {} }}",
+            quoted(relation),
+            quoted(then)
+        ),
+        RewriteTerm::All(inner) => format!("vm::RewriteTerm::All({})", rewrite_code(inner)),
+    }
 }
 
 /// The query of `plan`, or why no circuit of it is printed.
 fn query_of(plan: &ViewPlan) -> Result<&QueryPlan, String> {
-    if plan.viewer.is_some() {
-        return Err(format!(
-            "the view '{}' has a viewer, and a circuit lifted over its viewers is not printed \
-             on Rust: its viewers are persons (docs/adr/0116)",
-            plan.view
-        ));
-    }
     match &plan.body {
         PlanBody::Query(query) if query.page.is_some() => Err(format!(
             "the view '{}' is read by pages, and the arrangement a page is sought in is not \
              printed on Rust (docs/adr/0194, D5)",
             plan.view
         )),
-        PlanBody::Query(query) if !query.lifted => Ok(Box::as_ref(query)),
-        PlanBody::Query(_) => Err(format!(
-            "the plan of '{}' is lifted over viewers, and a circuit lifted over its viewers is \
-             not printed on Rust (docs/adr/0116)",
+        PlanBody::Query(query) if query.lifted != plan.viewer.is_some() => Err(format!(
+            "the plan of '{}' is lifted where the view has no viewer, or not where it has one \
+             (docs/adr/0151, D6)",
             plan.view
         )),
+        PlanBody::Query(query) => Ok(Box::as_ref(query)),
         PlanBody::Relations(_) => Err(format!(
-            "'{}' is a document of relations, which only a view with a viewer reads",
+            "'{}' is a document of relations, whose unit is no circuit of a query",
             plan.view
         )),
     }
@@ -422,6 +624,8 @@ enum Typed<'t> {
     Value(&'t ValueType, &'t TypeScope),
     /// A record of the result of a view a table reads (D3).
     Record(&'t ScopedRecord),
+    /// The viewer a row of a lifted plan carries (D6).
+    Viewer,
 }
 
 /// The kinds of value whose equality in an expression, D2's comparison of two
@@ -446,7 +650,7 @@ impl<'t> Typed<'t> {
                 Typed::Value(elem.as_ref(), scope).record()
             }
             Typed::Value(ValueType::Record { alias }, scope) => scope.records.get(alias),
-            Typed::Value(..) => None,
+            Typed::Value(..) | Typed::Viewer => None,
         }
     }
 
@@ -475,21 +679,44 @@ impl<'t> Typed<'t> {
 /// its type.
 type AliasParts<'t> = Vec<(String, Typed<'t>)>;
 
-/// How the rows of an operator are named.
-enum Shape<'t> {
+/// How the rows of an operator are named, apart from the viewer.
+enum Names<'t> {
     /// Before a projection: each alias, in order, with the parts of its row.
     Aliases(Vec<(String, AliasParts<'t>)>),
     /// After one: each column, in order, a field of the result's record.
     Columns(Vec<(String, Typed<'t>)>),
 }
 
+/// How the rows of an operator are named: the viewer first where they carry
+/// it (D6), then its names.
+struct Shape<'t> {
+    viewer: bool,
+    names: Names<'t>,
+}
+
 impl<'t> Shape<'t> {
+    /// The parts a row holds before its names: one, the viewer, where it
+    /// carries one.
+    fn offset(&self) -> usize {
+        usize::from(self.viewer)
+    }
+
     /// The positions the name `path` reads in a row, and the type of what it
     /// reads.
     fn resolve(&self, path: &[String]) -> Result<(Vec<usize>, Typed<'t>), String> {
+        if self.viewer && path.len() == 1 && path[0] == VIEWER {
+            return Ok((vec![0], Typed::Viewer));
+        }
+        let (mut at, ty) = self.resolve_name(path)?;
+        at[0] += self.offset();
+        Ok((at, ty))
+    }
+
+    /// [`Shape::resolve`] among the names, the viewer apart.
+    fn resolve_name(&self, path: &[String]) -> Result<(Vec<usize>, Typed<'t>), String> {
         let named = || path.join(".");
-        let (mut at, mut ty, rest) = match self {
-            Shape::Aliases(aliases) => {
+        let (mut at, mut ty, rest) = match &self.names {
+            Names::Aliases(aliases) => {
                 let [alias, part, rest @ ..] = path else {
                     return Err(format!("the name {} reads no part of a row", named()));
                 };
@@ -504,7 +731,7 @@ impl<'t> Shape<'t> {
                     .ok_or_else(|| format!("the name {} reads no part of its alias", named()))?;
                 (vec![a, p], parts[p].1, rest)
             }
-            Shape::Columns(columns) => {
+            Names::Columns(columns) => {
                 let [column, rest @ ..] = path else {
                     return Err("an empty name reads nothing".to_string());
                 };
@@ -534,9 +761,9 @@ impl<'t> Shape<'t> {
 
     /// The count of aliases of a row before a projection.
     fn aliases(&self) -> usize {
-        match self {
-            Shape::Aliases(aliases) => aliases.len(),
-            Shape::Columns(_) => 0,
+        match &self.names {
+            Names::Aliases(aliases) => aliases.len(),
+            Names::Columns(_) => 0,
         }
     }
 }
@@ -730,10 +957,35 @@ impl<'p, 't> Printer<'p, 't> {
 
     /// The record of the atoms of `exprs`, in order.
     fn record<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<String, String> {
-        let parts = exprs
-            .into_iter()
-            .map(|expr| self.atom(expr))
-            .collect::<Result<Vec<_>, String>>()?;
+        Ok(record_of(&self.atoms(exprs)?))
+    }
+
+    /// The atoms of `exprs`, in order.
+    fn atoms<'e>(
+        &mut self,
+        exprs: impl IntoIterator<Item = &'e Expr>,
+    ) -> Result<Vec<String>, String> {
+        exprs.into_iter().map(|expr| self.atom(expr)).collect()
+    }
+
+    /// The viewer the row carries, owned (D6).
+    fn viewer(&mut self) -> String {
+        self.reads_row = true;
+        "row.part(0).clone()".to_string()
+    }
+
+    /// The record of the atoms of `exprs`, in order, after the viewer where
+    /// the rows carry one: a row of a select, or a key of a group, of a plan
+    /// lifted over its viewers (D6).
+    fn lifted_record<'e>(
+        &mut self,
+        exprs: impl IntoIterator<Item = &'e Expr>,
+    ) -> Result<String, String> {
+        let mut parts = Vec::new();
+        if self.shape.viewer {
+            parts.push(self.viewer());
+        }
+        parts.extend(self.atoms(exprs)?);
         Ok(record_of(&parts))
     }
 
@@ -751,6 +1003,16 @@ impl<'p, 't> Printer<'p, 't> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(format!("vm::SortKey::of([{}])", terms.join(", ")))
+    }
+}
+
+/// Whether `node` hands its input's change on as it is: an order, whose cut
+/// keeps it, and a filter of a plan not lifted, which passes every row (D6).
+fn hands_on(node: &PlanNode) -> bool {
+    match node.op {
+        Operator::Order { .. } => true,
+        Operator::Filter { .. } => !node.carries_viewer,
+        _ => false,
     }
 }
 
@@ -843,7 +1105,7 @@ fn equated(on: &Expr, joined: &Shape<'_>, left_aliases: usize) -> Vec<(Vec<Strin
     }
     let side = |path: &[String]| -> Option<(bool, Kind)> {
         let (at, ty) = joined.resolve(path).ok()?;
-        Some((at[0] < left_aliases, ty.kind()?))
+        Some((at[0] < joined.offset() + left_aliases, ty.kind()?))
     };
     conjuncts
         .into_iter()
@@ -894,14 +1156,73 @@ impl Signature {
     }
 }
 
+/// The method of a table of a type, named after it: its key, and its row
+/// before and after for a map, whether the key was there and is for a set.
+fn table_signature(
+    typing: &TableTyping,
+    types: &TypeScope,
+    options: &crate::ForgeCompileOptions,
+) -> Result<Signature, String> {
+    let key = typing
+        .key
+        .as_ref()
+        .ok_or_else(|| format!("the table '{}' has no key", typing.name))?;
+    let mut generic = rust_holds_storage(key, types);
+    let mut params = vec![(
+        "key".to_string(),
+        format!("&{}", rust_scope_type(key, types, options)?),
+    )];
+    match &typing.row {
+        Some(TableRow::Value(value)) => {
+            let value_type = rust_scope_type(value, types, options)?;
+            generic |= rust_holds_storage(value, types);
+            params.push(("old".to_string(), format!("Option<&{value_type}>")));
+            params.push(("new".to_string(), format!("Option<&{value_type}>")));
+        }
+        Some(TableRow::Record(_)) => {
+            return Err(format!(
+                "the table '{}' of a type holds the rows of a view",
+                typing.name
+            ))
+        }
+        None => {
+            params.push(("was".to_string(), "bool".to_string()));
+            params.push(("is".to_string(), "bool".to_string()));
+        }
+    }
+    Ok(Signature {
+        name: filters::to_snake_case(typing.name.clone()),
+        generic,
+        params,
+    })
+}
+
 /// Where the change a method takes comes from.
 enum Source<'a> {
     /// A table of a type, of the view itself, by name.
     Own(&'a str),
     /// The tables of the view read under `alias`, changed through the method
-    /// `method` of its circuit.
+    /// `method` of its circuit, or the tuples of the document of relations
+    /// read under it, through the method of its table.
     Read { alias: &'a str, method: String },
+    /// The position the relations read under the alias were followed to (D9).
+    Follow(&'a str),
+    /// A viewer kept from now on (D6, D9).
+    Keep,
+    /// A viewer no longer kept.
+    Release,
 }
+
+/// What `keep` says of itself.
+const KEEP_DOC: &str = "Compute for `viewer` from now on (docs/adr/0151, D9): it is given the \
+                        rows of each table it may read, and of each view of the same viewer \
+                        read; gives the change of the first rows of the view, the first rows \
+                        of `viewer` where it was not kept, and no change where it was.";
+
+/// What `release` says of itself.
+const RELEASE_DOC: &str = "Stop computing for `viewer` (docs/adr/0151, D9): every row it was \
+                           given is taken from it, so it holds nothing; gives the change of the \
+                           first rows of the view, none where it was not kept.";
 
 /// A method of a circuit, as its template prints it.
 #[derive(serde::Serialize)]
@@ -910,6 +1231,9 @@ struct Method {
     name: String,
     generic: bool,
     params: String,
+    /// What it gives: the change of the first rows of a view, or of what a
+    /// document of relations derives.
+    returns: String,
     lines: Vec<String>,
 }
 
@@ -922,14 +1246,85 @@ struct Field {
     init: String,
 }
 
-/// The circuit of a view a table of a circuit reads (D3).
+/// What a circuit reads under an alias, and holds as a field: the circuit of a
+/// view a table of it reads (D3), or the unit of a document of relations a
+/// filter of it reads (D5).
 struct ReadCircuit<'a> {
     alias: &'a str,
     /// The field that holds it.
     field: String,
     /// Its type, through its document's module.
     ty: String,
-    circuit: Circuit<'a>,
+    kind: ReadKind<'a>,
+}
+
+/// What a read is.
+enum ReadKind<'a> {
+    Query(Circuit<'a>),
+    Relations(RelationsUnit<'a>),
+}
+
+/// A document of relations, as a circuit that reads it and its own unit see it.
+struct RelationsUnit<'a> {
+    view: &'a str,
+    plan: &'a RelationsPlan,
+    typing: &'a Typing,
+}
+
+impl<'a> RelationsUnit<'a> {
+    /// The typing of its table of tuples.
+    fn tuples(&self) -> Result<&'a TableTyping, String> {
+        self.typing
+            .tables
+            .iter()
+            .find(|table| table.name == self.plan.tuples.name)
+            .ok_or_else(|| format!("the table '{}' is not typed", self.plan.tuples.name))
+    }
+
+    /// The method of its table of tuples, named after it.
+    fn signature(&self, options: &crate::ForgeCompileOptions) -> Result<Signature, String> {
+        let signature = table_signature(self.tuples()?, &self.typing.types, options)?;
+        if RELATIONS_METHODS.contains(&signature.name.as_str())
+            || filters::RUST_KEYWORDS.contains(&signature.name.as_str())
+        {
+            return Err(format!(
+                "the table '{}' of the document of relations '{}' is changed by the method \
+                 '{}', which the unit declares for itself or Rust reserves",
+                self.plan.tuples.name, self.view, signature.name
+            ));
+        }
+        Ok(signature)
+    }
+
+    /// The place of the relation `relation` of the objects of `object` among
+    /// its rules, the order the unit's constant declares them in.
+    fn place(&self, object: &str, relation: &str) -> Result<usize, String> {
+        self.plan
+            .relations
+            .iter()
+            .position(|rule| rule.object == object && rule.name == relation)
+            .ok_or_else(|| {
+                format!(
+                    "the document of relations '{}' declares no relation {relation} of {object}",
+                    self.view
+                )
+            })
+    }
+
+    /// The record a tuple is.
+    fn record(&self) -> Result<&'a ScopedRecord, String> {
+        record_in(&self.typing.types, &self.plan.tuples.record)
+    }
+
+    /// The type of a principal's identity: a tuple's `subject_id`.
+    fn identity(&self) -> Result<&'a ValueType, String> {
+        self.record()?
+            .fields
+            .iter()
+            .find(|(name, _)| name == "subject_id")
+            .map(|(_, ty)| ty)
+            .ok_or_else(|| format!("a tuple of '{}' has no subject_id", self.view))
+    }
 }
 
 /// The variable that holds each operator's change in a method, and the uses
@@ -971,10 +1366,16 @@ impl<'a> Circuit<'a> {
     ) -> Result<Self, String> {
         let query = query_of(plan)?;
         let mut reads: Vec<ReadCircuit<'a>> = Vec::new();
-        for table in &query.tables {
-            let TableSource::View { view: alias, .. } = &table.source else {
-                continue;
-            };
+        // Each view a table reads, and each document of relations a filter
+        // reads, once, in the order of the tables.
+        let read_aliases = query.tables.iter().filter_map(|table| match &table.source {
+            TableSource::View { view, .. } => Some(view),
+            _ => match &table.visibility {
+                PlanVisibility::Relation { relations, .. } => Some(relations),
+                _ => None,
+            },
+        });
+        for alias in read_aliases {
             if reads.iter().any(|read| read.alias == alias.as_str()) {
                 continue;
             }
@@ -989,8 +1390,17 @@ impl<'a> Circuit<'a> {
                 .find(|(name, _)| name == alias)
                 .map(|(_, typing)| typing)
                 .ok_or_else(|| format!("the view read as '{alias}' is not typed"))?;
-            let circuit = Circuit::new(&read.plan, read_typing, options)
-                .map_err(|why| format!("the view it reads as '{alias}': {why}"))?;
+            let kind = match &read.plan.body {
+                PlanBody::Relations(relations) => ReadKind::Relations(RelationsUnit {
+                    view: &read.plan.view,
+                    plan: relations,
+                    typing: read_typing,
+                }),
+                PlanBody::Query(_) => ReadKind::Query(
+                    Circuit::new(&read.plan, read_typing, options)
+                        .map_err(|why| format!("the view it reads as '{alias}': {why}"))?,
+                ),
+            };
             reads.push(ReadCircuit {
                 alias: alias.as_str(),
                 field: format!("read_{}", filters::to_snake_case(alias.clone())),
@@ -999,7 +1409,7 @@ impl<'a> Circuit<'a> {
                     rust_unit_module(&read.plan.view, options),
                     filters::to_pascal_case(read.plan.view.clone())
                 ),
-                circuit,
+                kind,
             });
         }
         Ok(Self {
@@ -1009,6 +1419,112 @@ impl<'a> Circuit<'a> {
             options,
             reads,
         })
+    }
+
+    /// The plan of the table `name`.
+    fn plan_table(&self, name: &str) -> Result<&'a PlanTable, String> {
+        self.query
+            .tables
+            .iter()
+            .find(|table| table.name == name)
+            .ok_or_else(|| format!("the table '{name}' is not planned"))
+    }
+
+    /// Whether the plan is lifted over its viewers (D6).
+    fn lifted(&self) -> bool {
+        self.query.lifted
+    }
+
+    /// The filters of the plan's tables, each with who may read its table's
+    /// rows, where it is lifted; none where it is not, whose filters pass
+    /// every row.
+    fn filters(&self) -> Result<Vec<(OperatorId, &'a PlanVisibility)>, String> {
+        if !self.lifted() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for (at, node) in self.query.operators.iter().enumerate() {
+            if let Operator::Filter { table, .. } = &node.op {
+                out.push((at, &self.plan_table(table)?.visibility));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The filter whose input is the scan `scan`.
+    fn filter_of(&self, scan: OperatorId) -> Result<OperatorId, String> {
+        self.query
+            .operators
+            .iter()
+            .position(|node| matches!(node.op, Operator::Filter { input, .. } if input == scan))
+            .ok_or_else(|| format!("no filter reads the scan {scan}"))
+    }
+
+    /// The lines that bind the rule of the filter `at` as `rule{n}`, beside
+    /// what it reads a row's object by, `object{n}`, its position, `at{n}`,
+    /// where its table names one, and the key of a row it gives, `key{n}`
+    /// (D6, D9). `n` tells apart the rules of one scope.
+    fn filter_rule(&self, at: OperatorId, n: &str) -> Result<Vec<String>, String> {
+        let Operator::Filter { input, table } = &self.query.operators[at].op else {
+            return Err(format!("the operator {at} is no filter"));
+        };
+        let scanned = self.shape(&self.query.operators[*input])?;
+        let parts = match &scanned.names {
+            Names::Aliases(aliases) if aliases.len() == 1 => aliases[0].1.clone(),
+            _ => return Err(format!("the filter {at} reads no scan of one table")),
+        };
+        // What a filter reads of a row is its own `key` and `row`: the parts
+        // of the one alias of a scan's row.
+        let own = Shape {
+            viewer: false,
+            names: Names::Columns(parts),
+        };
+        let read = |expr: &PlanExpr, wrap: &dyn Fn(String) -> String| -> Result<String, String> {
+            let mut printer = Printer::new(&own);
+            let body = wrap(printer.atom(&expr.tree)?);
+            Ok(if printer.reads_row {
+                format!("|row: &Atom| {{ let row = row.part(0); {body} }}")
+            } else {
+                format!("|_row: &Atom| {body}")
+            })
+        };
+        let (object, position) = match &self.plan_table(table)?.visibility {
+            PlanVisibility::Relation { object, at, .. } => (
+                read(object, &|atom| atom)?,
+                at.as_ref()
+                    .map(|at| {
+                        read(at, &|atom| {
+                            format!(
+                                "match {atom} {{ Atom::Integer(position) => position, _ => \
+                                 vm::unproven(\"a position an integer\") }}"
+                            )
+                        })
+                    })
+                    .transpose()?,
+            ),
+            PlanVisibility::Public => ("|_row: &Atom| Atom::Absent".to_string(), None),
+            PlanVisibility::PassedOn { .. } => {
+                return Err(format!(
+                    "the filter {at} passes on the rows of a view of the same viewer, and \
+                     reads no rule"
+                ))
+            }
+        };
+        let mut lines = vec![
+            format!("let object{n} = {object};"),
+            format!("let key{n} = {};", self.key(at)?),
+        ];
+        let at_field = match position {
+            Some(position) => {
+                lines.push(format!("let at{n} = {position};"));
+                format!("Some(&at{n})")
+            }
+            None => "None".to_string(),
+        };
+        lines.push(format!(
+            "let rule{n} = vm::FilterRule {{ object: &object{n}, at: {at_field}, key: &key{n} }};"
+        ));
+        Ok(lines)
     }
 
     /// The typing of the table `name`.
@@ -1028,13 +1544,27 @@ impl<'a> Circuit<'a> {
             .ok_or_else(|| format!("the result of '{}' is not typed", self.plan.view))
     }
 
-    /// How the rows of `node` are named: by alias where every column is a
-    /// part of an alias, and by the result's fields after a projection.
+    /// How the rows of `node` are named: the viewer first where they carry it
+    /// (D6), then by alias where every other column is a part of an alias, and
+    /// by the result's fields after a projection.
     fn shape(&self, node: &PlanNode) -> Result<Shape<'a>, String> {
-        if !node.columns.iter().all(|column| column.name.contains('.')) {
+        let viewer = node.carries_viewer;
+        let own = if viewer {
+            match node.columns.split_first() {
+                Some((first, rest)) if first.name == VIEWER => rest,
+                _ => {
+                    return Err(format!(
+                        "a row of a lifted plan does not carry the viewer as its first column \
+                         {VIEWER}"
+                    ))
+                }
+            }
+        } else {
+            node.columns.as_slice()
+        };
+        if !own.iter().all(|column| column.name.contains('.')) {
             let result = self.result()?;
-            let columns = node
-                .columns
+            let columns = own
                 .iter()
                 .map(|column| {
                     result
@@ -1047,10 +1577,13 @@ impl<'a> Circuit<'a> {
                         })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            return Ok(Shape::Columns(columns));
+            return Ok(Shape {
+                viewer,
+                names: Names::Columns(columns),
+            });
         }
         let mut aliases: Vec<(String, AliasParts<'a>)> = Vec::new();
-        for column in &node.columns {
+        for column in own {
             let (alias, part) = column
                 .name
                 .split_once('.')
@@ -1085,7 +1618,10 @@ impl<'a> Circuit<'a> {
                 _ => aliases.push((alias.to_string(), vec![(part.to_string(), ty)])),
             }
         }
-        Ok(Shape::Aliases(aliases))
+        Ok(Shape {
+            viewer,
+            names: Names::Aliases(aliases),
+        })
     }
 
     /// The closure that reads the key of a row of the operator `at` (D2): what
@@ -1122,45 +1658,31 @@ impl<'a> Circuit<'a> {
                 continue;
             }
             let typing = self.table(&table.name)?;
-            let types = &self.typing.types;
-            let key = typing
-                .key
-                .as_ref()
-                .ok_or_else(|| format!("the table '{}' has no key", table.name))?;
-            let mut generic = rust_holds_storage(key, types);
-            let mut params = vec![(
-                "key".to_string(),
-                format!("&{}", rust_scope_type(key, types, self.options)?),
-            )];
-            match &typing.row {
-                Some(TableRow::Value(value)) => {
-                    let value_type = rust_scope_type(value, types, self.options)?;
-                    generic |= rust_holds_storage(value, types);
-                    params.push(("old".to_string(), format!("Option<&{value_type}>")));
-                    params.push(("new".to_string(), format!("Option<&{value_type}>")));
-                }
-                Some(TableRow::Record(_)) => {
-                    return Err(format!(
-                        "the table '{}' of a type holds the rows of a view",
-                        table.name
-                    ))
-                }
-                None => {
-                    params.push(("was".to_string(), "bool".to_string()));
-                    params.push(("is".to_string(), "bool".to_string()));
-                }
-            }
             out.push((
-                Signature {
-                    name: filters::to_snake_case(table.name.clone()),
-                    generic,
-                    params,
-                },
+                table_signature(typing, &self.typing.types, self.options)?,
                 Source::Own(table.name.as_str()),
             ));
         }
+        for alias in self.follows()? {
+            out.push((
+                Signature {
+                    name: format!("follow_{}", filters::to_snake_case(alias.to_string())),
+                    generic: false,
+                    params: vec![("position".to_string(), "u64".to_string())],
+                },
+                Source::Follow(alias),
+            ));
+        }
         for read in &self.reads {
-            for (signature, _) in read.circuit.signatures()? {
+            let inner = match &read.kind {
+                ReadKind::Query(circuit) => circuit
+                    .signatures()?
+                    .into_iter()
+                    .map(|(signature, _)| signature)
+                    .collect(),
+                ReadKind::Relations(unit) => vec![unit.signature(self.options)?],
+            };
+            for signature in inner {
                 out.push((
                     Signature {
                         name: format!(
@@ -1205,6 +1727,248 @@ impl<'a> Circuit<'a> {
             .filter(|(_, node)| matches!(&node.op, Operator::Scan { table, .. } if table == name))
             .map(|(at, _)| at)
             .collect()
+    }
+
+    /// What is read under `alias`.
+    fn read(&self, alias: &str) -> Result<&ReadCircuit<'a>, String> {
+        self.reads
+            .iter()
+            .find(|read| read.alias == alias)
+            .ok_or_else(|| format!("nothing is read as '{alias}'"))
+    }
+
+    /// The type of principal a viewer of the view is, as a tuple names it
+    /// (`person` or `instance`, D6).
+    fn viewer_type(&self) -> Result<&'static str, String> {
+        self.plan
+            .viewer
+            .map(|of| of.as_attr())
+            .ok_or_else(|| format!("the view '{}' has no viewer", self.plan.view))
+    }
+
+    /// The document of relations the circuit, or a circuit of a view it reads,
+    /// reads first: whose tuples' subject is of the type a viewer's identity
+    /// is.
+    fn identity(&self) -> Option<&RelationsUnit<'a>> {
+        self.reads.iter().find_map(|read| match &read.kind {
+            ReadKind::Relations(unit) => Some(unit),
+            ReadKind::Query(circuit) => circuit.identity(),
+        })
+    }
+
+    /// Each document of relations a filter reads with a position, once, in
+    /// the order of the filters: the relations a host follows (D9).
+    fn follows(&self) -> Result<Vec<&'a str>, String> {
+        let mut out: Vec<&'a str> = Vec::new();
+        for (_, visibility) in self.filters()? {
+            let followed = match visibility {
+                PlanVisibility::Relation {
+                    relations,
+                    at: Some(_),
+                    ..
+                } => relations.as_str(),
+                _ => continue,
+            };
+            if !out.contains(&followed) {
+                out.push(followed);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether the scan `scan` reads a table whose rows a view of the same
+    /// viewer passes on (D3, D6).
+    fn passes_on(&self, scan: OperatorId) -> Result<bool, String> {
+        let Operator::Scan { table, .. } = &self.query.operators[scan].op else {
+            return Err(format!("the operator {scan} is no scan"));
+        };
+        Ok(matches!(
+            self.plan_table(table)?.visibility,
+            PlanVisibility::PassedOn { .. }
+        ))
+    }
+
+    /// The lines that give the change `call` gives of the rows of the view
+    /// `read` to each scan of its tables, or to the filter of each where the
+    /// view passes its viewer's rows on, which carry that viewer already; and
+    /// the operators they give it to.
+    fn read_rows(
+        &self,
+        read: &ReadCircuit<'a>,
+        call: &str,
+        lines: &mut Vec<String>,
+    ) -> Result<Vec<OperatorId>, String> {
+        let scans = self.scans_of_read(read.alias);
+        if scans.is_empty() {
+            lines.push(format!("{call};"));
+            return Ok(Vec::new());
+        }
+        lines.push(format!("let inner = {call};"));
+        let record = format!("Atom::record([{}::record_of_row(row)])", read.ty);
+        let mut starts = Vec::new();
+        for (n, &scan) in scans.iter().enumerate() {
+            let inner = if n + 1 < scans.len() {
+                "inner.clone()"
+            } else {
+                "inner"
+            };
+            if self.passes_on(scan)? {
+                let f = self.filter_of(scan)?;
+                lines.push(format!(
+                    "let d{f} = vm::map({inner}, |row: &Atom| Some(Atom::record([row.part(0).clone(), {record}])), {}, &mut self.work);",
+                    self.key(f)?
+                ));
+                starts.push(f);
+            } else {
+                lines.push(format!(
+                    "let d{scan} = vm::map({inner}, |row: &Atom| Some(Atom::record([{record}])), {}, &mut self.work);",
+                    self.key(scan)?
+                ));
+                starts.push(scan);
+            }
+        }
+        Ok(starts)
+    }
+
+    /// The lines that give each filter that reads the relations under
+    /// `alias` the change `changes` of what they derive: each viewer kept is
+    /// granted each object it now stands in the filter's relation to, and
+    /// refused each it no longer does (D6); and the filters they give it to.
+    fn relation_changes(
+        &self,
+        alias: &str,
+        unit: &RelationsUnit<'a>,
+        lines: &mut Vec<String>,
+    ) -> Result<Vec<OperatorId>, String> {
+        let viewer_type = self.viewer_type()?;
+        let mut by_relation: BTreeMap<usize, Vec<OperatorId>> = BTreeMap::new();
+        for (f, visibility) in self.filters()? {
+            let (relation, object_type) = match visibility {
+                PlanVisibility::Relation {
+                    relations,
+                    relation,
+                    object_type,
+                    ..
+                } if relations == alias => (relation, object_type),
+                _ => continue,
+            };
+            by_relation
+                .entry(unit.place(object_type, relation)?)
+                .or_default()
+                .push(f);
+            lines.extend(self.filter_rule(f, &f.to_string())?);
+            lines.push(format!("let mut out{f} = vm::Changes::new();"));
+        }
+        lines.push("for change in changes {".to_string());
+        lines.push(format!(
+            "    if change.principal.0 != \"{viewer_type}\" || !self.viewers.contains(&change.principal.1) {{"
+        ));
+        lines.push("        continue;".to_string());
+        lines.push("    }".to_string());
+        for (place, filters) in &by_relation {
+            lines.push(format!("    if change.relation == {place} {{"));
+            for f in filters {
+                lines.push("        if change.holds {".to_string());
+                lines.push(format!(
+                    "            self.op{f}.grant(change.object.clone(), change.principal.1.clone(), &rule{f}, &mut out{f}, &mut self.work);"
+                ));
+                lines.push("        } else {".to_string());
+                lines.push(format!(
+                    "            self.op{f}.revoke(&change.object, &change.principal.1, &rule{f}, &mut out{f}, &mut self.work);"
+                ));
+                lines.push("        }".to_string());
+            }
+            lines.push("    }".to_string());
+        }
+        lines.push("}".to_string());
+        let mut starts: Vec<OperatorId> = by_relation.into_values().flatten().collect();
+        starts.sort_unstable();
+        for f in &starts {
+            lines.push(format!("let d{f} = out{f}.into_updates(&mut self.work);"));
+        }
+        Ok(starts)
+    }
+
+    /// The lines of `keep`, where `keep`, or of `release`: the viewer is
+    /// granted, or refused, the rows of each public table, of each object it
+    /// stands in a filter's relation to, and of each view of the same viewer
+    /// read (D6, D9); and the operators they give a change to.
+    fn keep_lines(&self, keep: bool, lines: &mut Vec<String>) -> Result<Vec<OperatorId>, String> {
+        let viewer_type = self.viewer_type()?;
+        lines.push(
+            if keep {
+                "if !self.viewers.insert(viewer.clone()) {"
+            } else {
+                "if !self.viewers.remove(viewer) {"
+            }
+            .to_string(),
+        );
+        lines.push("    return vm::Updates::new();".to_string());
+        lines.push("}".to_string());
+        let mut starts = Vec::new();
+        for (f, visibility) in self.filters()? {
+            let object = match visibility {
+                PlanVisibility::PassedOn { .. } => continue,
+                PlanVisibility::Public => None,
+                PlanVisibility::Relation {
+                    relations,
+                    relation,
+                    object_type,
+                    ..
+                } => {
+                    let read = self.read(relations)?;
+                    let ReadKind::Relations(unit) = &read.kind else {
+                        return Err(format!(
+                            "the filter {f} reads '{relations}', which is no document of \
+                             relations"
+                        ));
+                    };
+                    Some((read.field.as_str(), unit.place(object_type, relation)?))
+                }
+            };
+            lines.extend(self.filter_rule(f, &f.to_string())?);
+            lines.push(format!("let mut out{f} = vm::Changes::new();"));
+            let (grant, refuse) = (
+                format!("self.op{f}.grant({{}}, viewer.clone(), &rule{f}, &mut out{f}, &mut self.work);"),
+                format!("self.op{f}.revoke({{}}, viewer, &rule{f}, &mut out{f}, &mut self.work);"),
+            );
+            let each = |object: &str| {
+                if keep {
+                    grant.replace("{}", object)
+                } else {
+                    refuse.replace("{}", &format!("&{object}"))
+                }
+            };
+            match object {
+                None => lines.push(each("Atom::Absent")),
+                Some((field, place)) => {
+                    let viewer = if keep { "&viewer" } else { "viewer" };
+                    lines.push(format!(
+                        "for object in self.{field}.relations().objects({place}, &vm::principal(\"{viewer_type}\", {viewer}), &mut self.work) {{"
+                    ));
+                    lines.push(format!("    {}", each("object")));
+                    lines.push("}".to_string());
+                }
+            }
+            lines.push(format!("let d{f} = out{f}.into_updates(&mut self.work);"));
+            starts.push(f);
+        }
+        for read in &self.reads {
+            let ReadKind::Query(circuit) = &read.kind else {
+                continue;
+            };
+            if !circuit.lifted() {
+                continue;
+            }
+            let call = if keep {
+                format!("self.{}.keep(viewer.clone())", read.field)
+            } else {
+                format!("self.{}.release(viewer)", read.field)
+            };
+            starts.extend(self.read_rows(read, &call, lines)?);
+        }
+        starts.sort_unstable();
+        Ok(starts)
     }
 
     /// The scans of the tables of the view read under `alias`.
@@ -1290,37 +2054,63 @@ impl<'a> Circuit<'a> {
                 (scans, doc)
             }
             Source::Read { alias, method } => {
-                let read = self
-                    .reads
-                    .iter()
-                    .find(|read| read.alias == *alias)
-                    .ok_or_else(|| format!("the view '{alias}' is not read"))?;
-                let scans = self.scans_of_read(alias);
+                let read = self.read(alias)?;
                 let call = format!("self.{}.{method}({})", read.field, signature.arguments());
-                if scans.is_empty() {
-                    lines.push(format!("{call};"));
-                } else {
-                    lines.push(format!("let inner = {call};"));
-                    for (n, &scan) in scans.iter().enumerate() {
-                        let inner = if n + 1 < scans.len() {
-                            "inner.clone()"
-                        } else {
-                            "inner"
-                        };
-                        lines.push(format!(
-                            "let d{scan} = vm::map({inner}, |row: &Atom| Some(Atom::record([Atom::record([{}::record_of_row(row)])])), {}, &mut self.work);",
-                            read.ty,
-                            self.key(scan)?
-                        ));
+                match &read.kind {
+                    ReadKind::Query(circuit) => {
+                        let doc = format!(
+                            "The change of a table of the view '{}', read as '{alias}', \
+                             through its method '{method}'; gives the change of the first rows \
+                             of this view.",
+                            circuit.plan.view
+                        );
+                        (self.read_rows(read, &call, &mut lines)?, doc)
+                    }
+                    ReadKind::Relations(unit) => {
+                        lines.push(format!("let changes = {call};"));
+                        let doc = format!(
+                            "The change of the tuples of the document of relations '{}', read \
+                             as '{alias}', through its method '{method}': each viewer kept is \
+                             given the rows of each object it now stands in a relation to, and \
+                             refused those of each object it no longer does; gives the change \
+                             of the first rows of this view.",
+                            unit.view
+                        );
+                        (self.relation_changes(alias, unit, &mut lines)?, doc)
                     }
                 }
-                let doc = format!(
-                    "The change of a table of the view '{}', read as '{alias}', through its \
-                     method '{method}'; gives the change of the first rows of this view.",
-                    read.circuit.plan.view
-                );
-                (scans, doc)
             }
+            Source::Follow(alias) => {
+                let mut starts = Vec::new();
+                for (f, visibility) in self.filters()? {
+                    let PlanVisibility::Relation {
+                        relations,
+                        at: Some(_),
+                        ..
+                    } = visibility
+                    else {
+                        continue;
+                    };
+                    if relations != alias {
+                        continue;
+                    }
+                    lines.extend(self.filter_rule(f, &f.to_string())?);
+                    lines.push(format!("let mut out{f} = vm::Changes::new();"));
+                    lines.push(format!(
+                        "self.op{f}.follow(position, &rule{f}, &mut out{f}, &mut self.work);"
+                    ));
+                    lines.push(format!("let d{f} = out{f}.into_updates(&mut self.work);"));
+                    starts.push(f);
+                }
+                let doc = format!(
+                    "The relations read as '{alias}' are followed to `position` (D9): each \
+                     viewer is given the rows written under a position the move reaches and \
+                     refused those it leaves; gives the change of the first rows of the view."
+                );
+                (starts, doc)
+            }
+            Source::Keep => (self.keep_lines(true, &mut lines)?, KEEP_DOC.to_string()),
+            Source::Release => (self.keep_lines(false, &mut lines)?, RELEASE_DOC.to_string()),
         };
         let last = self.propagate(&scans, &mut lines)?;
         // The change the last line binds is returned as that line's value.
@@ -1337,6 +2127,7 @@ impl<'a> Circuit<'a> {
             doc,
             name: signature.name.clone(),
             generic: signature.generic,
+            returns: "vm::Updates".to_string(),
             params: params
                 .iter()
                 .map(|(name, ty)| format!("{name}: {ty}"))
@@ -1384,17 +2175,16 @@ impl<'a> Circuit<'a> {
                 continue;
             }
             affected[at] = true;
-            // A filter passes every row of a view with no viewer (D6), and an
+            // A filter of a view with no viewer passes every row (D6), and an
             // order is the cut's to keep: each hands its input's change on.
             if let Operator::Filter { input, .. } | Operator::Order { input, .. } = &node.op {
-                flow.holder[at] = flow.holder[*input];
+                if hands_on(node) {
+                    flow.holder[at] = flow.holder[*input];
+                }
             }
         }
         for (at, node) in operators.iter().enumerate() {
-            if !affected[at]
-                || starts.contains(&at)
-                || matches!(node.op, Operator::Filter { .. } | Operator::Order { .. })
-            {
+            if !affected[at] || starts.contains(&at) || hands_on(node) {
                 continue;
             }
             for input in node.op.inputs() {
@@ -1412,7 +2202,23 @@ impl<'a> Circuit<'a> {
                 continue;
             }
             match &node.op {
-                Operator::Scan { .. } | Operator::Filter { .. } | Operator::Order { .. } => {}
+                Operator::Scan { .. } | Operator::Order { .. } => {}
+                Operator::Filter { .. } if hands_on(node) => {}
+                // D6: the rows of the table go to the viewers kept that may
+                // read them, each carrying its viewer.
+                Operator::Filter { input, .. } => {
+                    lines.push(format!("let d{at} = {{"));
+                    for line in self.filter_rule(at, "")? {
+                        lines.push(format!("    {line}"));
+                    }
+                    lines.push("    let mut out = vm::Changes::new();".to_string());
+                    lines.push(format!(
+                        "    self.op{at}.rows({}, &rule, &mut out, &mut self.work);",
+                        flow.take(*input)
+                    ));
+                    lines.push("    out.into_updates(&mut self.work)".to_string());
+                    lines.push("};".to_string());
+                }
                 Operator::Where { input, cond } => {
                     let shape = self.shape(node)?;
                     let mut printer = Printer::new(&shape);
@@ -1426,7 +2232,8 @@ impl<'a> Circuit<'a> {
                 Operator::Select { input, fields } => {
                     let shape = self.shape(&operators[*input])?;
                     let mut printer = Printer::new(&shape);
-                    let record = printer.record(fields.iter().map(|field| &field.expr.tree))?;
+                    let record =
+                        printer.lifted_record(fields.iter().map(|field| &field.expr.tree))?;
                     lines.push(format!(
                         "let d{at} = vm::map({}, {}, {}, &mut self.work);",
                         flow.take(*input),
@@ -1435,13 +2242,23 @@ impl<'a> Circuit<'a> {
                     ));
                 }
                 Operator::Join {
-                    left, right, on, ..
+                    left,
+                    right,
+                    on,
+                    on_viewers,
+                    ..
                 } => {
                     let joined = self.shape(node)?;
                     let left_shape = self.shape(&operators[*left])?;
                     let right_shape = self.shape(&operators[*right])?;
+                    if *on_viewers != (left_shape.viewer && right_shape.viewer) {
+                        return Err(format!(
+                            "the join {at} joins on equal viewers where its sides do not both \
+                             carry one, or not where they do (D6)"
+                        ));
+                    }
                     let pairs = equated(&on.tree, &joined, left_shape.aliases());
-                    let (left_on, right_on) = if pairs.is_empty() {
+                    let (left_on, right_on) = if pairs.is_empty() && !*on_viewers {
                         let none = "|_row: &Atom| Atom::Absent".to_string();
                         (none.clone(), none)
                     } else {
@@ -1449,6 +2266,12 @@ impl<'a> Circuit<'a> {
                         let mut rp = Printer::new(&right_shape);
                         let mut lparts = Vec::new();
                         let mut rparts = Vec::new();
+                        // A lifted join meets the rows of one viewer alone:
+                        // each side is indexed by its viewer first (D6).
+                        if *on_viewers {
+                            lparts.push(lp.viewer());
+                            rparts.push(rp.viewer());
+                        }
                         for (l, r) in &pairs {
                             lparts.push(format!("{}.clone()", lp.name(l)?));
                             rparts.push(format!("{}.clone()", rp.name(r)?));
@@ -1491,10 +2314,17 @@ impl<'a> Circuit<'a> {
                 Operator::Group { input, by, outputs } => {
                     let shape = self.shape(&operators[*input])?;
                     let mut by_printer = Printer::new(&shape);
-                    let by_record = by_printer.record(by.iter().map(|by| &by.tree))?;
+                    let by_record = by_printer.lifted_record(by.iter().map(|by| &by.tree))?;
                     lines.push(format!("let d{at} = {{"));
                     lines.push(format!("    let by = {};", by_printer.closure(&by_record)));
-                    let mut aggregates = Vec::with_capacity(outputs.len());
+                    let mut aggregates = Vec::with_capacity(outputs.len() + 1);
+                    // A group of a lifted plan is one viewer's, and its row
+                    // carries that viewer first (D6).
+                    if shape.viewer {
+                        lines
+                            .push("    let viewer = |row: &Atom| row.part(0).clone();".to_string());
+                        aggregates.push("vm::Aggregate::Field(&viewer)".to_string());
+                    }
                     for (k, output) in outputs.iter().enumerate() {
                         match output {
                             PlanAggregate::Field(field)
@@ -1605,16 +2435,36 @@ impl<'a> Circuit<'a> {
         let mut fields = Vec::new();
         for (at, node) in self.query.operators.iter().enumerate() {
             let (ty, init) = match &node.op {
-                Operator::Join { right, kind, .. } => (
+                Operator::Join {
+                    right,
+                    kind,
+                    on_viewers,
+                    ..
+                } => (
                     "vm::Join",
                     format!(
-                        "vm::Join::new({}, {})",
+                        "vm::Join::{}({}, {})",
+                        if *on_viewers { "lifted" } else { "new" },
                         matches!(kind, ViewJoinKind::Left),
                         self.shape(&self.query.operators[*right])?.aliases()
                     ),
                 ),
                 Operator::Group { .. } => ("vm::Group", "vm::Group::new()".to_string()),
+                Operator::Cut { bound, .. } if node.carries_viewer => {
+                    ("vm::Cuts", format!("vm::Cuts::new({})", bound.max))
+                }
                 Operator::Cut { bound, .. } => ("vm::Cut", format!("vm::Cut::new({})", bound.max)),
+                // The filter of a table of a view of the same viewer holds
+                // nothing: the rows it passes on are that view's (D3).
+                Operator::Filter { table, .. }
+                    if node.carries_viewer
+                        && !matches!(
+                            self.plan_table(table)?.visibility,
+                            PlanVisibility::PassedOn { .. }
+                        ) =>
+                {
+                    ("vm::Filter", "vm::Filter::new()".to_string())
+                }
                 _ => continue,
             };
             fields.push(Field {
@@ -1628,6 +2478,13 @@ impl<'a> Circuit<'a> {
                 name: read.field.clone(),
                 ty: read.ty.clone(),
                 init: format!("{}::new()", read.ty),
+            });
+        }
+        if self.lifted() {
+            fields.push(Field {
+                name: "viewers".to_string(),
+                ty: "vm::KeptViewers".to_string(),
+                init: "vm::KeptViewers::new()".to_string(),
             });
         }
         fields.push(Field {
@@ -1651,7 +2508,8 @@ impl<'a> Circuit<'a> {
             return Err("the plan's output is not the cut of its order".to_string());
         };
         let result = self.result()?;
-        let Shape::Columns(columns) = self.shape(cut)? else {
+        let shape = self.shape(cut)?;
+        let Names::Columns(columns) = &shape.names else {
             return Err(
                 "the rows of its result are the rows of its tables, and a result is a \
                  projection of them by a select or a group"
@@ -1659,7 +2517,8 @@ impl<'a> Circuit<'a> {
             );
         };
         // The result's record, its fields in the order its schema declares
-        // them, of the columns of a row of the cut.
+        // them, of the columns of a row of the cut, after its viewer where it
+        // carries one.
         let parts: Vec<String> = result
             .fields
             .iter()
@@ -1669,7 +2528,7 @@ impl<'a> Circuit<'a> {
                     .position(|(column, _)| column == name)
                     .map_or_else(
                         || "Atom::Absent".to_string(),
-                        |at| format!("row.part({at}).clone()"),
+                        |at| format!("row.part({}).clone()", at + shape.offset()),
                     )
             })
             .collect();
@@ -1679,6 +2538,41 @@ impl<'a> Circuit<'a> {
         for (signature, source) in self.signatures()? {
             methods.push(self.method(&signature, &source, converters)?);
         }
+        if self.lifted() {
+            // D9: the viewers the circuit computes for, each kept and let go
+            // by its machine, and the atom of a viewer's identity.
+            for (name, ty, source) in [
+                ("keep", "Atom", Source::Keep),
+                ("release", "&Atom", Source::Release),
+            ] {
+                let signature = Signature {
+                    name: name.to_string(),
+                    generic: false,
+                    params: vec![("viewer".to_string(), ty.to_string())],
+                };
+                methods.push(self.method(&signature, &source, converters)?);
+            }
+            let unit = self.identity().ok_or_else(|| {
+                format!(
+                    "the view '{}' has a viewer and reads no document of relations, whose \
+                     tuples' subject is of the type a viewer's identity is",
+                    self.plan.view
+                )
+            })?;
+            let identity = unit.identity()?;
+            let types = &unit.typing.types;
+            ctx.insert(
+                "viewer_type".into(),
+                rust_scope_type(identity, types, self.options)?.into(),
+            );
+            ctx.insert(
+                "viewer_atom".into(),
+                converters
+                    .atom_expr(identity, types, Place::Ref("viewer".to_string()), 0)?
+                    .into(),
+            );
+        }
+        ctx.insert("lifted".into(), self.lifted().into());
         let work = self
             .reads
             .iter()
