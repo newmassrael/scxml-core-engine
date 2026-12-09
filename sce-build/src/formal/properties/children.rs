@@ -1,0 +1,1457 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The child sessions a machine's `<invoke>`s start, inside the machine's
+//! model (docs/adr/0214, the amendment of 2026-12-09, S20 to S27).
+//!
+//! The runtime drives a child within its parent's step (docs/adr/0045): it
+//! starts the child as the macrostep that entered the invoking state ends,
+//! hands it an event sent to it as the send is made, and lets it run until it
+//! is settled before the send returns. The properties module of a machine
+//! whose document invokes a child holds each `<invoke>` of a SCXML document
+//! as a copy of that document's flat module over variables of its own
+//! (`C<n> == INSTANCE ... WITH`, Lamport, *Specifying Systems*, chapter 10),
+//! numbered in pre-order over the tree of invocations, and gives the steps
+//! of the sessions the runtime's order:
+//!
+//! - **What a session hands its children** waits on `handing`, at its front
+//!   in the order the step made it: the start of a child where the step made
+//!   the calls the macrostep left (Appendix D's `Call`), and each event it
+//!   sent one, which its step tells as an output to `#_<id>`.
+//! - **A hand-off is made** only where no session below its maker works,
+//!   and a session takes a step, or a delayed send of its comes due, only
+//!   where no hand-off of it or below it waits and no session below it
+//!   works. A session works where it was started and is not settled.
+//! - **What a child sends `#_parent`** joins its parent's external queue at
+//!   its step, and the step that ends its session puts `done.invoke.<id>`
+//!   after it and clears the parent's field of the model's own that holds
+//!   whether the child runs. A parent's step that clears the field, the exit
+//!   of the invoking state, restarts the copy and every copy below it.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use crate::model::{Invoke, SCXMLModel};
+
+use super::super::document_flat::{DELAYED_CAPACITY, QUEUE_CAPACITY, STARTS};
+use super::super::document_model::{
+    self, child_src, tla_string, ChildInvoke, DocumentModel, SEND_TAG,
+};
+use super::super::FormalError;
+use super::{beside, read_statechart, Read, Unread};
+
+/// The target a child names its parent by.
+const PARENT_TARGET: &str = "#_parent";
+
+/// The variable of the hand-offs pending.
+const HANDING: &str = "handing";
+
+/// The names of the actions of the composition, as TLC names a step of a
+/// behaviour by them: the machine's calls, a hand-off, a step of a copy's
+/// interpreter and a delayed send of a copy's coming due
+/// (`super::super::behaviour`).
+pub(crate) const CALL_ACTION: &str = "PCall";
+pub(crate) const HAND_ACTION: &str = "PHand";
+pub(crate) const CHILD_ACTION: &str = "PChild";
+pub(crate) const CHILD_DUE_ACTION: &str = "PChildDue";
+
+/// The action of the properties module that takes a step inside the
+/// machine, of a child or between it and a child (S27): a product takes it
+/// as a step of the member that puts nothing on a wire.
+pub(crate) const INSIDE: &str = "PInside";
+
+/// The fairness the steps inside the machine are owed (S26).
+pub(crate) const CHILDREN_FAIR: &str = "ChildrenFair";
+
+/// The machine's step is owed where it is enabled and no session below it
+/// works or waits for a hand-off (S26).
+pub(crate) const STEP_ENABLED: &str = "PStepEnabled";
+
+/// The invariant that no hand-off is withheld, which a run that breaks shows
+/// the search reached [`HAND_OFF_BOUND`] (S25).
+pub(crate) const WITHIN_HAND_OFFS: &str = "WithinHandOffs";
+
+/// The bound a verdict names where the search withheld a hand-off: a send
+/// with no delay to a child that a send of the same step before it ended
+/// (S25).
+pub(crate) const HAND_OFF_BOUND: &str = "hand-off-withheld";
+
+/// The invariant that no queue of a copy was given more events than the
+/// slots it is held in, which every run of a module with children checks
+/// beside the machine's `NoOverflow`.
+pub(crate) const COPIES_NO_OVERFLOW: &str = "CopiesNoOverflow";
+
+/// One child session a machine's model composes, read: the `<invoke>` that
+/// starts it and its document (S20).
+#[derive(Debug, Clone)]
+pub struct ReadChild {
+    /// The `id` of the `<invoke>` that starts it.
+    pub id: String,
+    /// The child whose document holds the `<invoke>`, by its place in the
+    /// list of children from 0; none for the machine's own.
+    pub parent: Option<usize>,
+    /// Where its `src` names its document, beside the invoking one.
+    pub path: PathBuf,
+    /// Its document; none where the document is on the path from the
+    /// machine to it, so that it invokes itself.
+    pub document: Option<Read<SCXMLModel>>,
+}
+
+/// The children the machine `machine` composes, in pre-order over the tree
+/// of invocations, each document read under `reading` beside the one that
+/// invokes it. A document on the path from the machine to an `<invoke>` of
+/// it is not read again: its child is held with no document, which
+/// [`write()`] refuses by name.
+pub(super) fn read(
+    machine: &Read<SCXMLModel>,
+    reading: document_model::Reading<'_>,
+) -> Result<Vec<ReadChild>, Unread> {
+    let mut children = Vec::new();
+    let mut path = vec![normal(&machine.path)];
+    read_below(
+        (&machine.path, &machine.model),
+        None,
+        &mut path,
+        &mut |file: &Path| read_statechart(file, reading),
+        &mut children,
+    )?;
+    Ok(children)
+}
+
+/// The children the document `model` at `at` invokes, and each below them,
+/// pushed onto `children` in pre-order, each read by `reader`; `parent`
+/// is the place of the document among the children, `path` the documents
+/// from the machine to it.
+fn read_below(
+    (at, model): (&Path, &SCXMLModel),
+    parent: Option<usize>,
+    path: &mut Vec<PathBuf>,
+    reader: &mut impl FnMut(&Path) -> Result<Read<SCXMLModel>, Unread>,
+    children: &mut Vec<ReadChild>,
+) -> Result<(), Unread> {
+    for (id, src) in invoked(model) {
+        let file = beside(at, &src);
+        let key = normal(&file);
+        if path.contains(&key) {
+            children.push(ReadChild {
+                id,
+                parent,
+                path: file,
+                document: None,
+            });
+            continue;
+        }
+        let document = reader(&file)?;
+        let below = document.model.clone();
+        let place = children.len();
+        children.push(ReadChild {
+            id,
+            parent,
+            path: file.clone(),
+            document: Some(document),
+        });
+        path.push(key);
+        read_below((&file, &below), Some(place), path, reader, children)?;
+        path.pop();
+    }
+    Ok(())
+}
+
+/// Each `<invoke>` of `model` whose child the model composes, by its id and
+/// the document its `src` names, in document order: one of the SCXML
+/// processor that names a file beside the document and writes its id. The
+/// model refuses each other part of one by name (S21).
+fn invoked(model: &SCXMLModel) -> Vec<(String, String)> {
+    let mut states: Vec<_> = model.states.values().collect();
+    states.sort_by_key(|state| state.document_order);
+    let mut found = Vec::new();
+    for state in states {
+        for invoke in &state.invokes {
+            let Invoke::Scxml(info) = invoke else {
+                continue;
+            };
+            let base = &info.common.base;
+            let named = !base.id_generated
+                && !base.invoke_id.trim().is_empty()
+                && base.idlocation.trim().is_empty();
+            if let Some(src) = child_src(info).filter(|_| named) {
+                found.push((base.invoke_id.clone(), src));
+            }
+        }
+    }
+    found
+}
+
+/// `path` as one name of its file: its canonical form where it has one,
+/// else with no `.` in it.
+fn normal(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
+        path.components()
+            .filter(|component| *component != Component::CurDir)
+            .collect()
+    })
+}
+
+/// The names of the events the children directly below `parent` (the
+/// machine where none) send `#_parent`, as their documents write them: the
+/// events the parent's table of names holds besides its own.
+pub(super) fn sent_up(children: &[ReadChild], parent: Option<usize>) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for child in children.iter().filter(|child| child.parent == parent) {
+        let Some(document) = &child.document else {
+            continue;
+        };
+        names.extend(sent_to_parent(&document.model));
+    }
+    names.into_iter().collect()
+}
+
+/// The names of the events `model` sends `#_parent` by the target and the
+/// event it writes.
+fn sent_to_parent(model: &SCXMLModel) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for block in model.content_blocks() {
+        for action in block.actions() {
+            action.walk(&mut |made| {
+                if made.action_type == "send"
+                    && made.target.trim() == PARENT_TARGET
+                    && made.targetexpr.trim().is_empty()
+                    && made.eventexpr.trim().is_empty()
+                    && !made.event.trim().is_empty()
+                {
+                    names.insert(made.event.trim().to_string());
+                }
+            });
+        }
+    }
+    names
+}
+
+/// A child the machine's model composes, written: the copy `C<number>` over
+/// the variables `c<number>_...`.
+#[derive(Debug, Clone)]
+pub struct ChildModel {
+    /// Its place in pre-order over the tree of invocations, from 1.
+    pub number: usize,
+    /// The number of the copy whose document invokes it; none for the
+    /// machine's own.
+    pub parent: Option<usize>,
+    /// The `<invoke>` that starts it, as its parent's model holds it.
+    pub invoke: ChildInvoke,
+    /// Its document's model, whose flat module the copy instantiates.
+    pub model: DocumentModel,
+}
+
+/// The models of the children `read` holds, the machine's own written as
+/// `machine`, each of the module named after the machine's and its number
+/// and carrying its events' origin as the machine does (`originated`). What
+/// a child does that no copy holds is pushed onto `refusals` by name (S20,
+/// S21); a child whose document refuses its model is pushed there with the
+/// document's own refusals.
+pub(super) fn write(
+    machine: &DocumentModel,
+    read: &[ReadChild],
+    originated: bool,
+    refusals: &mut Vec<String>,
+) -> Result<Vec<ChildModel>, FormalError> {
+    let mut written: Vec<Option<ChildModel>> = Vec::with_capacity(read.len());
+    for (at, child) in read.iter().enumerate() {
+        let parent_model = match child.parent {
+            None => Some(machine),
+            Some(parent) => written[parent].as_ref().map(|parent| &parent.model),
+        };
+        let Some(parent_model) = parent_model else {
+            written.push(None);
+            continue;
+        };
+        let Some(invoke) = parent_model
+            .tables
+            .children
+            .iter()
+            .find(|invoke| invoke.id == child.id)
+            .cloned()
+        else {
+            written.push(None);
+            continue;
+        };
+        let Some(document) = &child.document else {
+            refusals.push(format!(
+                "{}: the <invoke> `{}` starts {}, a document that invokes itself, whose \
+                 sessions are no finite family (docs/adr/0214, the amendment of 2026-12-09, S20)",
+                parent_label(machine, &written, child.parent),
+                child.id,
+                child.path.display()
+            ));
+            written.push(None);
+            continue;
+        };
+        let target = format!("#_{}", child.id);
+        let mut wired: BTreeSet<String> = parent_model
+            .tables
+            .sends
+            .iter()
+            .filter(|sent| sent.via.is_empty() && sent.to == target)
+            .map(|sent| sent.event.clone())
+            .collect();
+        wired.extend(sent_up(read, Some(at)));
+        let wired: Vec<String> = wired.into_iter().collect();
+        let module = format!("{}Child{}", machine.module, at + 1);
+        let label = document.path.display().to_string();
+        let model =
+            match document_model::write_with_facts(
+                &document.model,
+                &label,
+                document_model::Options {
+                    module: Some(&module),
+                    wired: &wired,
+                    originated,
+                    children: true,
+                    ..document_model::Options::default()
+                },
+            ) {
+                Ok((model, _)) => model,
+                Err(FormalError::NoTranslation {
+                    document,
+                    refusals: theirs,
+                }) => {
+                    refusals.extend(theirs.into_iter().map(|refusal| {
+                        format!("the child `{}` ({document}): {refusal}", child.id)
+                    }));
+                    written.push(None);
+                    continue;
+                }
+                Err(other) => return Err(other),
+            };
+        let up = sent_to_parent(&document.model);
+        let mut why_not = alone(&model, &up);
+        if document.model.product_line.is_some() {
+            why_not.push(
+                "is written against a feature model, and a child is built as its document is \
+                 written"
+                    .to_string(),
+            );
+        }
+        for why in why_not {
+            refusals.push(format!(
+                "the child `{}` ({label}): {why} (docs/adr/0214, the amendment of 2026-12-09, \
+                 S21)",
+                child.id
+            ));
+        }
+        written.push(Some(ChildModel {
+            number: at + 1,
+            parent: child.parent.map(|parent| parent + 1),
+            invoke,
+            model,
+        }));
+    }
+    Ok(written.into_iter().flatten().collect())
+}
+
+/// How the place of the `<invoke>` of the parent `parent` is named: the
+/// machine's document, or the child's.
+fn parent_label(
+    machine: &DocumentModel,
+    written: &[Option<ChildModel>],
+    parent: Option<usize>,
+) -> String {
+    match parent.and_then(|parent| written[parent].as_ref()) {
+        Some(parent) => format!("the child `{}`", parent.invoke.id),
+        None => format!("the machine `{}`", machine.module),
+    }
+}
+
+/// What the child whose model is `model` does that a copy given nothing
+/// from outside does not hold, each said by why (S21): `up` names the
+/// events its document sends `#_parent` by name, which its parent's table
+/// of names holds.
+fn alone(model: &DocumentModel, up: &BTreeSet<String>) -> Vec<String> {
+    let tables = &model.tables;
+    let mut why = Vec::new();
+    if !tables.chosen.is_empty() {
+        let chosen: Vec<&str> = tables.chosen.iter().map(|(id, _)| id.as_str()).collect();
+        why.push(format!(
+            "chooses a value the environment gives ({}), and a child is given nothing from \
+             outside",
+            chosen.join(", ")
+        ));
+    }
+    if !tables.invokers.is_empty() {
+        why.push("calls a seam".to_string());
+    }
+    if !tables.calls.is_empty() {
+        let calls: Vec<&str> = tables.calls.iter().map(String::as_str).collect();
+        why.push(format!("calls the host ({})", calls.join(", ")));
+    }
+    if tables.reads_origin {
+        why.push("reads an event's origin (`_event.origin`)".to_string());
+    }
+    for sent in &tables.sends {
+        let own_child = sent
+            .to
+            .strip_prefix("#_")
+            .is_some_and(|id| tables.children.iter().any(|child| child.id == id));
+        if super::deployment::is_fact(sent) {
+            why.push(format!("says the fact `{}` into a journal", sent.event));
+        } else if !sent.via.is_empty() {
+            why.push(format!("sends by the processor `{}`", sent.via));
+        } else if sent.to == PARENT_TARGET {
+            if !up.contains(&sent.event) {
+                why.push(format!(
+                    "sends `#_parent` the event `{}` by a name or a target it computes",
+                    sent.event
+                ));
+            }
+        } else if !own_child {
+            why.push(format!(
+                "sends to `{}`, out of its session to no child of its own and not its parent",
+                sent.to
+            ));
+        }
+    }
+    for sent in &tables.instance_sends {
+        why.push(format!("sends to an instance of `{}`", sent.machine));
+    }
+    why
+}
+
+/// What the composition adds to the properties module of a machine with
+/// children (S20 to S27).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Composed {
+    /// The variables of the copies and of the hand-offs, declared before
+    /// `pvars`, and `cvars`, the tuple of them.
+    pub(super) declarations: String,
+    /// The copies and the steps inside the machine, defined before `PInit`.
+    pub(super) definitions: String,
+    /// The conjuncts `PInit` adds: each copy at its start, nothing handed.
+    pub(super) init: String,
+    /// What each step of the machine's own is guarded by, before it.
+    pub(super) gate: String,
+    /// What follows a step of the machine's interpreter, and a delayed send
+    /// of its coming due.
+    pub(super) after_step: String,
+    pub(super) after_due: String,
+    /// What follows an event's coming from outside.
+    pub(super) after_arrive: String,
+}
+
+/// The variables of a session `session`: the machine's where none, else the
+/// copy's of that number.
+fn variable(session: Option<usize>, name: &str) -> String {
+    match session {
+        None => name.to_string(),
+        Some(number) => format!("c{number}_{name}"),
+    }
+}
+
+/// The composition of `children` into the properties module whose history
+/// variables are `history` (S20 to S26).
+pub(super) fn composed(children: &[ChildModel], history: &[String]) -> Composed {
+    Composition { children, history }.text()
+}
+
+/// The children of a machine, as the composition writes them.
+struct Composition<'a> {
+    children: &'a [ChildModel],
+    history: &'a [String],
+}
+
+impl Composition<'_> {
+    /// The copies directly below `session`.
+    fn below(&self, session: Option<usize>) -> Vec<&ChildModel> {
+        self.children
+            .iter()
+            .filter(|child| child.parent == session)
+            .collect()
+    }
+
+    /// The numbers of every copy below `session`, in pre-order.
+    fn descendants(&self, session: Option<usize>) -> Vec<usize> {
+        self.children
+            .iter()
+            .filter(|child| self.is_below(child.number, session))
+            .map(|child| child.number)
+            .collect()
+    }
+
+    /// Whether the copy `number` is below `session`.
+    fn is_below(&self, number: usize, session: Option<usize>) -> bool {
+        let mut at = self
+            .children
+            .iter()
+            .find(|child| child.number == number)
+            .and_then(|child| child.parent);
+        loop {
+            if at == session {
+                return true;
+            }
+            match at {
+                None => return false,
+                Some(parent) => {
+                    at = self
+                        .children
+                        .iter()
+                        .find(|child| child.number == parent)
+                        .and_then(|child| child.parent);
+                }
+            }
+        }
+    }
+
+    /// Every variable of the module: the machine's, the histories', the
+    /// hand-offs' and each copy's.
+    fn every_variable(&self) -> Vec<String> {
+        let mut every: Vec<String> = STARTS.iter().map(|(name, _, _)| name.to_string()).collect();
+        every.extend(self.history.iter().cloned());
+        every.extend(self.copy_variables());
+        every
+    }
+
+    /// The variables of the hand-offs and of each copy.
+    fn copy_variables(&self) -> Vec<String> {
+        let mut variables = vec![HANDING.to_string()];
+        for child in self.children {
+            variables.extend(self.of_copy(child.number));
+        }
+        variables
+    }
+
+    /// The variables of the copy `number`.
+    fn of_copy(&self, number: usize) -> Vec<String> {
+        STARTS
+            .iter()
+            .map(|(name, _, _)| variable(Some(number), name))
+            .collect()
+    }
+
+    /// `UNCHANGED` of every variable but those of `assigned`.
+    fn unchanged(&self, assigned: &BTreeSet<String>) -> String {
+        let left: Vec<String> = self
+            .every_variable()
+            .into_iter()
+            .filter(|name| !assigned.contains(name))
+            .collect();
+        format!("UNCHANGED <<{}>>", wrapped(&left, "                   "))
+    }
+
+    fn text(&self) -> Composed {
+        let mut declarations = String::from(
+            "\\* The children the machine's <invoke>s start, each a copy of its document's flat\n\
+             \\* module over variables of its own, and the hand-offs pending: the starts and the\n\
+             \\* events a session handed a child, the first the next made (docs/adr/0214, the\n\
+             \\* amendment of 2026-12-09, S20 and S23).\n",
+        );
+        let copies = self.copy_variables();
+        declarations.push_str(&format!(
+            "VARIABLES {}\n\ncvars == <<{}>>\n\n",
+            copies.join(", "),
+            wrapped(&copies, "            ")
+        ));
+        let mut text = String::new();
+        for child in self.children {
+            text.push_str(&self.instance(child));
+        }
+        text.push_str(&self.running());
+        text.push_str(&self.clear_text());
+        text.push_str(
+            "\\* A start a session hands a child.\n\
+             Started(st_n) == [to |-> st_n, start |-> TRUE, delayed |-> FALSE, event |-> <<>>]\n\n",
+        );
+        for child in self.children {
+            text.push_str(&self.restart(child.number));
+        }
+        for session in
+            std::iter::once(None).chain(self.children.iter().map(|child| Some(child.number)))
+        {
+            if self.below(session).is_empty() {
+                continue;
+            }
+            text.push_str(&self.hand_offs(session));
+            text.push_str(&self.starts(session));
+            text.push_str(&self.cancels(session));
+        }
+        text.push_str(&format!(
+            "\\* What follows a step of the machine's own: the hand-offs it made, at the front\n\
+             \\* of those pending, and each copy restarted whose child the step cancelled.\n\
+             MachineAfter(late) ==\n    \
+             /\\ {HANDING}' = HandOffs(told', late) \\o {HANDING}\n    \
+             /\\ Cancels\n\n"
+        ));
+        // Call itself leaves the machine's other variables as they are.
+        let mut assigned: BTreeSet<String> =
+            STARTS.iter().map(|(name, _, _)| name.to_string()).collect();
+        assigned.insert(HANDING.to_string());
+        text.push_str(&format!(
+            "\\* The machine makes the calls its macrostep left, Appendix D's Call: each child\n\
+             \\* of a state left to invoke is handed its start (S20).\n\
+             {CALL_ACTION} ==\n    \
+             /\\ Clear\n    \
+             /\\ Call\n    \
+             /\\ {HANDING}' = Starts \\o {HANDING}\n    \
+             /\\ {}\n\n",
+            self.unchanged(&assigned)
+        ));
+        let mut inside = vec![CALL_ACTION.to_string()];
+        for child in self.children {
+            text.push_str(&self.hand_text(child, &mut inside));
+        }
+        for child in self.children {
+            text.push_str(&self.copy_steps(child, &mut inside));
+        }
+        text.push_str(&format!(
+            "\\* A step inside the machine: its calls, a hand-off, or a step of a copy\n\
+             \\* (docs/adr/0214, the amendment of 2026-12-09, S27).\n\
+             {INSIDE} ==\n{}\n\n",
+            inside
+                .iter()
+                .map(|action| format!("    \\/ {action}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+        text.push_str(&self.bounds_text());
+        text.push_str(&self.fairness());
+        let init = self
+            .children
+            .iter()
+            .map(|child| format!("\n    /\\ C{}!Init", child.number))
+            .chain(std::iter::once(format!("\n    /\\ {HANDING} = <<>>")))
+            .collect();
+        Composed {
+            declarations,
+            definitions: text,
+            init,
+            gate: "Clear /\\ ".to_string(),
+            after_step: " /\\ MachineAfter(FALSE)".to_string(),
+            after_due: " /\\ MachineAfter(TRUE)".to_string(),
+            after_arrive: " /\\ (ArriveSettled => Clear) /\\ UNCHANGED cvars".to_string(),
+        }
+    }
+
+    /// The copy `child` of its document's flat module, over the variables of
+    /// its own: given no event from outside, its capacities as its document
+    /// declares them, and every other constant as the machine's.
+    fn instance(&self, child: &ChildModel) -> String {
+        let n = child.number;
+        let capacities = child.model.tables.capacities;
+        let mut with: Vec<String> = STARTS
+            .iter()
+            .map(|(name, _, _)| format!("{name} <- {}", variable(Some(n), name)))
+            .collect();
+        with.extend([
+            "Outside <- {}".to_string(),
+            "MaxOutside <- 0".to_string(),
+            "ArriveSettled <- FALSE".to_string(),
+            format!("{QUEUE_CAPACITY} <- {}", capacities.events.slots),
+            format!("{DELAYED_CAPACITY} <- {}", capacities.delayed.slots),
+        ]);
+        format!(
+            "\\* The child of the <invoke> `{}` of state `{}`.\n\
+             C{n} == INSTANCE {} WITH\n    {}\n\n",
+            child.invoke.id,
+            child.invoke.state,
+            child.model.flat_module(),
+            with.join(",\n    ")
+        )
+    }
+
+    /// Whether each child runs, as its parent holds it, under each ancestor
+    /// that runs; whether it works; and `RunningOf`, by its number.
+    fn running(&self) -> String {
+        let mut text = String::from(
+            "\\* Whether each child runs: started, and its session not ended nor cancelled\n\
+             \\* (S22); and whether it works: it runs and is not settled (S23).\n",
+        );
+        for child in self.children {
+            let n = child.number;
+            let field = format!(
+                "{}.{}",
+                variable(child.parent, "datamodel"),
+                child.invoke.field
+            );
+            let running = match child.parent {
+                None => field,
+                Some(parent) => format!("Running{parent} /\\ {field}"),
+            };
+            text.push_str(&format!(
+                "Running{n} == {running}\n\nWorks{n} == Running{n} /\\ ~C{n}!Settled\n\n"
+            ));
+        }
+        let arms: Vec<String> = self
+            .children
+            .iter()
+            .map(|child| format!("rn_k = {0} -> Running{0}", child.number))
+            .collect();
+        text.push_str(&format!(
+            "RunningOf(rn_k) == CASE {}\n\n",
+            arms.join("\n                   [] ")
+        ));
+        text
+    }
+
+    /// For the machine and each copy with children: whether no session below
+    /// it works and no hand-off of it or below it waits (S23).
+    fn clear_text(&self) -> String {
+        let mut text = String::from(
+            "\\* No session below works and no hand-off of it or below it waits (S23).\n",
+        );
+        for session in
+            std::iter::once(None).chain(self.children.iter().map(|child| Some(child.number)))
+        {
+            let below = self.descendants(session);
+            if below.is_empty() {
+                continue;
+            }
+            let works: Vec<String> = below.iter().map(|n| format!("Works{n}")).collect();
+            let numbers: Vec<String> = below.iter().map(usize::to_string).collect();
+            text.push_str(&format!(
+                "{0} == ~({1}) /\\ \\A cl_i \\in DOMAIN {HANDING} : {HANDING}[cl_i].to \\notin {{{2}}}\n\n",
+                name_of("Clear", session),
+                works.join(" \\/ "),
+                numbers.join(", ")
+            ));
+        }
+        text
+    }
+
+    /// The hand-offs a step of `session` makes, from what it tells `t`:
+    /// each send to a child of it, in the order made, `late` where it came
+    /// due.
+    fn hand_offs(&self, session: Option<usize>) -> String {
+        let below = self.below(session);
+        let targets: Vec<String> = below
+            .iter()
+            .map(|child| tla_string(&format!("#_{}", child.invoke.id)))
+            .collect();
+        let arms: Vec<String> = below
+            .iter()
+            .zip(&targets)
+            .map(|(child, target)| format!("ho_to = {target} -> {}", child.number))
+            .collect();
+        let send = tla_string(SEND_TAG);
+        let to_child = name_of("ToChild", session);
+        let child_of = name_of("ChildOf", session);
+        format!(
+            "\\* Whether the output `ho_c` is a send to a child, and which.\n\
+             {to_child}(ho_c) == VariantTag(ho_c) = {send} /\\ VariantGetUnsafe({send}, ho_c).to \\in {{{}}}\n\n\
+             {child_of}(ho_to) == CASE {}\n\n\
+             \\* The hand-offs the step that tells `t` makes, in the order it made them.\n\
+             {}(t, late) ==\n    \
+             LET ho_sent == SelectSeq(t.called, LAMBDA ho_c : {to_child}(ho_c))\n    \
+             IN  [ho_k \\in 1..Len(ho_sent) |->\n            \
+             [to |-> {child_of}(VariantGetUnsafe({send}, ho_sent[ho_k]).to), start |-> FALSE,\n             \
+             delayed |-> late, event |-> <<VariantGetUnsafe({send}, ho_sent[ho_k]).event>>]]\n\n",
+            targets.join(", "),
+            arms.join("\n                       [] "),
+            name_of("HandOffs", session)
+        )
+    }
+
+    /// The starts the calls of `session` hand its children: each child of a
+    /// state left to invoke, in document order (S20).
+    fn starts(&self, session: Option<usize>) -> String {
+        let invoking = variable(session, "invoking");
+        let parts: Vec<String> = self
+            .below(session)
+            .iter()
+            .map(|child| {
+                format!(
+                    "(IF {} \\in {invoking} THEN <<Started({})>> ELSE <<>>)",
+                    tla_string(&child.invoke.state),
+                    child.number
+                )
+            })
+            .collect();
+        format!(
+            "{} ==\n    {}\n\n",
+            name_of("Starts", session),
+            parts.join(" \\o\n    ")
+        )
+    }
+
+    /// Each copy below `session` whose child a step of it cancelled,
+    /// restarted; every other as it was (S24).
+    fn cancels(&self, session: Option<usize>) -> String {
+        let conjuncts: Vec<String> = self
+            .descendants(session)
+            .into_iter()
+            .map(|n| {
+                format!(
+                    "    /\\ IF Running{n} /\\ ~Running{n}' THEN Restart{n}\n       \
+                     ELSE UNCHANGED <<{}>>",
+                    wrapped(&self.of_copy(n), "                       ")
+                )
+            })
+            .collect();
+        format!(
+            "{} ==\n{}\n\n",
+            name_of("Cancels", session),
+            conjuncts.join("\n")
+        )
+    }
+
+    /// The copy `number` back where it starts, as its Init starts it.
+    fn restart(&self, number: usize) -> String {
+        let conjuncts: Vec<String> = STARTS
+            .iter()
+            .map(|(name, relation, value)| {
+                format!(
+                    "    /\\ {}' {relation} {}",
+                    variable(Some(number), name),
+                    value.replace("{q}", &format!("C{number}!"))
+                )
+            })
+            .collect();
+        format!("Restart{number} ==\n{}\n\n", conjuncts.join("\n"))
+    }
+
+    /// The hand-offs to `child`: its start, an event while it runs, and a
+    /// delayed send that came due after it ended, which raises what its
+    /// parent raises for an invocation that is not running (S23, S25).
+    fn hand_text(&self, child: &ChildModel, inside: &mut Vec<String>) -> String {
+        let n = child.number;
+        let parent = child.parent;
+        let head = format!("{HANDING}[1]");
+        // No session below the maker works, the child among them.
+        let maker_clear = format!("    /\\ ~({})\n", self.works_below(parent));
+        let guard = format!(
+            "    /\\ {HANDING} # <<>>\n    /\\ {head}.to = {n}\n{maker_clear}    /\\ {HANDING}' = Tail({HANDING})\n"
+        );
+        let datamodel = variable(parent, "datamodel");
+        let mut started: BTreeSet<String> = self.of_copy(n).into_iter().collect();
+        started.insert(HANDING.to_string());
+        started.insert(datamodel.clone());
+        let queue = variable(Some(n), "externalQueue");
+        let handed: BTreeSet<String> = [HANDING.to_string(), queue.clone()].into_iter().collect();
+        let internal = variable(parent, "internalQueue");
+        let late: BTreeSet<String> = [HANDING.to_string(), internal.clone()]
+            .into_iter()
+            .collect();
+        let names = [
+            format!("{HAND_ACTION}{n}Start"),
+            format!("{HAND_ACTION}{n}Event"),
+            format!("{HAND_ACTION}{n}Late"),
+        ];
+        inside.extend(names.iter().cloned());
+        format!(
+            "\\* The child `{id}` is handed its start, which sets its parent's field (S22).\n\
+             {start} ==\n{guard}    /\\ {head}.start\n    /\\ Restart{n}\n    \
+             /\\ {datamodel}' = [{datamodel} EXCEPT !.{field} = TRUE]\n    /\\ {}\n\n\
+             \\* The child `{id}` is handed an event while it runs.\n\
+             {event} ==\n{guard}    /\\ ~{head}.start\n    /\\ Running{n}\n    \
+             /\\ {queue}' = C{n}!QueueCat({queue}, {head}.event)\n    /\\ {}\n\n\
+             \\* A delayed send to the child `{id}` came due after it ended: what its parent\n\
+             \\* raises for an invocation that is not running (S25).\n\
+             {late_name} ==\n{guard}    /\\ ~{head}.start\n    /\\ ~Running{n}\n    \
+             /\\ {head}.delayed\n    /\\ {internal}' = {held_by}QueueCat({internal}, {unreached})\n    /\\ {}\n\n",
+            self.unchanged(&started),
+            self.unchanged(&handed),
+            self.unchanged(&late),
+            id = child.invoke.id,
+            start = names[0],
+            event = names[1],
+            late_name = names[2],
+            field = child.invoke.field,
+            unreached = child.invoke.unreached,
+            held_by = qualifier(parent),
+        )
+    }
+
+    /// Whether a session below `session` works.
+    fn works_below(&self, session: Option<usize>) -> String {
+        let works: Vec<String> = self
+            .descendants(session)
+            .iter()
+            .map(|n| format!("Works{n}"))
+            .collect();
+        works.join(" \\/ ")
+    }
+
+    /// The steps of the copy `child`: its interpreter's, its calls where it
+    /// has children, and its delayed sends coming due (S23, S24).
+    fn copy_steps(&self, child: &ChildModel, inside: &mut Vec<String>) -> String {
+        let n = child.number;
+        let parent = child.parent;
+        let has_children = !self.below(Some(n)).is_empty();
+        let gate = if has_children {
+            format!("Running{n} /\\ {}", name_of("Clear", Some(n)))
+        } else {
+            format!("Running{n}")
+        };
+        let up = if child
+            .model
+            .tables
+            .sends
+            .iter()
+            .any(|sent| sent.via.is_empty() && sent.to == PARENT_TARGET)
+        {
+            let send = tla_string(SEND_TAG);
+            let parent_target = tla_string(PARENT_TARGET);
+            format!(
+                "\\* What a step of the child `{id}` that tells `t` sends its parent, in order.\n\
+                 Up{n}(t) ==\n    \
+                 LET up_sent == SelectSeq(t.called, LAMBDA up_c : VariantTag(up_c) = {send}\n                             \
+                 /\\ VariantGetUnsafe({send}, up_c).to = {parent_target})\n    \
+                 IN  [up_k \\in 1..Len(up_sent) |-> VariantGetUnsafe({send}, up_sent[up_k]).event]\n\n",
+                id = child.invoke.id
+            )
+        } else {
+            String::new()
+        };
+        let sent_up = if up.is_empty() {
+            String::new()
+        } else {
+            format!("Up{n}(c{n}_told') \\o ")
+        };
+        let queue = variable(parent, "externalQueue");
+        let datamodel = variable(parent, "datamodel");
+        let mut assigned: BTreeSet<String> = self.of_copy(n).into_iter().collect();
+        assigned.insert(queue.clone());
+        assigned.insert(datamodel.clone());
+        let after = if has_children {
+            assigned.insert(HANDING.to_string());
+            assigned.extend(
+                self.descendants(Some(n))
+                    .into_iter()
+                    .flat_map(|d| self.of_copy(d)),
+            );
+            format!(
+                "\n    /\\ {HANDING}' = HandOffs{n}(c{n}_told', late) \\o {HANDING}\n    /\\ Cancels{n}"
+            )
+        } else {
+            String::new()
+        };
+        let mut text = up;
+        text.push_str(&format!(
+            "\\* What follows a step of the child `{id}`: what it sent its parent onto the\n\
+             \\* parent's external queue, and done.invoke.{id} after it where its session ended,\n\
+             \\* which clears the parent's field (S24); then the hand-offs it made.\n\
+             Answered{n}(late) ==\n    \
+             /\\ {queue}' = {held_by}QueueCat({queue}, {sent_up}(IF c{n}_phase' = \"end\" THEN <<{done}>> ELSE <<>>))\n    \
+             /\\ {datamodel}' = IF c{n}_phase' = \"end\" THEN [{datamodel} EXCEPT !.{field} = FALSE]\n                  \
+             ELSE {datamodel}\n    \
+             /\\ {}{after}\n\n",
+            self.unchanged(&assigned),
+            id = child.invoke.id,
+            done = child.invoke.done,
+            field = child.invoke.field,
+            held_by = qualifier(parent),
+        ));
+        let steps = ["Start", "Macrostep", "External", "Stop"];
+        for step in steps {
+            text.push_str(&format!(
+                "{CHILD_ACTION}{n}{step} == {gate} /\\ C{n}!{step} /\\ Answered{n}(FALSE)\n\n"
+            ));
+        }
+        let names: Vec<String> = steps
+            .iter()
+            .map(|step| format!("{CHILD_ACTION}{n}{step}"))
+            .collect();
+        text.push_str(&format!(
+            "\\* A step of the child `{}`'s interpreter.\n{CHILD_ACTION}{n} ==\n{}\n\n",
+            child.invoke.id,
+            names
+                .iter()
+                .map(|name| format!("    \\/ {name}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+        inside.push(format!("{CHILD_ACTION}{n}"));
+        if has_children {
+            let mut called: BTreeSet<String> = self.of_copy(n).into_iter().collect();
+            called.insert(HANDING.to_string());
+            text.push_str(&format!(
+                "{CHILD_ACTION}{n}Call ==\n    /\\ {gate}\n    /\\ C{n}!Call\n    \
+                 /\\ {HANDING}' = Starts{n} \\o {HANDING}\n    /\\ {}\n\n",
+                self.unchanged(&called)
+            ));
+            inside.push(format!("{CHILD_ACTION}{n}Call"));
+        }
+        if child.model.tables.delays {
+            let slots = child.model.tables.capacities.delayed.slots;
+            text.push_str(&format!(
+                "\\* A delayed send of the child `{}` comes due.\n\
+                 {CHILD_DUE_ACTION}{n}(i) == {gate} /\\ C{n}!Due(i) /\\ Answered{n}(TRUE)\n\n\
+                 {CHILD_DUE_ACTION}Any{n} == \\E i \\in 1..{slots} : {CHILD_DUE_ACTION}{n}(i)\n\n",
+                child.invoke.id
+            ));
+            inside.push(format!("{CHILD_DUE_ACTION}Any{n}"));
+        }
+        text
+    }
+
+    /// What the search may reach with children: a step of a copy withheld
+    /// at TLC's integers, a hand-off withheld (S25), and a copy's queue
+    /// given more events than its slots.
+    fn bounds_text(&self) -> String {
+        let cuts: Vec<String> = std::iter::once("CutHere".to_string())
+            .chain(
+                self.children
+                    .iter()
+                    .map(|child| format!("(Running{0} /\\ C{0}!CutHere)", child.number)),
+            )
+            .collect();
+        let overflow: Vec<String> = self
+            .children
+            .iter()
+            .map(|child| format!("C{}!NoOverflow", child.number))
+            .collect();
+        format!(
+            "\\* A step of the machine or of a copy that runs is withheld at TLC's integers.\n\
+             AnyCut == {}\n\n\
+             \\* No hand-off is withheld: one with no delay whose child ended before it was\n\
+             \\* made, by a hand-off of the same step (S25).\n\
+             {WITHIN_HAND_OFFS} ==\n    \
+             {HANDING} = <<>> \\/ {HANDING}[1].start \\/ {HANDING}[1].delayed \\/ RunningOf({HANDING}[1].to)\n\n\
+             \\* No queue of a copy was given more events than its slots hold.\n\
+             {COPIES_NO_OVERFLOW} == {}\n\n",
+            cuts.join(" \\/ "),
+            overflow.join(" /\\ ")
+        )
+    }
+
+    /// The fairness of the steps inside the machine (S26): the calls and
+    /// each hand-off weakly fair, each copy's interpreter not starved where
+    /// it may step, its calls weakly fair, and each delayed send of it
+    /// coming due as the machine's do.
+    fn fairness(&self) -> String {
+        let mut fair = vec![format!("WF_pvars({CALL_ACTION})")];
+        for child in self.children {
+            let n = child.number;
+            for kind in ["Start", "Event", "Late"] {
+                fair.push(format!("WF_pvars({HAND_ACTION}{n}{kind})"));
+            }
+            let has_children = !self.below(Some(n)).is_empty();
+            let may = if has_children {
+                format!(
+                    "Running{n} /\\ {} /\\ C{n}!StepEnabled",
+                    name_of("Clear", Some(n))
+                )
+            } else {
+                format!("Running{n} /\\ C{n}!StepEnabled")
+            };
+            fair.push(format!(
+                "([]<>(~({may})) \\/ []<><<{CHILD_ACTION}{n}>>_pvars)"
+            ));
+            if has_children {
+                fair.push(format!("WF_pvars({CHILD_ACTION}{n}Call)"));
+            }
+            if child.model.tables.delays {
+                let slots = child.model.tables.capacities.delayed.slots;
+                fair.push(format!(
+                    "\\A cm \\in 1..(2 * {slots}) :\n           WF_pvars(\\E ci \\in 1..{slots} : ci <= c{n}_delayed.len\n                \
+                     /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm /\\ {CHILD_DUE_ACTION}{n}(ci))"
+                ));
+            }
+        }
+        format!(
+            "\\* The steps inside the machine are owed their turns (S26).\n\
+             {CHILDREN_FAIR} ==\n{}\n\n\
+             \\* The machine's step is owed where it is enabled and nothing below it works or\n\
+             \\* waits for a hand-off (S26).\n\
+             {STEP_ENABLED} == StepEnabled /\\ Clear\n\n",
+            fair.iter()
+                .map(|condition| format!("    /\\ {condition}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    }
+}
+
+/// What names an operator of the flat module of `session`: nothing for the
+/// machine's, which the properties module extends, and the copy's instance
+/// for a child's. A queue is a record of as many slots as its module holds,
+/// so only its own module's `QueueCat` adds to it.
+fn qualifier(session: Option<usize>) -> String {
+    match session {
+        None => String::new(),
+        Some(number) => format!("C{number}!"),
+    }
+}
+
+/// The name of the operator `base` of `session`: the machine's bare, each
+/// copy's with its number.
+fn name_of(base: &str, session: Option<usize>) -> String {
+    match session {
+        None => base.to_string(),
+        Some(number) => format!("{base}{number}"),
+    }
+}
+
+/// `names` joined by commas, a new line after each that would pass a
+/// hundred columns, indented by `indent`.
+fn wrapped(names: &[String], indent: &str) -> String {
+    let mut text = String::new();
+    let mut line = 0usize;
+    for (at, name) in names.iter().enumerate() {
+        if at > 0 {
+            text.push(',');
+            if line + name.len() + 2 > 100 {
+                text.push('\n');
+                text.push_str(indent);
+                line = indent.len();
+            } else {
+                text.push(' ');
+                line += 2;
+            }
+        }
+        text.push_str(name);
+        line += name.len();
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    /// `text` parsed and analysed, read from `path`.
+    fn read_text(text: &str, path: &str) -> Read<SCXMLModel> {
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(text, path)
+            .expect("the statechart parses");
+        crate::analyzer::analyze(&mut model, "");
+        Read {
+            path: PathBuf::from(path),
+            text: text.to_string(),
+            model,
+        }
+    }
+
+    /// A document whose one state invokes each of `invokes`, by its id and
+    /// the document its `src` names.
+    fn invoker(invokes: &[(&str, &str)]) -> String {
+        let written: String = invokes
+            .iter()
+            .map(|(id, src)| format!(r#"<invoke id="{id}" type="scxml" src="{src}"/>"#))
+            .collect();
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="null"
+                initial="s"><state id="s">{written}</state></scxml>"#
+        )
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20: the children are read
+    /// in pre-order over the tree of invocations, each beside the document
+    /// that invokes it, and a document on the path from the machine to an
+    /// `<invoke>` of it is not read again but held with no document. Turns red
+    /// if the order is not pre-order, a parent is misnumbered, a child is
+    /// read beside another document than its invoker, or the machine is read
+    /// again where its child invokes it.
+    #[test]
+    fn the_children_are_read_in_pre_order_and_a_document_on_the_path_is_not_read_again() {
+        let documents: BTreeMap<PathBuf, String> = [
+            (
+                "dir/b.scxml",
+                invoker(&[("again", "a.scxml"), ("d", "d.scxml")]),
+            ),
+            ("dir/c.scxml", invoker(&[])),
+            ("dir/d.scxml", invoker(&[])),
+        ]
+        .into_iter()
+        .map(|(path, text)| (PathBuf::from(path), text))
+        .collect();
+        let machine = read_text(
+            &invoker(&[("b", "b.scxml"), ("c", "c.scxml")]),
+            "dir/a.scxml",
+        );
+        let mut asked = Vec::new();
+        let mut children = Vec::new();
+        let mut path = vec![normal(&machine.path)];
+        read_below(
+            (&machine.path, &machine.model),
+            None,
+            &mut path,
+            &mut |file: &Path| {
+                asked.push(file.to_path_buf());
+                Ok(read_text(&documents[file], &file.display().to_string()))
+            },
+            &mut children,
+        )
+        .expect("the children are read");
+        let found: Vec<(&str, Option<usize>, PathBuf, bool)> = children
+            .iter()
+            .map(|child| {
+                (
+                    child.id.as_str(),
+                    child.parent,
+                    child.path.clone(),
+                    child.document.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("b", None, PathBuf::from("dir/b.scxml"), true),
+                ("again", Some(0), PathBuf::from("dir/a.scxml"), false),
+                ("d", Some(0), PathBuf::from("dir/d.scxml"), true),
+                ("c", None, PathBuf::from("dir/c.scxml"), true),
+            ]
+        );
+        assert_eq!(
+            asked,
+            ["dir/b.scxml", "dir/d.scxml", "dir/c.scxml"]
+                .map(PathBuf::from)
+                .to_vec()
+        );
+    }
+
+    /// A machine whose state `busy` invokes the child `kid` and sends it
+    /// `pong`.
+    const MACHINE: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="idle">
+        <state id="idle">
+            <transition event="go" target="busy"/>
+        </state>
+        <state id="busy">
+            <invoke id="kid" type="scxml" src="kid.scxml"/>
+            <transition event="ping">
+                <send target="#_kid" event="pong"/>
+            </transition>
+            <transition event="tick"/>
+            <transition event="done.invoke.kid" target="idle"/>
+        </state>
+    </scxml>"##;
+
+    /// A child that tells its parent `tick` as it starts, sends `#_peer`
+    /// `lost` where `lost` is written, and takes `pong`.
+    fn kid(lost: bool) -> String {
+        let peer = if lost {
+            r##"<send target="#_peer" event="lost"/>"##
+        } else {
+            ""
+        };
+        format!(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                version="1.0" datamodel="sce-static" initial="run">
+            <state id="run">
+                <onentry><send target="#_parent" event="tick"/>{peer}</onentry>
+                <transition event="pong" target="over"/>
+            </state>
+            <final id="over"/>
+        </scxml>"##
+        )
+    }
+
+    /// A child that starts the grandchild `grand` and takes `pong`.
+    const NESTING: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="run">
+        <state id="run">
+            <invoke id="grand" type="scxml" src="grand.scxml"/>
+            <transition event="pong"/>
+        </state>
+    </scxml>"##;
+
+    /// A grandchild that ends as it starts.
+    const GRAND: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+            version="1.0" datamodel="sce-static" initial="over">
+        <final id="over"/>
+    </scxml>"##;
+
+    /// [`MACHINE`]'s model, the module `m`, composing its children.
+    fn machine() -> DocumentModel {
+        let read = read_text(MACHINE, "m.scxml");
+        document_model::write_with_facts(
+            &read.model,
+            "m.scxml",
+            document_model::Options {
+                module: Some("m"),
+                wired: &["tick".to_string()],
+                children: true,
+                ..document_model::Options::default()
+            },
+        )
+        .expect("the machine's model")
+        .0
+    }
+
+    /// The child `id` of `parent`, read from `text` at `path`.
+    fn child(id: &str, parent: Option<usize>, text: &str, path: &str) -> ReadChild {
+        ReadChild {
+            id: id.to_string(),
+            parent,
+            path: PathBuf::from(path),
+            document: Some(read_text(text, path)),
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20: a document that
+    /// invokes itself, at any depth, has no finite family and is refused by
+    /// name, and no copy is written of it. Turns red if a copy is written or
+    /// the refusal does not name the `<invoke>`.
+    #[test]
+    fn a_document_that_invokes_itself_is_refused_by_name() {
+        let read = [ReadChild {
+            id: "kid".to_string(),
+            parent: None,
+            path: PathBuf::from("m.scxml"),
+            document: None,
+        }];
+        let mut refusals = Vec::new();
+        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        assert!(written.is_empty(), "{written:?}");
+        assert!(
+            refusals
+                .iter()
+                .any(|refusal| refusal.contains("the <invoke> `kid`")
+                    && refusal.contains("a document that invokes itself")),
+            "{refusals:#?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 and S21: a child is a
+    /// copy of its document's model, named after the machine's module and
+    /// its number, which takes the events its parent sends it; what it sends
+    /// `#_parent` by name is its parent's, and a send out of its session to
+    /// none of its children nor its parent is refused by name. Turns red if
+    /// the copy is misnamed or misnumbered, the event the parent sends it is
+    /// not among its names, a send to `#_parent` is refused, or the send to
+    /// `#_peer` is not.
+    #[test]
+    fn a_child_is_a_copy_of_its_document_and_a_send_out_of_its_family_is_refused() {
+        let read = [child("kid", None, &kid(true), "kid.scxml")];
+        assert_eq!(sent_up(&read, None), ["tick"]);
+        assert!(sent_up(&read, Some(0)).is_empty());
+        let mut refusals = Vec::new();
+        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        assert_eq!(written.len(), 1, "{refusals:#?}");
+        let copy = &written[0];
+        assert_eq!(
+            (
+                copy.number,
+                copy.parent,
+                copy.invoke.id.as_str(),
+                copy.model.module.as_str()
+            ),
+            (1, None, "kid", "mChild1")
+        );
+        assert!(
+            copy.model.tables.events.iter().any(|event| event == "pong"),
+            "{:?}",
+            copy.model.tables.events
+        );
+        assert!(
+            refusals
+                .iter()
+                .any(|refusal| refusal.contains("sends to `#_peer`")),
+            "{refusals:#?}"
+        );
+        assert!(
+            !refusals.iter().any(|refusal| refusal.contains("#_parent")),
+            "{refusals:#?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 to S26: the
+    /// composition of one child holds a copy of its flat module over
+    /// variables of its own, given nothing from outside; the child runs while
+    /// its parent's field says so; its start sets the field, an event sent it
+    /// joins its own external queue by its own module's `QueueCat`; what it
+    /// sends `#_parent` and its end join the machine's external queue; the
+    /// machine waits while it works; and the steps inside the machine are
+    /// one action. Turns red if any of those lines is written otherwise.
+    #[test]
+    fn a_child_is_composed_as_a_copy_the_machine_waits_for() {
+        let mut refusals = Vec::new();
+        let written = write(
+            &machine(),
+            &[child("kid", None, &kid(false), "kid.scxml")],
+            false,
+            &mut refusals,
+        )
+        .expect("written");
+        assert!(refusals.is_empty(), "{refusals:#?}");
+        let composed = composed(&written, &["taking".to_string(), "obs".to_string()]);
+        assert!(
+            composed
+                .declarations
+                .contains("VARIABLES handing, c1_active, c1_recorded, c1_datamodel,"),
+            "{}",
+            composed.declarations
+        );
+        assert!(
+            composed
+                .declarations
+                .contains("cvars == <<handing, c1_active,"),
+            "{}",
+            composed.declarations
+        );
+        let text = &composed.definitions;
+        for expected in [
+            "C1 == INSTANCE mChild1Flat WITH\n    active <- c1_active,",
+            "Outside <- {},\n    MaxOutside <- 0,\n    ArriveSettled <- FALSE,",
+            "Running1 == datamodel._x_invoked_1\n",
+            "Works1 == Running1 /\\ ~C1!Settled\n",
+            "Clear == ~(Works1) /\\ \\A cl_i \\in DOMAIN handing : handing[cl_i].to \\notin {1}\n",
+            "Restart1 ==\n    /\\ c1_active' = C1!Unstarted.conf\n",
+            "/\\ c1_datamodel' \\in C1!DocSample(TRUE, C1!Unstarted.data)\n",
+            "/\\ datamodel' = [datamodel EXCEPT !._x_invoked_1 = TRUE]\n",
+            "/\\ c1_externalQueue' = C1!QueueCat(c1_externalQueue, handing[1].event)\n",
+            "/\\ internalQueue' = QueueCat(internalQueue, ",
+            "Up1(t) ==",
+            "/\\ externalQueue' = QueueCat(externalQueue, Up1(c1_told') \\o (IF c1_phase' = \"end\" THEN <<",
+            "/\\ datamodel' = IF c1_phase' = \"end\" THEN [datamodel EXCEPT !._x_invoked_1 = FALSE]\n",
+            "PChild1Start == Running1 /\\ C1!Start /\\ Answered1(FALSE)\n",
+            "PChild1Macrostep == Running1 /\\ C1!Macrostep /\\ Answered1(FALSE)\n",
+            "PCall ==\n    /\\ Clear\n    /\\ Call\n    /\\ handing' = Starts \\o handing\n",
+            "Starts ==\n    (IF \"busy\" \\in invoking THEN <<Started(1)>> ELSE <<>>)\n",
+            "/\\ handing' = HandOffs(told', late) \\o handing\n    /\\ Cancels\n",
+            "/\\ IF Running1 /\\ ~Running1' THEN Restart1\n",
+            "PInside ==\n    \\/ PCall\n    \\/ PHand1Start\n    \\/ PHand1Event\n    \\/ PHand1Late\n    \\/ PChild1\n\n",
+            "AnyCut == CutHere \\/ (Running1 /\\ C1!CutHere)\n",
+            "CopiesNoOverflow == C1!NoOverflow\n",
+            "PStepEnabled == StepEnabled /\\ Clear\n",
+            "WF_pvars(PHand1Event)",
+            "([]<>(~(Running1 /\\ C1!StepEnabled)) \\/ []<><<PChild1>>_pvars)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(composed.init, "\n    /\\ C1!Init\n    /\\ handing = <<>>");
+        assert_eq!(composed.gate, "Clear /\\ ");
+        assert_eq!(composed.after_step, " /\\ MachineAfter(FALSE)");
+        assert_eq!(composed.after_due, " /\\ MachineAfter(TRUE)");
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 and S23: a child's
+    /// child is a copy below it, running only while its parent runs, whose
+    /// start the child's calls hand it, and a session's step waits on every
+    /// session below it. Turns red if the grandchild runs apart from its
+    /// parent, its start is not made by the child's calls, the child steps
+    /// while the grandchild works, or the machine steps while either works.
+    #[test]
+    fn a_childs_child_is_a_copy_below_it() {
+        let read = [
+            child("kid", None, NESTING, "kid.scxml"),
+            child("grand", Some(0), GRAND, "grand.scxml"),
+        ];
+        let mut refusals = Vec::new();
+        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        assert!(refusals.is_empty(), "{refusals:#?}");
+        assert_eq!(
+            written
+                .iter()
+                .map(|copy| (copy.number, copy.parent))
+                .collect::<Vec<_>>(),
+            [(1, None), (2, Some(1))]
+        );
+        let text = composed(&written, &["taking".to_string()]).definitions;
+        for expected in [
+            "C2 == INSTANCE mChild2Flat WITH",
+            "Running2 == Running1 /\\ c1_datamodel._x_invoked_1\n",
+            "Clear == ~(Works1 \\/ Works2) /\\ \\A cl_i \\in DOMAIN handing : handing[cl_i].to \\notin {1, 2}\n",
+            "Clear1 == ~(Works2) /\\ \\A cl_i \\in DOMAIN handing : handing[cl_i].to \\notin {2}\n",
+            "Starts1 ==\n    (IF \"run\" \\in c1_invoking THEN <<Started(2)>> ELSE <<>>)\n",
+            "PChild1Start == Running1 /\\ Clear1 /\\ C1!Start /\\ Answered1(FALSE)\n",
+            "PChild1Call ==\n    /\\ Running1 /\\ Clear1\n    /\\ C1!Call\n    /\\ handing' = Starts1 \\o handing\n",
+            "/\\ handing' = HandOffs1(c1_told', late) \\o handing\n    /\\ Cancels1",
+            "PHand2Start ==\n    /\\ handing # <<>>\n    /\\ handing[1].to = 2\n    /\\ ~(Works2)\n",
+            "/\\ c1_datamodel' = [c1_datamodel EXCEPT !._x_invoked_1 = TRUE]\n",
+            "PHand1Start ==\n    /\\ handing # <<>>\n    /\\ handing[1].to = 1\n    /\\ ~(Works1 \\/ Works2)\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+}
