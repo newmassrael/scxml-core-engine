@@ -651,7 +651,7 @@ fn imported_costs(
 
 /// Each field of a record of `schema`, with `imports` what each record it imports
 /// holds.
-fn record_fields(schema: &EventSchemaModel, imports: &[(String, ImportCost)]) -> Fields {
+pub(crate) fn record_fields(schema: &EventSchemaModel, imports: &[(String, ImportCost)]) -> Fields {
     let records = |alias: &str| -> Option<Fields> { record_of(imports, alias) };
     schema
         .fields
@@ -666,7 +666,7 @@ fn record_fields(schema: &EventSchemaModel, imports: &[(String, ImportCost)]) ->
 }
 
 /// The fields of the record `imports` gives under `alias`.
-fn record_of(imports: &[(String, ImportCost)], alias: &str) -> Option<Fields> {
+pub(crate) fn record_of(imports: &[(String, ImportCost)], alias: &str) -> Option<Fields> {
     imports.iter().find_map(|(name, cost)| match cost {
         ImportCost::Record(fields) if name == alias => Some(fields.clone()),
         _ => None,
