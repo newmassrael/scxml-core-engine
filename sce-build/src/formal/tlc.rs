@@ -101,11 +101,16 @@ pub const SEED: u64 = 0;
 /// part of the overhead [`Memory::of_total`] keeps back.
 pub const THREAD_STACK_MB: u64 = 16;
 
+/// The number an answer of SANY alone ([`parse`]) carries: it is no run of
+/// TLC, so no line of progress names it, and the runs are numbered from 1.
+pub const NO_RUN: usize = 0;
+
 /// What one run of TLC answered.
 #[derive(Debug, Clone)]
 pub struct Answer {
     /// The run's number among the runs this process started, as its line of
-    /// progress names it (`super::progress`).
+    /// progress names it (`super::progress`); [`NO_RUN`] for a read of
+    /// SANY alone ([`parse`]), which starts no run of TLC.
     pub run: usize,
     /// TLC's exit status.
     pub status: i32,
@@ -809,21 +814,26 @@ pub fn parse(
         tool: "a working directory".to_string(),
         detail: format!("cannot create {}: {e}", temporary.display()),
     })?;
-    let ran = sany_command(tools, work, module, memory, &temporary)
-        .output()
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: "Java".to_string(),
-            detail: format!(
-                "cannot run the pinned runtime's {}: {e}",
-                tools.java.display()
-            ),
-        })?;
+    // Ended with the judge where a signal ends it, as every tool is
+    // (`super::ending`).
+    let ran = ending::output(
+        &mut sany_command(tools, work, module, memory, &temporary),
+        &|_line: &str| {},
+    )
+    .map_err(|e| FormalError::ToolUnavailable {
+        tool: "Java".to_string(),
+        detail: format!(
+            "cannot run the pinned runtime's {}: {e}",
+            tools.java.display()
+        ),
+    })?;
     let output = format!(
         "{}{}",
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
     answer(
+        NO_RUN,
         ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
         None,
