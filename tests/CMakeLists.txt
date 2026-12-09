@@ -2867,6 +2867,9 @@ add_executable(concurrency_tests
     concurrency/DeadlockReproductionTest.cpp
     concurrency/StdThreadDispatcherTest.cpp
     concurrency/AsyncStateMachineTest.cpp
+    # Also in event_queue_thread_safety_tests below: here the queue takes no
+    # lock, there it does, and a handler that uses the queue must work in both.
+    concurrency/EventQueueManagerProcessAllTest.cpp
     mocks/MockEventRaiser.cpp
 )
 
@@ -2997,9 +3000,14 @@ endif() # SCE_TEST_FAMILY_ENGINE
 # program of that configuration does, and its source refuses to compile without
 # it. Every other tree configures the option OFF; `scripts/gate cpp-thread-safe`
 # configures it ON, under ThreadSanitizer, and runs this program.
+#
+# The cases of processAll whose handler uses the queue it drains are compiled
+# here too (and in concurrency_tests, where the queue takes no lock): with the
+# lock, a drain that kept it while the handler ran waited on itself.
 if(SCE_THREAD_SAFE AND SCE_TEST_FAMILY_THREAD_SAFE)
     add_executable(event_queue_thread_safety_tests
         concurrency/EventQueueManagerThreadSafetyTest.cpp
+        concurrency/EventQueueManagerProcessAllTest.cpp
     )
 
     target_link_libraries(event_queue_thread_safety_tests
