@@ -31,8 +31,12 @@
 //!   over. An `<sce:recurs>` or an `<sce:leads-to>` of several members
 //!   holds where a guarantee of progress of one of them, with those, implies
 //!   it, one statement through each (docs/adr/0214, D18). An `<sce:step>`
-//!   of several members is refused by name, and is the product's to judge
-//!   at a cutoff.
+//!   of several members holds where those guarantees, of each member's last
+//!   observation, those that read no count, of the one before it, and its
+//!   `<sce:step>` guarantees, of the two, imply it (D19): each member's
+//!   observation before its last is one it made, the two a step of it, and
+//!   no premise holds the moments of two members' observations before to
+//!   each other, which are moments of no one behaviour of the deployment.
 //! - **Each discharge.** An assumption that is discharged is a condition
 //!   each event that comes meets (`<sce:always>`); a guarantee that
 //!   discharges it is a condition every observation of the sender meets
@@ -232,9 +236,10 @@ pub struct Placed {
 
 /// One guarantee of the deployment's properties that reads several
 /// members, and the statement of the module of the discharges that their
-/// guarantees imply it: an `<sce:always>` (docs/adr/0214, D13), or an
+/// guarantees imply it: an `<sce:always>` (docs/adr/0214, D13), an
 /// `<sce:recurs>` or an `<sce:leads-to>` through a guarantee of progress
-/// of one of them (D18).
+/// of one of them (D18), or an `<sce:step>` of each member's last
+/// observation and the one before it (D19).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joined {
     /// The `sce:req` token it states.
@@ -246,7 +251,10 @@ pub struct Joined {
     /// Each guarantee of those members the statement rests on, by the
     /// member's place and its `sce:req`: every `<sce:always>` of the member
     /// that reads only its states, its sends, its boolean `<data>` and the
-    /// counts of what crossed its interface.
+    /// counts of what crossed its interface; of an `<sce:step>`, after them,
+    /// every `<sce:step>` of the member that reads only its states, its sends
+    /// and its boolean `<data>`, inside `previous()` too (docs/adr/0214,
+    /// D19).
     pub premises: Vec<(usize, String)>,
     /// The invariant of the module that states that wherever those
     /// guarantees hold, at every count the wires allow, the guarantee holds;
@@ -564,26 +572,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 kept_by[*member].push(property);
                 placing.push((property, vec![*member]));
             }
-            several
-                if matches!(
-                    property.form,
-                    PropertyForm::Always { .. }
-                        | PropertyForm::Recurs { .. }
-                        | PropertyForm::LeadsTo { .. }
-                ) =>
-            {
-                placing.push((property, several.to_vec()));
-            }
-            several => {
-                let named: Vec<String> = several
-                    .iter()
-                    .map(|at| format!("`{}`", names[*at]))
-                    .collect();
-                refusals.push(format!(
-                    "{place}: it reads the machines {}, and {JOINED_STEP}",
-                    named.join(" and ")
-                ));
-            }
+            several => placing.push((property, several.to_vec())),
         }
     }
 
@@ -1488,7 +1477,8 @@ fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> 
 }
 
 /// The condition of the guarantee `by` of `sender` as its document writes
-/// it, an `<sce:always>` or an `<sce:recurs>` with no `unless`.
+/// it, an `<sce:always>`, an `<sce:step>` or an `<sce:recurs>` with no
+/// `unless`.
 fn written_condition<'a>(sender: &'a Composed, by: &str) -> &'a str {
     sender
         .documents
@@ -1497,7 +1487,9 @@ fn written_condition<'a>(sender: &'a Composed, by: &str) -> &'a str {
         .guarantees
         .iter()
         .find_map(|known| match &known.form {
-            PropertyForm::Always { cond } | PropertyForm::Recurs { cond, unless: None }
+            PropertyForm::Always { cond }
+            | PropertyForm::Step { cond }
+            | PropertyForm::Recurs { cond, unless: None }
                 if known.req == by =>
             {
                 Some(cond.as_str())
@@ -2341,15 +2333,6 @@ fn counted_by(
     Ok((by, text))
 }
 
-/// Why a guarantee of several machines that is an `<sce:step>` has no
-/// translation by composition (docs/adr/0214, D13 and D18).
-const JOINED_STEP: &str = "a property of what several machines hold together has a translation \
-     by composition as an <sce:always>, what their guarantees, each an invariant of its machine, \
-     imply of every moment, or as an <sce:recurs> or an <sce:leads-to>, what a guarantee of \
-     progress of one of them implies with those; a step reads the observation before of each, \
-     which no moment of another machine is held to: the product judges it at a cutoff \
-     (docs/adr/0214, D13 and D18)";
-
 /// Why a guarantee of several machines that holds a send to the data its
 /// event carries has no translation by composition.
 const JOINED_SENT_WITH_DATA: &str = "it holds a send to the data its event carries, and a \
@@ -2474,8 +2457,9 @@ fn joined_parts(
     }
 }
 
-/// Whether `expr`, a condition of an `<sce:always>` guarantee of `member`
-/// or of one of progress (docs/adr/0214, D18), reads only what a statement
+/// Whether `expr`, a condition of an `<sce:always>` guarantee of `member`,
+/// of one of progress (docs/adr/0214, D18) or of an `<sce:step>`, read
+/// inside its `previous()` too (D19), reads only what a statement
 /// of what several members hold together ranges over: the member's states, its sends by where they go
 /// and their event, its boolean `<data>` and the counts of what crossed its
 /// interface (docs/adr/0214, D13), each count compared with another count
@@ -2534,6 +2518,10 @@ fn premise_parts(expr: &Expr, member: &Composed, parts: &mut Parts) -> bool {
                     parts.sends.insert((destination.clone(), event.clone()));
                     true
                 }
+                // Only an <sce:step> reads it, and the statement ranges over
+                // the observation before as over the last (docs/adr/0214,
+                // D19).
+                ("previous", [inner]) => premise_parts(inner, member, parts),
                 _ => false,
             }
         }
@@ -2596,6 +2584,14 @@ impl Together<'_> {
     /// every moment of the deployment at which each member it reads has made
     /// an observation is one the statement ranges over, and where it holds
     /// the guarantee holds at each.
+    ///
+    /// Of an `<sce:step>` it ranges over each member's observation before
+    /// its last besides (docs/adr/0214, D19). That one the member made, so
+    /// each of its guarantees that reads no count held of it, and the two
+    /// are a step of the member, of which each of its `<sce:step>`
+    /// guarantees holds. The counts are those of the last observations
+    /// alone: the observations before of two members are of two moments,
+    /// which nothing a wire promises holds to each other.
     fn statement(
         &self,
         property: &Property,
@@ -2609,14 +2605,16 @@ impl Together<'_> {
         } = *self;
         let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
         // Each condition the guarantee writes, with whether it stands
-        // positive in it (`from` of an <sce:leads-to> does not).
+        // positive in it (`from` of an <sce:leads-to> does not) and whether
+        // it may read the observation before (an <sce:step>'s).
         let mut parsed = Vec::new();
-        for (source, positive, _) in conditions(&property.form) {
+        for (source, positive, previous) in conditions(&property.form) {
             let trimmed = source.trim();
             let expr = parse_expression(trimmed)
                 .map_err(|refusal| vec![format!("{place}: `{trimmed}`: {refusal}")])?;
-            parsed.push((trimmed, positive, expr));
+            parsed.push((trimmed, positive, previous, expr));
         }
+        let step = matches!(property.form, PropertyForm::Step { .. });
         let readers: Vec<Reader<'_>> = composed
             .iter()
             .enumerate()
@@ -2641,10 +2639,16 @@ impl Together<'_> {
         let mut refusals = Vec::new();
         let mut seen = BTreeSet::new();
         let mut stated = Vec::with_capacity(parsed.len());
-        for (_, _, expr) in &parsed {
-            if let Some(text) =
-                condition(&readers, &[], &place, expr, false, &mut seen, &mut refusals)
-            {
+        for (_, _, previous, expr) in &parsed {
+            if let Some(text) = condition(
+                &readers,
+                &[],
+                &place,
+                expr,
+                *previous,
+                &mut seen,
+                &mut refusals,
+            ) {
                 stated.push(text);
             }
         }
@@ -2652,18 +2656,25 @@ impl Together<'_> {
             return Err(refusals);
         }
         let mut parts = vec![Parts::default(); composed.len()];
-        for (_, _, expr) in &parsed {
+        for (_, _, _, expr) in &parsed {
             joined_parts(expr, names, composed, &mut parts)
                 .map_err(|why| vec![format!("{place}: {why}")])?;
         }
 
-        // The guarantees of each member the statement rests on.
+        // The guarantees of each member the statement rests on: of its last
+        // observation; of an <sce:step>, of the one before it, those that
+        // read no count, and of the two, its <sce:step> guarantees
+        // (docs/adr/0214, D19).
         let mut premises = Vec::new();
         let mut kept = Vec::with_capacity(read.len());
+        let mut earlier = Vec::with_capacity(read.len());
+        let mut stepped = Vec::with_capacity(read.len());
         for &at in read {
             let member = &composed[at];
+            let contract = &member.written.contract;
             let mut texts = Vec::new();
-            for (req, text) in &member.written.contract.kept {
+            let mut before = Vec::new();
+            for (req, text) in &contract.kept {
                 let Ok(written) = parse_expression(written_condition(member, req).trim()) else {
                     continue;
                 };
@@ -2672,9 +2683,27 @@ impl Together<'_> {
                     parts[at].take(own);
                     premises.push((at, req.clone()));
                     texts.push(format!("({text})"));
+                    if step && !contract.kept_counts.contains(req) {
+                        before.push(format!("({text})"));
+                    }
+                }
+            }
+            let mut steps = Vec::new();
+            let stepping: &[(String, String)] = if step { &contract.kept_step } else { &[] };
+            for (req, text) in stepping {
+                let Ok(written) = parse_expression(written_condition(member, req).trim()) else {
+                    continue;
+                };
+                let mut own = Parts::default();
+                if premise_parts(&written, member, &mut own) {
+                    parts[at].take(own);
+                    premises.push((at, req.clone()));
+                    steps.push(format!("({text})"));
                 }
             }
             kept.push(texts);
+            earlier.push(before);
+            stepped.push(steps);
         }
 
         // docs/adr/0214, D18: of a guarantee of progress, each guarantee of
@@ -2741,15 +2770,27 @@ impl Together<'_> {
         }
 
         let records: Vec<String> = read.iter().map(|at| format!("m{}_obs", at + 1)).collect();
+        // Of an <sce:step>, each member's observation before its last, as
+        // the record of the member's module holds it.
+        let befores: Vec<String> = read
+            .iter()
+            .map(|at| format!("m{}_before", at + 1))
+            .collect();
         let parameters: Vec<String> = records
             .iter()
-            .cloned()
+            .zip(&befores)
+            .flat_map(|(record, before)| {
+                std::iter::once(record.clone()).chain(step.then(|| before.clone()))
+            })
             .chain((1..=quantities.0.len()).map(|n| format!("p_n{n}")))
             .collect();
         let parameters = parameters.join(", ");
         let header = if progress {
             "\\* at every count the wires allow, a guarantee of progress of one of them\n\
              \\* implies it (docs/adr/0214, D18).\n"
+        } else if step {
+            "\\* of each one's last observation and the one before it, at every count the\n\
+             \\* wires allow, it holds (docs/adr/0214, D19).\n"
         } else {
             "\\* at every count the wires allow, it holds (docs/adr/0214, D13).\n"
         };
@@ -2763,23 +2804,40 @@ impl Together<'_> {
                 .join(" and "),
             quantities.legend(names)
         );
-        for (((&at, texts), (sent, came)), record) in
-            read.iter().zip(&kept).zip(&counts).zip(&records)
-        {
-            let operator = format!("Joined{number}Kept{}", at + 1);
-            let conjunction = if texts.is_empty() {
+        let conjoined = |texts: &[String]| {
+            if texts.is_empty() {
                 "TRUE".to_string()
             } else {
                 texts.join(" /\\ ")
-            };
+            }
+        };
+        for (index, &at) in read.iter().enumerate() {
+            let (sent, came) = &counts[index];
+            let (record, before) = (&records[index], &befores[index]);
+            let operator = format!("Joined{number}Kept{}", at + 1);
             text.push_str(&format!(
-                "{operator}(obs, sentSoFar, cameBefore) == {conjunction}\n\n"
+                "{operator}(obs, sentSoFar, cameBefore) == {}\n\n",
+                conjoined(&kept[index])
             ));
             holds.push(format!(
                 "{operator}({record}, <<{}>>, <<{}>>)",
                 sent.join(", "),
                 came.join(", ")
             ));
+            if step {
+                let operator = format!("Joined{number}Before{}", at + 1);
+                text.push_str(&format!(
+                    "{operator}(obs) == {}\n\n",
+                    conjoined(&earlier[index])
+                ));
+                holds.push(format!("{operator}({before}.observation)"));
+                let operator = format!("Joined{number}Step{}", at + 1);
+                text.push_str(&format!(
+                    "{operator}(obs, before) == {}\n\n",
+                    conjoined(&stepped[index])
+                ));
+                holds.push(format!("{operator}({record}, {before})"));
+            }
         }
         // The conditions of each guarantee of progress the statement may
         // rest on, over its member's observation, and as each is read of
@@ -2811,8 +2869,8 @@ impl Together<'_> {
         }
         let domains: Vec<String> = read
             .iter()
-            .zip(&records)
-            .map(|(&at, record)| {
+            .zip(records.iter().zip(&befores))
+            .flat_map(|(&at, (record, before))| {
                 let member = &composed[at];
                 let own = &parts[at];
                 let states: Vec<String> =
@@ -2834,7 +2892,12 @@ impl Together<'_> {
                         .collect();
                     fields.push(format!("data : [{}]", data.join(", ")));
                 }
-                format!("{record} \\in [{}]", fields.join(", "))
+                let fields = fields.join(", ");
+                let mut domain = vec![format!("{record} \\in [{fields}]")];
+                if step {
+                    domain.push(format!("{before} \\in [observation : [{fields}]]"));
+                }
+                domain
             })
             .collect();
         let admitted = format!("Joined{number}Admitted");
@@ -2884,7 +2947,7 @@ impl Together<'_> {
         // of progress, through each guarantee of progress it may rest on.
         let mut strengthened = Vec::new();
         let mut numbered = 0;
-        for (at_condition, (trimmed, positive, expr)) in parsed.iter().enumerate() {
+        for (at_condition, (trimmed, positive, previous, expr)) in parsed.iter().enumerate() {
             let mut found = Vec::new();
             atoms(expr, trimmed, *positive, &mut found);
             for (at, atom) in found.iter().enumerate() {
@@ -2896,7 +2959,7 @@ impl Together<'_> {
                     &[],
                     &place,
                     &stronger,
-                    false,
+                    *previous,
                     &mut seen,
                     &mut unread,
                 ) else {
@@ -3341,8 +3404,7 @@ mod tests {
     }
 
     /// docs/adr/0214, D9, D13 and D18: what a guarantee of a deployment
-    /// cannot say by composition is refused by name. Turns red if a guarantee
-    /// that reads two machines as an <sce:step> is judged, a
+    /// cannot say by composition is refused by name. Turns red if a
     /// state that stays reachable is judged of a machine alone, a name is
     /// read of no machine or of a machine that is no member, an assumption
     /// is taken on the deployment's own properties, a condition that reads
@@ -3353,14 +3415,6 @@ mod tests {
         let always = |cond: &str| format!(r#"<sce:always req="GUARD-1" cond="{cond}"/>"#);
         let place = "`GUARD-1` (<sce:always>)";
         for (guarantees, refusal) in [
-            (
-                r#"<sce:step req="GUARD-1" cond="!previous(post.In('shut')) || !gate.In('closed')"/>"#
-                    .to_string(),
-                format!(
-                    "`GUARD-1` (<sce:step>): it reads the machines `post` and `gate`, and \
-                     {JOINED_STEP}"
-                ),
-            ),
             (
                 r#"<sce:possible req="GUARD-3" cond="post.In('standing')"/>"#.to_string(),
                 "`GUARD-3` (<sce:possible>): a state that stays reachable, which has no \
@@ -4728,13 +4782,14 @@ mod tests {
         }
     }
 
-    /// docs/adr/0214, D9 to D18: the module of the discharges extends
+    /// docs/adr/0214, D9 to D19: the module of the discharges extends
     /// `Effects`, so it defines no operator a module of the semantics
     /// `Effects` extends defines, which SANY refuses as a symbol defined
     /// twice. Read over a deployment of each kind of discharge, of what is
     /// sent, of what keeps coming, of counts over a wire and over a causal
-    /// group, of an order of events, of a guarantee of several machines and
-    /// of one of progress through a guarantee of progress of each kind.
+    /// group, of an order of events, of a guarantee of several machines, of
+    /// one of progress through a guarantee of progress of each kind and of a
+    /// step of several machines.
     /// Turns red if an operator the discharges write takes a name of those
     /// modules, as `Held` of `Checked.tla` would, or if a kind of
     /// discharge is no longer written by the deployments read.
@@ -4757,6 +4812,7 @@ mod tests {
                 <sce:leads-to req="LEND-3" from="keeper.In('lent')"
                     to="keeper.In('free') || holder.holds"/>"#,
             ),
+            lending_steps(),
         ]
         .iter()
         .map(|documents| write(documents).expect("a composition"))
@@ -4781,6 +4837,8 @@ mod tests {
             "Joined1Unless1",
             "Joined2From2",
             "Joined2To2",
+            "Joined1Before1",
+            "Joined1Step1",
         ] {
             assert!(ours.contains(operator), "{operator} in {ours:?}");
         }
@@ -5040,6 +5098,116 @@ mod tests {
             ")) /\\ (Joined1Unless1(m1_obs) => (FALSE))",
             "Joined2Unless1(obs) == ",
             ")) /\\ (Joined2Unless1(m1_obs) => ((",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// The lending deployment whose keeper and holder each guarantee a step
+    /// of their own, the keeper an `<sce:always>` that reads no count
+    /// besides, and whose guarantee `LEND-2` is a step of the two
+    /// (docs/adr/0214, D19).
+    fn lending_steps() -> Documents {
+        lending(
+            r#"<sce:step req="KEEPER-2" cond="previous(In('free')) || !In('free') || !lending"/>
+            <sce:always req="KEEPER-3" cond="!In('lent') || lending"/>"#,
+            r#"<sce:step req="HOLDER-2"
+                cond="!previous(holds) || holds || sent('#keeper', 'keeper.back')"/>"#,
+            r#"<sce:step req="LEND-2"
+                cond="!previous(holder.holds) || holder.holds || !keeper.In('free') || holder.sent('#keeper', 'keeper.back')"/>"#,
+        )
+    }
+
+    /// docs/adr/0214, D19: an `<sce:step>` of the deployment that reads
+    /// several machines is stated over each one's last observation and the
+    /// one before it: wherever the premises of D13 hold of the last
+    /// observations and their counts, each member's `<sce:always>`
+    /// guarantees that read no count hold of the one before, and its
+    /// `<sce:step>` guarantees of the two, it holds; each part made stronger
+    /// is stated too, the one inside `previous()` among them. Turns red if
+    /// such a step is refused, `previous()` is not read of the observation
+    /// before, a guarantee that reads a count is held of the observation
+    /// before, a member's `<sce:step>` is left out of the premises or held
+    /// of the last observation alone, or the observations before are not
+    /// ranged over.
+    #[test]
+    fn a_step_of_several_machines_is_stated_over_each_ones_observation_before() {
+        let written = write(&lending_steps()).expect("the composition is written");
+        let stronger = |at: usize, part: &str, by: bool| Strengthened {
+            part: part.to_string(),
+            by,
+            operator: format!("Joined1Stronger{at}"),
+        };
+        assert_eq!(
+            written.guarantees,
+            [Kept::Joined(Joined {
+                req: "LEND-2".to_string(),
+                form: "step",
+                members: vec![0, 1],
+                premises: vec![
+                    (0, "KEEPER-1".to_string()),
+                    (0, "KEEPER-3".to_string()),
+                    (0, "KEEPER-2".to_string()),
+                    (1, "HOLDER-1".to_string()),
+                    (1, "HOLDER-2".to_string()),
+                ],
+                obligation: "Joined1".to_string(),
+                strengthened: vec![
+                    stronger(1, "previous(holder.holds)", true),
+                    stronger(2, "holder.holds", false),
+                    stronger(3, "keeper.In('free')", true),
+                    stronger(4, "holder.sent('#keeper', 'keeper.back')", false),
+                ],
+                through: Vec::new(),
+            })]
+        );
+        let text = &written.text;
+        let line = |head: &str| {
+            text.lines()
+                .find(|line| line.starts_with(head))
+                .unwrap_or_else(|| panic!("no line {head:?} in {text}"))
+                .to_string()
+        };
+        let kept = line("Joined1Kept1(obs, sentSoFar, cameBefore) == ");
+        assert!(kept.contains("sentSoFar[1] <= cameBefore[1]"), "{kept}");
+        assert!(kept.contains("obs.data.lending"), "{kept}");
+        // Of the observation before, the keeper's guarantee over counts is
+        // no premise, and the holder's only one is over counts.
+        let before = line("Joined1Before1(obs) == ");
+        assert!(before.contains("obs.data.lending"), "{before}");
+        assert!(!before.contains("sentSoFar"), "{before}");
+        assert_eq!(
+            line("Joined1Before2(obs) == "),
+            "Joined1Before2(obs) == TRUE"
+        );
+        let keeper = line("Joined1Step1(obs, before) == ");
+        assert!(keeper.contains("before.observation.conf"), "{keeper}");
+        assert!(keeper.contains("obs.data.lending"), "{keeper}");
+        let holder = line("Joined1Step2(obs, before) == ");
+        assert!(holder.contains("before.observation.data.holds"), "{holder}");
+        let keeper_domain = "[conf : SUBSET {\"free\", \"lent\"}, sent : SUBSET {}, \
+                             data : [lending : BOOLEAN]]";
+        let statement = format!(
+            "Joined1 ==\n    \\A m1_obs \\in {keeper_domain}, \
+             m1_before \\in [observation : {keeper_domain}], m2_obs \\in [conf : SUBSET {{}}, "
+        );
+        for expected in [
+            "\\* `LEND-2`, which reads `keeper` and `holder`: wherever the guarantees of \
+             those members hold,\n\\* of each one's last observation and the one before it, \
+             at every count the\n\\* wires allow, it holds (docs/adr/0214, D19).\n",
+            "Joined1Admitted(m1_obs, m1_before, m2_obs, m2_before, p_n1, p_n2, p_n3, p_n4) ==\n    \
+             p_n2 <= p_n3 /\\ p_n4 <= p_n1 /\\ \
+             Joined1Kept1(m1_obs, <<p_n1>>, <<p_n2>>) /\\ \
+             Joined1Before1(m1_before.observation) /\\ Joined1Step1(m1_obs, m1_before) /\\ \
+             Joined1Kept2(m2_obs, <<p_n3>>, <<p_n4>>) /\\ \
+             Joined1Before2(m2_before.observation) /\\ Joined1Step2(m2_obs, m2_before)\n",
+            statement.as_str(),
+            ", m2_before \\in [observation : [conf : SUBSET {}, ",
+            "\\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : \
+             Joined1Admitted(m1_obs, m1_before, m2_obs, m2_before, p_n1, p_n2, p_n3, p_n4) => (",
+            "m2_before.observation.data.holds",
+            "Joined1Stronger1 ==\n    \\A ",
+            "Joined1Stronger4 ==\n    \\A ",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
