@@ -38,6 +38,8 @@ use sce_rust_session_store::{
 
 use crate::peers::Subscribable;
 
+pub mod wire;
+
 /// The key of the one row of a value that is one row: the deterministic CBOR of the empty array,
 /// a key of no column (docs/adr/0152, D4).
 pub const ONE_ROW: &[u8] = &[0x80];
