@@ -2255,6 +2255,44 @@ mod tests {
         (written, text)
     }
 
+    /// docs/adr/0156, D17: a list of records an algorithm is lent is lent on,
+    /// whole, to the algorithm it calls, and the list of records that answers
+    /// is taken whole into a list local, as the answer of the callee's
+    /// operator of the list, whose walk binds each record, text fields and
+    /// all. Turns red if a list of records lent to a call whose list is taken
+    /// whole is refused or written as anything but the parameter it is
+    /// (`Body::taken_whole`), or a record that holds a text is refused as the
+    /// element of a list (`parameter_kind`, `built_kind`).
+    #[test]
+    fn a_list_of_records_is_lent_to_a_call_whose_list_is_taken_whole() {
+        let (written, text) = pool_written();
+        assert_eq!(
+            operator(&written, "PushKept"),
+            "DocAlgorithm_probe_push_kept"
+        );
+        let pushed = "Seq({id: Seq(Int), secret: Seq(Int)})";
+        for expected in [
+            format!(
+                "\\* @type: ({pushed}) => Ok({pushed}) | Fail(Str) | Beyond(UNIT);\n\
+                 DocAlgorithm_probe_push_kept("
+            ),
+            format!(
+                "\\* @type: ({pushed}) => Ok({pushed}) | Fail(Str) | Beyond(UNIT);\n\
+                 DocAlgorithm_probe_admitted_keys("
+            ),
+            "(LET DocAnswer# == DocAlgorithm_probe_admitted_keys(DocState#.vars.keys) IN "
+                .to_string(),
+            " EXCEPT !.vars.kept = ValueOf(DocAnswer#)])".to_string(),
+            "!.done = TRUE, !.ret = DocState#.vars.kept])".to_string(),
+            "going: Bool}, {id: Seq(Int), secret: Seq(Int)}) => {at: ".to_string(),
+            " EXCEPT !.vars.p = DocTurn#]".to_string(),
+            "DocAlgorithm_probe_admitted(DocNow#.vars.p.secret)".to_string(),
+            "ListAppended(4, DocNow#.vars.out, DocNow#.vars.p)".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
     /// docs/adr/0156, D17 and docs/adr/0108, D1: a map from a text to a record
     /// an algorithm is lent is the sequence of its entries, each key the code
     /// points of its text as every text of the model is; `has` reads it at a
