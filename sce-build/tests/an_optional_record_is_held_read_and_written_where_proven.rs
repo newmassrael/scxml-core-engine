@@ -1343,7 +1343,7 @@ fn c11_spells_an_algorithms_optional_record_local_and_return() {
              sce_optional_record_SchemaItemPickPayload_none();",
             "!found.present",
             // The record by name is lifted into the place that names the type.
-            "found = SCE_OPTIONAL_PRESENT_OF(__typeof__(found), it);",
+            "found = sce_optional_record_SchemaItemPickPayload_some(it);",
             "return found;",
         ],
     );
@@ -1381,7 +1381,7 @@ fn c11_reads_and_writes_the_fields_of_an_algorithms_optional_record() {
         &[
             "sce_optional_record_SchemaItemPickPayload_t x",
             "return x.value.count;",
-            "held = SCE_OPTIONAL_PRESENT_OF(__typeof__(held), it);",
+            "held = sce_optional_record_SchemaItemPickPayload_some(it);",
             "held.value.count = ",
             // A text goes into the buffer of its bound, as a record's field does.
             "held.value.title = sce_static_string_16_of(",

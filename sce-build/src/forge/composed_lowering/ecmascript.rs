@@ -219,10 +219,10 @@ impl ComposedSpelling for JsComposed {
     // `null` where the value is absent, kept by `mapPresent`, which hands the
     // present value on; presence is `null`, never a truth test, so a present
     // `0` is written as the value it is (docs/adr/0055, section 4).
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         each_present(&held.text, JS_ELEMENT_BINDING, elem)
     }
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         each_element(&held.text, JS_ELEMENT_BINDING, elem)
     }
     fn write_field(&self, held: &Held, field: &str) -> String {
@@ -785,6 +785,7 @@ mod tests {
                 case_ident: "dot".to_string(),
                 variant: "dot".to_string(),
                 fields: None,
+                record_ty: None,
             },
             UnionWriteArm {
                 case_ident: "stamp".to_string(),
@@ -793,6 +794,7 @@ mod tests {
                     "at".to_string(),
                     "$SceStatic.String($sceElement.at)".to_string(),
                 )]),
+                record_ty: None,
             },
         ];
         assert_eq!(

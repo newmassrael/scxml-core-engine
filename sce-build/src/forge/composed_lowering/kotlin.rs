@@ -725,7 +725,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
     // Printed as one operand, so the elvis binds inside the member it is
     // written in: an infix `to` binds tighter than `?:`. `null` where the value
     // is absent, as an absent scalar param is.
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         let present = kotlin_held(held).safe_method_taking("let", kotlin_each(elem));
         match self.carrier {
             KotlinCarrier::Json => KotlinExpr::binary(
@@ -740,7 +740,7 @@ impl ComposedSpelling for KotlinComposed<'_> {
             KotlinCarrier::Wire => present.as_operand(),
         }
     }
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             KotlinCarrier::Json => {
                 format!("{KOTLIN_PAYLOAD}.listJson({}) {{ {elem} }}", held.text)

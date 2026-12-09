@@ -114,6 +114,13 @@ fn write_local(name: &str, depth: usize) -> String {
     format!("{name}_{depth}")
 }
 
+/// The type a C11 writer's binding of a part names, which the walk gives every
+/// part a C11 writer binds ([`ComposedSpelling::written_type`], a union's
+/// record type).
+fn c11_written(ty: Option<&str>) -> &str {
+    ty.expect("the C11 spelling names the type of every part its writer binds")
+}
+
 /// The name a C11 copy binds a pointer to an element or a present value to.
 const C11_COPY_BINDING: &str = "sce_copied";
 
@@ -1082,29 +1089,56 @@ impl ComposedSpelling for C11Composed<'_> {
             ))
         )
     }
+    // The type the machine holds the part in, which each binding of a
+    // pointer to a part names (no `__typeof__`, a GNU extension): the enum's
+    // own type for a value of an enum the machine holds by its alias.
+    fn written_type(
+        &self,
+        ty: &ValueType,
+        within: Option<&str>,
+        records: &dyn RecordEnv,
+    ) -> Result<Option<String>, String> {
+        let enums: BTreeMap<String, MachineEnum> = self
+            .enums
+            .iter()
+            .map(|(alias, ty)| {
+                (
+                    alias.clone(),
+                    MachineEnum {
+                        alias: alias.clone(),
+                        ty: ty.clone(),
+                        variants: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        machine_type(ty, within, records, &enums, self).map(Some)
+    }
     // `null` where it is absent, and its present value where it is present.
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, elem_ty: Option<&str>) -> String {
         let value = value_of(held);
         let item = self.write_binding(held.depth);
         format!(
             "if ({value}.present) {{\n    \
-             __typeof__({value}.value) const *const {item} = &{value}.value;\n\
+             const {} *const {item} = &{value}.value;\n\
              {elem}}} else {{\n    {}}}\n",
+            c11_written(elem_ty),
             Self::put("sce_forge_wire_null()")
         )
     }
     // Each element in the list's order, after the count is held to the room
     // of the list's type.
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, elem_ty: Option<&str>) -> String {
         let value = value_of(held);
         let index = write_local(C11_WRITE_INDEX, held.depth);
         let item = self.write_binding(held.depth);
+        let elem_ty = c11_written(elem_ty);
         format!(
             "if ({value}.len > sizeof({value}.data) / sizeof({value}.data[0])) {{\n    \
              sce_forge_wire_refuse({C11_WIRE});\n}} else {{\n    \
              sce_forge_wire_open_container({C11_WIRE}, '[');\n    \
              for (size_t {index} = 0u; {index} < {value}.len; ++{index}) {{\n        \
-             __typeof__({value}.data[0]) const *const {item} = &{value}.data[{index}];\n        \
+             const {elem_ty} *const {item} = &{value}.data[{index}];\n        \
              sce_forge_wire_next_in_container({C11_WIRE});\n{elem}    }}\n    \
              sce_forge_wire_close({C11_WIRE});\n}}\n"
         )
@@ -1971,8 +2005,8 @@ impl ComposedSpelling for C11Composed<'_> {
                 match &arm.fields {
                     Some(_) => format!(
                         " else if (sce_text_compare({named}, \"{variant}\") == 0) {{\n    \
-                         __typeof__({union}->{C11_UNION_CASES}.{case}) const *const {item} = \
-                         &{union}->{C11_UNION_CASES}.{case};\n{written}}}",
+                         const {} *const {item} = &{union}->{C11_UNION_CASES}.{case};\n{written}}}",
+                        c11_written(arm.record_ty.as_deref()),
                         case = arm.case_ident
                     ),
                     None => {
@@ -1982,7 +2016,7 @@ impl ComposedSpelling for C11Composed<'_> {
             })
             .collect();
         format!(
-            "{{\n    __typeof__({value}) const *const {union} = &{value};\n    \
+            "{{\n    const {ty} *const {union} = &{value};\n    \
              const char *const {named} = {}_variant({union});\n    \
              if ({named} == NULL) {{\n        sce_forge_wire_refuse({C11_WIRE});\n    }}\
              {arms} else {{\n        sce_forge_wire_refuse({C11_WIRE});\n    }}\n}}\n",
@@ -2956,12 +2990,14 @@ mod tests {
             &Held::place("p"),
         )
         .expect("a writer");
+        // No type named by `__typeof__`, a GNU extension under `-std=c11`.
+        assert!(!written.contains("__typeof__"), "{written}");
         for fragment in [
-            "__typeof__((p)) const *const sce_union_0 = &(p);",
+            "const m_union_shape_t *const sce_union_0 = &(p);",
             "const char *const sce_variant_0 = m_union_shape_variant(sce_union_0);",
             "if (sce_variant_0 == NULL) {\n        sce_forge_wire_refuse(sce_wire);\n    }",
             " else if (sce_text_compare(sce_variant_0, \"disc\") == 0) {\n    \
-             __typeof__(sce_union_0->as.disc) const *const sce_item_0 = &sce_union_0->as.disc;",
+             const m_record_radius_t *const sce_item_0 = &sce_union_0->as.disc;",
             "sce_forge_wire_put_value(sce_wire, sce_forge_wire_string(sce_variant_0));",
             "sce_forge_wire_uint((uint64_t)((*sce_item_0).radius))",
         ] {
@@ -3003,7 +3039,7 @@ mod tests {
                 .filter_map(|part| {
                     let head = part.trim_end();
                     let name = head.rsplit([' ', '*', '(']).next()?;
-                    (head.contains("const *const ") || head.contains("size_t "))
+                    (head.contains(" *const ") || head.contains("size_t "))
                         .then(|| name.to_string())
                 })
                 .collect()
@@ -3011,10 +3047,9 @@ mod tests {
         let grid = write("list<list<uint8>[2]>[2]", &held);
         for fragment in [
             "for (size_t sce_i_0 = 0u; sce_i_0 < (p).len; ++sce_i_0) {",
-            "__typeof__((p).data[0]) const *const sce_item_0 = &(p).data[sce_i_0];",
+            "const sce_static_list_uint8_2_t *const sce_item_0 = &(p).data[sce_i_0];",
             "for (size_t sce_i_1 = 0u; sce_i_1 < (*sce_item_0).len; ++sce_i_1) {",
-            "__typeof__((*sce_item_0).data[0]) const *const sce_item_1 = \
-             &(*sce_item_0).data[sce_i_1];",
+            "const uint8_t *const sce_item_1 = &(*sce_item_0).data[sce_i_1];",
             "sce_forge_wire_uint((uint64_t)(*sce_item_1))",
         ] {
             assert!(grid.contains(fragment), "`{fragment}` in:\n{grid}");
@@ -3027,8 +3062,8 @@ mod tests {
         let slots = write("list<optional<uint16>>[2]", &held);
         assert!(
             slots.contains(
-                "if ((*sce_item_0).present) {\n    __typeof__((*sce_item_0).value) const *const \
-                 sce_item_1 = &(*sce_item_0).value;\n"
+                "if ((*sce_item_0).present) {\n    const uint16_t *const sce_item_1 = \
+                 &(*sce_item_0).value;\n"
             ),
             "{slots}"
         );
@@ -3040,7 +3075,7 @@ mod tests {
         let spare = write("optional<list<uint8>[2]>", &held);
         assert!(
             spare.contains(
-                "__typeof__((p).value) const *const sce_item_0 = &(p).value;\n\
+                "const sce_static_list_uint8_2_t *const sce_item_0 = &(p).value;\n\
                  if ((*sce_item_0).len > "
             ) && spare
                 .contains("for (size_t sce_i_1 = 0u; sce_i_1 < (*sce_item_0).len; ++sce_i_1)"),
@@ -3053,9 +3088,9 @@ mod tests {
         );
         let union = write("list<union:Shape>[2]", &shapes);
         for fragment in [
-            "__typeof__((*sce_item_0)) const *const sce_union_1 = &(*sce_item_0);",
+            "const m_union_shape_t *const sce_union_1 = &(*sce_item_0);",
             "const char *const sce_variant_1 = m_union_shape_variant(sce_union_1);",
-            "__typeof__(sce_union_1->as.disc) const *const sce_item_1 = &sce_union_1->as.disc;",
+            "const m_record_radius_t *const sce_item_1 = &sce_union_1->as.disc;",
             "sce_forge_wire_uint((uint64_t)((*sce_item_1).radius))",
             "sce_forge_wire_string(sce_variant_1)",
         ] {
