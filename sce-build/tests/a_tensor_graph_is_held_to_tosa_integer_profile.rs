@@ -1374,6 +1374,14 @@ fn the_swift_lane_prints_a_graph_as_one_function_of_arrays() {
         unit.contains("level[sce_o] = Int8(truncatingIfNeeded: sce_kept)"),
         "{unit}"
     );
+    // A step whose arguments do not read its element's offset, ARGMAX's
+    // one class, still writes that element: the loop names it.
+    assert!(unit.contains("        for sce_o in 0..<1 {\n"), "{unit}");
+    assert!(
+        unit.contains("cls[sce_o] = Int32(truncatingIfNeeded: sce_at)"),
+        "{unit}"
+    );
+    assert!(!unit.contains("for _ in 0..<"), "{unit}");
 }
 
 /// A bound `<sce:requires>` writes that is its type's own narrows nothing, so

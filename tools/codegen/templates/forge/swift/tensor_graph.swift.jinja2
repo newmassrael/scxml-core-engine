@@ -96,7 +96,7 @@ public enum {{ struct_name }} {
         let {{ s.ident }} = {{ c.from.ident }}
 {% else %}
         var {{ s.ident }} = [{{ swtype(s.held) }}](repeating: {{ lit(s.held, 0) }}, count: {{ s.size }})
-        for {% if c.reads_offset %}sce_o{% else %}_{% endif %} in 0..<{{ s.size }} {
+        for sce_o in 0..<{{ s.size }} {
 {% if c.kind == "add" %}
             let sce_sum: Int64 = {{ wide(c.first) }} + {{ wide(c.second) }}
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_sum") }}
