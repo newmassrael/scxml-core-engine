@@ -642,7 +642,7 @@ of it, refused at that observation with why (ADR 0190, D4).
      document a copy for each `<invoke>` element, which holds at most one child at once, started when its state is
      entered and cancelled when it is left; `#_<invokeid>` taken to the copy, the child's `#_parent` to the parent,
      its end the parent's `done.invoke.<id>`. A document that invokes itself, at any depth, has no finite family and
-     is refused by name. *(S20 to S27)*
+     is refused by name. *(S20 to S28)*
 12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
      in the contract.
@@ -896,6 +896,19 @@ of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runti
   since a scenario gives no child a moment, and is refused as one in which the session has an id a target names is
   (S12). Every other model of one document, the one `sce-codegen model` writes and those a recorded or an observed
   run is judged against, holds no child, and refuses an `<invoke>` as it did.
+- **S28. A child's run belongs to the step that drives it, and whether it ends is judged as the machine's macrostep
+  is.** The runtime's drive returns from a step only where each child it handed something has settled (S23). So a
+  child whose macrostep never ends, by eventless or internal transitions that never stop or by events it sends
+  itself without end, holds its parent where it is, as the runtime is held. The model says so where it judges every
+  machine. The machine rests (`MacrostepsEnd`), and settles again under the environment that waits
+  (`SettlesAgain`), only where it does and `Clear` holds: no session below it works and no hand-off waits. A search
+  that finds a behaviour in which a child never settles again finds `MacrostepsEnd` violated. Whether a macrostep
+  ends is what the search decides of the machine's own (ADR 0115, D15), on the same finite model, and a child's is
+  decided with it; a rule that refused such a document from its text would refuse loops that end by their data, or
+  pass ones that do not. Nor does the machine go on beside a child that works. The specification lets an invoked
+  session run beside its parent, and the runtime runs it inside the parent's step. A parent that went on would take
+  steps no lane takes, and the property would hold of a machine whose runtime never returns. A child that waits for
+  an event and never reaches its final state is settled, and holds nothing up.
 
 ## Sources
 
