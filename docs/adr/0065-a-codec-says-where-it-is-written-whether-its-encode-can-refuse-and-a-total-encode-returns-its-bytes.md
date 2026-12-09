@@ -5,6 +5,9 @@
   amendment comes from the measurement in §0 and is marked "Amended" in §3. Totality is a property of the codec's
   abstract syntax, its source trait. It is not a property of the builder alone, as the recommendation assumed.
 - Date: 2026-10-30
+- Amended by: ADR 0204, amendment of 2026-12-09: the walk a source returns for a list counts its own entries
+  (`BoundedIter` over an `ExactSizeIterator`) and tests no count; entries whose walk does not count them are held
+  to their count by `CountedEntries`, which keeps the stop of R2.
 - Amends: ADR 0058 §2 ("the facade is uniformly fallible") and its consequence "`encode_to_vec` of every Rust codec is
   a `Result`".
 - Scope:
