@@ -5,6 +5,9 @@
 //! analysis cannot prove (SCE_FORGE.md §3.4.1): an integer operation, an index
 //! read or a narrowing store it proves keeps the form it has in a body that
 //! declares no failure, and `may-fail` changes only what the others answer.
+//! A Rust index read is the one exception: it is the checked read whether or
+//! not it is proven, so a broken proof is the caller's `out-of-range` and
+//! never a stop of the program.
 //!
 //! `proven_and_checked` walks its input under `i < n`, reading `data[i]` and
 //! stepping `i + 1`, and stores `i & 255` in a `uint8`: all proven. It adds
@@ -55,23 +58,27 @@ fn holds(code: &str, held: &[&str], absent: &[&str]) {
     }
 }
 
-/// Rust prints each proven operation through the forge runtime's
+/// Rust prints each proven arithmetic operation through the forge runtime's
 /// `algorithm::proven`, as a body that declares no failure does, and hands on
-/// with `?` the failure of each one it could not prove.
+/// with `?` the failure of each one it could not prove. Every index read, the
+/// proven `data[i]` with the unproven `data[bonus]`, is the checked read: the
+/// proven read stops the program where its proof is broken, and this body has
+/// a failure to hand that on as instead.
 #[test]
-fn rust_prints_the_proven_operations_proven_and_checks_the_rest() {
+fn rust_prints_the_proven_arithmetic_proven_and_checks_every_read() {
     let code = compact_unit(Language::Rust);
     holds(
         &code,
         &[
-            "sce_forge_runtime::algorithm::proven::at(&data,i)",
+            "sce_forge_runtime::algorithm::at(&data,i)?",
             "sce_forge_runtime::algorithm::proven::add::<u32>(i,1)",
             "sce_forge_runtime::algorithm::add::<u32>(sum,bonus)?",
             "sce_forge_runtime::algorithm::at(&data,bonus)?",
             "sce_forge_runtime::algorithm::narrow::<u8,u32>(n)?",
         ],
         &[
-            "sce_forge_runtime::algorithm::at(&data,i)?",
+            "sce_forge_runtime::algorithm::proven::at(",
+            "sce_forge_runtime::algorithm::proven::at_ref(",
             "sce_forge_runtime::algorithm::add::<u32>(i,1)?",
         ],
     );
