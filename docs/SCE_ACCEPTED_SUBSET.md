@@ -597,9 +597,11 @@ profile admitted (`tensor-graph/profile-not-admitted` for PRO-FP and a floating-
 sce:direction sce:type="tensor" sce:dtype sce:shape>` of its `<datamodel>`, `sce:dtype` a
 TOSA data type and `sce:shape` a static shape, `[1, 4, 8]`. Its operators are root-level
 `<sce:op operator output dtype shape>` in static single assignment form, each argument an
-attribute of its TOSA name (`A`, `B_zp`, `rounding_mode`): CONST, IDENTITY, RESHAPE, ADD,
-CLAMP, MATMUL, RESCALE and ARGMAX (`tensor-graph/operator-not-admitted`, with the admitted
-set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
+attribute of its TOSA name (`A`, `B_zp`, `rounding_mode`): CONST, IDENTITY, RESHAPE,
+CLAMP, MATMUL, RESCALE and ARGMAX, and the elementwise operators of PRO-INT: ADD, SUB, MUL,
+INTDIV, MAXIMUM, MINIMUM, the bitwise, logical and shift operators, the comparisons EQUAL,
+GREATER and GREATER_EQUAL, ABS, BITWISE_NOT, CLZ, LOGICAL_NOT, NEGATE and SELECT
+(`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A
 value is defined once (`tensor-graph/value-redefined`), an input names a value defined above
