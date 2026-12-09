@@ -257,9 +257,47 @@ fn a_view_with_an_audience_is_refused_without_its_declaration() {
     );
 }
 
+/// The row of a view whose rows have an audience, derived (docs/adr/0151,
+/// D7): the desk and the properties document that states DESK-1 of its view
+/// derive one obligation, of the `<data>` that holds the view, stated on the
+/// desk's self-composed model; DESK-2, a statement of the machine, derives
+/// none while its row waits. Turns red if a statement of a view a properties
+/// document makes is not read as an obligation of the machine, or the
+/// manifest leaves its schema.
+#[test]
+fn a_view_with_an_audience_derives_the_statement_its_properties_make() {
+    let desk = fixture("view_desk.scxml");
+    let properties = fixture("view_desk_properties.scxml");
+    let manifest = manifest(&[shown(&desk), shown(&properties)]);
+    let views: Vec<&Value> = manifest["obligations"]
+        .as_array()
+        .expect("the obligations")
+        .iter()
+        .filter(|obligation| obligation["kind"] == "property")
+        .collect();
+    assert_eq!(views.len(), 1, "{manifest}");
+    assert_eq!(
+        views[0]["name"],
+        format!(
+            "property:{}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1",
+            shown(&desk)
+        )
+    );
+    assert_eq!(
+        views[0]["statement"],
+        "ViewSpec_desk => []ViewNoninterference_desk /\\ []SelfComposedNoOverflow"
+    );
+    assert_eq!(views[0]["dischargers"], serde_json::json!(["tlc"]));
+    assert_eq!(
+        views[0]["inputs"]["properties"],
+        manifest["documents"][1]["source_hash"]
+    );
+}
+
 /// Every row the generator does not derive says what it waits for, and the
-/// rows it derives are the three whose construct names its property. Turns
-/// red if a row is derived with no case above, or waits for nothing.
+/// rows it derives are the three whose construct names its property and the
+/// row of a view whose rows have an audience. Turns red if a row is derived
+/// with no case above, or waits for nothing.
 #[test]
 fn every_row_that_derives_nothing_says_what_it_waits_for() {
     let mut derived = Vec::new();
@@ -273,6 +311,7 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
                 assert!(!connector.runs.is_empty(), "{}", row.construct);
                 derived.push(row.construct);
             }
+            Derived::ViewStatement => derived.push(row.construct),
             Derived::Waits(why) => {
                 assert!(why.starts_with("for "), "{}: {why}", row.construct);
             }
@@ -281,6 +320,7 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
     assert_eq!(
         derived,
         vec![
+            "a view whose rows have an audience (who may read, ADR 0151 D5)",
             "a causal route",
             "a lease or a fence",
             "a binding that declares `ordering:`, `delivery:` or `receipt:`",

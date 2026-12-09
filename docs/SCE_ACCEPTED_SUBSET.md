@@ -15179,14 +15179,17 @@ service, at each of its configurations. A deployment is
 refused as `formal/declaration`, naming the binding or the machine, where a binding declares a `key: value` no row
 holds, or a keyed pool no row of a lease holds, or where the connector a row names is not held as it says: its promise
 module, or a module its runs read, missing under the name it gives, the promise not instantiated by its module, or a
-configuration that does not check the refinement. Every other row
-derives nothing and refuses nothing yet, and says what it waits for; the refusal of a construct used without the
-declaration of its property lands with the first row whose property a document declares in a form of its own.
+configuration that does not check the refinement. The row of a view whose rows have
+an audience is derived of the documents of the set: a statechart that holds a view with a viewer is refused as
+`obligation/property-undeclared` where no properties document of it in the set states `<sce:noninterference view>`
+of that view, and each such statement is listed as the obligation that the machine's self-composed model keeps the
+statement's invariant (`ViewNoninterference_<id>`) under its specification, as TLC checks it. Every other row
+derives nothing and refuses nothing yet, and says what it waits for.
 
 | Construct | Property the document must declare | Record | Discharged by | Derived |
 |---|---|---|---|---|
-| a view whose rows have an audience (who may read, ADR 0151 D5) | `<sce:noninterference view="..."/>`: what a viewer sees depends only on rows the viewer may read | ADR 0151 D7 | TLC on the self-composed model | waits for `<sce:noninterference>` in a properties document and the self-composed model that discharges it (ADR 0151 order step 4) |
-| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model | waits for `<sce:noninterference>` in a properties document and the self-composed model that discharges it (ADR 0151 order step 4) |
+| a view whose rows have an audience (who may read, ADR 0151 D5) | `<sce:noninterference view="..."/>`: what a viewer sees depends only on rows the viewer may read | ADR 0151 D7 | TLC on the self-composed model | derived of each view with a viewer a statechart holds: each `<sce:noninterference view>` a properties document of the machine states of it, the invariant `ViewNoninterference_<id>` of the machine's self-composed model |
+| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model | waits for a reading of which value a machine publishes is computed from a filtered table, the certification of ADR 0151 D10 (its order step 7); the statement and the self-composed model that discharges it are read |
 | a published value a client may subscribe to | the refinement of `ValueService.tla` by the server's subscription protocol: no change after a cursor is skipped, one slow client delays none | ADR 0152 D10 | TLC (`Subscriptions.tla`), traces | waits for `subscribable:` in a deployment (ADR 0152 D1), whose promise, `Subscriptions.tla` refining `ValueService.tla`, it then names |
 | a protocol: a document that implements a connector or a service another machine relies on | a promise module and the refinement mapping to it | ADR 0115 D1 and D2, ADR 0156 D6 | TLC, Apalache, TLAPS | waits for a form in which a deployment says that a machine serves another under a promise; the refinement a properties document declares (ADR 0156 D6) is its discharge |
 | replicated state (a shared list, a `broadcast-log`, a merge of `stdlib/merge/`) | convergence: two replicas that delivered the same changes hold the same value (strong eventual consistency, Shapiro et al. 2011; Gomes et al. 2017) | ADR 0046, ADR 0062 | TLC (`SharedListConvergence.tla` the pattern) | waits for a model of a document's replicated state, which no generator writes yet |

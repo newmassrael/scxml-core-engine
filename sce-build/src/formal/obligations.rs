@@ -56,7 +56,11 @@
 //! audience, a view with a viewer, is refused where no properties document of
 //! it in the set declares `<sce:noninterference>` of that view
 //! (`obligation/property-undeclared`): the construct is used without the
-//! declaration of the property its row names.
+//! declaration of the property its row names. Where one does, each such
+//! statement is an obligation of this kind of the machine, at the `<data>`
+//! that holds the view: that the machine's self-composed model keeps the
+//! statement's invariant under its specification, as TLC checks it
+//! (docs/adr/0151, D7 and step 4 of its order).
 //!
 //! The exemption ledger (docs/adr/0169, D4) is a part of it: every
 //! `<sce:exempt>` of the set, the obligation it waives, the element it stands
@@ -76,7 +80,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::discharge::{sha256_hex, KeyInputs};
-use super::document_flat::obligation_constants;
+use super::document_flat::{capacity_constants, obligation_constants};
 use super::document_model::{self, DocumentModel, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
@@ -197,8 +201,9 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
         "ADR 0169 D3",
         "derived in part by order step 9: of a deployment's bindings and keyed pools, the \
          promise of each connector a causal route, an order, a durable receipt or a lease \
-         names; every other row of the table waits for what its row names \
-         (docs/SCE_ACCEPTED_SUBSET.md)",
+         names; by docs/adr/0151's order step 4, of each view with a viewer a statechart \
+         holds, each statement of it a properties document of the set makes; every other \
+         row of the table waits for what its row names (docs/SCE_ACCEPTED_SUBSET.md)",
     ),
     (
         "seam-contract",
@@ -426,7 +431,8 @@ pub struct Obligation {
     pub kind: &'static str,
     pub document: String,
     /// The path of the node it is of: [`ROOT_NODE`] for one of the whole
-    /// machine, or a binding of a deployment.
+    /// machine, the `<data>` that holds a view, or a binding of a
+    /// deployment.
     pub node: String,
     pub statement: String,
     pub dischargers: &'static [&'static str],
@@ -449,6 +455,24 @@ pub enum ObligationInputs {
     Invariant(Inputs),
     Composition(CompositionInputs),
     Property(PropertyInputs),
+    View(ViewInputs),
+}
+
+/// What an obligation of a view's statement of two runs reads, each by its
+/// digest (docs/adr/0151, D7): the machine that holds the view, the
+/// properties document that states it, and what TLC runs.
+#[derive(Debug, Clone, Serialize)]
+pub struct ViewInputs {
+    /// The source hash of the machine.
+    pub document: String,
+    /// The source hash of the properties document that states it.
+    pub properties: String,
+    /// The sha256 of the machine's self-composed model.
+    pub model: String,
+    /// The sha256 of the meaning of a view's plan (`docs/formal/View.tla`).
+    pub view: String,
+    /// The semantics the model extends.
+    pub semantics: String,
 }
 
 /// What an obligation of a property reads, each by its digest: the
@@ -687,6 +711,21 @@ pub fn derive_written(
             },
         )
         .map_err(Unread::Formal)?;
+        let document_hash = source_hash(path, &shown, reading)?;
+        // docs/adr/0151, D7: each statement of a view with a viewer the
+        // machine holds, listed after the machine's inductive obligations.
+        let views = view_obligations(&ViewsOf {
+            model: &model,
+            path,
+            shown: &shown,
+            written: &written,
+            document_hash: &document_hash,
+            stated: &stated,
+            reading,
+            semantics: &semantics,
+            limits: &limits_text,
+            tools: &tools,
+        })?;
         let houdini = written.houdini_entry(false);
         let record = ModelRecord {
             module: written.module.clone(),
@@ -698,7 +737,6 @@ pub fn derive_written(
             invariant: houdini.candidates.clone(),
             actions: houdini.actions.clone(),
         };
-        let document_hash = source_hash(path, &shown, reading)?;
         let stated = Stated {
             kind: INDUCTIVE,
             dischargers: INDUCTIVE_DISCHARGERS,
@@ -738,6 +776,7 @@ pub fn derive_written(
                 ));
             }
         }
+        manifest.obligations.extend(views);
         manifest.documents.push(Document {
             document: shown.clone(),
             kind,
@@ -802,14 +841,23 @@ pub fn inductive_name(document: &str, candidate: &str, case: &str) -> String {
 /// whose rows have an audience.
 const VIEW_WITH_AN_AUDIENCE: &str = "ADR 0151 D7";
 
+/// The statements of two runs one properties document declares
+/// (docs/adr/0151, D7 and D10), with the machine they are of.
+struct StatedOf {
+    /// The properties document, by its path.
+    properties: PathBuf,
+    /// The machine, as the file its `src` names beside the document.
+    machine: PathBuf,
+    statements: Vec<PropertyNoninterference>,
+}
+
 /// The statements of two runs the properties documents of `documents`
 /// declare (docs/adr/0151, D7 and D10), each with the machine it is of: what
 /// a machine of the set that holds a view with an audience is held to
-/// ([`views_declared`]). A properties document of a deployment declares
+/// ([`views_declared`]), and what its obligations are of
+/// ([`view_obligations`]). A properties document of a deployment declares
 /// none.
-fn stated_noninterference(
-    documents: &[PathBuf],
-) -> Result<Vec<(PathBuf, Vec<PropertyNoninterference>)>, Unread> {
+fn stated_noninterference(documents: &[PathBuf]) -> Result<Vec<StatedOf>, Unread> {
     let mut stated = Vec::new();
     for path in documents {
         if is_deployment(path) {
@@ -821,7 +869,13 @@ fn stated_noninterference(
             continue;
         };
         if DocumentKind::of(&text).is_some_and(|kind| kind.name == "properties") {
-            stated.extend(declared_noninterference(path)?);
+            if let Some((machine, statements)) = declared_noninterference(path)? {
+                stated.push(StatedOf {
+                    properties: path.clone(),
+                    machine,
+                    statements,
+                });
+            }
         }
     }
     Ok(stated)
@@ -838,7 +892,7 @@ fn views_declared(
     model: &SCXMLModel,
     path: &Path,
     shown: &str,
-    stated: &[(PathBuf, Vec<PropertyNoninterference>)],
+    stated: &[StatedOf],
 ) -> Result<(), Unread> {
     let row = requires::ROWS
         .iter()
@@ -855,8 +909,8 @@ fn views_declared(
         }
         let declared = stated
             .iter()
-            .filter(|(machine, _)| same_file(machine, path))
-            .flat_map(|(_, statements)| statements)
+            .filter(|of| same_file(&of.machine, path))
+            .flat_map(|of| &of.statements)
             .any(|statement| statement.view.as_deref() == Some(held.view.as_str()));
         if declared {
             continue;
@@ -880,6 +934,114 @@ fn views_declared(
         ))));
     }
     Ok(())
+}
+
+/// What the obligations of the views a statechart holds are read from
+/// ([`view_obligations`]).
+struct ViewsOf<'a> {
+    model: &'a SCXMLModel,
+    path: &'a Path,
+    shown: &'a str,
+    /// The machine's model at the limits.
+    written: &'a document_model::DocumentModel,
+    /// The machine's source hash.
+    document_hash: &'a str,
+    stated: &'a [StatedOf],
+    reading: document_model::Reading<'a>,
+    semantics: &'a str,
+    /// The limits as the manifest records them, as JSON.
+    limits: &'a str,
+    tools: &'a [(&'static str, &'a str); 3],
+}
+
+/// The obligations of the views with a viewer the statechart `of.model`
+/// holds (docs/adr/0151, D7; docs/adr/0169, D3): of each `<data>` that holds
+/// one, each `<sce:noninterference view>` a properties document of the set
+/// states of its view, that the machine's self-composed model keeps the
+/// statement's invariant under its specification, neither copy passing a
+/// queue's capacity, as TLC checks it, under the viewers the properties
+/// document gives. None where the machine holds no such view; where it holds
+/// one, the self-composition's refusal of a machine it has no model of.
+fn view_obligations(of: &ViewsOf<'_>) -> Result<Vec<Obligation>, Unread> {
+    let viewed: Vec<_> = of
+        .model
+        .views
+        .iter()
+        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .collect();
+    if viewed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let composed = super::self_composed::write(of.written, of.shown).map_err(Unread::Formal)?;
+    let (_, view_text) = super::view_model::MODULE;
+    let model = sha256_hex(composed.text.as_bytes());
+    let view = sha256_hex(view_text.as_bytes());
+    let constants = capacity_constants(of.written.tables.capacities);
+    let mut obligations = Vec::new();
+    for held in viewed {
+        let invariant = super::self_composed::view_invariant(&held.id);
+        let statement = format!(
+            "{} => []{invariant} /\\ []{}",
+            super::self_composed::view_spec(&held.id),
+            super::self_composed::NO_OVERFLOW
+        );
+        let node = format!("{ROOT_NODE}/datamodel/{}", held.id);
+        for stated in of
+            .stated
+            .iter()
+            .filter(|stated| same_file(&stated.machine, of.path))
+        {
+            let properties = source_hash(
+                &stated.properties,
+                &stated.properties.to_string_lossy(),
+                of.reading,
+            )?;
+            for statement_of in stated
+                .statements
+                .iter()
+                .filter(|declared| declared.view.as_deref() == Some(held.view.as_str()))
+            {
+                // The properties document gives the run its viewers, so its
+                // digest is read beside the model's.
+                let mut key = KeyInputs::obligation(PROPERTY)
+                    .field("statement", statement.as_bytes())
+                    .field("properties", properties.as_bytes())
+                    .field("model", composed.text.as_bytes())
+                    .field("view", view_text.as_bytes())
+                    .field("constants", constants.as_bytes())
+                    .field("semantics", of.semantics.as_bytes())
+                    .field("limits", of.limits.as_bytes());
+                for (tool, sha256) in of
+                    .tools
+                    .iter()
+                    .filter(|(tool, _)| PROPERTY_TOOLS.contains(tool))
+                {
+                    key = key.field(tool, sha256.as_bytes());
+                }
+                obligations.push(Obligation {
+                    name: format!(
+                        "{PROPERTY}:{}:{node}:{}:{}",
+                        of.shown, composed.module, statement_of.req
+                    ),
+                    kind: PROPERTY,
+                    document: of.shown.to_string(),
+                    node: node.clone(),
+                    statement: statement.clone(),
+                    dischargers: PROPERTY_DISCHARGERS,
+                    inputs: ObligationInputs::View(ViewInputs {
+                        document: of.document_hash.to_string(),
+                        properties: properties.clone(),
+                        model: model.clone(),
+                        view: view.clone(),
+                        semantics: of.semantics.to_string(),
+                    }),
+                    key: key.key().as_str().to_string(),
+                    why: None,
+                });
+            }
+        }
+    }
+    Ok(obligations)
 }
 
 /// Whether the document at `path` is a deployment: a `.yaml` or `.yml`
@@ -1431,14 +1593,26 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
             .filter(|o| o.document == document.document)
             .collect();
         match (&document.model, &document.composition) {
-            (Some(model), _) => lines.push(format!(
-                "{}: {} obligation(s) of the flat module {}, {} candidate(s) by {} action(s) and the initial states",
-                document.document,
-                of.len(),
-                model.flat_module,
-                model.invariant.len(),
-                model.actions.len()
-            )),
+            (Some(model), _) => {
+                let inductive = of.iter().filter(|o| o.kind == INDUCTIVE).count();
+                lines.push(format!(
+                    "{}: {} obligation(s) of the flat module {}, {} candidate(s) by {} action(s) and the initial states",
+                    document.document,
+                    inductive,
+                    model.flat_module,
+                    model.invariant.len(),
+                    model.actions.len()
+                ));
+                // docs/adr/0151, D7: the statements of the views it holds.
+                let views = of.len() - inductive;
+                if views > 0 {
+                    lines.push(format!(
+                        "{}: {views} obligation(s) of the statements of two runs of the views it \
+                         holds, on its self-composed model",
+                        document.document
+                    ));
+                }
+            }
             (None, Some(composition)) => lines.push(format!(
                 "{}: {} obligation(s) of the composition {} names, in the module {}",
                 document.document,
@@ -1737,7 +1911,8 @@ mod tests {
             ObligationInputs::Composition(inputs) => inputs,
             ObligationInputs::Inductive(_)
             | ObligationInputs::Invariant(_)
-            | ObligationInputs::Property(_) => {
+            | ObligationInputs::Property(_)
+            | ObligationInputs::View(_) => {
                 panic!("{} is of no composition", obligation.name)
             }
         }
@@ -2632,6 +2807,109 @@ mod tests {
             .as_ref()
             .expect("a statechart has a state bound");
         assert!(listing(&manifest).contains(&bound.line()));
+    }
+
+    /// docs/adr/0151, D7; docs/adr/0169, D3: the desk holds a view with a
+    /// viewer in `desk`, and its properties document states DESK-1 of that
+    /// view and DESK-2 of the machine. The statement of the view is one
+    /// obligation of the `<data>` that holds it, stated on the desk's
+    /// self-composed model and read by the properties document's digest; the
+    /// statement of the machine derives none, since its row waits. Turns red
+    /// if `view_obligations` drops a statement, takes one of the machine as
+    /// one of the view, states it under another specification, or leaves out
+    /// the properties document's digest, or if the manifest leaves its schema.
+    #[test]
+    fn a_view_statement_is_an_obligation_of_the_data_that_holds_the_view() {
+        let desk = guard("view_desk.scxml");
+        let properties = guard("view_desk_properties.scxml");
+        let manifest = derived(&[desk.clone(), properties]);
+        let shown = desk.to_string_lossy().into_owned();
+        let views: Vec<&Obligation> = manifest
+            .obligations
+            .iter()
+            .filter(|obligation| obligation.kind == PROPERTY)
+            .collect();
+        let names: Vec<&str> = views.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![format!(
+                "property:{shown}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1"
+            )],
+            "{:?}",
+            listing(&manifest)
+        );
+        let view = views[0];
+        assert_eq!(view.document, shown);
+        assert_eq!(view.node, "/scxml/datamodel/desk");
+        assert_eq!(
+            view.statement,
+            "ViewSpec_desk => []ViewNoninterference_desk /\\ []SelfComposedNoOverflow"
+        );
+        assert_eq!(view.dischargers, PROPERTY_DISCHARGERS);
+        let ObligationInputs::View(inputs) = &view.inputs else {
+            panic!("{} reads no view's inputs", view.name)
+        };
+        assert_eq!(inputs.document, manifest.documents[0].source_hash);
+        assert_eq!(inputs.properties, manifest.documents[1].source_hash);
+        assert_eq!(manifest.documents[1].kind, "properties");
+        assert_ne!(inputs.model, inputs.view);
+        assert!(
+            listing(&manifest).iter().any(|line| line
+                == &format!(
+                    "{shown}: 1 obligation(s) of the statements of two runs of the views it \
+                     holds, on its self-composed model"
+                )),
+            "{:?}",
+            listing(&manifest)
+        );
+        let value = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        assert_eq!(schema_errors(&value), Vec::<String>::new());
+    }
+
+    /// Turns red if the schema accepts the inputs of a view's statement the
+    /// generator never writes: each case changes one field of a manifest
+    /// first shown valid.
+    #[test]
+    fn the_obligations_schema_rejects_a_view_statement_the_generator_does_not_write() {
+        let schema = schema();
+        let held = validator(&schema);
+        let valid = serde_json::to_value(derived(&[
+            guard("view_desk.scxml"),
+            guard("view_desk_properties.scxml"),
+        ]))
+        .expect("the manifest is JSON");
+        assert!(
+            held.validate(&valid).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        let at = valid["obligations"]
+            .as_array()
+            .expect("the obligations")
+            .iter()
+            .position(|obligation| obligation["kind"] == PROPERTY)
+            .expect("the statement of the view");
+        let cases: [Mutation; 3] = [
+            (
+                "a view's inputs without the properties document",
+                |inputs| {
+                    inputs
+                        .as_object_mut()
+                        .expect("the inputs are an object")
+                        .remove("properties");
+                },
+            ),
+            ("a view's inputs with a configuration", |inputs| {
+                inputs["config"] = inputs["model"].clone();
+            }),
+            ("a view's inputs with a model that is no digest", |inputs| {
+                inputs["model"] = serde_json::json!("ViewDeskSelfComposed");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed["obligations"][at]["inputs"]);
+            assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
     }
 
     /// Turns red if a step's statement drops a parameter's range or the
