@@ -4555,6 +4555,101 @@ mod tests {
         }
     }
 
+    /// docs/adr/0214, D9 to D17: the module of the discharges extends
+    /// `Effects`, so it defines no operator a module of the semantics
+    /// `Effects` extends defines, which SANY refuses as a symbol defined
+    /// twice. Read over a deployment of each kind of discharge, of what is
+    /// sent, of what keeps coming, of counts over a wire and over a causal
+    /// group, of an order of events and of a guarantee of several machines.
+    /// Turns red if an operator the discharges write takes a name of those
+    /// modules, as `Held` of `Checked.tla` would, or if a kind of
+    /// discharge is no longer written by the deployments read.
+    #[test]
+    fn a_module_of_discharges_defines_no_operator_of_the_semantics() {
+        let written: Vec<Composition> = [
+            yard("guard_composed_exploration.scxml"),
+            read(
+                "guard_rung_durable_properties.scxml",
+                "guard_rung_composed_exploration.scxml",
+            ),
+            talk("talk_composed_exploration.scxml"),
+            read("order_properties.scxml", "order_composed_exploration.scxml"),
+            read("lend_properties.scxml", "lend_composed_exploration.scxml"),
+        ]
+        .iter()
+        .map(|documents| write(documents).expect("a composition"))
+        .collect();
+        for composition in &written {
+            assert!(
+                composition.text.contains("\nEXTENDS Effects\n"),
+                "{}",
+                composition.text
+            );
+        }
+        let ours: BTreeSet<&str> = written
+            .iter()
+            .flat_map(|composition| crate::formal::properties::tests::defined(&composition.text))
+            .collect();
+        for operator in ["DischargeInit", "DischargeNext", SPEC] {
+            assert!(ours.contains(operator), "{operator} in {ours:?}");
+        }
+        for kind in [
+            "Assumed",
+            "Alphabet",
+            "Kept",
+            "Discharge",
+            "Silent",
+            "Outside",
+            "Recurring",
+            "Progress",
+            "Counted",
+            "CountKept",
+            "OrderKept",
+            "Joined",
+        ] {
+            assert!(
+                ours.iter().any(|operator| operator
+                    .strip_prefix(kind)
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))),
+                "no operator {kind}<n> in {ours:?}"
+            );
+        }
+        // `Effects` and the modules it extends in turn, by the EXTENDS line
+        // of each.
+        let semantics = crate::formal::document_model::SEMANTICS_MODULES;
+        let mut extended = vec!["Effects"];
+        let mut at = 0;
+        while let Some(&module) = extended.get(at) {
+            at += 1;
+            let (_, text) = semantics
+                .iter()
+                .find(|(name, _)| *name == module)
+                .unwrap_or_else(|| panic!("the module {module} of the semantics"));
+            for names in text
+                .lines()
+                .filter_map(|line| line.strip_prefix("EXTENDS "))
+            {
+                for name in names.split(',').map(str::trim) {
+                    if semantics.iter().any(|(known, _)| *known == name)
+                        && !extended.contains(&name)
+                    {
+                        extended.push(name);
+                    }
+                }
+            }
+        }
+        assert_eq!(extended, ["Effects", "Map", "Checked", "Values"]);
+        for module in extended {
+            let (_, text) = semantics
+                .iter()
+                .find(|(name, _)| *name == module)
+                .expect("a module of the semantics");
+            let theirs = crate::formal::properties::tests::defined(text);
+            let shared: Vec<&str> = ours.intersection(&theirs).copied().collect();
+            assert!(shared.is_empty(), "{module} defines {shared:?} as well");
+        }
+    }
+
     /// docs/adr/0214, D13: a guarantee of several machines is kept by the
     /// guarantees of each it reads: the module of the discharges states
     /// that what those guarantees admit, at every count the wires allow,
