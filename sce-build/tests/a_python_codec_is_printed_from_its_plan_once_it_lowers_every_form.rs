@@ -1481,6 +1481,7 @@ const PRINTED: &[&str] = &[
     "codec_init_syn_envelope",
     "codec_length_ref",
     "codec_length_ref_dotted_basic",
+    "codec_length_ref_named",
     "codec_length_ref_uint16_be",
     "codec_length_ref_uint16_le",
     "codec_length_ref_uint32_le",
@@ -1637,6 +1638,10 @@ const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml",
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
+    ),
+    (
+        "tests/fixtures/formal_properties/lift_release_text.scxml",
+        TEXT_CODEC,
     ),
     (
         "tests/fixtures/static_datamodel/codec_semver_text.scxml",

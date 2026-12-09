@@ -85,6 +85,7 @@ const PRINTED: &[&str] = &[
     "codec_init_syn_envelope",
     "codec_length_ref",
     "codec_length_ref_dotted_basic",
+    "codec_length_ref_named",
     "codec_length_ref_uint16_be",
     "codec_length_ref_uint16_le",
     "codec_length_ref_uint32_le",
@@ -269,6 +270,10 @@ const REFUSED: &[(&str, &str)] = &[];
 /// entry of every type of the language (docs/adr/0101, Landing order step 4b),
 /// the map of every constructor (`codec_cbor_composed`) among them.
 const REFUSED_ELSEWHERE: &[(&str, &str)] = &[
+    (
+        "tests/fixtures/formal_properties/lift_release_text.scxml",
+        TEXT_CODEC,
+    ),
     (
         "tests/fixtures/static_datamodel/codec_semver_text.scxml",
         TEXT_CODEC,
