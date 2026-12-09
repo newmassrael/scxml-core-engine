@@ -294,6 +294,29 @@ fn a_rescale_reads_an_unsigned_side_by_its_bits() {
 }
 
 #[test]
+fn a_negative_result_read_unsigned_clips_to_the_most_unsigned_value() {
+    // apply_clip_u<i32_t> compares the zero-extended bits of the 32-bit result,
+    // so -5, and -200 plus the zero point 128, read as at least 1 << 31 and clip
+    // to 255, whose bits read signed are -1. The specification's text is the
+    // norm here (docs/adr/0177, step 3); the run of the TOSA reference model
+    // (D9.2) holds it against that model.
+    let input = t(DType::I16, &[2], &[-5, -200]);
+    let mut scaling = Scaling::by32(DType::I16, DType::I8, 1 << 30, 30);
+    scaling.output_unsigned = true;
+    assert_eq!(
+        values_of(scaling.apply(&input, DType::I8), DType::I8, &[2]),
+        [-1, -1]
+    );
+    scaling.output_zp = zp(DType::I8, -128);
+    let input = t(DType::I16, &[2], &[-200, 10]);
+    // -200 + 128 = -72 clips to 255; 10 + 128 = 138, whose bits read signed are -118.
+    assert_eq!(
+        values_of(scaling.apply(&input, DType::I8), DType::I8, &[2]),
+        [-1, -118]
+    );
+}
+
+#[test]
 fn a_rescale_refuses_what_its_conditions_refuse() {
     let input = t(DType::I8, &[1], &[2]);
     let error_if = |scaling: &Scaling, out_t: DType| {
