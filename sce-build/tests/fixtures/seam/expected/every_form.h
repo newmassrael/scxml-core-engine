@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_EVERY_FORM_H
-#define SCE_FORGE_EVERY_FORM_H
+#ifndef SCE_C_GENERATED_EVERY_FORM_H
+#define SCE_C_GENERATED_EVERY_FORM_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -252,4 +252,4 @@ int every_form_enter_close(struct every_form_caller *sce_seam_caller, const char
 }
 #endif
 
-#endif  /* SCE_FORGE_EVERY_FORM_H */
+#endif  /* SCE_C_GENERATED_EVERY_FORM_H */

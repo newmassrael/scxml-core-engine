@@ -35250,7 +35250,7 @@ pub fn render_machine_scheduler_c(
     })?;
     let snake_name = filters::to_snake_case(machine_name.to_string());
     let upper_name = to_upper_snake(machine_name);
-    let guard = format!("SCE_FORGE_{}_SCHEDULER_H", upper_name);
+    let guard = header_guard(crate::generator::Language::C11, machine_name, "_SCHEDULER");
     let links: Vec<_> = link_names
         .iter()
         .map(|n| {
@@ -36024,7 +36024,7 @@ fn render_queue_cpp(
         name => &m.name,
         pascal => filters::to_pascal_case(m.name.clone()),
         namespace => filters::to_pascal_case(m.name.clone()),
-        guard => format!("SCE_FORGE_{}_H", to_upper_snake(&m.name)),
+        guard => header_guard(crate::generator::Language::Cpp, &m.name, ""),
         element_pascal => filters::to_pascal_case(m.element_type.clone()),
         element_snake => filters::to_snake_case(m.element_type.clone()),
         capacity => inputs.capacity,
@@ -36510,7 +36510,7 @@ fn render_broadcast_log_cpp(
     let ctx = minijinja::context! {
         pascal => filters::to_pascal_case(m.name.clone()),
         namespace => filters::to_pascal_case(m.name.clone()),
-        guard => format!("SCE_FORGE_{}_H", to_upper_snake(&m.name)),
+        guard => header_guard(crate::generator::Language::Cpp, &m.name, ""),
         element_type => &m.element_type,
         element_pascal => filters::to_pascal_case(m.element_type.clone()),
         element_snake => filters::to_snake_case(m.element_type.clone()),
@@ -36934,7 +36934,7 @@ fn render_broadcast_log_c(
         )))
     })?;
     let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{upper_name}_H");
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
     // A printed element's encode reads the flags its value says off the value
     // (docs/adr/0081 §6), so `publish` derives those and hands the codec the rest.
     let element_printed = options
@@ -38233,8 +38233,7 @@ fn render_bounded_collection_cpp(
     let snake = filters::to_snake_case(m.name.clone());
     let element_pascal = filters::to_pascal_case(m.element_type.clone());
     let element_snake = filters::to_snake_case(m.element_type.clone());
-    let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper_name);
+    let guard = header_guard(crate::generator::Language::Cpp, &m.name, "");
 
     let ctx = minijinja::context! {
         name => &m.name,
@@ -38433,7 +38432,7 @@ fn render_queue_c(
         name => &m.name,
         snake => &snake,
         upper_name => to_upper_snake(&m.name),
-        guard => format!("SCE_FORGE_{}_H", to_upper_snake(&m.name)),
+        guard => header_guard(crate::generator::Language::C11, &m.name, ""),
         element_snake => filters::to_snake_case(m.element_type.clone()),
         capacity => inputs.capacity,
         participants => inputs.participants,
@@ -38727,7 +38726,7 @@ fn render_bounded_collection_c(
     let element_pascal = filters::to_pascal_case(m.element_type.clone());
     let element_snake = filters::to_snake_case(m.element_type.clone());
     let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper_name);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
     // The C11 codec / procedure emit names struct fields via
     // `codec_field_id` (snake_case for C11). Mirror that here so
     // `slots[slot].<field>` matches the element-type's emitted
@@ -38975,8 +38974,8 @@ fn render_link_c(
         .is_some_and(|events| events.sends_through_a_pool() || events.receives_over_a_pool());
     let snake_name = filters::to_snake_case(m.name.clone());
     let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper_name);
-    let over_guard = format!("SCE_FORGE_{}_OVER_H", upper_name);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
+    let over_guard = header_guard(crate::generator::Language::C11, &m.name, "_OVER");
     // Item C10 listener-pair: orchestrator-resolved flag. Same shape as
     // the Rust backend; `None` collapses to `false`.
     let is_listener_with_sibling = options
@@ -39081,7 +39080,7 @@ fn render_worker_c_header(
     let queue = worker_inbox_queue(m, imports)?;
     let snake_name = filters::to_snake_case(m.name.clone());
     let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper_name);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
     let ctx = minijinja::context! {
         name => &m.name,
         snake_name => snake_name,
@@ -39133,8 +39132,8 @@ fn render_buffer_pool_c(
     })?;
     let snake_name = filters::to_snake_case(m.name.clone());
     let upper_name = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper_name);
-    let over_guard = format!("SCE_FORGE_{}_OVER_H", upper_name);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
+    let over_guard = header_guard(crate::generator::Language::C11, &m.name, "_OVER");
     // C5: deploy-aware cache-maintenance gating; mirror the Rust
     // template's `has_speculative_prefetch` derivation.
     let has_speculative_prefetch = options
@@ -41554,7 +41553,7 @@ fn render_procedure_cpp(
     // an `enum:<alias>` input or internal takes its imported type.
     let l = LangCtx::new(crate::generator::Language::Cpp, imports);
     let pascal = filters::to_pascal_case(m.name.clone());
-    let guard = format!("SCE_FORGE_{}_L2_H", to_upper_snake(&m.name));
+    let guard = header_guard(crate::generator::Language::Cpp, &m.name, "_L2");
     let policy_name = format!("{}Policy", pascal);
 
     // Build state enum
@@ -41886,7 +41885,7 @@ fn render_procedure_c(
     let l = LangCtx::new(crate::generator::Language::C11, imports);
     let snake = filters::to_snake_case(m.name.clone());
     let upper = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_H", upper);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "");
 
     let state_enum: Vec<serde_json::Value> = m
         .states
@@ -42043,7 +42042,7 @@ fn render_procedure_c_l2(
     let l = LangCtx::new(crate::generator::Language::C11, imports);
     let snake = filters::to_snake_case(m.name.clone());
     let upper = to_upper_snake(&m.name);
-    let guard = format!("SCE_FORGE_{}_L2_H", upper);
+    let guard = header_guard(crate::generator::Language::C11, &m.name, "_L2");
 
     // State enum in document order.
     let state_enum: Vec<serde_json::Value> = m
@@ -45842,10 +45841,7 @@ impl LangCtx {
         m.insert("struct_name".into(), struct_name.clone().into());
         match self.lang {
             crate::generator::Language::Cpp => {
-                m.insert(
-                    "guard".into(),
-                    format!("SCE_FORGE_{}_H", to_upper_snake(name)).into(),
-                );
+                m.insert("guard".into(), header_guard(self.lang, name, "").into());
                 m.insert("namespace".into(), struct_name.into());
             }
             crate::generator::Language::Go => {
@@ -45862,12 +45858,9 @@ impl LangCtx {
                 );
             }
             crate::generator::Language::C11 => {
-                // C has no namespace concept — only the include guard differs
-                // from Cpp, dropping the C++ name-mangling-sensitive tail.
-                m.insert(
-                    "guard".into(),
-                    format!("SCE_FORGE_{}_H", to_upper_snake(name)).into(),
-                );
+                // C has no namespace concept: only the include guard, which
+                // is apart from the C++ one of the same unit (header_guard).
+                m.insert("guard".into(), header_guard(self.lang, name, "").into());
             }
             // A Swift unit's caseless enum is `struct_name`, which every unit has.
             crate::generator::Language::Rust
@@ -58789,7 +58782,7 @@ fn render_externs_sidecar(
         Language::C11 => (
             "externs.h.jinja2",
             format!("{parent_snake}_externs.h"),
-            format!("SCE_FORGE_{}_EXTERNS_H", parent_snake.to_uppercase()),
+            header_guard(lang, parent_module, "_EXTERNS"),
         ),
         Language::Cpp => (
             "externs.h.jinja2",
@@ -58960,11 +58953,9 @@ fn render_algorithm_test_vector_sidecar(
     );
 
     if matches!(lang, Language::C11 | Language::Cpp) {
-        // C11 + Cpp share the include-guard symbol shape — both
-        // sidecars are header files whose include guard mirrors the
-        // primary header's `SCE_FORGE_<NAME>_H` form (with `_TEST`
-        // inserted).
-        let guard = format!("SCE_FORGE_{}_TEST_H", to_upper_snake(&m.name));
+        // Both sidecars are header files whose include guard is the primary
+        // header's with `_TEST` inserted (header_guard).
+        let guard = header_guard(lang, &m.name, "_TEST");
         ctx.insert("guard".into(), guard.into());
     }
     if matches!(
@@ -59502,8 +59493,7 @@ fn render_codec_test_vector_sidecar(
     );
 
     if matches!(lang, Language::C11) {
-        let upper = to_upper_snake(&m.name);
-        let guard = format!("SCE_FORGE_{}_TEST_H", upper);
+        let guard = header_guard(lang, &m.name, "_TEST");
         ctx.insert("guard".into(), guard.into());
         // RFC §synth-5-B item B1 writer facade: surface the codec's worst-case
         // byte count macro so the sidecar's stack buffer is sized
@@ -59855,6 +59845,20 @@ fn kotlin_array_factory(elem: &SceType) -> &'static str {
 
 fn to_upper_snake(s: &str) -> String {
     filters::to_snake_case(s.to_string()).to_uppercase()
+}
+
+/// The include guard of a header generated for the unit `name`, `part` naming
+/// a header of the unit beside its primary one (`_TEST`, `_OVER`, `_L2`,
+/// `_EXTERNS`, `_SCHEDULER`) or empty for the primary one. A C11 guard is apart
+/// from the C++ guard of the same unit and from every guard of the two forge
+/// runtimes, so a C++ translation unit that includes the C11 header of a
+/// document beside the C++ header of the same document keeps both.
+fn header_guard(lang: crate::generator::Language, name: &str, part: &str) -> String {
+    let stem = to_upper_snake(name);
+    match lang {
+        crate::generator::Language::C11 => format!("SCE_C_GENERATED_{stem}{part}_H"),
+        _ => format!("SCE_FORGE_{stem}{part}_H"),
+    }
 }
 
 /// Forge-local thin wrapper around `filters::to_rust_variant` for the
