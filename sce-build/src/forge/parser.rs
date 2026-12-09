@@ -4482,6 +4482,7 @@ fn parse_exploration(
     }
     let mut outside: Vec<String> = Vec::new();
     let mut payloads: Vec<ExploredValues> = Vec::new();
+    let mut origins: Vec<ExploredOrigins> = Vec::new();
     // `most` is written where the properties count the events that come;
     // where they assume that the environment waits for the machine to settle
     // it is not, which the judge holds, since it has both documents in hand.
@@ -4538,6 +4539,14 @@ fn parse_exploration(
                     line: Some(row_of(&node)),
                 });
             }
+            let named = read_explored_origins(&node, doc, kind)?;
+            if !named.is_empty() {
+                origins.push(ExploredOrigins {
+                    name: name.clone(),
+                    origins: named,
+                    line: Some(row_of(&node)),
+                });
+            }
             outside.push(name);
         }
         if let Some((count, written)) = &most {
@@ -4574,6 +4583,7 @@ fn parse_exploration(
         host_processors,
         outside,
         payloads,
+        origins,
         deployed,
         sampled,
         most: most.map(|(count, _)| count),
@@ -4877,6 +4887,39 @@ fn read_explored_values(
             }
         })
         .collect()
+}
+
+/// Each `<sce:origin>` of the `<sce:event>` `node` of an exploration
+/// (docs/adr/0214, the amendment of 2026-12-09, S14): the text an event from
+/// outside may come with as its `_event.origin`, as written but for the
+/// whitespace around it, the empty text for `<sce:origin/>`, each once.
+fn read_explored_origins(
+    node: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<Vec<String>, Located<ForgeError>> {
+    let mut read: Vec<String> = Vec::new();
+    for origin in sce_children(node, "origin") {
+        let text: String = origin
+            .descendants()
+            .filter(roxmltree::Node::is_text)
+            .filter_map(|text| text.text())
+            .collect();
+        let text = text.trim().to_string();
+        if read.contains(&text) {
+            return Err(located(
+                &origin,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "origin".into(),
+                    id: text,
+                },
+            ));
+        }
+        read.push(text);
+    }
+    Ok(read)
 }
 
 /// The `features` of an exploration's `<sce:machine>` (docs/adr/0115, D15):

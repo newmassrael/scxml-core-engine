@@ -9580,6 +9580,12 @@ pub struct ExplorationModel {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payloads: Vec<ExploredValues>,
+    /// The origins each event from outside that names some may come with
+    /// (`<sce:origin>`), by the event's name, in document order
+    /// (docs/adr/0214, the amendment of 2026-12-09, S14); an event that names
+    /// none has no origin named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<ExploredOrigins>,
     /// The values each `<data sce:from="deployment">` of the machine may
     /// hold, by its id, in document order: one is chosen when the session
     /// starts and held throughout.
@@ -9640,6 +9646,21 @@ pub struct ExploredValues {
     pub name: String,
     /// Each `<sce:value>` as written, a JSON value, in document order.
     pub values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// The origins an exploration names for one event from outside
+/// (docs/adr/0214, the amendment of 2026-12-09, S14): each text its
+/// `_event.origin` may read, by the event's name.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ExploredOrigins {
+    /// The event's name.
+    pub name: String,
+    /// Each `<sce:origin>` as written, in document order, the empty text for
+    /// `<sce:origin/>`.
+    pub origins: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }
