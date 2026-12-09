@@ -130,7 +130,8 @@ class TheServerSpeaksTheProtocol(unittest.TestCase):
              "validate_scxml",
              "validate_scxml_set",
              "render_scxml_pseudocode",
-             "render_scxml_diagram", "scxml_unresolved", "scxml_requirement_set",
+             "render_scxml_diagram", "scxml_unresolved", "scxml_obligations",
+             "scxml_requirement_set",
              "scxml_requirements", "scxml_scenarios", "scxml_house_rule",
              "scxml_acceptance_report", "scxml_accept", "scxml_acceptance_check",
              "scxml_acceptance_impact", "scxml_acceptance_delta", "scxml_revision_check",
@@ -194,7 +195,9 @@ class TheServerSpeaksTheProtocol(unittest.TestCase):
         # folder through its own `sce-spec`, a step with no pack in it and no
         # command-line face here: the owner's text is saved in the application,
         # and a second route to the same folder would be a second definition of
-        # what a save is.
+        # what a save is. `scxml_obligations` is an adapter over the product's
+        # `formal obligations`, like `scxml_unresolved` over `unresolved`: the
+        # editor's answer is the command's manifest (docs/adr/0169, order step 16).
         mcp_only = {"scxml_kinds", "validate_scxml", "validate_scxml_set",
                     "specs_list", "specs_read", "specs_save_model",
                     "specs_save_requirements", "specs_revision_check",
@@ -202,7 +205,8 @@ class TheServerSpeaksTheProtocol(unittest.TestCase):
                     "specs_finish_generation", "specs_fail_generation",
                     "render_scxml_pseudocode",
                     "render_scxml_diagram",
-                    "scxml_unresolved", "scxml_requirement_set", "scxml_requirements",
+                    "scxml_unresolved", "scxml_obligations", "scxml_requirement_set",
+                    "scxml_requirements",
                     "scxml_scenarios", "scxml_house_rule",
                     "scxml_acceptance_report", "scxml_acceptance_impact",
                     "scxml_acceptance_delta", "scxml_revision_check", "scxml_revision_report",

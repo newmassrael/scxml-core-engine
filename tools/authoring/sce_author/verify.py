@@ -1139,6 +1139,26 @@ def unresolved_markers(document: pathlib.Path,
                            answer="markers", read=_diagnostic_records, cwd=cwd)
 
 
+def obligation_manifest(document: pathlib.Path, features: list[str] | None = None,
+                        codegen: pathlib.Path | None = None, *,
+                        cwd: pathlib.Path | None = None) -> tuple[str, str]:
+    """What the product derives that the document must be shown to hold
+    (`sce-codegen formal obligations`, docs/adr/0169, D5): each obligation by
+    its name, its statement, its dischargers, its inputs and its key, and the
+    kinds of obligation not derived yet. `features` selects the variant of a
+    statechart written against a feature model, an empty list the variant with
+    no feature on.
+
+    Asked for, never derived here: the manifest is the command's own line read
+    back under `manifest` (docs/adr/0169, order step 16), so what an editor is
+    told a document owes is what the judge holds it to, and an obligation the
+    generator adds reaches this tool with no edit to it."""
+    args = ["formal", "obligations", str(document)]
+    if features is not None:
+        args.append("--features=" + ",".join(features))
+    return _product_answer(args, codegen, answer="manifest", read=_json_line, cwd=cwd)
+
+
 def review_rows(document: pathlib.Path, statechart: bool,
                 codegen: pathlib.Path | None = None, *,
                 cwd: pathlib.Path | None = None) -> tuple[str, str]:

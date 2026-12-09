@@ -288,6 +288,12 @@ class PackFreeScxmlMcp(unittest.TestCase):
             ("scxml_kinds", dict(), ["kinds"]),
             ("scxml_kinds", dict(kind="lookup"), ["kinds", "--kind", "lookup"]),
             ("scxml_unresolved", dict(document=doc), ["unresolved", doc]),
+            ("scxml_obligations", dict(document=doc), ["formal", "obligations", doc]),
+            ("scxml_obligations", dict(document=doc, features=["alarm", "night"]),
+             ["formal", "obligations", doc, "--features=alarm,night"]),
+            # An empty list is the variant with no feature on, not the document as written.
+            ("scxml_obligations", dict(document=doc, features=[]),
+             ["formal", "obligations", doc, "--features="]),
             ("scxml_requirements", dict(document=doc, manifest=manifest),
              ["requirements", doc, "--manifest", manifest]),
             ("scxml_acceptance_report",
@@ -336,6 +342,43 @@ class PackFreeScxmlMcp(unittest.TestCase):
                                 document=str(self.document))
         self.assertEqual({"verdict": "done", "markers": [marker], "diagnostics": []},
                          json.loads(text))
+
+    def test_the_obligations_answer_is_the_commands_manifest(self):
+        manifest = {"manifest": "sce-obligations", "v": 1, "obligations": []}
+        _, text = self._argv_of("scxml_obligations", stdout=json.dumps(manifest) + "\n",
+                                document=str(self.document))
+        self.assertEqual({"verdict": "done", "manifest": manifest, "diagnostics": []},
+                         json.loads(text))
+
+    def test_features_that_are_no_list_of_names_are_refused(self):
+        for features in ("alarm", ["alarm,night"], [""], [3]):
+            with self.subTest(features=features):
+                answer = call("scxml_obligations", document=str(self.document),
+                              features=features)
+                self.assertTrue(answer.get("isError"))
+                self.assertIn("'features'", answer["content"][0]["text"])
+
+    @unittest.skipUnless(_default_codegen().exists(),
+                         "the product's code generator is not built")
+    def test_real_product_obligations_are_the_commands_bytes(self):
+        # docs/adr/0169, order step 16: the editor's answer for a document's
+        # obligations is the line the command writes, not a second derivation.
+        root = pathlib.Path(__file__).resolve().parents[3]
+        door = root / "sce-build" / "tests" / "fixtures" / "formal_properties" / "door.scxml"
+        ran = subprocess.run(
+            [str(_default_codegen()), "--error-format=json", "formal", "obligations",
+             str(door), "--features=alarm"],
+            capture_output=True, text=True, check=False)
+        self.assertEqual(0, ran.returncode, ran.stderr)
+        answer = call("scxml_obligations", document=str(door), features=["alarm"])
+        self.assertFalse(answer.get("isError"), answer["content"][0]["text"])
+        report = json.loads(answer["content"][0]["text"])
+        self.assertEqual("done", report["verdict"])
+        self.assertTrue(report["manifest"]["obligations"])
+        self.assertEqual(json.loads(ran.stdout), report["manifest"])
+        self.assertEqual(ran.stdout.strip(),
+                         json.dumps(report["manifest"], ensure_ascii=False,
+                                    separators=(",", ":")))
 
     def test_a_lapsed_acceptance_is_an_answer_not_an_error(self):
         record = {"code": "cli/acceptance-lapsed", "message": "variant moved"}
