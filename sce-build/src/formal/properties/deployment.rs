@@ -80,9 +80,11 @@ use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, Prop
 use crate::formal::behaviour;
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
 use crate::formal::document_model::{
-    self, event_tag, is_tla_identifier, tla_string, Scope, Sent, Tla, Ty, Typed, CUT_TO_TLC, PARTS,
-    SEND_TAG, TAKEN_MODULE_NAMES, VALUE_PARTS,
+    self, event_tag, is_tla_identifier, tla_string, Carriage, InstanceSent, Scope, Sent, Tla, Ty,
+    Typed, CUT_TO_TLC, ERROR_COMMUNICATION, MESH_PREFIX, PARTS, SEND_INSTANCE_TAG, SEND_TAG,
+    TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
+use crate::formal::static_terms::code_points;
 use crate::formal::FormalError;
 use crate::mesh::deploy::{
     parse_deploy, DeliveryMode, OrderingRequirement, ReceiptMode, SessionKeySource, SessionsConfig,
@@ -127,6 +129,10 @@ pub(super) struct Family {
     /// How many sessions the product holds, from the exploration.
     pub(super) sessions: u32,
     pub(super) keyed: Keyed,
+    /// Of an open machine, the most instances the router binds a name of at
+    /// once (`members.max_instances`, docs/adr/0214, the amendment of
+    /// 2026-12-09, S18); none of a pool.
+    pub(super) max_instances: Option<u32>,
 }
 
 /// How an input of a family finds the session it is given to (S4).
@@ -340,8 +346,13 @@ pub(super) fn read(
                         written.machine
                     )),
                 };
+                let max_instances = machine.members.as_ref().map(|terms| terms.max_instances);
                 match keyed {
-                    Ok(keyed) => keyed.map(|keyed| Family { sessions, keyed }),
+                    Ok(keyed) => keyed.map(|keyed| Family {
+                        sessions,
+                        max_instances: max_instances.filter(|_| keyed == Keyed::Opened),
+                        keyed,
+                    }),
                     Err(problem) => {
                         problems.push(problem);
                         continue;
@@ -524,6 +535,11 @@ pub struct Wire {
     pub to: usize,
     pub ordered: bool,
     pub durable: bool,
+    /// Whether the wire carries the sender's sends to an instance of the
+    /// open machine it runs to (`SendInstance`), each taken by the instance
+    /// that stands under its id, and not its sends to the member's name
+    /// (docs/adr/0214, the amendment of 2026-12-09, S18).
+    pub instances: bool,
 }
 
 /// A journal of the product as one member follows it (docs/adr/0214, D5):
@@ -1126,10 +1142,23 @@ pub(super) fn unjudged(properties: &PropertiesModel) -> Vec<String> {
     refusals
 }
 
+/// What a member sends, read from its model written with no event given
+/// ([`sends_of`]).
+pub(super) struct Sends {
+    /// Its sends out of the session.
+    pub(super) out: BTreeSet<Sent>,
+    /// Its sends to an instance of an open machine (docs/adr/0214, the
+    /// amendment of 2026-12-09, S17).
+    pub(super) instances: BTreeSet<InstanceSent>,
+    /// Whether its document reads `_event.origin` (S13): a model judged
+    /// alone carries the origin only then.
+    pub(super) reads_origin: bool,
+}
+
 /// What `member` sends out of its session, read from its model written
 /// with no event given: the sends are the document's, whatever its
 /// environment gives it.
-pub(super) fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
+pub(super) fn sends_of(member: &Member) -> Result<Sends, FormalError> {
     let documents = &member.documents;
     let exploration = &documents.exploration.model;
     let machine_label = documents.machine.path.display().to_string();
@@ -1148,7 +1177,11 @@ pub(super) fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
             ..document_model::Options::default()
         },
     )?;
-    Ok(model.tables.sends)
+    Ok(Sends {
+        reads_origin: model.tables.carriage == Carriage::Originated,
+        out: model.tables.sends,
+        instances: model.tables.instance_sends,
+    })
 }
 
 /// Whether the members at `from` and at `to` hold the data of `event`,
@@ -1210,7 +1243,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut wired: Vec<BTreeSet<String>> = vec![BTreeSet::new(); members.len()];
     for (from, member) in members.iter().enumerate() {
-        for sent in sends[from].iter().filter(|sent| sent.via.is_empty()) {
+        for sent in sends[from].out.iter().filter(|sent| sent.via.is_empty()) {
             let Some(to) = sent
                 .to
                 .strip_prefix('#')
@@ -1223,7 +1256,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 continue;
             }
             // S4: an instance of an open machine is reached by its id, which a
-            // send to the machine's name does not give.
+            // send to the machine's name does not give, and a send to the
+            // route of its instances does (S17, S18).
             if matches!(
                 members[to].family,
                 Some(Family {
@@ -1233,10 +1267,10 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             ) {
                 refusals.push(format!(
                     "the member `{}` sends `{}`, an open machine the product holds as a family \
-                     of instances, and names no instance of it: a send to an instance has no \
-                     translation until the instance route has (docs/adr/0214, the amendment of \
-                     2026-12-09, S4)",
-                    member.name, sent.to
+                     of instances, and names no instance of it: an instance is reached by the \
+                     route of its machine's instances, `mesh://{}/{{instance}}` (docs/adr/0214, \
+                     the amendment of 2026-12-09, S4 and S17)",
+                    member.name, sent.to, members[to].name
                 ));
                 continue;
             }
@@ -1249,6 +1283,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                             to,
                             ordered: promise.ordered,
                             durable: promise.durable,
+                            instances: false,
                         });
                     }
                 }
@@ -1269,7 +1304,80 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             }
         }
     }
+    // docs/adr/0214, the amendment of 2026-12-09, S18: a send to an instance
+    // of an open machine goes over a wire of its own from each session of
+    // the sender to the family, by the sender's binding for the machine. A
+    // machine that is no member stays the sender's environment.
+    for (from, member) in members.iter().enumerate() {
+        let mut taken: BTreeSet<usize> = BTreeSet::new();
+        for sent in &sends[from].instances {
+            let Some(to) = members.iter().position(|other| other.name == sent.machine) else {
+                continue;
+            };
+            wired[to].insert(sent.event.clone());
+            if !taken.insert(to) {
+                continue;
+            }
+            if !matches!(
+                members[to].family,
+                Some(Family {
+                    keyed: Keyed::Opened,
+                    ..
+                })
+            ) {
+                refusals.push(format!(
+                    "the member `{}` sends to an instance of `{}`, which the product holds as \
+                     no family of instances of an open machine: an instance is one of the \
+                     sessions the product holds of an open machine (`instances: open`) whose \
+                     exploration names how many (`sessions`) (docs/adr/0214, the amendment of \
+                     2026-12-09, S18)",
+                    member.name, sent.machine
+                ));
+                continue;
+            }
+            match member.channels.get(&members[to].name) {
+                Some(Channel::Wire(promise)) => {
+                    for &session in &sessions_of[from] {
+                        wires.insert(Wire {
+                            from: session,
+                            to,
+                            ordered: promise.ordered,
+                            durable: promise.durable,
+                            instances: true,
+                        });
+                    }
+                }
+                Some(Channel::Causal) => refusals.push(format!(
+                    "the member `{}` sends to an instance of `{}` by a binding that declares \
+                     `delivery: causal`, which has no translation until the product \
+                     instantiates the causal group's model (docs/adr/0214, D6)",
+                    member.name, sent.machine
+                )),
+                None => problems.push(format!(
+                    "the member `{}` sends to an instance of `{}`, and the deployment {} \
+                     binds no `{}` for it: what the wire promises is its binding's",
+                    member.name,
+                    sent.machine,
+                    documents.deployment.display(),
+                    sent.machine
+                )),
+            }
+        }
+    }
     let wires: Vec<Wire> = wires.into_iter().collect();
+    // docs/adr/0214, the amendment of 2026-12-09, S13: where the product
+    // holds an open machine, or a member reads `_event.origin`, every member
+    // carries the origin, so that an event on a wire is of one shape at both
+    // ends; any other product is the one it was.
+    let originated = members.iter().any(|member| {
+        matches!(
+            member.family,
+            Some(Family {
+                keyed: Keyed::Opened,
+                ..
+            })
+        )
+    }) || sends.iter().any(|sent| sent.reads_origin);
     let wire_most = documents.exploration.model.wire;
     if !wires.is_empty() && wire_most.is_none() {
         problems.push(
@@ -1289,7 +1397,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 continue;
             };
             let mut says = false;
-            for fact in sends[kept_by].iter().filter(|sent| is_fact(sent)) {
+            for fact in sends[kept_by].out.iter().filter(|sent| is_fact(sent)) {
                 wired[followed_by].insert(fact.event.clone());
                 says = true;
             }
@@ -1300,6 +1408,18 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 kept_by,
                 followed_by,
             });
+            // S14: an entry's origin names its position over every journal
+            // the store holds, which the product does not hold.
+            if sends[followed_by].reads_origin {
+                refusals.push(format!(
+                    "the member `{}` follows the journal of `{followed}` and reads \
+                     `_event.origin`: the origin of an entry of a journal, whose position the \
+                     store numbers over every journal it holds, has no translation in a product, \
+                     which holds the journals its members follow (docs/adr/0214, the amendment \
+                     of 2026-12-09, S14)",
+                    member.name
+                ));
+            }
             // S8: a journal is one stream, which one session keeps.
             if members[kept_by]
                 .family
@@ -1465,6 +1585,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             AsMember {
                 module: Some(&module),
                 wired: &names,
+                originated,
             },
         )?;
         // docs/adr/0214, the amendment of 2026-12-09: an event a link the
@@ -1504,22 +1625,34 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     // An event on a wire is the value the sender made, which the receiver
     // reads by its own schema of the event: the two hold its data alike.
     let mut problems = Vec::new();
-    let pairs: BTreeSet<(usize, usize)> = wires
+    let pairs: BTreeSet<(usize, usize, bool)> = wires
         .iter()
-        .map(|wire| (session_member[wire.from], wire.to))
+        .map(|wire| (session_member[wire.from], wire.to, wire.instances))
         .collect();
-    for &(from, to) in &pairs {
+    for &(from, to, instances) in &pairs {
         let target = format!("#{}", members[to].name);
-        for sent in sends[from]
-            .iter()
-            .filter(|sent| sent.via.is_empty() && sent.to == target)
-        {
-            if held_apart(&written, from, to, &sent.event) {
+        let carried: Vec<&str> = if instances {
+            sends[from]
+                .instances
+                .iter()
+                .filter(|sent| sent.machine == members[to].name)
+                .map(|sent| sent.event.as_str())
+                .collect()
+        } else {
+            sends[from]
+                .out
+                .iter()
+                .filter(|sent| sent.via.is_empty() && sent.to == target)
+                .map(|sent| sent.event.as_str())
+                .collect()
+        };
+        for event in carried {
+            if held_apart(&written, from, to, event) {
                 problems.push(format!(
-                    "the member `{}` sends `{}` the event `{}`, whose data the two \
+                    "the member `{}` sends `{}` the event `{event}`, whose data the two \
                      hold by different schemas: each imports the event's schema, and the \
                      product puts on the wire the value the sender made",
-                    members[from].name, members[to].name, sent.event
+                    members[from].name, members[to].name
                 ));
             }
         }
@@ -1573,12 +1706,18 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         family_texts.push(Some(FamilyText {
             keyed: family.keyed.clone(),
             tags,
+            addressed: wires.iter().any(|wire| wire.instances && wire.to == at),
+            binds_all: family.max_instances == Some(family.sessions),
         }));
     }
     // An entry is the value the fact was said with, which the follower
     // reads by its own schema of the event as well.
     for journal in &journals {
-        for fact in sends[journal.kept_by].iter().filter(|sent| is_fact(sent)) {
+        for fact in sends[journal.kept_by]
+            .out
+            .iter()
+            .filter(|sent| is_fact(sent))
+        {
             if held_apart(&written, journal.kept_by, journal.followed_by, &fact.event) {
                 problems.push(format!(
                     "the member `{}` says the fact `{}` into the journal `{}` follows, \
@@ -1875,6 +2014,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         if let Some(Family {
             sessions,
             keyed: Keyed::Opened,
+            ..
         }) = &read.family
         {
             named.push(format!(
@@ -1885,6 +2025,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         for bound in &member.written.machine.tables.bounds {
             named.push(format!("`{}`: {bound}", member.name));
         }
+    }
+    // docs/adr/0214, the amendment of 2026-12-09, S18: an id the router binds
+    // for a send takes a place among its `max_instances` the product does not
+    // count.
+    if wires.iter().any(|wire| wire.instances) {
+        named.push("the instances the router binds are the ones the product opens".to_string());
     }
     let cuts = instances.iter().any(|instance| instance.cuts);
     let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
@@ -1905,6 +2051,11 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         sessions: &session_names,
         sessions_of: &sessions_of,
         families: &family_texts,
+        carriage: if originated {
+            Carriage::Originated
+        } else {
+            Carriage::Bare
+        },
         wires: &wires,
         wire_most: wire_most.unwrap_or(0),
         journals: &journals,
@@ -2182,6 +2333,14 @@ struct FamilyText {
     /// Of a pool keyed by a field: the tag of each event that comes to it,
     /// by which its key is read.
     tags: Vec<String>,
+    /// Of an open machine: whether a member sends to an instance of it by
+    /// its id (S17, S18).
+    addressed: bool,
+    /// Of an open machine: whether the family holds as many instances as the
+    /// deployment lets stand at once (`members.max_instances`), so the router
+    /// has no room for an id none of them stands under once none is dormant
+    /// (S18).
+    binds_all: bool,
 }
 
 /// What the product's module is written from.
@@ -2200,6 +2359,10 @@ struct Parts<'a> {
     /// The family each member is held as, by its place; none for a member
     /// that is one session.
     families: &'a [Option<FamilyText>],
+    /// How the members' events carry their data: alone, or beside their
+    /// origin, which a delivery off a wire gives (docs/adr/0214, the
+    /// amendment of 2026-12-09, S13, S14).
+    carriage: Carriage,
     wires: &'a [Wire],
     wire_most: u32,
     journals: &'a [Journal],
@@ -2283,15 +2446,63 @@ impl Parts<'_> {
                 ..
             }) => format!("Key{}({event})", member + 1),
             _ => tla_string(
-                from.and_then(|session| {
-                    self.sessions_of
-                        .iter()
-                        .position(|own| own.contains(&session))
-                })
-                .map_or("", |sender| self.names[sender]),
+                from.map(|session| self.member_of(session))
+                    .map_or("", |sender| self.names[sender]),
             ),
         }
     }
+
+    /// The place of the member the session at `session` is of.
+    fn member_of(&self, session: usize) -> usize {
+        self.sessions_of
+            .iter()
+            .position(|own| own.contains(&session))
+            .unwrap_or(0)
+    }
+
+    /// The address of the session at `session`, as the code points of the
+    /// origin an event it sends comes off a wire with (docs/adr/0214, the
+    /// amendment of 2026-12-09, S14): `mesh://<machine>/<id>` of an instance
+    /// of an open machine, whose id is the text of its index (S16), and
+    /// `mesh://<machine>` of any other session.
+    fn origin(&self, session: usize) -> String {
+        let member = self.member_of(session);
+        let machine = format!("{MESH_PREFIX}{}", self.names[member]);
+        match &self.families[member] {
+            Some(FamilyText {
+                keyed: Keyed::Opened,
+                ..
+            }) => {
+                let index = self.sessions_of[member]
+                    .iter()
+                    .position(|own| *own == session)
+                    .unwrap_or(0);
+                code_points(&format!("{machine}/{}", index + 1))
+            }
+            _ => code_points(&machine),
+        }
+    }
+
+    /// The event `event`, a TLA+ expression of an event a send of the session
+    /// at `session` carried, as a delivery off its wire gives it: with the
+    /// session's address for its origin where the events carry one (S14).
+    fn delivered(&self, event: &str, session: usize) -> String {
+        match self.carriage {
+            Carriage::Bare => event.to_string(),
+            Carriage::Originated => format!("WithOrigin({event}, {})", self.origin(session)),
+        }
+    }
+}
+
+/// The key a pool keyed by the field `field` reads of an event `p_e` whose
+/// tag is `tag`, a TLA+ string: the field of the event's data, which an event
+/// that carries its origin holds beside it (docs/adr/0214, the amendment of
+/// 2026-12-09, S4 and S13).
+fn key_of(carriage: Carriage, tag: &str, field: &str) -> String {
+    format!(
+        "{}.{field}",
+        carriage.data(&format!("VariantGetUnsafe({tag}, p_e)"))
+    )
 }
 
 /// The text that declares the family of the member at `member` and the
@@ -2349,6 +2560,9 @@ fn family_text(parts: &Parts<'_>, member: usize, family: &FamilyText) -> String 
         arms(&|number: usize| format!("m{number}_phase = \"end\"")),
     );
     if family.keyed == Keyed::Opened {
+        if family.addressed {
+            text.push_str(&instance_ids_text(k, numbers.len(), family.binds_all));
+        }
         return text;
     }
     if let (Keyed::Field(field), false) = (&family.keyed, family.tags.is_empty()) {
@@ -2357,7 +2571,10 @@ fn family_text(parts: &Parts<'_>, member: usize, family: &FamilyText) -> String 
             .iter()
             .map(|tag| {
                 let tag = tla_string(tag);
-                format!("VariantTag(p_e) = {tag} -> VariantGetUnsafe({tag}, p_e).{field}")
+                format!(
+                    "VariantTag(p_e) = {tag} -> {}",
+                    key_of(parts.carriage, &tag, field)
+                )
             })
             .collect();
         text.push_str(&format!(
@@ -2391,6 +2608,119 @@ fn family_text(parts: &Parts<'_>, member: usize, family: &FamilyText) -> String 
          /\\ UNCHANGED <<f{k}, {}>>\n\n",
         sessions.join(", ")
     ));
+    text
+}
+
+/// A delivery off `wire`, named `name`, from a session to the instances of
+/// an open machine (docs/adr/0214, the amendment of 2026-12-09, S18): the
+/// formula the delivery's chosen place `p_i` makes true, and the words its
+/// comment says it in; `kept` gains the variables it leaves as they are,
+/// `others` naming those of the sessions but the ones it is given. The
+/// instance that stands under the id the send names takes the event; where
+/// none does, the router binds the id and holds the event for a session that
+/// never reads it, and where the router has no room to bind it, the sender
+/// is given error.communication from its own machine. The document of a send
+/// whose target is computed declares that event (the parser names it among
+/// the document's events), so its table of names holds it.
+fn instance_delivery(
+    parts: &Parts<'_>,
+    wire: &Wire,
+    name: &str,
+    kept: &mut Vec<String>,
+    others: &dyn Fn(&[usize]) -> Vec<String>,
+) -> (String, String) {
+    let k = wire.to + 1;
+    let from = wire.from + 1;
+    let family = parts.numbers(wire.to);
+    let binds_all = parts.families[wire.to]
+        .as_ref()
+        .is_some_and(|family| family.binds_all);
+    let mut touched = family.clone();
+    if binds_all && !touched.contains(&from) {
+        touched.push(from);
+    }
+    kept.extend(others(&touched));
+    kept.extend(parts.families_kept(None, true));
+    let left = |but: &[usize]| -> Vec<String> {
+        touched
+            .iter()
+            .filter(|number| !but.contains(number))
+            .map(|number| format!("mvars{number}"))
+            .collect()
+    };
+    let beside = |but: &[usize]| -> String {
+        let rest = left(but);
+        if rest.is_empty() {
+            String::new()
+        } else {
+            format!(" /\\ UNCHANGED <<{}>>", rest.join(", "))
+        }
+    };
+    let dropped = format!("UNCHANGED <<{}>>", left(&[]).join(", "));
+    let (otherwise, refused) = if binds_all {
+        let machine = format!("{MESH_PREFIX}{}", parts.names[parts.member_of(wire.from)]);
+        let error = parts
+            .carriage
+            .event_from(ERROR_COMMUNICATION, &code_points(&machine));
+        (
+            format!(
+                "IF Unbound{k}(p_id)\n                  \
+                 THEN M{from}!PArrive({error}){}\n                  \
+                 ELSE {dropped}",
+                beside(&[from])
+            ),
+            ";\n\\* where the router has no room to bind the id, the sender is given\n\\* \
+             error.communication",
+        )
+    } else {
+        (dropped, "")
+    };
+    let arrives = format!(
+        "LET p_c == wires[{name}][p_i]\n                  \
+         p_id == InstanceOf(p_c)\n                  \
+         p_e == {}\n              \
+         IN  IF Standing{k}(p_id) # {{}}\n                  \
+         THEN Give{k}(CHOOSE p_j \\in Standing{k}(p_id) : TRUE, p_e){}\n                  \
+         ELSE {otherwise}",
+        parts.delivered("InstanceCarried(p_c)", wire.from),
+        beside(&family)
+    );
+    let said = format!(
+        "the\n\\* instance that stands under the id the send names takes the event, as its\n\\* \
+         Arrive of it; where none does, the router holds it for a session that never\n\\* \
+         reads it, and it is lost{refused} (docs/adr/0214, the amendment of\n\\* \
+         2026-12-09, S18)"
+    );
+    (arrives, said)
+}
+
+/// The text that reads an instance of the open machine numbered `k`, of
+/// `count` instances, by the id a send to it names (docs/adr/0214, the
+/// amendment of 2026-12-09, S16 and S18): the id of each, the text of its
+/// index; the one that stands under an id; and, where `binds_all`, whether
+/// the router has no room to bind an id none stands under.
+fn instance_ids_text(k: usize, count: usize, binds_all: bool) -> String {
+    let ids: Vec<String> = (1..=count)
+        .map(|index| code_points(&index.to_string()))
+        .collect();
+    let mut text = format!(
+        "\\* The id each instance stands under, the text of its index, as its code\n\
+         \\* points: the instances are copies alike, which open at the least dormant\n\
+         \\* index.\n\
+         Id{k} == <<{}>>\n\n\
+         \\* The instance that stands under the id p_id: opened, and not ended.\n\
+         Standing{k}(p_id) ==\n    \
+         {{p_j \\in Sessions{k} : Id{k}[p_j] = p_id /\\ f{k}[p_j] # <<>> /\\ ~Ended{k}(p_j)}}\n\n",
+        ids.join(", ")
+    );
+    if binds_all {
+        text.push_str(&format!(
+            "\\* Whether the router has no room to bind the id p_id: it binds as many\n\
+             \\* instances as the family holds, every one of them opened, and none stands\n\
+             \\* under the id.\n\
+             Unbound{k}(p_id) == Dormant{k} = {{}} /\\ \\A p_j \\in Sessions{k} : Id{k}[p_j] # p_id\n\n"
+        ));
+    }
     text
 }
 
@@ -2480,6 +2810,33 @@ fn module_text(parts: &Parts<'_>) -> String {
          \\* The sequence p_s without what it holds at p_i.\n\
          Without(p_s, p_i) == SubSeq(p_s, 1, p_i - 1) \\o SubSeq(p_s, p_i + 1, Len(p_s))\n\n"
     ));
+    if parts.wires.iter().any(|wire| wire.instances) {
+        let tag = tla_string(SEND_INSTANCE_TAG);
+        text.push_str(&format!(
+            "\\* The sends among the calls a step told that go to an instance of the open\n\
+             \\* machine p_m, in the order told (docs/adr/0214, the amendment of\n\
+             \\* 2026-12-09, S17).\n\
+             SentInstanceTo(p_called, p_m) ==\n    \
+             LET p_goes(p_c) ==\n            \
+             /\\ VariantTag(p_c) = {tag}\n            \
+             /\\ VariantGetUnsafe({tag}, p_c).machine = p_m\n    \
+             IN  SelectSeq(p_called, p_goes)\n\n\
+             \\* The event a send to an instance carries, and the id it names the\n\
+             \\* instance by.\n\
+             InstanceCarried(p_c) == VariantGetUnsafe({tag}, p_c).event\n\n\
+             InstanceOf(p_c) == VariantGetUnsafe({tag}, p_c).instance\n\n"
+        ));
+    }
+    if parts.carriage == Carriage::Originated {
+        text.push_str(
+            "\\* The event p_e with the origin p_o, the address of the session that sent\n\
+             \\* it, which a delivery off a wire gives it (docs/adr/0214, the amendment\n\
+             \\* of 2026-12-09, S14).\n\
+             WithOrigin(p_e, p_o) ==\n    \
+             Variant(VariantTag(p_e),\n            \
+             [data |-> VariantGetUnsafe(VariantTag(p_e), p_e).data, origin |-> p_o])\n\n",
+        );
+    }
     if followed {
         text.push_str(&format!(
             "\\* Whether a step of a member was to say into its journal more entries than\n\
@@ -2647,10 +3004,18 @@ fn module_text(parts: &Parts<'_>) -> String {
             .iter()
             .filter(|wire| wire.from + 1 == number)
             .map(|wire| {
+                let to = parts.names[wire.to];
+                let sent = if wire.instances {
+                    format!("SentInstanceTo(m{number}_told'.called, {})", tla_string(to))
+                } else {
+                    format!(
+                        "SentTo(m{number}_told'.called, {})",
+                        tla_string(&format!("#{to}"))
+                    )
+                };
                 format!(
-                    "![{}] = @ \\o SentTo(m{number}_told'.called, {})",
-                    wire_name(&parts.sessions[wire.from], parts.names[wire.to]),
-                    tla_string(&format!("#{}", parts.names[wire.to]))
+                    "![{}] = @ \\o {sent}",
+                    wire_name(&parts.sessions[wire.from], to)
                 )
             })
             .collect();
@@ -2837,22 +3202,31 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[]));
-        kept.extend(others(&parts.numbers(wire.to)));
         let carried = format!("Carried(wires[{name}][p_i])");
-        let arrives = if parts.families[wire.to].is_some() {
+        let (arrives, said) = if wire.instances {
+            instance_delivery(parts, wire, &name, &mut kept, &others)
+        } else if parts.families[wire.to].is_some() {
+            kept.extend(others(&parts.numbers(wire.to)));
             kept.extend(parts.families_kept(Some(wire.to), false));
-            format!(
-                "Into{}({carried}, {})",
-                wire.to + 1,
-                parts.key(wire.to, &carried, Some(wire.from))
+            (
+                format!(
+                    "Into{}({}, {})",
+                    wire.to + 1,
+                    parts.delivered(&carried, wire.from),
+                    parts.key(wire.to, &carried, Some(wire.from))
+                ),
+                "the\n\\* event is the receiver's Arrive of it".to_string(),
             )
         } else {
+            kept.extend(others(&parts.numbers(wire.to)));
             kept.extend(parts.families_kept(None, true));
-            format!("M{to}!PArrive({carried})")
+            (
+                format!("M{to}!PArrive({})", parts.delivered(&carried, wire.from)),
+                "the\n\\* event is the receiver's Arrive of it".to_string(),
+            )
         };
         text.push_str(&format!(
-            "\\* A delivery off the wire from `{sender}` to `{}`, {order}: the\n\
-             \\* event is the receiver's Arrive of it.\n\
+            "\\* A delivery off the wire from `{sender}` to `{}`, {order}: {said}.\n\
              Deliver{from}to{to} ==\n    \
              {running}\
              /\\ \\E p_i \\in {places} :\n           \
@@ -3800,6 +4174,7 @@ mod tests {
             to,
             ordered,
             durable: false,
+            instances: false,
         };
         assert_eq!(
             product.wires,
@@ -4354,6 +4729,7 @@ mod tests {
             to,
             ordered: false,
             durable,
+            instances: false,
         };
         assert_eq!(
             kept.wires,
@@ -4634,7 +5010,8 @@ mod tests {
                 from: 1,
                 to: 0,
                 ordered: false,
-                durable: false
+                durable: false,
+                instances: false
             }]
         );
         let modules = product.promised();
@@ -5587,7 +5964,8 @@ mod tests {
                 (
                     Some(Family {
                         sessions: 2,
-                        keyed: Keyed::Client
+                        keyed: Keyed::Client,
+                        max_instances: None
                     }),
                     None
                 ),
@@ -5647,6 +6025,7 @@ mod tests {
         documents.members[2].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Client,
+            max_instances: None,
         });
         let product = write(&documents).expect("a product");
         assert_eq!(
@@ -5663,6 +6042,7 @@ mod tests {
             to,
             ordered,
             durable: false,
+            instances: false,
         };
         assert_eq!(
             product.wires,
@@ -5731,6 +6111,7 @@ mod tests {
         documents.members[2].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Client,
+            max_instances: None,
         });
         let product = write(&documents).expect("a product");
         let text = &product.text;
@@ -5758,13 +6139,14 @@ mod tests {
         opened.members[2].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Opened,
+            max_instances: Some(2),
         });
         let sent = |by: &str| {
             format!(
                 "the member `{by}` sends `#ledger`, an open machine the product holds as a \
-                 family of instances, and names no instance of it: a send to an instance has \
-                 no translation until the instance route has (docs/adr/0214, the amendment of \
-                 2026-12-09, S4)"
+                 family of instances, and names no instance of it: an instance is reached by \
+                 the route of its machine's instances, `mesh://ledger/{{instance}}` \
+                 (docs/adr/0214, the amendment of 2026-12-09, S4 and S17)"
             )
         };
         assert_eq!(untranslated(&opened), [sent("first"), sent("second")]);
@@ -5773,6 +6155,7 @@ mod tests {
         kept.members[0].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Client,
+            max_instances: None,
         });
         assert_eq!(
             untranslated(&kept),
@@ -5788,6 +6171,7 @@ mod tests {
         unkeyed.members[1].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Client,
+            max_instances: None,
         });
         assert_eq!(
             untranslated(&unkeyed),
@@ -5813,6 +6197,7 @@ mod tests {
         keyed.members[1].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Field("item".to_string()),
+            max_instances: None,
         });
         let product = write(&keyed).expect("a product");
         assert_eq!(product.sessions, ["stock", "tally[1]", "tally[2]"]);
@@ -5834,6 +6219,7 @@ mod tests {
         unkeyed.members[1].family = Some(Family {
             sessions: 2,
             keyed: Keyed::Field("shelf".to_string()),
+            max_instances: None,
         });
         let problems = undeclared(&unkeyed);
         let events: Vec<&str> = problems
@@ -5851,6 +6237,188 @@ mod tests {
                 .iter()
                 .all(|problem| problem.contains("by the field `shelf` of an event's data")),
             "{problems:?}"
+        );
+    }
+
+    /// The fixture's deployment with the ledger held as `sessions` instances
+    /// of an open machine of which the deployment lets `most` stand at once,
+    /// or as no family where `sessions` is none, and each desk sending its
+    /// request to the instance `mesh://ledger/1` where it sent `#ledger`.
+    fn instanced(sessions: Option<u32>, most: u32) -> Documents {
+        let mut documents = holders("holders_exploration.scxml");
+        documents.members[2].family = sessions.map(|sessions| Family {
+            sessions,
+            keyed: Keyed::Opened,
+            max_instances: Some(most),
+        });
+        for desk in &mut documents.members[..2] {
+            let model = &mut desk.documents.machine.model;
+            // The parser names error.communication among the events of a
+            // document that computes a target.
+            model.events.insert(ERROR_COMMUNICATION.to_string());
+            let send = model
+                .states
+                .get_mut("idle")
+                .expect("the state idle")
+                .transitions[0]
+                .actions
+                .iter_mut()
+                .find(|action| action.event == "ledger.reserve")
+                .expect("the request");
+            send.target.clear();
+            send.targetexpr = "'mesh://ledger/1'".to_string();
+            send.targets = vec!["mesh://ledger/{instance}".to_string()];
+        }
+        documents
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S13, S14, S16 and S18: a
+    /// send to an instance of an open machine goes over a wire of its own
+    /// from each session of the sender to the family, and the instance that
+    /// stands under the id the send names, the text of its index, takes it
+    /// with the sender's address for its origin; where none does the event
+    /// is lost, and where the family holds every instance the router lets
+    /// stand and none stands under the id, the sender is given
+    /// error.communication from its own machine. Every member then carries
+    /// its events' origin, and an event off any wire comes with its sender's
+    /// address. Turns red if the send is put on a wire to the machine's name
+    /// or on none, an instance is found by another id, a dormant or ended
+    /// instance takes the event, the origin is left empty or names another
+    /// session, the router's answer is given where it has room or not given
+    /// where it has none, a member stops carrying the origin, or the verdict
+    /// stops naming the ids the router binds as a bound.
+    #[test]
+    fn a_send_to_an_instance_is_taken_by_the_instance_under_its_id() {
+        let product = write(&instanced(Some(2), 2)).expect("a product");
+        assert_eq!(
+            product.sessions,
+            ["first", "second", "ledger[1]", "ledger[2]"]
+        );
+        let wire = |from: usize, to: usize, ordered: bool, instances: bool| Wire {
+            from,
+            to,
+            ordered,
+            durable: false,
+            instances,
+        };
+        assert_eq!(
+            product.wires,
+            [
+                wire(0, 2, true, true),
+                wire(1, 2, false, true),
+                wire(2, 0, false, false),
+                wire(2, 1, false, false),
+                wire(3, 0, false, false),
+                wire(3, 1, false, false)
+            ]
+        );
+        for member in &product.members {
+            assert_eq!(
+                member.written.machine.tables.carriage,
+                Carriage::Originated,
+                "{}",
+                member.name
+            );
+        }
+        let refused =
+            Carriage::Originated.event_from(ERROR_COMMUNICATION, &code_points("mesh://first"));
+        let text = &product.text;
+        for expected in [
+            "SentInstanceTo(p_called, p_m) ==\n".to_string(),
+            "WithOrigin(p_e, p_o) ==\n".to_string(),
+            "![\"first->ledger\"] = @ \\o SentInstanceTo(m1_told'.called, \"ledger\")".to_string(),
+            "![\"second->ledger\"] = @ \\o SentInstanceTo(m2_told'.called, \"ledger\")".to_string(),
+            "Id3 == <<<<49>>, <<50>>>>\n".to_string(),
+            "Standing3(p_id) ==\n    {p_j \\in Sessions3 : Id3[p_j] = p_id /\\ f3[p_j] # <<>> /\\ \
+             ~Ended3(p_j)}\n"
+                .to_string(),
+            "Unbound3(p_id) == Dormant3 = {} /\\ \\A p_j \\in Sessions3 : Id3[p_j] # p_id\n"
+                .to_string(),
+            "Deliver1toFamily3 ==\n".to_string(),
+            format!(
+                "p_e == WithOrigin(InstanceCarried(p_c), {})\n",
+                code_points("mesh://first")
+            ),
+            format!(
+                "p_e == WithOrigin(InstanceCarried(p_c), {})\n",
+                code_points("mesh://second")
+            ),
+            "IN  IF Standing3(p_id) # {}\n                  THEN Give3(CHOOSE p_j \\in \
+             Standing3(p_id) : TRUE, p_e) /\\ UNCHANGED <<mvars1>>\n"
+                .to_string(),
+            format!(
+                "THEN M1!PArrive({refused}) /\\ UNCHANGED <<mvars3, mvars4>>\n                  \
+                 ELSE UNCHANGED <<mvars3, mvars4, mvars1>>\n"
+            ),
+            format!(
+                "/\\ M1!PArrive(WithOrigin(Carried(wires[\"ledger[1]->first\"][p_i]), {}))\n",
+                code_points("mesh://ledger/1")
+            ),
+            format!(
+                "/\\ M2!PArrive(WithOrigin(Carried(wires[\"ledger[2]->second\"][p_i]), {}))\n",
+                code_points("mesh://ledger/2")
+            ),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("SentTo(m1_told'.called"), "{text}");
+        assert!(
+            product
+                .named
+                .iter()
+                .any(|bound| bound
+                    == "the instances the router binds are the ones the product opens"),
+            "{:?}",
+            product.named
+        );
+
+        // With room left in the router, an id none stands under is bound and
+        // the event lost: the sender is given nothing.
+        let roomy = write(&instanced(Some(2), 3)).expect("a product");
+        let text = &roomy.text;
+        assert!(!text.contains("Unbound3"), "{text}");
+        for expected in [
+            "THEN Give3(CHOOSE p_j \\in Standing3(p_id) : TRUE, p_e)\n                  \
+             ELSE UNCHANGED <<mvars3, mvars4>>\n",
+            "/\\ UNCHANGED <<cut, mvars1, mvars2, f3>>\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S18: a send to an instance
+    /// of a machine the product holds as no family of an open machine's
+    /// instances is refused by name. Turns red if such a send is put on a
+    /// wire to the machine's one session.
+    #[test]
+    fn a_send_to_an_instance_of_no_open_family_is_refused_by_name() {
+        let refusal = |by: &str| {
+            format!(
+                "the member `{by}` sends to an instance of `ledger`, which the product holds as \
+                 no family of instances of an open machine: an instance is one of the sessions \
+                 the product holds of an open machine (`instances: open`) whose exploration \
+                 names how many (`sessions`) (docs/adr/0214, the amendment of 2026-12-09, S18)"
+            )
+        };
+        assert_eq!(
+            untranslated(&instanced(None, 2)),
+            [refusal("first"), refusal("second")]
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S4 and S13: a pool keyed by
+    /// a field reads it of the event's data, which an event that carries its
+    /// origin holds beside the origin. Turns red if the key is read of the
+    /// carried record and not of its data.
+    #[test]
+    fn a_pool_reads_its_key_of_the_data_an_event_carries() {
+        assert_eq!(
+            key_of(Carriage::Bare, "\"Ev_a\"", "item"),
+            "VariantGetUnsafe(\"Ev_a\", p_e).item"
+        );
+        assert_eq!(
+            key_of(Carriage::Originated, "\"Ev_a\"", "item"),
+            "VariantGetUnsafe(\"Ev_a\", p_e).data.item"
         );
     }
 }
