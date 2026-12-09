@@ -67,7 +67,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 use serde::Deserialize;
@@ -83,7 +84,7 @@ use super::theorems::{self, Theorem};
 use super::tla_lex;
 use super::tlc;
 use super::toolchain;
-use super::FormalError;
+use super::{stage_modules, FormalError, WorkDir};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-models.v1.schema.json` repeats.
@@ -1362,6 +1363,12 @@ pub enum Units {
     /// The symbolic runs alone, each bounded by the depth its run records in
     /// the manifest, since no search of this judgement measures one.
     Symbolic,
+    /// No run: every module a run over the manifest's directory reads, read
+    /// by SANY alone (`parse_modules`). A module SANY refuses is one every
+    /// run that reads it answers [`tlc::SANY_REFUSED`] for, and reading them
+    /// all takes seconds where the runs take minutes, so a push judges it
+    /// where only hosted CI judges the runs.
+    Parse,
 }
 
 impl Units {
@@ -1638,6 +1645,86 @@ pub(crate) fn possible_over(
     Ok(Ok(always_possible(&holds, &steps)))
 }
 
+/// Read every module a run over `formal` reads with SANY alone ([`tlc::parse`]),
+/// and make no run: the modules of `formal` and the semantics the judge
+/// carries, staged as every run stages them ([`stage_modules`]), each in a
+/// process of its own, as many at once as the judge was given workers, each
+/// given an equal share of its memory. Each module's line goes to `report`; a
+/// module SANY refuses is a failure of the judgement of `manifest`.
+fn parse_modules(
+    formal: &Path,
+    manifest: &str,
+    tools: tlc::Tools<'_>,
+    resources: tlc::Resources,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let work = WorkDir::new("sany")?;
+    stage_modules(formal, work.path(), &[])?;
+    let modules: Vec<String> = files_with(work.path(), "tla")
+        .iter()
+        .filter_map(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .collect();
+    let at_once = resources.workers.get().min(modules.len()).max(1);
+    let share = resources.memory.total_mb() / at_once as u64;
+    let memory = tlc::Memory::of_total(share.max(tlc::MEMORY_FLOOR_MB));
+    let answers = read_at_once(&modules, at_once, |module| {
+        tlc::parse(tools, work.path(), module, memory)
+    });
+    let mut failures = Vec::new();
+    for (module, answer) in modules.iter().zip(answers) {
+        let answer = answer?;
+        match tlc::parse_judged(answer.status, &answer.output) {
+            None => (report.out)(&format!("ok   {module}.tla: SANY reads it")),
+            Some(why) => {
+                (report.out)(&format!("FAIL {module}.tla: {why}"));
+                (report.detail)(&tlc::reported(&answer.output, 25));
+                failures.push(format!("{module}.tla: {why}"));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(FormalError::Verdict {
+            manifest: manifest.to_string(),
+            runs: modules.len(),
+            failures,
+        });
+    }
+    (report.out)("SANY reads every module");
+    Ok(())
+}
+
+/// `read` of each of `modules`, `at_once` of them at a time, the answers in
+/// the order of `modules`.
+fn read_at_once<T: Send>(
+    modules: &[String],
+    at_once: usize,
+    read: impl Fn(&str) -> T + Sync,
+) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let answered: Mutex<BTreeMap<usize, T>> = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let Some(module) = modules.get(at) else {
+                    break;
+                };
+                let answer = read(module);
+                answered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(at, answer);
+            });
+        }
+    });
+    answered
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_values()
+        .collect()
+}
+
 /// Check every model `manifest_path` declares, the models beside it, as it declares
 /// them. Each run's line goes to `report` as it is judged.
 pub fn check(
@@ -1682,6 +1769,9 @@ pub fn check(
     // pinned Apalache's, the one module both tools read.
     let admitted = tlc::Admitted::pinned(&pins, modules_extend_apalache(formal))?;
     let tools = admitted.tools();
+    if options.units == Units::Parse {
+        return parse_modules(formal, &shown, tools, options.resources, report);
+    }
     let mut apalache_tool: Option<PathBuf> = None;
     let mut failures = Vec::new();
     let mut judged_runs = 0usize;
@@ -3612,5 +3702,43 @@ mod tests {
             streams(ReportForm::Records, false),
             (Vec::new(), Vec::new())
         );
+    }
+
+    /// Turns red if a judgement of the modules alone takes a run, an
+    /// inductive run or a symbolic run, which a push cannot pay for.
+    #[test]
+    fn a_judgement_of_the_modules_takes_no_run() {
+        assert!(!Units::Parse.takes_runs());
+        assert!(!Units::Parse.takes_symbolic());
+    }
+
+    /// Turns red if a module read at once with others is left unread, read
+    /// twice, or its answer is given in the place of another module's, with
+    /// fewer readers than modules, as many, and more.
+    #[test]
+    fn modules_read_at_once_answer_each_once_in_their_order() {
+        let modules: Vec<String> = ["Values", "Effects", "Checked", "Clock", "Map"]
+            .iter()
+            .map(|module| module.to_string())
+            .collect();
+        let reads = AtomicUsize::new(0);
+        for at_once in [1, 2, modules.len(), modules.len() + 3] {
+            reads.store(0, Ordering::Relaxed);
+            let answers = read_at_once(&modules, at_once, |module| {
+                reads.fetch_add(1, Ordering::Relaxed);
+                format!("{module}.tla")
+            });
+            let expected: Vec<String> = modules
+                .iter()
+                .map(|module| format!("{module}.tla"))
+                .collect();
+            assert_eq!(answers, expected, "{at_once} at once");
+            assert_eq!(
+                reads.load(Ordering::Relaxed),
+                modules.len(),
+                "{at_once} at once"
+            );
+        }
+        assert!(read_at_once(&[], 4, |module| module.to_string()).is_empty());
     }
 }
