@@ -108,3 +108,15 @@ if [[ "$FIRST_PART" == 1 ]]; then
         *) sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it" ;;
     esac
 fi
+
+# The test of the judge of event runs the Rust lanes cannot run, since it needs
+# the pinned tools installed above, run here by its name
+# (scripts/lib/ignored_tests.sh), by the first part alone: the fixture judged
+# from a directory outside this repository, a map that cheats changing no
+# verdict, and the model without its quota and a refusal declared one event
+# early each refused.
+if [[ "$FIRST_PART" == 1 ]]; then
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
+    sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
+        the_events_fixture_is_judged_as_declared_and_within_its_model
+fi

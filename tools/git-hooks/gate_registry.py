@@ -132,7 +132,8 @@ from trigger_globs import (  # noqa: E402
 # joins the gate's key and never its trigger. `ignored_tests` names, by the
 # file each is in, the tests marked `#[ignore]` that the gate's script runs
 # by name with `--ignored`, since they need what only that gate has; the
-# self-test (`ignored-tests-are-run`) holds each to its file and the script.
+# self-test (`ignored-tests-are-run`) holds each to its file and the script
+# ("Tests marked #[ignore]", below).
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -156,6 +157,19 @@ from trigger_globs import (  # noqa: E402
 # workspace" and it sat last of seventeen, while a measurement puts the
 # whole gate at 157s — still nowhere near last, and the prose was
 # describing one step of it.
+
+# ── Tests marked #[ignore] ────────────────────────────────────────
+#
+# A test marked `#[ignore]` needs what no Rust lane has (a tool one gate
+# installs or carries in its image, or minutes the suites cannot spend), and
+# every `cargo test` that does not ask for it skips it, which reads as a pass.
+# So the gate that has what it needs names it in `ignored_tests` and runs it by
+# name through the one library that runs such a test and holds it to having
+# run (`sce_gate_ignored_tests`); `ignored-tests-are-run` in the self-test
+# holds the three together.
+IGNORED_TESTS_LIBRARY = "scripts/lib/ignored_tests.sh"
+IGNORED_TESTS_RUNNER = "sce_gate_ignored_tests"
+
 # ── The push budget ───────────────────────────────────────────────
 #
 # The ceiling on what a push may cost the developer, in the wall-clock
@@ -7581,9 +7595,20 @@ def self_test(repo_root: Path) -> int:
     # ignored in its file (one that is not runs in the Rust lanes, and the
     # entry is stale), its file must start the gate (an edit of the test
     # selects the gate that runs it), and the gate's script must run it by
-    # name with `--ignored` from its suite (`--test <stem>`).
+    # name from its suite (`--test <stem>`) through scripts/lib/ignored_tests.sh,
+    # which runs each with `--ignored --exact` and holds it to having run.
     cases += 1
     named_ignored = 0
+    try:
+        runner = (repo_root / IGNORED_TESTS_LIBRARY).read_text(encoding="utf-8")
+    except OSError as exc:
+        runner = ""
+        failures.append(f"ignored-tests: {IGNORED_TESTS_LIBRARY} cannot be read: {exc}")
+    if runner and not (f"{IGNORED_TESTS_RUNNER}()" in runner
+                       and "--ignored --exact" in runner):
+        failures.append(
+            f"ignored-tests: {IGNORED_TESTS_LIBRARY} defines no "
+            f"{IGNORED_TESTS_RUNNER} that runs a test with `--ignored --exact`")
     for slug, spec in sorted(GATES.items()):
         declared = spec.get("ignored_tests") or {}
         if not declared:
@@ -7605,11 +7630,12 @@ def self_test(repo_root: Path) -> int:
                     f"not start it: an edit of the test selects no gate that "
                     f"runs it — add it to {slug}'s `extra`")
             stem = Path(source).stem
-            if "--ignored" not in code or f"--test {stem}" not in code:
+            if IGNORED_TESTS_RUNNER not in code or f"--test {stem}" not in code:
                 failures.append(
                     f"ignored-tests: scripts/gates/{slug}.sh does not run "
-                    f"`cargo test ... --test {stem} -- --ignored`, so the "
-                    f"tests {slug} names of {source} run nowhere")
+                    f"`{IGNORED_TESTS_RUNNER} ... --test {stem} -- <names>` "
+                    f"({IGNORED_TESTS_LIBRARY}), so the tests {slug} names of "
+                    f"{source} run nowhere")
             for name in names:
                 named_ignored += 1
                 ignored = re.search(
