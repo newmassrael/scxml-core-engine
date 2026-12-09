@@ -1438,12 +1438,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a refused write left a row")]
     fn a_store_that_keeps_a_refused_row_is_refused() {
-        a_row_is_made_by_its_senders_write_or_not_at_all(&broken(Breach::KeepsARefusedRow));
+        super::a_row_is_made_by_its_senders_write_or_not_at_all(&broken(Breach::KeepsARefusedRow));
     }
 
     #[test]
     #[should_panic(expected = "the rows the mark passed are gone")]
     fn a_store_that_keeps_what_the_mark_passed_is_refused() {
-        the_mark_only_rises_and_takes_what_it_passed(&broken(Breach::KeepsWhatTheMarkPassed));
+        super::the_mark_only_rises_and_takes_what_it_passed(&broken(
+            Breach::KeepsWhatTheMarkPassed,
+        ));
     }
 }
