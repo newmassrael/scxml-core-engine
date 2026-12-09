@@ -620,13 +620,14 @@ no more than its most (`validation/attribute-rule-violated` otherwise, and for a
 operator by the reference evaluator's interval analysis, and an operator with a `REQUIRE` they
 do not show to hold, an accumulator that may leave its type or a value a scale may not take,
 is refused (`tensor-graph/unpredictable-reachable`), with an input whose every element is an
-extreme of its domain that fails it where one is found. The Rust backend lowers a tensor graph (D9)
-to one function of the graph's inputs, each a fixed-size array of the type that holds its elements
-(`i8` for `i4_t`, `i64` for `i48_t`), whose outputs are one struct of such arrays; where the
-domain is narrower than those types hold, the function checks each input at its entry and reports
-one outside it as `AlgorithmError::Precondition`. Its values are held bit for bit to the reference
-evaluator's by the numerical harness. Generating one is refused by name on every other backend
-(`generate/unsupported-feature`).
+extreme of its domain that fails it where one is found. Every backend lowers a tensor graph
+(D9), each printing the one lowering `forge::tensor_graph::lowering` decides in its own
+language: one function of the graph's inputs, each an array of the integer type that holds its
+elements (`i8` for `i4_t`, `i64` for `i48_t`, and its length checked at the entry where the
+language's type does not state it), whose outputs are one record of such arrays; where the
+domain is narrower than those types hold, the function checks each input at its entry and
+reports one outside it as the forge runtime's `precondition` failure. Its values are held bit
+for bit to the reference evaluator's by the numerical harness on every backend.
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by
