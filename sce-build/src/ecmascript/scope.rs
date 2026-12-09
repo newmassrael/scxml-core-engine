@@ -109,6 +109,12 @@ pub enum ScopeStage {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentScope {
     declared: BTreeSet<String>,
+    /// The names of `declared` the document, or a caller for its
+    /// environment, declares, apart from those SCE installs. A name SCE
+    /// installs that is also here (`<data id="Math">`) is the document's
+    /// variable, and [`super::resolve`] does not read it as the language's
+    /// object.
+    own: BTreeSet<String>,
     /// The ids of the inline kinds the document declares, each with its
     /// `sce:kind`. Not declared names: an inline kind gives no variable
     /// ([`crate::model::SCXMLModel::inline_kinds`]), and a read of one is
@@ -163,6 +169,7 @@ impl DocumentScope {
                 .iter()
                 .map(|n| (*n).to_string())
                 .collect(),
+            own: BTreeSet::new(),
             inline_kinds: BTreeMap::new(),
         }
     }
@@ -183,6 +190,7 @@ impl DocumentScope {
     pub fn declare(&mut self, name: &str) {
         if !name.is_empty() {
             self.declared.insert(name.to_string());
+            self.own.insert(name.to_string());
         }
     }
 
@@ -207,6 +215,12 @@ impl DocumentScope {
 
     pub fn declares(&self, name: &str) -> bool {
         self.declared.contains(name)
+    }
+
+    /// Whether the document, or the caller for its environment, declares
+    /// `name` itself, whether or not SCE also installs a global of that name.
+    pub fn binds(&self, name: &str) -> bool {
+        self.own.contains(name)
     }
 
     /// The `sce:kind` of the inline kind the document declares under `id`
@@ -421,7 +435,7 @@ fn collect_assigned_in_expr(expr: &Expr, out: &mut BTreeSet<String>) {
 
 /// The sub-expressions of `expr`, for walks that do not care which
 /// position each one holds.
-fn children(expr: &Expr) -> Vec<&Expr> {
+pub(super) fn children(expr: &Expr) -> Vec<&Expr> {
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::Str(_)
