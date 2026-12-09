@@ -293,7 +293,10 @@ def judgment_seconds(costs) -> float:
 # as the falls: nothing became paced, the four gates the landing no longer
 # judges left the denominator (docs/adr/0196), which is now 104s against
 # `codegen-build`'s same 25.
-PACED_BUDGET_SHARE_CEILING = 0.240
+# 0.240 -> 0.210 on 2026-12-09, for the same kind of reason as the falls before
+# it: `formal-parse` joined the push with an estimated 15s, so the denominator
+# is 119s against `codegen-build`'s same 25.
+PACED_BUDGET_SHARE_CEILING = 0.210
 
 # ── When each cost_s was measured ─────────────────────────────────
 #
@@ -565,7 +568,11 @@ COST_MEASURED: dict[str, str] = {
 # as the lane that runs the C++ W3C label and the BasicHTTP integration cases
 # in that configuration, priced at w3c-tests.yml's median. Its first run reads
 # it.
-UNMEASURED_COST_CEILING = 44
+# 44 -> 45 on 2026-12-09, the same direction: `formal-parse` arrived when the
+# modules the formal models read were judged before landing, read by SANY
+# alone, with a reading of SANY over docs/formal on a developer's machine for
+# its cost and no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 45
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

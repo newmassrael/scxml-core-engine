@@ -718,6 +718,15 @@ pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest
 same gate, and what such a repository writes is "A repository's own models and runs" below. The judge's own checks are
 the unit tests of `sce-build/src/formal`.
 
+`--units parse` makes no run: every module beside the manifest and every module of the semantics the judge carries is
+read by SANY alone, the parser TLC reads a model with, in a process of its own, as many at once as `--workers` says. A
+module SANY refuses is one every run that reads it answers 150 for, "SANY refused a module, so TLC checked nothing";
+SANY ends 0 after a semantic error, so its report, not its status, says so. Reading all of `docs/formal` takes seconds
+where the runs take minutes, so the gate `formal-parse` judges it on every push that changes a module or the judge,
+while the gate `formal-models` is audited after landing by `formal-models.yml` on a push to `main` and on its daily
+schedule. Until the gate `formal-parse`, a module TLC could not parse reached `main` twice, on 2026-12-04 and on
+2026-12-08, and was found only by that audit.
+
 A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
 under it, or `{"run", "module", "config"}`, the run and the module and the configuration Apalache reads in its place,

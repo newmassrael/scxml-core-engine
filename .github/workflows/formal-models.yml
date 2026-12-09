@@ -24,7 +24,9 @@ name: Formal Models
 # ## Why `ci_only` in the registry
 #
 # Exploring the largest configuration whole takes minutes, and a push set has five
-# for everything.
+# for everything. The job formal-parse is the gate of that name, which is not
+# `ci_only`: it reads every module the runs read with SANY alone and makes no
+# run, in seconds, so a push judges it before landing and this lane mirrors it.
 
 on:
   push:
@@ -43,6 +45,7 @@ on:
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-models.sh'
+      - 'scripts/gates/formal-parse.sh'
       - '.github/workflows/formal-models.yml'
   pull_request:
     branches: [ main ]
@@ -60,7 +63,18 @@ on:
       - 'scripts/gate'
       - 'scripts/gates/lib.sh'
       - 'scripts/gates/formal-models.sh'
+      - 'scripts/gates/formal-parse.sh'
       - '.github/workflows/formal-models.yml'
+  # A clock beside the change set. The lane is audited after landing (the gate
+  # formal-models is `ci_only`), and a run of main that ends red is read in the
+  # next round: from 2026-12-02 to 2026-12-08 every run of main ended red, and a
+  # new red, a Values.tla TLC could not parse, arrived among the old ones. A run
+  # of main every day gives the reader of main's runs a verdict that no push
+  # selected, and one the image and the tools fetched afresh give, even in a
+  # week no model changes. 16:29 UTC is 01:29 in Korea, off the hour GitHub
+  # schedules cluster on.
+  schedule:
+    - cron: '29 16 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -68,6 +82,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Every module the runs read, read by SANY alone and no run made: the gate
+  # formal-parse, which a push judges too, since it takes seconds where the
+  # runs take minutes (scripts/gates/formal-parse.sh).
+  formal-parse:
+    name: Formal Parse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # As the job below: `packages: write` for the image a run on main builds
+    # and pushes, `contents: read` for checkout.
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      # The image's home for this gate, where its `sce-codegen formal install`
+      # keeps the Java runtime, the TLC and the Apalache it admitted.
+      - name: Restore the Java runtime, TLC and Apalache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/sce-gate-containers/formal-parse/home/.cache/sce-formal
+            ~/.cache/sce-gate-containers/formal-parse/home/.local/apalache
+            ~/.cache/sce-gate-containers/formal-parse/home/.local/jre
+          key: tlc-apalache-parse-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
+
+      - name: Formal parse gate
+        run: scripts/gate formal-parse
+
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats
+
   # The runs and the inductive runs in three parts, one job each, spread by the
   # states each run records (`shard_runs` in sce-build/src/formal/models.rs,
   # whose unit test holds the parts to every run once); the symbolic runs are
