@@ -22462,6 +22462,25 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f5c9985a261347de","code":"obligation/cost-over-budget","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'pairs': the cost of a call is at most `7*|known|^2 + 3*|known| + 6` ticks, `|known|` = 4096 at this build's limits, 117452806 in all, past the default budget of an algorithm call, 2^24 = 16777216 — make the work it does smaller, or declare the budget it needs in its signature, <sce:budget ticks=\"N\"/> (docs/adr/0169, D2)","actual":"117452806"}"#,
             ),
+            // A deployment's budget of a reaction is judged where the
+            // deployment is read, at `generate` (docs/adr/0169, D2 item 5).
+            (
+                "forge/obligation-cost-over-budget-by-deployment",
+                ValidationError::ObligationCostOverBudget {
+                    subject: "machine 'macrostep_xor'".into(),
+                    what: "a macrostep".into(),
+                    term: "92".into(),
+                    at: String::new(),
+                    value: "92".into(),
+                    budget: "the reaction budget its deployment declares, 10".into(),
+                    remedy: "make the work a macrostep does smaller, or raise the deployment's \
+                             reaction_budget_ticks"
+                        .into(),
+                    by_deployment: true,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `92` ticks, 92 in all, past the reaction budget its deployment declares, 10 — make the work a macrostep does smaller, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)","actual":"92"}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
