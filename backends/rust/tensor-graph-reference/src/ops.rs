@@ -270,21 +270,21 @@ pub fn clamp(input: &Tensor, min_val: i64, max_val: i64) -> Result<Tensor, Inval
 }
 
 /// What MATMUL's check derives from its arguments, which its loop reads.
-struct MatmulPlan {
-    out_t: DType,
-    a_zp: i64,
-    b_zp: i64,
-    height: usize,
-    inner: usize,
-    width: usize,
-    output_batch_shape: Vec<usize>,
-    a_batch_shape: Vec<usize>,
-    b_batch_shape: Vec<usize>,
+pub(crate) struct MatmulPlan {
+    pub(crate) out_t: DType,
+    pub(crate) a_zp: i64,
+    pub(crate) b_zp: i64,
+    pub(crate) height: usize,
+    pub(crate) inner: usize,
+    pub(crate) width: usize,
+    pub(crate) output_batch_shape: Vec<usize>,
+    pub(crate) a_batch_shape: Vec<usize>,
+    pub(crate) b_batch_shape: Vec<usize>,
 }
 
 /// MATMUL's conditions on its arguments, in the order the specification
 /// states them, and what they derive.
-fn plan_matmul(
+pub(crate) fn plan_matmul(
     a: TensorType<'_>,
     b: TensorType<'_>,
     a_zp: &Tensor,
@@ -471,15 +471,15 @@ pub struct Rescale<'a> {
 }
 
 /// What RESCALE's check derives from its arguments, which its loop reads.
-struct RescalePlan {
-    channels: usize,
-    input_zp: i64,
-    output_zp: i64,
+pub(crate) struct RescalePlan {
+    pub(crate) channels: usize,
+    pub(crate) input_zp: i64,
+    pub(crate) output_zp: i64,
 }
 
 /// RESCALE's conditions on its arguments, in the order the specification
 /// states them, and what they derive.
-fn plan_rescale(
+pub(crate) fn plan_rescale(
     input: TensorType<'_>,
     out_t: DType,
     arguments: &Rescale<'_>,
@@ -691,7 +691,11 @@ pub fn rescale(input: &Tensor, out_t: DType, arguments: &Rescale<'_>) -> Result<
 
 /// ARGMAX's conditions on its arguments, in the order the specification
 /// states them, and the axis they admit.
-fn plan_argmax(input: TensorType<'_>, axis: i32, shape: &[usize]) -> Result<usize, Invalid> {
+pub(crate) fn plan_argmax(
+    input: TensorType<'_>,
+    axis: i32,
+    shape: &[usize],
+) -> Result<usize, Invalid> {
     let operator = Operator::Argmax;
     let in_t = input.dtype;
     if !matches!(in_t, DType::I8 | DType::I16) {
