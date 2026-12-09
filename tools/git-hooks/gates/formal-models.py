@@ -38,6 +38,11 @@
               # The machine whose properties the gate judges, each form held and
               # each broken on purpose (docs/adr/0115, D15).
               "sce-build/tests/fixtures/formal_properties/**",
+              # The tests a `#[ignore]` keeps out of the Rust lanes, which the
+              # first part runs with the pinned tools, and the fixture of event
+              # runs one of them judges (`run_ignored` in the gate's script).
+              "sce-build/tests/formal_judge.rs",
+              "sce-build/tests/fixtures/formal_events/**",
               "resources/403/**"],
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "
                "states), which takes minutes of a push that has five for everything. "
