@@ -553,6 +553,14 @@ pub struct ImportContext {
     /// import.
     #[serde(skip)]
     pub cost: Option<crate::forge::cost_term::ImportCost>,
+    /// For an imported algorithm whose C11 function takes a `<symbol>_work_t`
+    /// after its destination (docs/adr/0082, section 7,
+    /// [`crate::forge::model::AlgorithmModel::holds_work`]): it builds working
+    /// lists beside what it returns, or takes a list whole from a call. A C11
+    /// caller that takes its list whole holds that struct for it beside the
+    /// destination. `false` for every other import.
+    #[serde(skip)]
+    pub holds_work: bool,
 
     /// For an import the renderer holds to judge the body against but no
     /// backend's code spells, so that no include, `use` or import line names
@@ -2238,6 +2246,7 @@ fn resolve_single_import(
         may_fail: false,
         takes_map_seed: false,
         cost: None,
+        holds_work: false,
         unspelled: false,
         swift_unlowered: None,
         member_field_types: Vec::new(),
@@ -49626,10 +49635,15 @@ pub(crate) fn c11_algorithm_work_type(symbol: &str) -> String {
 /// The declaration of the struct `<symbol>_work_t` (docs/adr/0082, section 7):
 /// each working list of `m`'s body, `buffers`, as a list of its own bound, its
 /// elements in `items` and their count in `len` as a destination's list has
-/// them, in the order the body declares them. `None` where the body builds
-/// none: such an algorithm takes no parameter for it, and its header declares
-/// no such type. The result type stays what it was, so what a caller keeps of
-/// the answer, copies or queues holds nothing of the work that built it.
+/// them, in the order the body declares them; then, for each algorithm whose
+/// list the body takes whole into a list local
+/// ([`AlgorithmModel::lists_taken_whole`]), the destination the callee writes
+/// that list into and, where it takes one, the callee's own `<symbol>_work_t`
+/// ([`c11_taken_member`]), so the storage of every call the body makes is its
+/// caller's, however deep the calls go. `None` where the body holds neither:
+/// such an algorithm takes no parameter for it, and its header declares no
+/// such type. The result type stays what it was, so what a caller keeps of the
+/// answer, copies or queues holds nothing of the work that built it.
 fn c11_work_typedef(
     m: &AlgorithmModel,
     buffers: &std::collections::HashMap<String, AppendBufferDecl>,
@@ -49638,7 +49652,8 @@ fn c11_work_typedef(
     symbol: &str,
 ) -> Result<Option<String>, ForgeError> {
     let working = m.working_buffers();
-    if working.is_empty() {
+    let taken = m.lists_taken_whole();
+    if working.is_empty() && taken.is_empty() {
         return Ok(None);
     }
     let mut members = String::new();
@@ -49663,9 +49678,40 @@ fn c11_work_typedef(
             "    struct {{\n        {elem} items[{cap}];\n        size_t len;\n    }} {local};\n"
         ));
     }
+    // A call whose alias names no algorithm that returns a list is no list taken
+    // whole, and the lowering of its statement refuses it where it is written.
+    for alias in taken {
+        let Some(imp) = imports.iter().find(|imp| {
+            imp.alias == alias
+                && imp.is_callable_algorithm()
+                && imp
+                    .record_slots
+                    .as_ref()
+                    .and_then(|slots| slots.ret.as_ref())
+                    .and_then(CalleeSlot::list)
+                    .is_some()
+        }) else {
+            continue;
+        };
+        let callee = imp.qualified_call.as_str();
+        let work = if imp.holds_work {
+            format!("        {} work;\n", c11_algorithm_work_type(callee))
+        } else {
+            String::new()
+        };
+        members.push_str(&format!(
+            "    struct {{\n        {} list;\n{work}    }} {};\n",
+            c11_list_destination_type(callee),
+            c11_taken_member(alias)
+        ));
+    }
+    if members.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(format!(
         "/* docs/adr/0082, section 7: the working lists `{symbol}` builds beside its output, \
-         held by its caller,\n   whose storage is where each list's bound is. */\n\
+         and the storage of each call it takes a list from whole,\n   held by its caller, whose \
+         storage is where each list's bound is. */\n\
          typedef struct {{\n{members}}} {};\n\n",
         c11_algorithm_work_type(symbol)
     )))
@@ -54511,17 +54557,20 @@ fn algorithm_call_target<'a>(
 /// value of an `<sce:assign>` to a list local
 /// (`<sce:assign target="xs" expr="Tail(given)"/>`): the callee, the list it
 /// returns, and each argument as written.
-struct WholeListCall<'i> {
-    imp: &'i ImportContext,
-    returned: &'i crate::forge::types::ListParam,
-    args: Vec<String>,
+pub(crate) struct WholeListCall<'i> {
+    pub(crate) imp: &'i ImportContext,
+    pub(crate) returned: &'i crate::forge::types::ListParam,
+    pub(crate) args: Vec<String>,
 }
 
 /// The call the expression `expr` is, when it is, whole, a call of an imported
 /// algorithm that returns a list, on a backend that hands one from one
 /// algorithm to another ([`CalleeSlot::List`]); `None` for any other
 /// expression, which the assignment lowers as it lowers any value.
-fn whole_list_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<WholeListCall<'i>> {
+pub(crate) fn whole_list_call<'i>(
+    expr: &str,
+    imports: &'i [ImportContext],
+) -> Option<WholeListCall<'i>> {
     let written = expr.trim();
     let ast = expr::parse_to_ast(written).ok()?;
     let expr::ExprKind::Call { callee, args, .. } = &ast.kind else {
@@ -54551,29 +54600,27 @@ fn whole_list_call<'i>(expr: &str, imports: &'i [ImportContext]) -> Option<Whole
     })
 }
 
-/// The list local `target` taking whole the list the call `call` returns
-/// (SCE_FORGE.md §4.12; docs/adr/0082). The callee writes its list into a
-/// destination this body holds for the call, its own type, and the local is
-/// emptied and takes each element of it. The returned list fits the local's
-/// type (docs/adr/0086, section 5.1), its element the local's and its bound at
-/// most the local's, so the copy cannot pass the local's bound; one that does
-/// not fit is refused at the build. The callee declares `may-fail`, the one
-/// shape in which a list that cannot be built is returned, and the body
-/// receives the failure and passes it on, so the call stands only in a body
-/// that declares `may-fail` itself. Each argument is lowered as a
-/// `<sce:call>`'s is. Rust alone hands a list across
-/// ([`crate::forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]).
-fn lower_whole_list_call(
-    ctx: &AlgorithmLowerCtx<'_>,
-    type_ctx: &crate::forge::types::TypeCtx<'_>,
+/// The one judgment of a list taken whole from a call (SCE_FORGE.md §4.12,
+/// "Where a list crosses"), asked by every lane that lowers the call, the
+/// Interpreter's included, and by the model of the body, so the verdict does
+/// not depend on who asked: the list local `local`, of the declared type
+/// `declared`, takes whole the list `call` returns, written `rhs`. The
+/// callee declares `may-fail`, the one shape in which a list that cannot be
+/// built is returned, and the body receives the failure and passes it on, so
+/// the call stands only in a body that declares `may-fail` itself; it takes as
+/// many arguments as the callee declares parameters; and the returned list
+/// fits the local's type (docs/adr/0086, section 5.1), its element the local's
+/// and its bound at most the local's, so the list cannot pass the local's
+/// bound where it lands. A list of any other shape is refused where it is
+/// written.
+pub(crate) fn judge_whole_list_call(
     call: &WholeListCall<'_>,
-    target: &str,
+    local: (&str, &AlgorithmValueType),
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
     rhs: (&str, Option<&crate::attribute_spelling::AttributeSpelling>),
-    pad: &str,
-) -> Result<String, ForgeError> {
-    use crate::generator::Language;
+) -> Result<(), ForgeError> {
+    let (name, declared) = local;
     let (rhs, rhs_spelling) = rhs;
-    let name = target.trim();
     let whole = rhs.trim();
     let alias = call.imp.alias.as_str();
     let site = ExpressionSite::new(rhs, rhs_spelling);
@@ -54587,12 +54634,6 @@ fn lower_whole_list_call(
         at.place(refusal)
     };
     let pipeline = |what: String| -> ForgeError { GenerateError::InvalidConfig(what).into() };
-    if ctx.lang != Language::Rust {
-        return Err(pipeline(format!(
-            "`{whole}`, a list taken whole from a call, reached a backend that hands no list \
-             from one algorithm to another"
-        )));
-    }
     if !call.imp.may_fail {
         return Err(refuse(format!(
             "`{whole}`, the list `{alias}` returns, taken whole into `{name}`, where `{alias}` \
@@ -54625,11 +54666,7 @@ fn lower_whole_list_call(
             crate::forge::expression_site::WrittenAt::attribute(rhs_spelling).place(refusal),
         );
     }
-    let decl = ctx
-        .append_buffers
-        .get(name)
-        .ok_or_else(|| pipeline(format!("`{name}` is no list local the body declares")))?;
-    let held = algorithm_map_place(&decl.ty)
+    let held = algorithm_map_place(declared)
         .ok_or_else(|| pipeline(format!("the list local `{name}` states no bound")))?;
     let returned = call
         .returned
@@ -54645,54 +54682,193 @@ fn lower_whole_list_call(
              list is taken whole into a list local whose type it fits)",
             misfit.sentence(whole),
             call.returned.written,
-            decl.ty.as_attr()
+            declared.as_attr()
         )));
     }
-    let l = ctx.l;
-    let mut lowered = Vec::with_capacity(call.args.len() + 1);
+    Ok(())
+}
+
+/// Each argument of the call `call` ([`judge_whole_list_call`] admitted it),
+/// lowered for `target` as a `<sce:call>`'s is, a refusal placed in `rhs`, the
+/// expression the call is written as: a list lent by the place that holds it
+/// ([`expr::handed_list`]), a union by its name, every other value as the
+/// expression it is. After them, what every call of the callee is handed after
+/// its arguments: the seed this body derives for one that takes its caller's
+/// (docs/adr/0108, D8), and the storage of its own maps a C11 body holds for
+/// it ([`crate::forge::types::FuncSig::storage`]).
+pub(crate) fn whole_list_call_arguments(
+    call: &WholeListCall<'_>,
+    target: expr::ExprTarget,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &std::collections::HashMap<&str, &str>,
+    rhs: (&str, Option<&crate::attribute_spelling::AttributeSpelling>),
+) -> Result<Vec<String>, ForgeError> {
+    let alias = call.imp.alias.as_str();
+    let site = ExpressionSite::new(rhs.0, rhs.1);
+    let slots = call
+        .imp
+        .record_slots
+        .as_ref()
+        .ok_or_else(|| -> ForgeError {
+            GenerateError::InvalidConfig(format!("`{alias}` returns a list and has no signature"))
+                .into()
+        })?;
+    let mut lowered = Vec::with_capacity(call.args.len() + 2);
     for (arg, slot) in call.args.iter().zip(&slots.params) {
         let argument = match (slot.list(), slot.union()) {
-            (Some(param), _) => expr::transpile_list_argument(
-                arg,
-                l.expr_target(),
-                type_ctx,
-                ctx.renames,
-                alias,
-                param,
-            ),
+            (Some(param), _) => {
+                expr::transpile_list_argument(arg, target, type_ctx, renames, alias, param)
+            }
             (None, Some(param)) => {
-                expr::transpile_union_argument(arg, l.expr_target(), type_ctx, alias, param)
+                expr::transpile_union_argument(arg, target, type_ctx, alias, param)
             }
             (None, None) => expr::transpile_argument(
                 arg,
-                l.expr_target(),
+                target,
                 type_ctx,
-                ctx.renames,
+                renames,
                 expr::Expected::Slot(slot.inferred()),
             ),
         }
         .map_err(|refusal| site.place(refusal))?;
         lowered.push(argument);
     }
-    // docs/adr/0108, D8: a callee that takes its caller's seed is handed the
-    // one this body derives for it, as every other call of it is.
     lowered.extend(type_ctx.seeded_calls.get(alias).cloned());
-    let dest = "sce_dest";
-    lowered.push(format!("&mut {dest}"));
-    let local = l.local_id(name);
-    let taken = format!("sce_taken_{local}");
-    Ok(format!(
-        "{pad}let {taken} = {{\n\
-         {pad}    let mut {dest} = {};\n\
-         {pad}    {}({})?;\n\
-         {pad}    {dest}\n\
-         {pad}}};\n\
-         {pad}{local}.clear();\n\
-         {pad}{local}.extend_from_slice(&{taken})?;\n",
-        expr::RUST_LIST_DESTINATION,
-        call.imp.qualified_call,
-        lowered.join(", ")
-    ))
+    if let Some(storage) = type_ctx
+        .lookup_func(alias)
+        .and_then(|signature| signature.storage.as_ref())
+    {
+        lowered.extend(storage.handed.iter().cloned());
+    }
+    Ok(lowered)
+}
+
+/// The member of a C11 caller's `<symbol>_work_t` that holds, for the callee it
+/// imports as `alias`, the destination the callee writes the list it returns
+/// into and the working lists the callee builds beside it (docs/adr/0082,
+/// section 7; [`AlgorithmModel::lists_taken_whole`]).
+fn c11_taken_member(alias: &str) -> String {
+    format!("sce_call_{alias}")
+}
+
+/// The list local `target` taking whole the list the call `call` returns
+/// (SCE_FORGE.md §4.12; docs/adr/0082), judged by [`judge_whole_list_call`].
+/// The call is made before the local is written, so a local lent to the call
+/// is read as it was. Rust hands the callee a destination of the callee's own
+/// type and copies it into the local, and C11 one the caller's storage holds
+/// for the call, a member of its `<symbol>_work_t` beside the callee's own
+/// working lists ([`c11_taken_member`]), copying it into the local only where
+/// the call built it; neither copy can pass the local's bound, which the
+/// returned list fits. Every other backend takes the list the call answers, its
+/// failure passed on as each passes a failure of a call on
+/// ([`expr::pass_failure_on`]): C++, Go, Python and Swift give the local
+/// the list itself, and Kotlin, whose local is a `val` of a growable buffer,
+/// empties it and appends each element. A failure recorded on C++, C11 and
+/// Go is returned by the check after the statement.
+fn lower_whole_list_call(
+    ctx: &AlgorithmLowerCtx<'_>,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    call: &WholeListCall<'_>,
+    target: &str,
+    rhs: (&str, Option<&crate::attribute_spelling::AttributeSpelling>),
+    pad: &str,
+) -> Result<String, ForgeError> {
+    use crate::generator::Language;
+    let name = target.trim();
+    let decl = ctx.append_buffers.get(name).ok_or_else(|| -> ForgeError {
+        GenerateError::InvalidConfig(format!("`{name}` is no list local the body declares")).into()
+    })?;
+    judge_whole_list_call(call, (name, &decl.ty), type_ctx, rhs)?;
+    let l = ctx.l;
+    let mut lowered = whole_list_call_arguments(call, l.expr_target(), type_ctx, ctx.renames, rhs)?;
+    let callee = call.imp.qualified_call.as_str();
+    let local = decl.named(l, name);
+    Ok(match ctx.lang {
+        Language::Rust => {
+            let dest = "sce_dest";
+            lowered.push(format!("&mut {dest}"));
+            let taken = format!("sce_taken_{local}");
+            format!(
+                "{pad}let {taken} = {{\n\
+                 {pad}    let mut {dest} = {};\n\
+                 {pad}    {callee}({})?;\n\
+                 {pad}    {dest}\n\
+                 {pad}}};\n\
+                 {pad}{local}.clear();\n\
+                 {pad}{local}.extend_from_slice(&{taken})?;\n",
+                expr::RUST_LIST_DESTINATION,
+                lowered.join(", ")
+            )
+        }
+        Language::C11 => {
+            let member = format!("{C11_WORK}->{}", c11_taken_member(&call.imp.alias));
+            let dest = format!("{member}.list");
+            lowered.push(format!("&{dest}"));
+            if call.imp.holds_work {
+                lowered.push(format!("&{member}.work"));
+            }
+            lowered.push("&sce_failure_".to_string());
+            format!(
+                "{pad}if ({callee}({})) {{\n\
+                 {pad}    for (size_t sce_copied_ = 0u; sce_copied_ < {dest}.len; ++sce_copied_) {{\n\
+                 {pad}        {local}.items[sce_copied_] = {dest}.items[sce_copied_];\n\
+                 {pad}    }}\n\
+                 {pad}    {local}.len = {dest}.len;\n\
+                 {pad}}}\n",
+                lowered.join(", ")
+            )
+        }
+        Language::Go => {
+            let elem = decl.ty.list_elem().ok_or_else(|| -> ForgeError {
+                GenerateError::InvalidConfig(format!("`{name}` is no list local")).into()
+            })?;
+            let spelled = ListSpelling::new(l, elem, ctx.imports)?;
+            format!(
+                "{pad}{local} = {}\n",
+                expr::go_take(
+                    &format!("[]{}", spelled.elem_name),
+                    &format!("{callee}({})", lowered.join(", "))
+                )
+            )
+        }
+        Language::Kotlin => {
+            let elem = decl.ty.list_elem().ok_or_else(|| -> ForgeError {
+                GenerateError::InvalidConfig(format!("`{name}` is no list local")).into()
+            })?;
+            let taken = expr::pass_failure_on(
+                l.expr_target(),
+                callee,
+                &format!("{callee}({})", lowered.join(", ")),
+                crate::forge::types::InferredType::Unknown,
+            )
+            .map_err(|refusal| -> ForgeError { refusal.into() })?;
+            // A list of records builds in an `ArrayList`, which takes the list the
+            // call answers whole; one of numbers or `bool`s in a `SceListBuf`, which
+            // takes each element of the primitive array it answers.
+            let filled = if ListSpelling::new(l, elem, ctx.imports)?.is_record() {
+                format!("{pad}    {local}.addAll(sce_taken)\n")
+            } else {
+                format!("{pad}    for (sce_element in sce_taken) {local}.add(sce_element)\n")
+            };
+            format!(
+                "{pad}kotlin.run {{\n\
+                 {pad}    val sce_taken = {taken}\n\
+                 {pad}    {local}.clear()\n\
+                 {filled}\
+                 {pad}}}\n"
+            )
+        }
+        Language::Cpp | Language::Python | Language::Swift => {
+            let taken = expr::pass_failure_on(
+                l.expr_target(),
+                callee,
+                &format!("{callee}({})", lowered.join(", ")),
+                crate::forge::types::InferredType::Unknown,
+            )
+            .map_err(|refusal| -> ForgeError { refusal.into() })?;
+            format!("{pad}{local} = {taken}{}\n", statement_terminator(ctx.lang))
+        }
+    })
 }
 
 /// The append to the buffer `local` of the text or the byte string the call
@@ -58442,7 +58618,7 @@ fn render_algorithm(
     // builds beside its output, which its caller holds and hands after the
     // destination, and before the failure record a `may-fail` one takes last;
     // none for a body that builds none, and none on any other backend.
-    let c11_work_param = (lang == Language::C11 && !m.working_buffers().is_empty())
+    let c11_work_param = (lang == Language::C11 && m.holds_work())
         .then(|| format!("{} *{C11_WORK}", c11_algorithm_work_type(&primary_symbol)));
     // docs/adr/0210, D8: the destination of a Rust algorithm that returns a
     // text or a byte string, which its body is written against as a part of a
@@ -58575,6 +58751,42 @@ fn render_algorithm(
     } else {
         String::new()
     };
+    // SCE_FORGE.md §4.12, "Where a list crosses": a list local Kotlin builds in
+    // a `SceListBuf` is lent to another algorithm's list parameter as the
+    // primitive array that parameter is, and a C11 list local, held in its
+    // caller's storage, as the view a parameter is over the items held there
+    // ([`crate::forge::types::TypeCtx::lent_lists`]). Every other list local is
+    // lent as the place it is.
+    for (name, decl) in &append_buffers {
+        let Some(elem) = decl.ty.list_elem() else {
+            continue;
+        };
+        if !matches!(lang, Language::Kotlin | Language::C11) {
+            continue;
+        }
+        let spelled = ListSpelling::new(&l, elem, imports)?;
+        let lent = match lang {
+            // The buffer [`ListSpelling::declare`] declares for numbers and
+            // `bool`s; a record's `ArrayList` is the `List` a parameter is.
+            Language::Kotlin if !spelled.is_record() => {
+                format!("{}.{}()", l.local_id(name), spelled.kotlin_to_array())
+            }
+            Language::C11 => {
+                let held = decl.named(&l, name);
+                format!(
+                    "({}){{ .data = {held}.items, .len = {held}.len }}",
+                    spelled.param_type()
+                )
+            }
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::Swift => continue,
+        };
+        type_ctx.lent_lists.insert(name.clone(), lent);
+    }
     let rust_text_buffer = text_buffer.as_ref().filter(|_| lang == Language::Rust);
     // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
     // the caller's `SceString<M, SceStorage>`, a parameter after the declared
@@ -59699,7 +59911,7 @@ fn render_algorithm_test_vector_sidecar(
     // an algorithm that builds none, whose call takes no such parameter.
     ctx.insert(
         "work_type".into(),
-        if lang == Language::C11 && !m.working_buffers().is_empty() {
+        if lang == Language::C11 && m.holds_work() {
             c11_algorithm_work_type(&primary_symbol)
         } else {
             String::new()
@@ -61676,6 +61888,7 @@ mod tests {
             may_fail: false,
             takes_map_seed: false,
             cost: None,
+            holds_work: false,
             unspelled: false,
             swift_unlowered: None,
             member_field_types: Vec::new(),
@@ -62645,6 +62858,7 @@ mod tests {
                 may_fail: false,
                 takes_map_seed: false,
                 cost: None,
+                holds_work: false,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
@@ -62743,6 +62957,7 @@ mod tests {
                 may_fail: false,
                 takes_map_seed: false,
                 cost: None,
+                holds_work: false,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),

@@ -6918,6 +6918,37 @@ impl AlgorithmModel {
         working
     }
 
+    /// The alias of each algorithm whose list the body takes whole into a list
+    /// local, `<sce:assign target="xs" expr="Tail(given)"/>` (SCE_FORGE.md §4.12,
+    /// "Where a list crosses"), once each, in document order. A list local
+    /// takes a value whole from a call alone, which the judge of the body holds
+    /// it to. C11 holds the callee's destination, and the working lists the
+    /// callee builds beside it, in the struct of the caller's own working lists
+    /// (docs/adr/0082, section 7).
+    pub fn lists_taken_whole(&self) -> Vec<&str> {
+        let mut buffers = Vec::new();
+        let mut returned = Vec::new();
+        collect_buffers_and_returns(&self.body, &mut buffers, &mut returned);
+        let lists: Vec<&str> = buffers
+            .iter()
+            .filter(|(_, ty)| ty.list_elem().is_some())
+            .map(|(name, _)| *name)
+            .collect();
+        let mut callees = Vec::new();
+        collect_lists_taken_whole(&self.body, &lists, &mut callees);
+        callees
+    }
+
+    /// Whether a C11 caller hands the body a struct of the storage it works in
+    /// beside its output (docs/adr/0082, section 7): its working lists
+    /// ([`Self::working_buffers`]) and what each list it takes whole from a
+    /// call is built in ([`Self::lists_taken_whole`]). A body that holds
+    /// neither takes no parameter for it; a conformance harness and a machine
+    /// ask the same question to hand it.
+    pub fn holds_work(&self) -> bool {
+        !self.working_buffers().is_empty() || !self.lists_taken_whole().is_empty()
+    }
+
     /// Every text buffer the body declares, at any depth, in document order
     /// ([`is_text_buffer`], docs/adr/0184, D3): what a lane that builds no
     /// text in a buffer refuses the algorithm by, and what the body's scope
@@ -7150,6 +7181,57 @@ pub fn output_buffer_of<'a>(
         .into_iter()
         .find(|name| candidates.contains(name))
         .or_else(|| candidates.first().copied())
+}
+
+/// The alias each `<sce:assign>` of `stmts` calls whose target is one of the
+/// list locals `lists`, onto `into` once each, in document order, nested
+/// bodies included ([`AlgorithmModel::lists_taken_whole`]).
+fn collect_lists_taken_whole<'a>(
+    stmts: &'a [AlgorithmStmt],
+    lists: &[&str],
+    into: &mut Vec<&'a str>,
+) {
+    for s in stmts {
+        match s {
+            AlgorithmStmt::Assign { target, expr, .. } if lists.contains(&target.trim()) => {
+                if let Some(callee) = called_alias(expr) {
+                    if !into.contains(&callee) {
+                        into.push(callee);
+                    }
+                }
+            }
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_lists_taken_whole(then_body, lists, into);
+                if let Some(else_body) = else_body {
+                    collect_lists_taken_whole(else_body, lists, into);
+                }
+            }
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                collect_lists_taken_whole(body, lists, into);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The name `expr` calls when it is, whole, a call of a bare name,
+/// `<name>(...)`, read by the parser every lane reads the call with
+/// (`whole_list_call` in `crate::forge::generator`); `None` for any other
+/// expression.
+fn called_alias(expr: &str) -> Option<&str> {
+    let written = expr.trim();
+    let ast = crate::forge::expr::parse_to_ast(written).ok()?;
+    let crate::forge::expr::ExprKind::Call { callee, .. } = &ast.kind else {
+        return None;
+    };
+    let crate::forge::expr::ExprKind::Ident(_) = &callee.kind else {
+        return None;
+    };
+    written.get(callee.span.clone()?)
 }
 
 /// Every buffer local `stmts` declares, with its type, and every name a

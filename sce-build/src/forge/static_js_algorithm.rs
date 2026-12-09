@@ -96,8 +96,9 @@ use crate::forge::const_fold::{self, ConstSite, ConstValue};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::generator::{
-    judge_text_write, AlgorithmTypes, ImportContext, RecordField, RecordImport, TextRefusal,
-    TextSource, TEXT_WRITE_SOURCES,
+    judge_text_write, judge_whole_list_call, whole_list_call, whole_list_call_arguments,
+    AlgorithmTypes, ImportContext, RecordField, RecordImport, TextRefusal, TextSource,
+    TEXT_WRITE_SOURCES,
 };
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, AlgorithmValueType,
@@ -400,6 +401,9 @@ enum BufferElement<'a> {
 struct Buffer<'a> {
     capacity: u32,
     element: BufferElement<'a>,
+    /// The type the local declares, which a list taken whole from a call is
+    /// held to ([`judge_whole_list_call`]).
+    declared: &'a AlgorithmValueType,
 }
 
 /// Every buffer local of `stmts`, nested bodies included, by name.
@@ -439,7 +443,14 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                     | AlgorithmValueType::Inductive { .. } => None,
                 };
                 if let Some(element) = element {
-                    out.insert(name, Buffer { capacity, element });
+                    out.insert(
+                        name,
+                        Buffer {
+                            capacity,
+                            element,
+                            declared: sce_type,
+                        },
+                    );
                 }
             }
             AlgorithmStmt::If {
@@ -951,8 +962,39 @@ impl Body<'_> {
                     lowered(init, InferredType::Record(record.id))?
                 )
             }
-            AlgorithmStmt::Assign { target, expr, .. } => {
+            AlgorithmStmt::Assign {
+                target,
+                expr,
+                expr_spelling,
+                ..
+            } => {
                 let target = target.trim();
+                // A list local takes whole the list an imported algorithm
+                // returns (SCE_FORGE.md §4.12, "Where a list crosses"), judged as
+                // every lane judges it: the array the call answers, which no
+                // algorithm changes in place, since an append writes the local
+                // again ([`whole_list_call`]).
+                if let Some((buffer, call)) = self
+                    .buffers
+                    .get(target)
+                    .filter(|buffer| buffer.declared.list_elem().is_some())
+                    .zip(whole_list_call(expr, self.imports.contexts()))
+                {
+                    let rhs = (expr.as_str(), expr_spelling.as_ref());
+                    judge_whole_list_call(&call, (target, buffer.declared), self.ctx, rhs)?;
+                    let args = whole_list_call_arguments(
+                        &call,
+                        ExprTarget::Js,
+                        self.ctx,
+                        self.renames,
+                        rhs,
+                    )?;
+                    return Ok(format!(
+                        "{target} = {}({});",
+                        call.imp.qualified_call,
+                        args.join(", ")
+                    ));
+                }
                 // A field of a record is the record, written again with that
                 // field changed; a field of the present value of an optional
                 // record (`x.value.f`, written where a test proves it present) is

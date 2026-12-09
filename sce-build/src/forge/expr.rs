@@ -2192,7 +2192,7 @@ pub(crate) fn transpile_list_argument(
     let mut ast = parse_to_ast(written)?;
     infer_types(&mut ast, ctx);
     let path = judge_list_argument(&ast, callee, param, ctx, written)?;
-    Ok(handed_list(target, &path, ast.ty, renames))
+    Ok(handed_list(target, &path, ast.ty, renames, ctx))
 }
 
 /// How `target` lends the list a caller holds at `path`, typed `ty`, to a
@@ -2200,17 +2200,23 @@ pub(crate) fn transpile_list_argument(
 /// not write it. A Rust list parameter is a slice already and is handed as it
 /// is; a list local (`BoundedList<T, N, SceStorage>`) and the list field of a record
 /// (`BoundedList<T, N>`) are lent as the slice of the elements they hold, the
-/// one type a list parameter is on every Rust slot. A record's field is spelled
-/// as the body reads it ([`rename_identifiers`]), every other place as its
-/// local. Only Rust hands a list from one algorithm to another
-/// ([`crate::forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]); every
-/// other target names the place as it holds it.
+/// one type a list parameter is on every Rust slot. A list local a backend
+/// holds in another type than its parameters take, Kotlin's `SceListBuf` and
+/// C11's list in its caller's storage, is lent as the backend that renders the
+/// body spelled it ([`TypeCtx::lent_lists`]); every other place is handed as
+/// it is held, the type a list parameter is on its backend (a C++ `std::vector`
+/// becomes the `Span` it is lent to). A record's field is spelled as the body
+/// reads it ([`rename_identifiers`]), every other place as its local.
 pub(crate) fn handed_list(
     target: ExprTarget,
     path: &str,
     ty: InferredType,
     renames: &HashMap<&str, &str>,
+    ctx: &TypeCtx<'_>,
 ) -> String {
+    if let Some(lent) = ctx.lent_lists.get(path) {
+        return lent.clone();
+    }
     let held = renames.get(path).map_or_else(
         || target.local_spelling(path),
         |spelled| (*spelled).to_string(),
@@ -2256,7 +2262,7 @@ fn lower_list_arguments(
         let Some(path) = place_path(arg) else {
             continue;
         };
-        arg.kind = ExprKind::Raw(handed_list(target, &path, arg.ty, renames));
+        arg.kind = ExprKind::Raw(handed_list(target, &path, arg.ty, renames, ctx));
     }
 }
 
@@ -3768,9 +3774,10 @@ pub(crate) fn slot_admits(slot: InferredType, got: InferredType) -> bool {
 /// slot the caller cannot fill (`slot` names it: "returns `list<int64>`",
 /// "takes record:Hlc `a`", "returns union:Shape"), under either form — an
 /// expression's `days(n)` or a `<sce:call target="days">`, from where no such
-/// call is admitted. A list crosses only the host boundary; a record the host
-/// boundary and an algorithm's call of another algorithm (SCE_FORGE.md
-/// §4.12); a union the host boundary and an algorithm's call that hands one
+/// call is admitted. A list and a record cross the host boundary and an
+/// algorithm's call of another algorithm (SCE_FORGE.md §4.12), a returned list
+/// only into a list local that takes it whole; a union the host boundary and an
+/// algorithm's call that hands one
 /// by name to a parameter, since no place of an algorithm takes whole a union
 /// a call answers (docs/adr/0092, "Decided while handing a union from one
 /// algorithm to another"). One text for both forms, so the two read alike.
@@ -3779,9 +3786,8 @@ pub(crate) fn host_only_call(target: &str, slot: &str, observed: Option<String>)
         construct: format!(
             "a call to algorithm `{target}`, which {slot} \
              (a host calls such an algorithm; another algorithm calls one that takes \
-             a list on Rust alone, one that returns a list there only as the whole \
-             value an <sce:assign> to a list local takes, and none that returns a \
-             union)"
+             a list, one that returns a list only as the whole value an <sce:assign> \
+             to a list local takes, and none that returns a union)"
         ),
         observed,
     }
@@ -15819,7 +15825,7 @@ pub(crate) fn pass_failure_on(
                     observed: None,
                 });
             };
-            format!("scealgorithm.Take[{value}](&sceFailure)({call})")
+            go_take(&value, call)
         }
         // The callee throws its failure, which is the caller's by `try` alone: no
         // value of any type stands where it failed (docs/adr/0099), so a call that
@@ -15832,6 +15838,15 @@ pub(crate) fn pass_failure_on(
         // does, and the Interpreter answers that with `error.execution`.
         ExprTarget::Js => call.to_string(),
     })
+}
+
+/// The Go value of type `value` the `may-fail` call `call` answers, its
+/// failure recorded in the body's `sceFailure` (SCE_FORGE.md §3.4.1), which
+/// the check after the statement returns: the one spelling of a call whose
+/// failure a Go body passes on, an expression's and a list taken whole by a
+/// list local alike.
+pub(crate) fn go_take(value: &str, call: &str) -> String {
+    format!("scealgorithm.Take[{value}](&sceFailure)({call})")
 }
 
 /// The Go spelling of a type a function literal can return, or `None` for a

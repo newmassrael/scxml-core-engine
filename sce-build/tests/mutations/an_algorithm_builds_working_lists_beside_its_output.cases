@@ -134,11 +134,11 @@ edit("sce-build/src/forge/generator.rs",
      "            l.local_id(name)\n")
 PY
 
-# Every C11 algorithm takes a work, one that builds no working list among them,
-# whose header declares no type for it.
+# Every C11 algorithm takes a work, one that builds no working list and takes
+# no list whole from a call among them, whose header declares no type for it.
 mutation_case "a C11 algorithm that builds no working list takes a work all the same" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "(lang == Language::C11 && !m.working_buffers().is_empty())",
+     "(lang == Language::C11 && m.holds_work())",
      "(lang == Language::C11)")
 PY
 

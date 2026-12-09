@@ -578,10 +578,25 @@ pub const ALGORITHM_UNION_BACKENDS: &[Language] = &[
 /// parameter declares (docs/adr/0086, section 5.1); and a
 /// list the callee returns is taken whole by an `<sce:assign>` to a list local
 /// whose type it fits, in a body that receives the failure of a callee that
-/// declares `may-fail`. A backend joins this list in the change that gives it
-/// those spellings. On a backend not listed, such a call is refused where it is
-/// written, naming the list slot (`expression/unsupported-construct`).
-pub const ALGORITHM_LIST_CALL_BACKENDS: &[Language] = &[Language::Rust];
+/// declares `may-fail`. Each backend lends a list the way its parameter holds
+/// one (`expr::handed_list`) and takes a returned one whole into the local it
+/// declares (`lower_whole_list_call`): Rust and C11 through a destination the
+/// caller holds for the call (docs/adr/0082, section 7, C11's in the struct of
+/// the caller's own working storage), every other backend as the value the
+/// call answers. The Interpreter, whose imports are read in Kotlin's words
+/// (`static_js_algorithm`), hands a list as Kotlin does. A backend joins this
+/// list in the change that gives it those spellings. On a backend not listed,
+/// such a call is refused where it is written, naming the list slot
+/// (`expression/unsupported-construct`).
+pub const ALGORITHM_LIST_CALL_BACKENDS: &[Language] = &[
+    Language::Rust,
+    Language::Cpp,
+    Language::Kotlin,
+    Language::Go,
+    Language::Swift,
+    Language::Python,
+    Language::C11,
+];
 
 /// The backends on which an algorithm takes a record whose schema holds a list
 /// of numbers, `bool`s or records (docs/adr/0086, section 7.3), as a parameter
