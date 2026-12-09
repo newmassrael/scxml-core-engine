@@ -507,6 +507,9 @@ add_executable(comprehensive_interactive_test
     w3c/ComprehensiveInteractiveTest.cpp
     w3c/InteractiveRestoreFidelityTest.cpp
     w3c/InteractiveTestRunner.cpp
+    # The manual fixtures' verdicts, which judge a document refused at load
+    # (test 301 must be refused) as the W3C runner does.
+    w3c/ManualVerification.cpp
     w3c/impl/SnapshotComparator.cpp
     w3c/impl/TXMLConverter.cpp
     w3c/impl/TestMetadataParser.cpp
@@ -569,8 +572,9 @@ add_dependencies(comprehensive_interactive_test sce_runtime)
 # main tree, `w3c-wasm` in each emscripten tree) run the interactive suite as
 # one more test of the label, and a shard that holds it builds it. It writes
 # GoogleTest's XML report into a run directory of its own, from which the gates
-# read how many of its cases passed (a fixture it cannot load is a skip, not a
-# failure, so its exit status alone would pass a suite that loaded none).
+# read how many of its cases passed (a selection that names fewer fixtures than
+# the registry lists exits 0 on the fewer, so its exit status alone would pass
+# a suite that ran none).
 file(MAKE_DIRECTORY "${W3C_RUNS_DIR}/interactive")
 add_test(NAME ComprehensiveInteractiveTests
     COMMAND comprehensive_interactive_test "--gtest_output=xml:${W3C_RUNS_DIR}/interactive/gtest.xml"
