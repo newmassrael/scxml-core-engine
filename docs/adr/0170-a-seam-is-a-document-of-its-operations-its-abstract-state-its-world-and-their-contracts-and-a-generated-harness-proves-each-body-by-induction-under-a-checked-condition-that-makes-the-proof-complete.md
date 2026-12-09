@@ -2035,11 +2035,13 @@ value that may be absent".
    |---|---|---|
    | Rust | `&BoundedList<T, N, Inline>`, made by `BoundedList::widened` | the same of the seam's text type, each text made by `SceString::widened` |
    | C11 | the header's `<seam>_<elem>_list_<N>_t` by its address, filled element by element | the same, each text through the function that fills its buffer |
-   | C++, through the entry | `const T *<p>, size_t sce_seam_len_<p>` | `const char *const *<p>, size_t sce_seam_len_<p>` |
+   | C++, through the entry | `const T *<p>, size_t sce_seam_len_<p>` | the entry takes `const char *const *<p>, size_t sce_seam_len_<p>`; no C++ machine holds such a list |
 
    The entry fills the struct the checked call takes element by element, no further than the count given or the
-   struct's bound. The C++ machine copies the integers into a `std::vector<T>` for the call and hands over the
-   characters of each text of the list variable, which no statement writes while the call is made.
+   struct's bound. The C++ machine copies the integers into a `std::vector<T>` for the call. It holds no list of
+   texts (ADR 0086, section 7.3: the C++ lowering refuses such a variable by name), so a C++ statechart that would
+   hand one over is refused on its variable before any call is read, and the entry's form of a list of texts serves
+   a caller written in another language.
 
    What a call still owes is refused on the call. Three values that may be absent are refused in words of their own
    ("of the values that may be absent a call carries a bool and an integer, and a text where an operation answers
