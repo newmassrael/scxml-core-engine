@@ -2967,13 +2967,25 @@ impl StaticData {
                 // document's own name for the enum
                 // ([`crate::forge::event_schema_check::name_schema_enums`]),
                 // a name that scope does not hold, so a field is read from
-                // the record, type and scope together. A schema no record of
-                // the document is of is read in the document's own scope.
+                // the record, type and scope together. An event a link's
+                // table posts carries a standard record the document imports
+                // under an alias of its own, typed by the posted event's name
+                // (`crate::forge::link_dial`), so the record's lineage names
+                // the record's own event and the record is found by its
+                // document. A schema no record of the document is of is read
+                // in the document's own scope.
                 let record = model
                     .imported_type_scope
                     .records
                     .values()
-                    .find(|record| record.lineage.event == *event);
+                    .find(|record| record.lineage.event == *event)
+                    .or_else(|| {
+                        model
+                            .imported_records
+                            .iter()
+                            .find(|(_, imported)| imported.name == schema.name)
+                            .and_then(|(alias, _)| model.imported_type_scope.records.get(alias))
+                    });
                 let fields: Option<Vec<(String, Held)>> = match record {
                     Some(record) => record
                         .fields
