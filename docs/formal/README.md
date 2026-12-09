@@ -506,8 +506,15 @@ still assumes, and for each guarantee of the deployment its verdict and what it 
 at every size of it, by composition: ...`, within the bounds each machine it rests on was judged alone within, each
 named with its machine, and with no count of sessions and no most of a wire among them. A guarantee that rests on a
 discharge that does not stand is not judged, and so is one its machine breaks alone, since alone a machine is given
-every event its exploration names and its peers may give it fewer: the product is what finds a violation. Refused
-by name: a guarantee of the deployment that reads two machines, an `<sce:possible>`, an `<sce:recurs>` named as
+every event its exploration names and its peers may give it fewer: the product is what finds a violation. A
+guarantee of the deployment that reads several machines (D13) is an `<sce:always>` over each machine's states, its
+sends by where they go and their event, and the boolean `<data>` it publishes: the module states, as `Joined<n>`,
+that wherever every `<sce:always>` guarantee of those machines that reads no more than that and the counts of what
+crossed its interface holds, and what came of each event to a machine is at most what its one sender sent, the
+guarantee holds; it holds within the bounds those machines were judged alone within, and is not judged where one of
+their guarantees does not hold alone, where a discharge it rests on does not stand, or where the statement does not
+hold. Refused by name: a guarantee of the deployment that reads several machines in another form or reads an
+integer `<data>` or the data a send carries, an `<sce:possible>`, an `<sce:recurs>` named as
 the assumption of a discharge, a discharging guarantee of another form or one that reads more than what was sent,
 an event a member sends that its receiver takes by no transition, and a binding of `delivery: causal`; an event
 a member sends that its receiver's exploration gives none of is a problem of the declaration. The fixture's
@@ -517,7 +524,13 @@ a bell with no contract that tells the gate it was checked: `guard_properties.sc
 built with `hasty` breaks GUARD-1 in the product, and by composition breaks its own POST-1 alone, so the gate's
 assumption is discharged by nothing and neither guarantee of the deployment is judged; and with the bell left out
 of the members (`guard_composed_pair_exploration.scxml`) what it sends the gate is read by nothing, and neither is
-judged.
+judged. The fixture's `lend_deploy.yaml` runs a keeper that lends one thing and the holder it lends it to, and
+`lend_properties.scxml` promises that the keeper is never free while the holder holds it, a guarantee of the two
+that neither states of itself: it holds over the product (`lend_exploration.scxml`) and by composition
+(`lend_composed_exploration.scxml`), from the keeper's guarantee that while free it has lent no more often than the
+thing came back and the holder's that while holding it has handed it back fewer times than it was lent it; the
+holder built with `hasty` breaks it in the product, and by composition breaks its own guarantee alone, so the
+guarantee of the two is not judged.
 
 ## A machine's paths as its tests (D16)
 
