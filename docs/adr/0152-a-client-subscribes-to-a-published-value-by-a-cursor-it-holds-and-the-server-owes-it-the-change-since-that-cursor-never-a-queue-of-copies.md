@@ -583,6 +583,35 @@ Step 4, the build (2026-12-09).
 14. **A view with parameters is refused where the deployment names it** (`view/parameterized-view-subscribed`, ADR
     0194 D10), before what else the entry says is asked.
 
+Steps 5 and 6, the server and the client (2026-12-09).
+
+15. **The server keeps in memory only whether a client is due** (D5): a subscription is judged in the store under the
+    instance's incarnation, its audience and `max_subscriptions`, a number named twice in one request is judged
+    once, and the subscribes are taken out of the request before the host is told of it, so they are no envelope of
+    the session's. A binding that does not sign answers each `notSigned`, and one whose server was given no values
+    `notInAudience` (`backends/rust/mesh/src/https/server/subscriptions.rs`).
+16. **A response reads each session at one version** (`ValueStore::owed_together`), so the last page of a reset and
+    the unit that follows it are of one state; the value envelopes follow the mailbox in its budget, and the first
+    part goes even past it, as the mailbox's first envelope does. The wake of a held exchange is read after the wait
+    is armed, so a change between the two is not lost.
+17. **A machine's subscribe is the transport's before it is routed** (`Transport::subscribe`), so it takes no
+    sequence number and no retry of the router's; a transport that carries no subscription answers `None` and the
+    subscribe is sent as any event. What a subscription delivers reaches the endpoint as `LinkEvent::Notified`
+    and `Unsubscribed`, past the duplicate window, since the client core already took each value once. A refused
+    subscribe and an end the client did not ask for are row 2 with the reason's declared name.
+18. **The client's cursors are kept in memory** (`values::holding`), and a client started again is given each value
+    whole once more; the keeping of D7 across a restart, the browser shell (a page is no instance of an open
+    machine), and the proof of the holding rules in Verus are owed. A response's signature does not yet cover the
+    request's digest (`content-digest;req`): that crosses every client's signature base, and is owed with them.
+19. **Rust's arm of `mesh/codegen-subscriptions-unsupported` is turned** (item 11): the Rust host core generates a
+    machine that publishes or subscribes, and every other backend refuses it.
+20. **The server suite runs in the crate** (`backends/rust/mesh/src/https/server/value_suite.rs`), since a change is
+    told to the server as the pool tells it: 200 instances never listed, each subscribed to five values, told one
+    change within the hold, and a subscriber that stops polling delaying no other. Of step 5's list, the reader of one
+    byte at a time, the server killed between writes and restarted, a client absent past its floor, repeated and
+    reordered responses over the wire (held by `values::holding`'s tests alone), and the trace against the model are
+    owed.
+
 ## Sources
 
 - P. S. Almeida, A. Shoker and C. Baquero, "Delta state replicated data types", Journal of Parallel and Distributed

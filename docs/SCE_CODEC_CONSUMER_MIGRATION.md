@@ -7745,3 +7745,28 @@ Landing: the commit that adds this section. No generated tree moves.
   `CaughtUp`). **`ValueStore::owed` becomes a provided method** over it. A store written outside this repository
   implements `owed_together` in place of `owed`, and runs the kit's
   `a_session_is_owed_at_one_version_and_a_last_page_is_caught_up`.
+
+## A Rust server serves subscriptions and a Rust client carries them (ADR 0152, D3 to D7 and D9)
+
+Landing: the commits that add this section and the server and client it names. No generated tree moves: the
+peer tables already carry `subscribable` and `subscribed`.
+
+- **`mesh/codegen-subscriptions-unsupported` is no longer answered for Rust.** A machine that publishes values,
+  or whose instances may subscribe to them, is generated for Rust; every other backend still refuses it, with a
+  message that names the Rust host core as the one that serves it. A consumer that matched the old message text
+  reads the code instead.
+- **`HttpsServer::keep_subscriptions(values, machine)`** gives the server the values a publishing pool keeps
+  (`Pool::values`). A server not given them answers no subscription, and one that does not sign answers each
+  `notSigned`.
+- **`LinkEvent` gains `Notified(peer, value, data)` and `Unsubscribed(peer, value, why)`**, which
+  `link::deliver` hands to `Endpoint::peer_notified` and `Endpoint::peer_unsubscribed`: the machine is given
+  `field.notify.<value>`, and an end it did not ask for as row 2. A consumer that matches the enum exhaustively
+  adds the arms.
+- **`Transport` gains `subscribe(peer, ask: &ValueAsk)`**, provided, answering `None`: a transport that does
+  not carry a subscription leaves the endpoint to send the subscribe as any event, as before. `ValueAsk` is
+  `endpoint::ValueAsk`.
+- **`ClientSettings` gains `subscribed: Vec<Subscribed>`**, empty from `ClientSettings::new` and the link's
+  list from `ClientSettings::from_peer`. A consumer that builds one by its fields writes `Vec::new()` or
+  `..ClientSettings::new(..)`.
+- **`values::holding`** is what a client holds of each value it subscribes to (D7), public for a shell of another
+  platform; the browser shell subscribes to nothing, since a page is no instance of an open machine.
