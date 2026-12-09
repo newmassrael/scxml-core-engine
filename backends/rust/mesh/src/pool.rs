@@ -234,6 +234,7 @@ use crate::router::{payload_text, within, RouterError, Standing};
 use slot::{Door, Full, KeyLease};
 
 mod follow;
+mod reader;
 
 pub use follow::{FOLLOW_PAGE, FOLLOW_WINDOW, JOURNAL_ORIGIN_TYPE};
 
@@ -612,6 +613,14 @@ impl Input {
         }
     }
 
+    /// Make the input one the inbox's bound does not count: a row a reader hands past the bound
+    /// to a session whose envelopes wait for the reader of the journals (docs/adr/0116, D5).
+    fn uncount(&mut self) {
+        if let Input::Followed(entry) = self {
+            entry.counted = false;
+        }
+    }
+
     /// Whether the input is an envelope that waits for the pool's reader to pass a position above
     /// `mark` (docs/adr/0116, D5).
     fn waits_on_reader(&self, mark: u64) -> bool {
@@ -916,7 +925,7 @@ where
     /// The store the journals the machine follows are read from
     /// ([`Pool::follow_from`], docs/adr/0114, D4), and what its reader holds.
     journal: Option<Arc<dyn JournalStore>>,
-    reader: sync::Mutex<follow::Reader>,
+    reader: sync::Mutex<reader::Reader<follow::Entry>>,
     /// The reader's mark as the store last kept it (docs/adr/0116, D5): every entry at or below it
     /// was taken in by a durable checkpoint of its session. An envelope that carries a position
     /// at or below it is taken at once; one above it waits. Only rises.
@@ -1092,7 +1101,7 @@ where
             stopped: sync::AtomicBool::new(false),
             slots_made: AtomicU64::new(0),
             journal: None,
-            reader: sync::Mutex::new(follow::Reader::new()),
+            reader: sync::Mutex::new(reader::Reader::new()),
             read_mark: AtomicU64::new(0),
             awaiting: Mutex::new(BTreeSet::new()),
         })
