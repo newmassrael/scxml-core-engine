@@ -14,6 +14,7 @@
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
+- Built 2026-12-09: step 7's elementwise operators of PRO-INT ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -441,6 +442,28 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        `tensor_graph::check` admits the graph, and a graph it refuses leaves with the check's own diagnostic, so
        a set's account is whole (ADR 0169, D5).
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
+   - Built 2026-12-09: the elementwise operators of PRO-INT, the binary ones (ARITHMETIC_RIGHT_SHIFT, BITWISE_AND,
+     BITWISE_OR, BITWISE_XOR, INTDIV, LOGICAL_AND, LOGICAL_LEFT_SHIFT, LOGICAL_RIGHT_SHIFT, LOGICAL_OR, LOGICAL_XOR,
+     MAXIMUM, MINIMUM, MUL, SUB), the unary ones (ABS, BITWISE_NOT, CLZ, LOGICAL_NOT, NEGATE), SELECT and the
+     comparisons (EQUAL, GREATER, GREATER_EQUAL), in every mode PRO-INT gives them, ADD among them.
+     - The reference evaluator computes them as one family, `sce_tensor_graph_reference::Elementwise`: an operator
+       and the attribute or compile-time constants it reads (ARITHMETIC_RIGHT_SHIFT's `round`, MUL's `shift`,
+       NEGATE's zero points), checked in the order the specification states its conditions (the argument table, the
+       constants, the rank, the broadcast shape, NEGATE's zero points, the size) and computed element by element at
+       each input's broadcast index. A `REQUIRE` over the constants alone (MUL's shift from 0 to 63, and 0 unless
+       the product is of `i32_t`) is judged before the first element. ADD's `add` and `check_add` are this family's.
+     - The interval analysis holds each `REQUIRE` an element may fail (a divisor that may be 0, a quotient or a
+       difference that may leave its type, a shift outside the type's width, a shifted product of `i32_t` outside
+       it, a magnitude of the least value) to the bounds, from the corners of the inputs' intervals where the
+       operation is monotone in each input with the other held, and bounds a bitwise result by its operands' signs.
+     - The lowering's step is `Compute::Elementwise`, its `Operation` decided once: MUL's product of `i32_t`
+       truncated at shift 0 and rounded by its shift above it (a shift of 63 split so the sum stays in 64 bits),
+       NEGATE's zero points and clip. Each lane computes on its arguments widened to 64 bits, writes a right shift of
+       a value that may be negative as the floor where its language leaves it to the implementation, a quotient
+       rounded toward zero where its division floors, and the low bits a truncating operation keeps as the two's
+       complement of the type.
+     - The numerical harness holds every lane to `tensor_graph_elementwise`
+       (`tests/forge/resources/tensor_graph_elementwise.scxml`), every operator of the family at least once.
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 

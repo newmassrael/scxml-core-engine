@@ -1311,9 +1311,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "inputs and outputs are <data id sce:direction sce:type=\"tensor\" sce:dtype \
                  sce:shape>; operators are <sce:op operator output dtype shape> in static single \
                  assignment form, each argument an attribute of its TOSA name",
-                "the operators admitted are CONST, IDENTITY, RESHAPE, ADD, CLAMP, MATMUL, \
-                 RESCALE and ARGMAX (tensor-graph/operator-not-admitted); a zero point, a \
-                 multiplier and a shift are the outputs of a CONST \
+                "the operators admitted are CONST, IDENTITY, RESHAPE, CLAMP, MATMUL, RESCALE, \
+                 ARGMAX and the elementwise operators of PRO-INT, ADD, SUB, MUL, INTDIV, \
+                 MAXIMUM, MINIMUM, ABS, NEGATE, CLZ, SELECT, the bitwise, logical and \
+                 shift operators and the comparisons (tensor-graph/operator-not-admitted); \
+                 a zero point, a multiplier and a shift are the outputs of a CONST \
                  (tensor-graph/argument-not-constant)",
                 "a value is defined once (tensor-graph/value-redefined) and read below its \
                  definition (tensor-graph/graph-not-acyclic); each operator is held to TOSA's \
