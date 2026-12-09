@@ -6,7 +6,7 @@
 //! compile time constants, with no element of a variable input; a constant
 //! read from its bytes; and the names of TOSA 1.1.0 a graph admits (D2, D4).
 
-use sce_tensor_graph_reference::admission::{self, Admission, Role};
+use sce_tensor_graph_reference::admission::{self, Admission, AttributeType, Role};
 use sce_tensor_graph_reference::{
     check_add, check_argmax, check_clamp, check_constant, check_identity, check_matmul,
     check_rescale, check_reshape, Clause, DType, Invalid, Operator, Rescale, RoundingMode, Tensor,
@@ -325,4 +325,36 @@ fn the_compile_time_constants_of_an_operator_are_its_zero_points_multiplier_and_
         ["multiplier", "shift", "input_zp", "output_zp"]
     );
     assert!(constants(Operator::Add).is_empty());
+}
+
+#[test]
+fn an_attribute_is_of_the_type_its_argument_table_states() {
+    let of = |operator: Operator, name: &str| {
+        operator
+            .arguments()
+            .iter()
+            .find(|argument| argument.name == name)
+            .map(|argument| argument.role)
+    };
+    assert_eq!(
+        of(Operator::Clamp, "min_val"),
+        Some(Role::Attribute(AttributeType::InOut))
+    );
+    assert_eq!(
+        of(Operator::Argmax, "axis"),
+        Some(Role::Attribute(AttributeType::I32))
+    );
+    assert_eq!(
+        of(Operator::Rescale, "rounding_mode"),
+        Some(Role::Attribute(AttributeType::RoundingMode))
+    );
+    assert_eq!(
+        of(Operator::Rescale, "per_channel"),
+        Some(Role::Attribute(AttributeType::Bool))
+    );
+    assert_eq!(
+        of(Operator::Const, "values"),
+        Some(Role::Attribute(AttributeType::Values))
+    );
+    assert_eq!(of(Operator::Matmul, "A"), Some(Role::Input));
 }
