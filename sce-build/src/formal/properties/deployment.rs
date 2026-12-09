@@ -110,8 +110,8 @@ use super::refinement::ModuleFacts;
 use super::{
     atoms, beside, built_as, conditions, formula, named_words, outside_values, read_forge,
     read_machine, read_statechart, same_file, sent_arguments, state_argument, strengthen,
-    unselected_variant, write_as, AsMember, Check, Guarantee, Judged, Named, Observed, Over,
-    PropertiesModule, Read, Slot, Spec, Strengthened, Unread, World, INTEGER_RANGE,
+    together_text, unselected_variant, write_as, AsMember, Check, Guarantee, Judged, Named,
+    Observed, Over, PropertiesModule, Read, Slot, Spec, Strengthened, Unread, World, INTEGER_RANGE,
     PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE, ROOT, SENT_SO_FAR,
     WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
@@ -979,7 +979,7 @@ impl Product {
     /// invariant of its specification, a property of the specification with
     /// what its progress guarantees are judged with, or nothing, of the
     /// specification whose states carry a predicate
-    /// ([`Product::possible_module`]). The product extends the value
+    /// ([`Product::possibles_module`]). The product extends the value
     /// modules, whose parts a run gives as the members' own runs do; every
     /// other constant of a member is given where the product instantiates
     /// it. Each run checks beside that no queue of a member is given more
@@ -992,6 +992,19 @@ impl Product {
             Check::Property(name) => (
                 LIVE_SPEC,
                 format!("INVARIANT\n    {NO_OVERFLOW}\nPROPERTY\n    {name}\n"),
+            ),
+            // The product states its specification with what progress is
+            // judged with only where a guarantee is of progress.
+            Check::Together {
+                invariants,
+                properties,
+            } => (
+                if properties.is_empty() {
+                    SPEC
+                } else {
+                    LIVE_SPEC
+                },
+                together_text(NO_OVERFLOW, invariants, properties),
             ),
             Check::Nothing => (
                 Spec::Possible.name(),
@@ -1009,15 +1022,15 @@ impl Product {
         format!("SPECIFICATION {spec}\n{constants}{checked}CHECK_DEADLOCK FALSE\n")
     }
 
-    /// The module whose states carry whether `predicate` holds, for the
-    /// graph `AG EF` is decided over (docs/adr/0115, D9): its name and its
-    /// text.
-    pub fn possible_module(&self, predicate: &str) -> (String, String) {
+    /// The module whose states carry whether each of `predicates` holds,
+    /// for the one graph `AG EF` of each is decided over (docs/adr/0115,
+    /// D9): its name and its text.
+    pub fn possibles_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
-        let text = crate::formal::models::possible_module_of(
+        let text = crate::formal::models::possible_module_each(
             &name,
             &self.module,
-            predicate,
+            predicates,
             ("ProductInit", "ProductNext", "productVars"),
         );
         (name, text)
@@ -5358,16 +5371,39 @@ mod tests {
             "{graph}"
         );
         assert_eq!(
-            product.possible_module("Guarantee5"),
+            product.possibles_module(&["Guarantee5"]),
             (
                 "holders_propertiesProductPossible".to_string(),
                 "---- MODULE holders_propertiesProductPossible ----\nEXTENDS \
-                 holders_propertiesProduct\nVARIABLE sce_holds\nPossibleInit == ProductInit /\\ \
-                 sce_holds = (Guarantee5)\nPossibleNext == ProductNext /\\ sce_holds' = \
+                 holders_propertiesProduct\nVARIABLE sce_holds_1\nPossibleInit == ProductInit /\\ \
+                 sce_holds_1 = (Guarantee5)\nPossibleNext == ProductNext /\\ sce_holds_1' = \
                  (Guarantee5)'\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<productVars, \
-                 sce_holds>>\n====\n"
+                 sce_holds_1>>\n====\n"
                     .to_string()
             )
+        );
+        let together = product.config(Check::Together {
+            invariants: &["Guarantee1"],
+            properties: &["Guarantee4"],
+        });
+        assert!(
+            together.starts_with("SPECIFICATION ProductLiveSpec\nCONSTANTS\n")
+                && together.ends_with(
+                    "INVARIANTS\n    Guarantee1\n    NoOverflow\nPROPERTIES\n    Guarantee4\n\
+                     CHECK_DEADLOCK FALSE\n"
+                ),
+            "{together}"
+        );
+        let safe = product.config(Check::Together {
+            invariants: &["Guarantee1"],
+            properties: &[],
+        });
+        assert!(
+            safe.starts_with("SPECIFICATION ProductSpec\nCONSTANTS\n")
+                && safe.ends_with(
+                    "INVARIANTS\n    Guarantee1\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"
+                ),
+            "{safe}"
         );
     }
 
