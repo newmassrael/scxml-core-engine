@@ -1042,6 +1042,47 @@ const SUPPORT: &[(&str, &str)] = &[
     ("probe_record_call_std_schema.scxml", RECORD_CALL_STD_SCHEMA),
 ];
 
+/// A loop whose item is a word ECMAScript reserves, the item on a row of its
+/// own: the item is a local of the function the Interpreter runs the algorithm
+/// as, and is refused where the document is read, as a variable of that name
+/// is (docs/adr/0213, step 5d).
+const LOOP_ITEM_KEYWORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_loop_item_keyword" version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="total" type="uint8" init="0"/>
+    <sce:foreach in="xs"
+                 item="debugger">
+      <sce:assign target="total" expr="total + 1"/>
+    </sce:foreach>
+    <sce:return expr="total"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A walk over a map whose key is a word Rust reserves, the key on a row of
+/// its own: the key is a local of every backend's function, spelled as a
+/// variable of the algorithm is.
+const LOOP_KEY_KEYWORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_loop_key_keyword" version="1.0">
+  <sce:signature>
+    <sce:param name="m" type="map&lt;uint32, uint32&gt;" inout="true"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="last" type="uint32" init="0"/>
+    <sce:foreach in="m" item="v"
+                 key="match">
+      <sce:assign target="last" expr="v"/>
+    </sce:foreach>
+    <sce:return expr="last"/>
+  </sce:body>
+</scxml>
+"#;
+
 const CASES: &[Case] = &[
     Case {
         file: "probe_lvalue.scxml",
@@ -1357,6 +1398,22 @@ const CASES: &[Case] = &[
         col: 20,
         actual: Some("p"),
     },
+    Case {
+        file: "probe_loop_item_keyword.scxml",
+        document: LOOP_ITEM_KEYWORD,
+        code: "validation/reserved-code-identifier",
+        line: 10,
+        col: 18,
+        actual: Some("debugger"),
+    },
+    Case {
+        file: "probe_loop_key_keyword.scxml",
+        document: LOOP_KEY_KEYWORD,
+        code: "validation/reserved-code-identifier",
+        line: 10,
+        col: 18,
+        actual: Some("match"),
+    },
 ];
 
 /// Every case, and every document a case imports, written into one
@@ -1650,6 +1707,36 @@ fn refused_on(dir: &Path, file: &str, language: Language) -> (serde_json::Value,
         .and_then(|line| serde_json::from_str(line).ok())
         .unwrap_or_else(|| panic!("{language}: no record for {file}:\n{stderr}"));
     (record, stderr)
+}
+
+/// What a loop binds is refused alike on every backend that generates
+/// algorithms, under the one code and naming the one language, as a variable
+/// of the algorithm of that name is: the item `debugger` for the Interpreter's
+/// ECMAScript and the key `match` for Rust (docs/adr/0213, step 5d). Before,
+/// no rule of the document asked it, and each backend answered for itself
+/// where it generated. Turns red where `SCE_IDENTIFIER_ATTRIBUTES`
+/// (`sce-build/src/scxml_identifier.rs`) drops its `foreach` rows.
+#[test]
+fn a_name_a_loop_binds_is_refused_alike_on_every_backend() {
+    let dir = fixture();
+    for (file, word, reserving) in [
+        ("probe_loop_item_keyword.scxml", "debugger", "ecmascript"),
+        ("probe_loop_key_keyword.scxml", "match", "rust"),
+    ] {
+        for language in emitting(ForgeKind::Algorithm) {
+            let (record, stderr) = refused_on(dir.path(), file, language);
+            let language = language.canonical_name();
+            assert_eq!(
+                record["code"], "validation/reserved-code-identifier",
+                "{language}: {record}"
+            );
+            assert_eq!(record["actual"], word, "{language}: {record}");
+            assert!(
+                stderr.contains(&format!("'{word}' is a reserved word in {reserving}")),
+                "{language}: {stderr}"
+            );
+        }
+    }
 }
 
 /// The present value is written only where a test proves it present: without
