@@ -50310,9 +50310,13 @@ impl<'a> ListSpelling<'a> {
             }
             Language::Python => format!("{pad}{local}.append({e})\n"),
             // A `SceListBuf` takes each element type by an overload of its own,
-            // so the element passes through the check to the list's own `add`.
+            // so the element passes through the check to the list's own `add`,
+            // typed as the element: a bare literal (`5` in a `list<int64>`,
+            // left for Kotlin to adapt) would otherwise infer the check's type
+            // from four `add` overloads (`Long`, `Int`, `Short`, `Byte`) that
+            // each take it, and the call is ambiguous.
             Language::Kotlin if checked => format!(
-                "{pad}{local}.add(com.sce.forge.runtime.SceChecked.roomFor({local}.size, {cap}, {e}))\n"
+                "{pad}{local}.add(com.sce.forge.runtime.SceChecked.roomFor<{t}>({local}.size, {cap}, {e}))\n"
             ),
             Language::Kotlin => format!("{pad}{local}.add({e})\n"),
             // A record is a struct, so the list holds its own copy of it.

@@ -204,9 +204,12 @@ fn expected(language: Language) -> &'static [&'static str] {
             "for (sceAt_h in 0 until his.size) {",
             "val h = his.getULong(sceAt_h)",
             "for (s in seen) {",
-            "seen.add(com.sce.forge.runtime.SceChecked.roomFor(seen.size, 3, ",
-            "his.add(com.sce.forge.runtime.SceChecked.roomFor(his.size, 7, ",
-            "out.add(com.sce.forge.runtime.SceChecked.roomFor(out.size, 5, ",
+            // The check is typed as the element the list holds.
+            "seen.add(com.sce.forge.runtime.SceChecked.roomFor<",
+            ">(seen.size, 3, ",
+            "his.add(com.sce.forge.runtime.SceChecked.roomFor<ULong>(his.size, 7, ",
+            "out.add(com.sce.forge.runtime.SceChecked.roomFor<",
+            ">(out.size, 5, ",
         ],
         // A Python list states no bound: each append is checked against the
         // list's own, as on every backend whose lists grow (SCE_FORGE.md §4.12).
@@ -467,5 +470,52 @@ fn a_list_whose_every_append_is_proven_answers_nothing_on_rust_and_c11() {
         "return true;",
     ] {
         assert!(!c11.contains(refused), "C11: `{refused}` is found:\n{c11}");
+    }
+}
+
+/// Two lists of a signed width, `int16` and `int64`, each appended the bare
+/// literal `5` in a body that declares `may-fail`, which checks each append.
+const SIGNED_LITERALS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_signed" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="int16"/>
+    <sce:return type="list&lt;int64&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="small" type="list&lt;int16&gt;[2]"/>
+    <sce:append target="small" expr="5"/>
+    <sce:append target="small" expr="n"/>
+    <sce:var name="out" type="list&lt;int64&gt;[4]"/>
+    <sce:append target="out" expr="5"/>
+    <sce:foreach item="s" in="small">
+      <sce:append target="out" expr="s"/>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// Kotlin leaves a bare literal for the place it lands in to type, and a
+/// `SceListBuf` has an `add` for each of `Long`, `Int`, `Short` and `Byte`,
+/// each of which takes it: the check a checked append passes the element
+/// through names the element's type, so one `add` is chosen. Red if
+/// `ListSpelling::push` writes `roomFor` without its type argument, where
+/// `roomFor(out.size, 4, 5)` leaves the four overloads applicable and Kotlin
+/// refuses the call as ambiguous.
+#[test]
+fn a_kotlin_checked_append_names_the_type_of_its_element() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let document = dir.path().join("probe_signed.scxml");
+    std::fs::write(&document, SIGNED_LITERALS).expect("write the algorithm");
+    let kotlin = generated(&document, Language::Kotlin);
+    for expected in [
+        "small.add(com.sce.forge.runtime.SceChecked.roomFor<Short>(small.size, 2, 5))",
+        "out.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(out.size, 4, 5))",
+    ] {
+        assert!(
+            kotlin.contains(expected),
+            "`{expected}` is not found:\n{kotlin}"
+        );
     }
 }

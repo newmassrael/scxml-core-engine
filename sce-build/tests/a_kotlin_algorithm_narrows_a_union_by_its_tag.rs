@@ -135,7 +135,9 @@ fn a_kotlin_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&kept, &format!("val kept = ArrayList<{SHAPE}>(8)"));
     holds(
         &kept,
-        "kept.add(com.sce.forge.runtime.SceChecked.roomFor(kept.size, 8, shape))",
+        &format!(
+            "kept.add(com.sce.forge.runtime.SceChecked.roomFor<{SHAPE}>(kept.size, 8, shape))"
+        ),
     );
     // The fixture declares `may-fail` (the list fails `capacity-exceeded` past
     // its eight), so the list is returned in the result a may-fail algorithm
