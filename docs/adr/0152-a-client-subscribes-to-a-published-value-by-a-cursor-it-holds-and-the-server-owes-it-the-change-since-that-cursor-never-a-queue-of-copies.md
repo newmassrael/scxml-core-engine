@@ -603,6 +603,14 @@ Steps 5 and 6, the server and the client (2026-12-09).
     whole once more; the keeping of D7 across a restart, the browser shell (a page is no instance of an open
     machine), and the proof of the holding rules in Verus are owed. A response's signature does not yet cover the
     request's digest (`content-digest;req`): that crosses every client's signature base, and is owed with them.
+    Closed on 2026-12-09, each where it was owed. The holding is told the host at each move
+    (`LinkEvent::ValuesHeld`), kept in the machine's checkpoint and given back to the client a restore starts, which
+    names its cursors from its first request. A page's node is an instance since ADR 0117 D5 was built: it subscribes
+    through `node.mjs`, which keeps the holding and what it presented of each value in IndexedDB in one write, under the
+    incarnation the store holds, presents them again when a page speaks, and deletes them in the transaction of a
+    fence (ADR 0117 D6). The rules a unit and a page are taken by are proved in `values/taking.rs`
+    (`docs/formal/proofs.json`), and every signed response covers `content-digest;req`, in Rust and C++.
+
 19. **Rust's arm of `mesh/codegen-subscriptions-unsupported` is turned** (item 11): the Rust host core generates a
     machine that publishes or subscribes, and every other backend refuses it.
 20. **The server suite runs in the crate** (`backends/rust/mesh/src/https/server/value_suite.rs`), since a change is
