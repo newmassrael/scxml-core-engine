@@ -189,6 +189,21 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
 {% endif %}
         }
         {{ s.ident }}[sce_o] = sce_acc{{ to(s.held) }}
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+        val sce_a = {{ wide(c.input) }}
+{% if c.next is none %}
+        val sce_t = (sce_a + 128L).toInt()
+        {{ s.ident }}[sce_o] = {{ at(c.entry) }}
+{% else %}
+        val sce_t = ((sce_a + 32768L) shr 7).toInt()
+        val sce_u = sce_t + 1
+        val sce_base = {{ wide(c.entry) }}
+        val sce_next = {{ wide(c.next) }}
+        {{ s.ident }}[sce_o] = (sce_base * 128L + (sce_next - sce_base) * (sce_a and 127L)){{ to(s.held) }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}

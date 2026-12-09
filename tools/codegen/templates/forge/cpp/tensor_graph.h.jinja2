@@ -203,6 +203,21 @@ inline {{ returned }} {{ unit.function }}({% for p in unit.params %}const {{ arr
 {% endif %}
         }
         {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_acc);
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+        const std::int64_t sce_a = static_cast<std::int64_t>({{ at(c.input) }});
+{% if c.next is none %}
+        const std::size_t sce_t = static_cast<std::size_t>(sce_a + 128);
+        {{ s.ident }}[sce_o] = {{ at(c.entry) }};
+{% else %}
+        const std::size_t sce_t = static_cast<std::size_t>((sce_a + 32768) >> 7);
+        const std::size_t sce_u = sce_t + 1;
+        const std::int64_t sce_base = static_cast<std::int64_t>({{ at(c.entry) }});
+        const std::int64_t sce_next = static_cast<std::int64_t>({{ at(c.next) }});
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_base * 128 + (sce_next - sce_base) * (sce_a & 127));
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         const std::int64_t sce_value = {% if r.mask is not none %}(static_cast<std::int64_t>({{ at(r.input) }}) & {{ r.mask }}){% else %}static_cast<std::int64_t>({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }};

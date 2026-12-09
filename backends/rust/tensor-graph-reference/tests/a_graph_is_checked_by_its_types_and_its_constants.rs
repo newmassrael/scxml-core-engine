@@ -328,6 +328,7 @@ fn the_compile_time_constants_of_an_operator_are_its_zero_points_multiplier_and_
     assert_eq!(constants(Operator::Mul), ["shift"]);
     assert_eq!(constants(Operator::Negate), ["input1_zp", "output_zp"]);
     assert!(constants(Operator::Select).is_empty());
+    assert_eq!(constants(Operator::Table), ["table"]);
 }
 
 #[test]
@@ -373,6 +374,11 @@ fn a_mode_of_a_type_an_extension_introduces_requires_the_extension() {
     assert_eq!(
         admission::extension_of_mode(Operator::Cast, DType::I16),
         None
+    );
+    // TABLE's 16-bit mode is EXT-INT16's.
+    assert_eq!(
+        admission::extension_of_mode(Operator::Table, DType::I16),
+        Some("EXT-INT16")
     );
     assert_eq!(
         admission::extension_of_mode(Operator::Const, DType::I16),

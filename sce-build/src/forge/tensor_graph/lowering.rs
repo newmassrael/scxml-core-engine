@@ -635,6 +635,17 @@ pub(crate) enum Compute {
         initial: i64,
         reads_offset: bool,
     },
+    /// An element looked up in a table (TABLE): an `i8_t` one at `t`, its
+    /// value plus 128, in `entry`; an `i16_t` one at `t`, its value plus
+    /// 32768 shifted right by 7, interpolated toward `next` at `u`, `t + 1`,
+    /// by its 7 low bits, where `next` is given. No slope between two entries
+    /// leaves `i16_t`, which the check proved.
+    Table {
+        input: Read,
+        entry: Read,
+        next: Option<Read>,
+        reads_offset: bool,
+    },
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -1140,6 +1151,34 @@ fn lower<'m>(
         | Operator::ReduceMax
         | Operator::ReduceMin
         | Operator::ReduceSum => reduce(op, operator, named("input"), size),
+        Operator::Table => {
+            let (read, input) = named("input1");
+            let (entries, table) = named("table");
+            let at = same(shape, size);
+            let at_variable = |variable: &'static str| Offset {
+                parts: vec![Part {
+                    variable,
+                    divisor: 1,
+                    modulus: None,
+                    step: 1,
+                }],
+                reads_offset: false,
+            };
+            let next = match input.dtype {
+                DType::I8 => None,
+                DType::I16 => Some(table.read(&at_variable("u"))),
+                other => return Err(format!("TABLE reads no {}", other.name())),
+            };
+            Ok((
+                Compute::Table {
+                    input: input.read(&at),
+                    entry: table.read(&at_variable("t")),
+                    next,
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read, entries]),
+            ))
+        }
         elementwise => lower_elementwise(op, elementwise, values, constants, size),
     }
 }
@@ -1722,6 +1761,7 @@ mod tests {
             mlp(),
             graph("tensor_graph_elementwise"),
             graph("tensor_graph_reduce_cast"),
+            graph("tensor_graph_table"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -1923,6 +1963,37 @@ mod tests {
             .expect("a step top");
         let json = serde_json::to_value(&step.compute).expect("serializes");
         assert_eq!(json, serde_json::json!({ "kind": "fill", "value": -32768 }));
+    }
+
+    /// TABLE reads its input at the element's own offset and its table at `t`,
+    /// and an `i16_t` one the next entry at `u` too; the table, a CONST, is a
+    /// constant of the unit.
+    #[test]
+    fn a_table_step_reads_its_entries_at_its_index() {
+        let (model, constants) = graph("tensor_graph_table");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let at = |variable: &str| serde_json::json!([{ "variable": variable, "divisor": 1, "modulus": null, "step": 1 }]);
+        let looked = compute("looked");
+        assert_eq!(looked["kind"], "table");
+        assert_eq!(looked["entry"]["offset"], at("t"));
+        assert_eq!(looked["next"], serde_json::Value::Null);
+        let interpolated = compute("interpolated");
+        assert_eq!(interpolated["entry"]["offset"], at("t"));
+        assert_eq!(interpolated["next"]["offset"], at("u"));
+        assert_eq!(interpolated["next"]["held"], "i16");
+        assert_eq!(
+            unit.constants.len(),
+            2,
+            "both tables are constants of the unit"
+        );
     }
 
     /// The lowering of the harness's graph decides each rule of the integer

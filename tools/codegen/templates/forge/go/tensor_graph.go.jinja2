@@ -248,6 +248,21 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 {% endif %}
 		}
 		{{ s.ident }}[sce_o] = {{ t }}(sce_acc)
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+		sce_a := int64({{ at(c.input) }})
+{% if c.next is none %}
+		sce_t := sce_a + 128
+		{{ s.ident }}[sce_o] = {{ at(c.entry) }}
+{% else %}
+		sce_t := (sce_a + 32768) >> 7
+		sce_u := sce_t + 1
+		sce_base := int64({{ at(c.entry) }})
+		sce_next := int64({{ at(c.next) }})
+		{{ s.ident }}[sce_o] = {{ t }}(sce_base*128 + (sce_next-sce_base)*(sce_a&127))
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
 		sce_value := {% if r.mask is not none %}(int64({{ at(r.input) }}) & {{ r.mask }}){% else %}int64({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }}

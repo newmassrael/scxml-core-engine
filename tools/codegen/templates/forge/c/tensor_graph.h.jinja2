@@ -206,6 +206,21 @@ static inline {{ returned }} {{ unit.function }}({% for p in unit.params %}const
 {% endif %}
         }
         {{ s.ident }}[sce_o] = ({{ t }})sce_acc;
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+        const int64_t sce_a = (int64_t){{ at(c.input) }};
+{% if c.next is none %}
+        const size_t sce_t = (size_t)(sce_a + 128);
+        {{ s.ident }}[sce_o] = {{ at(c.entry) }};
+{% else %}
+        const size_t sce_t = (size_t)((sce_a + 32768) >> 7);
+        const size_t sce_u = sce_t + 1;
+        const int64_t sce_base = (int64_t){{ at(c.entry) }};
+        const int64_t sce_next = (int64_t){{ at(c.next) }};
+        {{ s.ident }}[sce_o] = ({{ t }})(sce_base * 128 + (sce_next - sce_base) * (sce_a & 127));
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         const int64_t sce_value = {% if r.mask is not none %}((int64_t){{ at(r.input) }} & {{ r.mask }}){% else %}(int64_t){{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }};

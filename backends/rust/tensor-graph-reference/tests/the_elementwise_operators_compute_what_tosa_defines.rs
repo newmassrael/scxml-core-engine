@@ -492,7 +492,8 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             | Operator::ReduceMax
             | Operator::ReduceMin
             | Operator::ReduceSum
-            | Operator::Cast => assert_eq!(made, None, "{}", operator.name()),
+            | Operator::Cast
+            | Operator::Table => assert_eq!(made, None, "{}", operator.name()),
             _ => {
                 let made = made.unwrap_or_else(|| panic!("{} is elementwise", operator.name()));
                 assert_eq!(made.operator(), operator);
@@ -524,7 +525,7 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             output_zp: &zp
         })
     );
-    assert_eq!(admission::operator("TABLE"), Admission::NotYetAdmitted);
+    assert_eq!(admission::operator("PAD"), Admission::NotYetAdmitted);
 }
 
 #[test]
