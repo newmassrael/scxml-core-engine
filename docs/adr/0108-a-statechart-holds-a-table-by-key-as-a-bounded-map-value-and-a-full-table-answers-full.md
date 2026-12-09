@@ -23,6 +23,10 @@
   schema's field may be a map or a set, so a record that holds a map is held as a statechart's record and at a key,
   and a record key is judged and compared as one at every depth a map is held, on the consumer's census of the rows
   those three shapes leave unwritten.
+  Amended 2026-12-09 (D4 "Storage", D8): a remove deletes by Knuth's Algorithm R and leaves no tombstone, a clear
+  empties only the cells of the entries it lets go, and Rust's `Heap` index is allotted whole at the map's first put
+  and never built again, so each keyed operation holds the cost ADR 0169 states for it (its R4, as amended the same
+  day), on that record's reading of the tree.
   Amended by: ADR 0154 (proposed 2026-11-28, accepted 2026-12-05), D2, D4 "Storage" and D8: Rust and C11 have two
   storages a host lends, sized at run time, a host reads the slot each entry is held in as SCE's one generational
   index (a 64-bit generation, a slot that would wrap retired), and a map an algorithm builds or copies is kept in the
@@ -226,7 +230,10 @@ type. Alternatives rejected, 1 says why it is not held in the type.
 **Storage.** A lane with a heap (Rust with `std`, C++, Kotlin, Go, Python, Swift, the Interpreter) grows a map's
 storage as it is filled, up to its bound, and does not reserve the bound at construction. So an access point built
 with a large bound pays for the entries it holds. A lane without a heap (Rust without `std`, C11) reserves the bound
-in the machine, as it does for a list (docs/adr/0082 for C11's storage).
+in the machine, as it does for a list (docs/adr/0082 for C11's storage). (Amended 2026-12-09.) The index of a heap
+map is the one part allotted whole: twice the bound's cells at the map's first put (D8), so a map that holds nothing
+allocates nothing and one that holds an entry pays for its index at its bound beside the slots of the entries it
+holds, since an index that grew would be built again whole on the put that grew it.
 
 (Amended 2026-11-21.) On Rust a map's storage is a parameter of its type, not a feature of the build.
 `BoundedMap<K, V, N, S>` and `BoundedSet<K, N, S>` take `S`: `Inline`, the bound reserved in the value, which never
@@ -395,15 +402,22 @@ the cell emptied in turn. What it keeps, and the bound:
    it once more and probing nothing again: at most `live + 2` with `live < B`, so `B + 1`.
 3. **A remove reads at most `live + 1` cells**: its search reads the run of occupied cells from the key's first cell
    to the key, and the walk the cells of that run after it and the empty cell that ends it, each once.
-4. **No lookup, put or remove rebuilds an index whose length is twice the bound from the start**: one held in the map
-   (Rust `Inline`, C11's map) or in a host's run (`LentIndexed`, C11's `init_over_indexed`). There each of them
-   holds `1 + B` whatever keys a peer chose, and a map with no index (`Linear`, `Lent`) compares at most `B`
-   keys.
+4. **No lookup, put or remove rebuilds an index, whose length is twice the bound from the start**: one held in the
+   map (Rust `Inline`, C11's map), in a host's run (`LentIndexed`, C11's `init_over_indexed`), or on the heap
+   (Rust `Heap`), where it is allotted whole by one zeroed allocation at the map's first put and never grows. Each
+   of them holds `1 + B` whatever keys a peer chose, and a map with no index (`Linear`, `Lent`) compares at most
+   `B` keys.
+5. **A clear reads one slot for each slot the map took, and no other cell**, at most `B`. Each slot of a map that
+   keeps an index holds the cell that names it, written wherever a cell comes to name it (the cell a put takes, the
+   cell a remove's walk moves a key back into, a rebuild of a restored or lent map), so that while the slot holds an
+   entry that cell names it (item 1). A clear empties the cell of each slot that holds an entry as it lets the slot
+   go, and every cell is then empty. A Rust slot holds the cell beside its key's hash (`KeyStamp`, one word more
+   for each slot), and a C11 slot in the padding after its `used` flag, so no C11 slot grows. A clear that emptied
+   every cell, as the index first did, read twice the bound's cells whatever the map held, past `KeyedClear`'s
+   `1 + B`.
 
-What this does not bound, each named in ADR 0169's R4 (its amendment of 2026-12-09): an index that grows on the heap
-(Rust `Heap`) is built again whole when it doubles, each entry probing once; a clear empties every cell of the index,
-twice the bound, beside the slots it frees; and a map whose type names its order (ADR 0207) moves the positions of
-that order on a put and a remove.
+A map whose type names its order (ADR 0207) moves the positions of that order on a put and a remove, beside these
+bounds, under the contract ADR 0207 D5 gives it (`KeyedOrder`, ADR 0169's R4 item 7).
 
 **The hash is keyed per map, because a peer chooses the keys.** A zid or a wire id is chosen by the other end of a
 connection. With a fixed unkeyed hash, a peer can send keys that all land in one chain of the index and turn every

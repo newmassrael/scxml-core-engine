@@ -1,7 +1,8 @@
 # ADR 0207 — A map's type may name the comparison its keys are walked in, a strict total order over its key judged where the type is declared
 
 - Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
-  cost ignored, decided and not asked.
+  cost ignored, decided and not asked. Amended 2026-12-09 (D5): the cost of the array is a contract of the build's
+  table, `KeyedOrder`, read beside a put's and a remove's search, on ADR 0169's R4 (its item 7).
 - Requested by: a downstream consumer that moves a protocol stack's logic into SCE documents. Its table of what fits
   (the row "Walks in key order") holds four tables whose logic reads a map in the order of its keys: protocols put on
   the wire in ascending order, a lost link's tokens dropped lowest id first, the replies of a fetching merge ordered
@@ -150,6 +151,25 @@ construction, a put inserting its own slot's index and a remove deleting by inde
 misplace an entry in the walk, and it can neither lose one, nor hold a key twice, nor pass the bound, nor reach
 outside the storage.
 
+(Amended 2026-12-09.) **What the array costs is a contract of its own, exact at the bound.** ADR 0169's cost table
+(D2 item 5, `OPERATION_COSTS`) states a keyed operation's search as `KeyedAccess`, `1 + n`, and the array's work
+does not fit in it: a put of an absent key into a map of `n - 1` entries moves up to `n - 1` positions after its
+search, and a remove scans up to `n` positions for its slot's and moves those after it. So the table states that
+work as `KeyedOrder`, `1 + n` steps, one for each position scanned or moved, and the cost analysis
+(`sce-build/src/forge/cost_term.rs`, read by an algorithm's budget and a macrostep's) reads, for a map whose type
+names its order:
+
+- a put as `KeyedAccess` and `KeyedOrder` over its bound, and the calls of the comparison that place an absent
+  key: the binary search halves fewer than `n` positions once a call, so it calls the comparison at most once for
+  each binary digit of `n` (`placing_comparisons`, seven at a bound of 64), each call its tick and the term of the
+  comparison over two keys, and `n` calls where the bound has no value at the build;
+- a remove as `KeyedAccess` and `KeyedOrder`, and no call of the comparison (D4);
+- a lookup, a replace's search, a clear and a walk as a map of the put order.
+
+A put of a present key pays for the move it does not make, as every term bounds the worst case. Rust's count of
+the steps (ADR 0169's R4 item 6) holds each put and remove of a map walked by a named order, in every storage, to
+these terms (`sce-build/tests/a_keyed_access_costs_no_more_than_its_contract.rs`).
+
 The Interpreter's map is already the array of its entries in walk order (ADR 0108 D10): a put of an absent key into
 an ordered map inserts the entry at the place the same binary search finds, rather than at the end. Each heap lane
 (C++, Kotlin, Go, Python, Swift) keeps the same array beside its own table when it lands. A lane may later keep the
@@ -196,8 +216,9 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
 - The four rows read their tables in key order by a `<foreach>` over one map, and drop the second structure each
   keeps.
 - A put into an ordered map costs `O(log n)` calls of a document's algorithm and a move of at most `n` small
-  integers; a lookup costs what it did. The array of positions costs the bound's slot indices per ordered map, in
-  place of the two link indices per slot of the put order.
+  integers, and a remove a scan and a move of at most `n`, each stated exactly in the build's cost table
+  (`KeyedOrder`, D5 as amended 2026-12-09); a lookup costs what it did. The array of positions costs the bound's
+  slot indices per ordered map, in place of the two link indices per slot of the put order.
 - Every comparison a map names carries an obligation the landing gate discharges (ADR 0169).
 - Every lane gains a sorted insert and a remove by index in its map type, and a row of the table of what it lowers.
 

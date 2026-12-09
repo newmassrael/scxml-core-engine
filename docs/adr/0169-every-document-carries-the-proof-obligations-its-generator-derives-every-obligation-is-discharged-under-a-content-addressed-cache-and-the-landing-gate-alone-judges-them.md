@@ -1320,20 +1320,47 @@ bounds and asserts the measured operation count is at most the declared term. St
 6. **Measured on Rust.** The portable crate's `count-steps` feature (`sce_portable_bytes::steps`, turned on by the
    forge runtime's `count-steps`) counts a step for each cell of an index a map reads, each key a map with no index
    compares, each comparison a put makes to place a key in a named order and each position of that order it scans or
-   moves, and each cell and slot a clear lets go. `sce-build/tests/a_keyed_access_costs_no_more_than_its_contract.rs`
-   runs a lookup, a put and a remove of a map of the put order in each storage whose index does not grow, at its
-   bound, over keys whose probes start at one cell and with removes between, and holds each count to the term of
-   `KeyedAccess` the table declares; `a_map_operation_reads_at_most_one_cell_past_its_entries` in the portable
-   crate holds the same runs to ADR 0108 D8's bound. C11's map is changed alike, with its own test of the bound
-   (`backends/c/tests/unit/forge_map_test.c`). No other lane keeps the index: Kotlin, Go, Python, Swift and C++
-   lower no map in an algorithm (`ALGORITHM_MAP_BACKENDS`).
-7. **Found past their contracts, and owed to the owner's decision.** A clear reads every cell of the index, `2n`, and
-   each slot taken, against `KeyedClear`'s `1 + n`; an index that grows on the heap (Rust `Heap`) is built again
-   whole on the put that doubles it; and a map whose type names its order (ADR 0207) scans and moves up to `n`
-   positions on a put and a remove beside its lookup. Each is counted by the build that measures, and none is held
-   by a test yet.
-8. **Owed.** C11's count held to the table (its test holds ADR 0108 D8's bound), each lane's list of the primitives
-   it names, the operations other than the keyed ones, and the build that measures on every other lane.
+   moves, and each slot a clear lets go. `sce-build/tests/a_keyed_access_costs_no_more_than_its_contract.rs`
+   runs a lookup, a put and a remove of a map of the put order in every storage, at its bound, over keys whose
+   probes start at one cell and with removes between, and holds each count to the term of `KeyedAccess` the table
+   declares (item 7 adds a clear and a named order); `a_map_operation_reads_at_most_one_cell_past_its_entries` in
+   the portable crate holds the same runs to ADR 0108 D8's bound. C11's map is changed alike, with its own test of
+   the bound (`backends/c/tests/unit/forge_map_test.c`). No other lane keeps the index: Kotlin, Go, Python, Swift
+   and C++ lower no map in an algorithm (`ALGORITHM_MAP_BACKENDS`).
+7. **Found past their contracts, and decided 2026-12-09.** A clear read every cell of the index, `2n`, and each slot
+   taken, against `KeyedClear`'s `1 + n`; an index that grew on the heap (Rust `Heap`) was built again whole on the
+   put that doubled it; and a map whose type names its order (ADR 0207) scans and moves up to `n` positions on a put
+   and a remove beside its lookup. The decision is one rule: an operation costs what its bound and the entries it
+   holds make it, in its worst case and on every call, with no growth or rebuild left to spread over the calls after
+   it. So:
+   - **A clear costs the slots the map took**, `n` at most. Each slot of a map that keeps an index keeps the cell
+     that names it, written wherever a cell is (the index's taking of an entry, a remove's move of a key back, a
+     rebuild), and a clear empties that cell as it lets go of the slot, reading no other (ADR 0108 D8 as amended
+     2026-12-09). A Rust slot of `Inline`, `Heap` and `LentIndexed` storage keeps it beside its key's hash
+     (`KeyStamp`, one word more a slot); a C11 slot keeps it in the padding after its `used` flag, so no C11 slot
+     grows.
+   - **An index on the heap is allotted whole at its map's first put**, twice the bound, by one zeroed allocation, a
+     primitive of the platform the build that measures counts as one step, and never grows or is built again. The
+     slots of a `Heap` map still grow as it fills (ADR 0108 D4, "Storage"): the growth of a `Vec` is a primitive
+     of the platform, named in Rust's list (item 8).
+   - **A map whose type names its order keeps its sorted array under a contract of its own.** The array of ADR 0207
+     D5 is its design: a put of an absent key moves the positions after its place and a remove scans for its own and
+     moves those after it, so neither meets `1 + n` beside its search, and a tree that would is set aside there
+     (Alternatives rejected, 5). `KeyedOrder`, `1 + n` for each position moved or scanned, is that cost, read beside
+     `KeyedAccess` for a put into and a remove from such a map; a put besides calls the comparison once for each
+     halving of the entries (`placing_comparisons`, the count of the binary digits of `n`, or `n` where the
+     length has no value at the build), each call its tick and the comparison's own term. The cost analysis reads
+     both where a body or a macrostep puts into or removes from such a map (`cost_term`), and no lookup, replace,
+     clear or walk reads either.
+   The test of item 6 runs every storage, `Heap` among them, in the put order and in a named order, and holds each
+   put, remove and lookup to these terms and each clear to `KeyedClear`; the portable crate's test holds a clear to
+   one step a slot. C11 is changed alike, as a patch to its runtime header and its test.
+8. **Owed.** C11's count held to the table (its test holds ADR 0108 D8's bound and a clear's cells, not a count),
+   each lane's list of the primitives it names (Rust's: a `Heap` index's zeroed allocation and its slots' growth,
+   and a key's hash and comparison, which grow with a text key's length), the operations other than the keyed ones,
+   and the build that measures on every other lane. C++, Kotlin, Go, Python and Swift hold no map yet (ADR 0108, D10
+   and Order of work step 8): each keeps D8's index, its deletion by Algorithm R, its clear and these contracts when
+   it lands, and its test of them lands with it.
 
 ## Amended 2026-12-09: a machine's state with no bound is refused
 
