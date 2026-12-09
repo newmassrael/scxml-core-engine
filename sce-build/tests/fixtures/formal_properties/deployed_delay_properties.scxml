@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a delay the deployment counts is a time under every
+     deployment explored, so its send never raises error.execution
+     (DDELAY-1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="deployed_delay_properties">
+  <sce:machine src="deployed_delay.scxml"/>
+  <sce:guarantee>
+    <sce:always req="DDELAY-1" cond="!In('refused')"/>
+  </sce:guarantee>
+</scxml>

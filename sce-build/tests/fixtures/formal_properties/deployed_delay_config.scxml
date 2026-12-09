@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0109, D12: what the deployment of deployed_delay.scxml supplies,
+     the count of milliseconds its timer waits. Signed, so no width alone
+     makes every count a time and the model tests each delay it sends as one.
+     An event schema used as a record type: no machine sends
+     `deployed_delay.config`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="deployed_delay_config"
+       sce:event-name="deployed_delay.config">
+  <datamodel>
+    <data id="ms" sce:type="int32" sce:direction="in"/>
+  </datamodel>
+</scxml>

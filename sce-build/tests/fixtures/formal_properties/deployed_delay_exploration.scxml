@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the timer searched with nothing from outside, under
+     each of the two deployments named here, each delay a time. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="deployed_delay_exploration">
+  <sce:machine src="deployed_delay.scxml"/>
+  <sce:deployed data="cfg">
+    <sce:value>{"ms": 250}</sce:value>
+    <sce:value>{"ms": 1500}</sce:value>
+  </sce:deployed>
+</scxml>
