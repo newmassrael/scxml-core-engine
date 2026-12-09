@@ -1411,21 +1411,25 @@ over the constants `ByteValues` and `MaxBytesLength` of the document's assumptio
 within; a record an operation answers, as a completion that carries its fields; and a function of the world as the
 graph of its answers so far, fixed at its first application to each argument.
 
-**A host feature's invocation** (ADR 0170, "Amended 2026-12-09: a host feature's invocation is the call of the
-standard seam that states it"): a host-run `<invoke>` of one of the seven features section 3.6 lists is the call of the
-seam's operation, read under the name `host_<seam>` (`host_mac`), every precondition the chart's obligation and no
-clause checked at the call. The completion carries the host's result, `error` the empty text where the outcome is the
-feature's success and the outcome's name where it is a failure, and the outcome `invalid_argument` is the refusal,
-`error.execution` and no completion. The completion is put on the queue at the call, as the reference hosts answer
-in the start; a verdict holds of a host that does.
+**A host feature's invocation** (ADR 0170, "Amended 2026-12-09: a host feature's invocation is the call of the standard
+seam that states it"): a host-run `<invoke>` of one of the seven features section 3.6 lists is the call of the seam's
+operation, read under the name `host_<seam>` (`host_mac`), every precondition the chart's obligation and no clause
+checked at the call. The completion carries the host's result, `error` the empty text where the outcome is the feature's
+success and the outcome's name where it is a failure, and the outcome `invalid_argument` is the refusal,
+`error.execution` and no completion. The completion is put on the queue at the call, as the reference hosts answer in
+the start; a verdict holds of a host that does. A verification that reads its payload as a record (`sce:payload`, item
+9) reads the bytes the seam answers by a function of them the model holds the graph of (`host_payload_<R>`), each
+reading no record, which completes as `not_a_record`, or one of the records the exploration names for the schema
+(`<sce:decoded schema>`).
 
-**What the model refuses by name** (`formal/no-translation`, item 6; that amendment, item 5): an `<invoke>` of a
-child session or of a peer; a host-run `<invoke>` of a feature no standard seam states, or one that names
-`sce:payload`, gives `_sce_deadline_ms` or writes `src`, `namelist`, `<content>` or `idlocation` (ADR 0170, the
-amendment of 2026-12-09, item 7); an `<sce:action>` of a statechart that imports a seam, whose breach ends its
-block; a seam whose state or world state holds a fixed array or a seam below; a parameter, a result or a record field
-that is a list, a map or a set; a precondition or an init's contract that applies a function of the world; and a
-statechart a properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
+**What the model refuses by name** (`formal/no-translation`, item 6; that amendment, item 5): an `<invoke>` of a child
+session or of a peer; a host-run `<invoke>` of a feature no standard seam states, or one that gives `_sce_deadline_ms`
+or writes `src`, `namelist`, `<content>` or `idlocation` (ADR 0170, the amendment of 2026-12-09, item 7), or that reads
+a payload as a record the exploration names none of (item 9); an `<sce:action>` of a statechart that imports a seam,
+whose breach ends its block; a seam whose state or world state holds a fixed array or a seam below; a parameter, a
+result or a record field that is a list, a map or a set; a precondition or an init's contract that applies a function of
+the world; and a statechart a properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no
+model yet.
 
 ## 8. Testing under the simulation host
 
