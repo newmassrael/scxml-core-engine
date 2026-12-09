@@ -461,11 +461,11 @@ pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 /// (`forge/<lane>/tensor_graph.<ext>.jinja2`), which spells it; a lane is its
 /// template, its fragment of the numerical harness held to the same oracle,
 /// and the dispatch arm that renders it (the order of work, step 6). Rust is
-/// its first lane. Another backend joins this list in the change that gives it
+/// its first lane, then C11. Another backend joins this list in the change that gives it
 /// the same, and in no other change; until then it, and the Interpreter,
 /// refuses a tensor graph by name (`generate/unsupported-feature`,
 /// [`crate::forge::tensor_graph::document_ungenerated`]).
-pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[Language::Rust];
+pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on
 /// `wasm32-unknown-unknown`, is the lane, with the operators of its forge
@@ -1929,12 +1929,17 @@ mod tests {
             assert!(check(ForgeKind::TensorGraph, lang).is_ok(), "{lang:?}");
             assert!(!ships_in_part(ForgeKind::TensorGraph, lang), "{lang:?}");
         }
-        assert!(
-            TENSOR_GRAPH_BACKENDS
-                .iter()
-                .all(|lang| matches!(lang, Language::Rust)),
+        assert_eq!(
+            TENSOR_GRAPH_BACKENDS.first(),
+            Some(&Language::Rust),
             "a tensor graph is lowered by the Rust lane first (docs/adr/0177, D9)"
         );
+        for (at, lang) in TENSOR_GRAPH_BACKENDS.iter().enumerate() {
+            assert!(
+                !TENSOR_GRAPH_BACKENDS[..at].contains(lang),
+                "{lang:?} is listed once"
+            );
+        }
     }
 
     #[test]

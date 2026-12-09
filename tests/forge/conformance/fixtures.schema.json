@@ -1202,7 +1202,8 @@
       "required": [
         "element",
         "ident",
-        "name"
+        "name",
+        "size"
       ],
       "properties": {
         "element": {
@@ -1216,6 +1217,12 @@
         "name": {
           "description": "Its name in the document, which the oracle keys its elements by.",
           "type": "string"
+        },
+        "size": {
+          "description": "The number of its elements, in row-major order.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
         }
       }
     },

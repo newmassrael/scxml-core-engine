@@ -3090,7 +3090,8 @@ pub fn generate_cpp_with_imports_and_externs(
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
+        // and refused by name on a backend not in
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -34521,7 +34522,8 @@ pub fn generate_kotlin_with_imports(
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
+        // and refused by name on a backend not in
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -39825,7 +39827,8 @@ pub fn generate_go_with_imports(
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
+        // and refused by name on a backend not in
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -40147,7 +40150,8 @@ pub fn generate_python_with_imports(
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
+        // and refused by name on a backend not in
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -40453,7 +40457,8 @@ pub fn generate_swift_with_imports(
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
         // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
+        // and refused by name on a backend not in
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -41543,11 +41548,15 @@ pub fn generate_c11_with_imports_and_externs(
         // operations' prototypes, the handles, the abstract state and the
         // abstraction's prototypes (`seam_interface`).
         ForgeDocument::Seam(m) => seam_interface::render_seam_c11(&env, m, imports)?,
-        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on each but the Rust lane, which lowers it.
-        ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
-        }
+        // docs/adr/0177, D9: the function a tensor graph is, lowered once for
+        // every lane (`tensor_graph::lowering`) and spelled by the C template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            crate::generator::Language::C11,
+        )?,
         // docs/adr/0092, section 7, the C11 row: a union is a struct of its tag
         // and a C `union` of its cases' records.
         ForgeDocument::Union(m) => render_union_c11(&env, m, imports, options)?,

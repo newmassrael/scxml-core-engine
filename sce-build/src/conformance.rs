@@ -1459,6 +1459,8 @@ pub struct TensorGraphPortFixture {
     /// The integer type its elements are held in, as Rust names it (`bool`,
     /// `i8`, `i16`, `i32` or `i64`), which a lane's fragment spells.
     pub element: String,
+    /// The number of its elements, in row-major order.
+    pub size: usize,
 }
 
 impl FixtureSpec {
@@ -4105,6 +4107,7 @@ fn read_tensor_graph_signature(
         name: port.name,
         ident: port.ident,
         element: port.element.to_string(),
+        size: port.size,
     };
     Ok(TensorGraphSignature {
         function: signature.function,
