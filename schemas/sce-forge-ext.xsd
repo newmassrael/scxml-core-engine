@@ -1280,16 +1280,19 @@
        assume `arrival when="settled"` does not write. An event that carries
        data names the values it may carry, one `value` each, the JSON text of
        one (a byte string written {"hex": "..."}), which the parser holds to
-       JSON and the properties judge to the event's schema. `event` and
-       `value` are local, as the forms are. -->
+       JSON and the properties judge to the event's schema, and the origins it
+       may come with, one `origin` each, the text `_event.origin` reads
+       (docs/adr/0214, the amendment of 2026-12-09, S14). `event`, `value`
+       and `origin` are local, as the forms are. -->
   <xs:element name="outside">
     <xs:complexType>
       <xs:sequence>
         <xs:element name="event" minOccurs="0" maxOccurs="unbounded">
           <xs:complexType>
-            <xs:sequence>
-              <xs:element name="value" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
-            </xs:sequence>
+            <xs:choice minOccurs="0" maxOccurs="unbounded">
+              <xs:element name="value" type="xs:string"/>
+              <xs:element name="origin" type="xs:string"/>
+            </xs:choice>
             <xs:attribute name="name" type="xs:string"/>
           </xs:complexType>
         </xs:element>

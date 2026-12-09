@@ -2800,6 +2800,35 @@
       ],
       "type": "object"
     },
+    "ExploredOrigins": {
+      "description": "The origins an exploration names for one event from outside (docs/adr/0214, the amendment of 2026-12-09, S14): each text its `_event.origin` may read, by the event's name.",
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The event's name.",
+          "type": "string"
+        },
+        "origins": {
+          "description": "Each `<sce:origin>` as written, in document order, the empty text for `<sce:origin/>`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "origins"
+      ],
+      "type": "object"
+    },
     "ExploredValues": {
       "description": "The values an exploration names for one thing the environment gives (docs/adr/0115, D15): the data of an event from outside, a value the deployment supplies, or an input of the host's, by its name.",
       "properties": {
@@ -5523,6 +5552,13 @@
             },
             "name": {
               "type": "string"
+            },
+            "origins": {
+              "description": "The origins each event from outside that names some may come with (`<sce:origin>`), by the event's name, in document order (docs/adr/0214, the amendment of 2026-12-09, S14); an event that names none has no origin named.",
+              "items": {
+                "$ref": "#/definitions/ExploredOrigins"
+              },
+              "type": "array"
             },
             "outside": {
               "description": "The names of the events that may come from outside, in document order.",
