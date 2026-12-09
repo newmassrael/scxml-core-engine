@@ -637,6 +637,12 @@ each `<invoke type="scxml" src>` names beside the invoking one, as it is written
 refuses by name (`formal/no-translation`) a document that invokes itself at any depth
 and each part of an `<invoke>`, or of a child's document, its copy does not hold; a
 document that names no such file is `formal/declaration` as a missing machine is.
+A child whose macrostep never ends, by transitions that never stop or by events it
+sends itself without end, is not refused from its text: the runtime's drive returns
+from a step only where each child it drove has settled, so the judge finds the
+machine's `MacrostepsEnd` broken, as it does where the machine's own macrostep never
+ends, and a child that waits for an event and never reaches its final state holds
+nothing up (S28).
 
 Either document may be of a deployment of machines in place of one machine
 (docs/adr/0214, D7 and D8): one `<sce:deployment src>`, the deployment's YAML, stands
