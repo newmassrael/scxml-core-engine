@@ -78,7 +78,7 @@ const PLAIN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_plain" version="1.0">
   <sce:import kind="event-schema" src="probe_id.scxml" as="Id"/>
   <sce:signature>
-    <sce:param name="ids" type="list&lt;record:Id&gt;"/>
+    <sce:param name="ids" type="list&lt;record:Id&gt;[64]"/>
     <sce:return type="list&lt;uint64&gt;[5]"/>
   </sce:signature>
   <sce:body>
