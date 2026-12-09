@@ -40,7 +40,7 @@ use serde::Serialize;
 
 use super::{
     axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
-    rounding_of, value_named, Constants,
+    perms, rounding_of, value_named, Constants,
 };
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
@@ -458,17 +458,22 @@ pub(crate) struct Source {
 }
 
 /// One term of an offset: `variable` divided by `divisor`, taken modulo
-/// `modulus` where there is one, times `step`. The variable is `o`, the
-/// offset of the element computed, or the variable of an operator's loop
-/// (`c` along MATMUL's inner dimension, `i` along the axis of ARGMAX or of
-/// a reduction); each is at least 0, so its division and its modulus are the
-/// same in every language.
+/// `modulus` where there is one, times `step`; where `reversed`, the
+/// quotient's distance from the last index below the modulus, which it then
+/// has, in its place. The variable is `o`, the offset of the element
+/// computed, or the variable of an operator's loop (`c` along MATMUL's
+/// inner dimension, `i` along the axis of ARGMAX or of a reduction, `t`
+/// and `u` TABLE's entries); each is at least 0, so its division and its
+/// modulus are the same in every language, and a reversed term is never
+/// below 0.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Part {
     pub variable: &'static str,
     pub divisor: usize,
     pub modulus: Option<usize>,
     pub step: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
 }
 
 /// An element of an argument: the value it is of, the type its elements are
@@ -646,6 +651,9 @@ pub(crate) enum Compute {
         next: Option<Read>,
         reads_offset: bool,
     },
+    /// The element of `input` at the offset the element's own index reads,
+    /// moved without a conversion (REVERSE, TRANSPOSE).
+    Rearrange { input: Read, reads_offset: bool },
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -945,6 +953,7 @@ fn offset(size: usize, dimensions: Vec<Dimension>, terms: &[(&'static str, usize
             divisor: dimension.stride,
             modulus: (dimension.stride * dimension.extent < size).then_some(dimension.extent),
             step: dimension.step,
+            reversed: false,
         })
         .collect();
     let reads_offset = !parts.is_empty();
@@ -957,6 +966,7 @@ fn offset(size: usize, dimensions: Vec<Dimension>, terms: &[(&'static str, usize
                 divisor: 1,
                 modulus: None,
                 step,
+                reversed: false,
             }),
     );
     Offset {
@@ -1151,6 +1161,83 @@ fn lower<'m>(
         | Operator::ReduceMax
         | Operator::ReduceMin
         | Operator::ReduceSum => reduce(op, operator, named("input"), size),
+        Operator::Reverse => {
+            let (read, input) = named("input1");
+            let along = usize::try_from(axis(op))
+                .ok()
+                .filter(|&along| along < shape.len())
+                .ok_or_else(|| "REVERSE's axis is no dimension of its input".to_string())?;
+            let extent = shape[along];
+            let value_strides = strides(shape);
+            // The reversed dimension is a term of its own, which no other
+            // dimension merges with; one of extent 1 is read as it is.
+            let at = offset(
+                size,
+                shape
+                    .iter()
+                    .zip(&value_strides)
+                    .enumerate()
+                    .filter(|&(dimension, _)| dimension != along || extent == 1)
+                    .map(|(_, (&extent, &stride))| Dimension {
+                        stride,
+                        extent,
+                        step: stride,
+                    })
+                    .collect(),
+                &[],
+            );
+            let mut parts = at.parts;
+            if extent > 1 {
+                let stride = value_strides[along];
+                parts.push(Part {
+                    variable: "o",
+                    divisor: stride,
+                    modulus: Some(extent),
+                    step: stride,
+                    reversed: true,
+                });
+            }
+            let at = Offset {
+                reads_offset: !parts.is_empty(),
+                parts,
+            };
+            Ok((
+                Compute::Rearrange {
+                    input: input.read(&at),
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::Transpose => {
+            let (read, input) = named("input1");
+            let input_strides = strides(input.shape);
+            let at = offset(
+                size,
+                shape
+                    .iter()
+                    .zip(strides(shape))
+                    .zip(perms(op))
+                    .map(|((&extent, stride), from)| {
+                        let from = usize::try_from(from)
+                            .map_err(|_| "TRANSPOSE's perms names no dimension".to_string())?;
+                        Ok(Dimension {
+                            stride,
+                            extent,
+                            step: input_strides[from],
+                        })
+                    })
+                    .collect::<Result<Vec<Dimension>, String>>()?,
+                &[],
+            );
+            Ok((
+                Compute::Rearrange {
+                    input: input.read(&at),
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
         Operator::Table => {
             let (read, input) = named("input1");
             let (entries, table) = named("table");
@@ -1161,6 +1248,7 @@ fn lower<'m>(
                     divisor: 1,
                     modulus: None,
                     step: 1,
+                    reversed: false,
                 }],
                 reads_offset: false,
             };
@@ -1762,6 +1850,7 @@ mod tests {
             graph("tensor_graph_elementwise"),
             graph("tensor_graph_reduce_cast"),
             graph("tensor_graph_table"),
+            graph("tensor_graph_layout"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -1993,6 +2082,47 @@ mod tests {
             unit.constants.len(),
             2,
             "both tables are constants of the unit"
+        );
+    }
+
+    /// REVERSE reads its axis as a reversed term of its own, which no other
+    /// dimension merges with, and TRANSPOSE reads each dimension at the
+    /// input's stride of the dimension `perms` names, which merge where they
+    /// stay contiguous.
+    #[test]
+    fn a_layout_step_reads_its_input_at_the_index_it_moves_to() {
+        let (model, constants) = graph("tensor_graph_layout");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let offset = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            let json = serde_json::to_value(&step.compute).expect("serializes");
+            assert_eq!(json["kind"], "rearrange", "{name}");
+            json["input"]["offset"].clone()
+        };
+        let part = |divisor: usize, modulus: Option<usize>, step: usize| serde_json::json!({ "variable": "o", "divisor": divisor, "modulus": modulus, "step": step });
+        let reversed = |divisor: usize, modulus: usize, step: usize| {
+            serde_json::json!({
+                "variable": "o", "divisor": divisor, "modulus": modulus, "step": step,
+                "reversed": true
+            })
+        };
+        assert_eq!(
+            offset("flipped"),
+            serde_json::json!([part(3, None, 3), reversed(1, 3, 1)])
+        );
+        assert_eq!(
+            offset("middle"),
+            serde_json::json!([part(12, None, 12), part(1, Some(4), 1), reversed(4, 3, 4)])
+        );
+        // [2, 3] read as [3, 2]: the output's dimension 1 steps by the input's
+        // 3, its dimension 0 by 1.
+        assert_eq!(
+            offset("swapped"),
+            serde_json::json!([part(2, None, 1), part(1, Some(2), 3)])
         );
     }
 

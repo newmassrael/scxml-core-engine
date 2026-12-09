@@ -11209,6 +11209,8 @@ pub enum TensorArgumentValue {
     /// An attribute of an integer type (`i32_t`, or the operator's
     /// `in_out_t`).
     Integer(i64),
+    /// An attribute of a tensor of `i32_t` of rank 1, its elements in order.
+    Integers(Vec<i64>),
     /// A `rounding_mode_t` attribute, as the specification names it.
     RoundingMode(String),
 }

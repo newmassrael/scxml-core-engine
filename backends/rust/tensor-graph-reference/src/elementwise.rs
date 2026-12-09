@@ -136,7 +136,9 @@ impl<'a> Elementwise<'a> {
             | Operator::ReduceMin
             | Operator::ReduceSum
             | Operator::Cast
-            | Operator::Table => return None,
+            | Operator::Table
+            | Operator::Reverse
+            | Operator::Transpose => return None,
         })
     }
 

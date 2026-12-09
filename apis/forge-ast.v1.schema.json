@@ -11058,6 +11058,23 @@
         },
         {
           "additionalProperties": false,
+          "description": "An attribute of a tensor of `i32_t` of rank 1, its elements in order.",
+          "properties": {
+            "integers": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "integers"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A `rounding_mode_t` attribute, as the specification names it.",
           "properties": {
             "rounding_mode": {

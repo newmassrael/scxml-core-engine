@@ -33,8 +33,9 @@ use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
     check_argmax, check_cast, check_clamp, check_constant, check_elementwise, check_identity,
-    check_matmul, check_reduce, check_rescale, check_reshape, check_table, tensor_size, DType,
-    Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType,
+    check_matmul, check_reduce, check_rescale, check_reshape, check_reverse, check_table,
+    check_transpose, tensor_size, DType, Elementwise, Invalid, Operator, Reduction, Rescale,
+    RoundingMode, Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -338,7 +339,9 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::ReduceAny
         | Operator::ReduceMax
         | Operator::ReduceMin
-        | Operator::Cast => false,
+        | Operator::Cast
+        | Operator::Reverse
+        | Operator::Transpose => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
@@ -421,6 +424,8 @@ fn check_graph<'a>(
             }
             Operator::Argmax => check_argmax(input("input"), axis(op), output),
             Operator::Cast => check_cast(input("input"), boolean(op, "input_unsigned"), output),
+            Operator::Reverse => check_reverse(input("input1"), axis(op), output),
+            Operator::Transpose => check_transpose(input("input1"), &perms(op), output),
             Operator::Table => {
                 check_table(input("input1"), constant(op, &constants, "table"), output)
             }
@@ -498,6 +503,8 @@ fn bounds_of(
             boolean(op, "input_unsigned"),
         ),
         Operator::Table => bounds::table(input("input1"), constant(op, constants, "table")),
+        Operator::Reverse => bounds::reverse(input("input1"), axis(op)),
+        Operator::Transpose => bounds::transpose(input("input1"), &perms(op), &op.shape),
         reduction @ (Operator::ReduceAll
         | Operator::ReduceAny
         | Operator::ReduceMax
@@ -682,6 +689,8 @@ fn evaluate<'a>(
                 boolean(op, "input_unsigned"),
             )?,
             Operator::Table => reference::table(value("input1"), value("table"))?,
+            Operator::Reverse => reference::reverse(value("input1"), axis(op))?,
+            Operator::Transpose => reference::transpose(value("input1"), &perms(op), &op.shape)?,
             reduction @ (Operator::ReduceAll
             | Operator::ReduceAny
             | Operator::ReduceMax
@@ -800,8 +809,8 @@ fn rescale_arguments<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>) -
     }
 }
 
-/// The `axis` of ARGMAX or of a reduction, which the parser held to an
-/// `i32_t`.
+/// The `axis` of ARGMAX, of a reduction or of REVERSE, which the parser held
+/// to an `i32_t`.
 fn axis(op: &TensorOp) -> i32 {
     i32::try_from(integer(op, "axis")).expect("the parser held axis to an i32_t")
 }
@@ -871,6 +880,17 @@ fn integer(op: &TensorOp, name: &str) -> i64 {
     match op.argument(name) {
         Some(TensorArgumentValue::Integer(value)) => *value,
         _ => unreachable!("the parser held {name} of {} to an integer", op.operator),
+    }
+}
+
+/// TRANSPOSE's `perms`, which the parser held to a list of `i32_t`.
+fn perms(op: &TensorOp) -> Vec<i32> {
+    match op.argument("perms") {
+        Some(TensorArgumentValue::Integers(values)) => values
+            .iter()
+            .map(|&value| i32::try_from(value).expect("the parser held perms to i32_t"))
+            .collect(),
+        _ => unreachable!("the parser held perms of {} to a list", op.operator),
     }
 }
 

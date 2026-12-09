@@ -39,8 +39,9 @@ pub enum Admission<T> {
 
 /// The operators the accepted set holds (docs/adr/0177, D4), in the order a
 /// refusal names them: the first set, then the elementwise operators in the
-/// order the specification states them, then the reductions, CAST and TABLE.
-pub const ADMITTED_OPERATORS: [Operator; 38] = [
+/// order the specification states them, then the reductions, CAST, TABLE,
+/// REVERSE and TRANSPOSE.
+pub const ADMITTED_OPERATORS: [Operator; 40] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -79,6 +80,8 @@ pub const ADMITTED_OPERATORS: [Operator; 38] = [
     Operator::ReduceSum,
     Operator::Cast,
     Operator::Table,
+    Operator::Reverse,
+    Operator::Transpose,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -161,7 +164,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 31] = [
+const OTHER_OPERATORS: [&str; 29] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -185,10 +188,8 @@ const OTHER_OPERATORS: [&str; 31] = [
     "REDUCE_PRODUCT",
     "CONCAT",
     "PAD",
-    "REVERSE",
     "SLICE",
     "TILE",
-    "TRANSPOSE",
     "GATHER",
     "SCATTER",
     "RESIZE",
@@ -273,8 +274,8 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 /// the type its Supported Data Types table names the mode by, `out_t`,
 /// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
 /// names none. CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
-/// operator but ADD, the reductions and CAST hold their 16-bit modes in
-/// PRO-INT; every other mode of a type an extension introduces requires the
+/// operator but ADD, the reductions, CAST, REVERSE and TRANSPOSE hold their
+/// 16-bit modes in PRO-INT; every other mode of a type an extension introduces requires the
 /// extension the type deduces.
 /// Whether the operator's table holds the mode at all is its check's to say.
 pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'static str> {
@@ -319,7 +320,9 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::ReduceMax
             | Operator::ReduceMin
             | Operator::ReduceSum
-            | Operator::Cast => None,
+            | Operator::Cast
+            | Operator::Reverse
+            | Operator::Transpose => None,
         },
         DType::Bool | DType::I8 | DType::I32 => None,
     }
@@ -368,6 +371,8 @@ pub enum AttributeType {
     InOut,
     /// `rounding_mode_t`, a name [`rounding_mode`] reads.
     RoundingMode,
+    /// A tensor of `i32_t` of rank 1, written as the list of its elements.
+    I32List,
     /// CONST's `values`, a tensor of its output's type and shape.
     Values,
 }
@@ -440,6 +445,9 @@ const RESCALE_ARGUMENTS: [Argument; 10] = [
 ];
 const AXIS_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis", AttributeType::I32)];
 const TABLE_ARGUMENTS: [Argument; 2] = [input("input1"), constant_input("table")];
+const REVERSE_ARGUMENTS: [Argument; 2] = [input("input1"), attribute("axis", AttributeType::I32)];
+const TRANSPOSE_ARGUMENTS: [Argument; 2] =
+    [input("input1"), attribute("perms", AttributeType::I32List)];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -491,6 +499,8 @@ impl Operator {
             | Operator::ReduceSum => &AXIS_ARGUMENTS,
             Operator::Cast => &CAST_ARGUMENTS,
             Operator::Table => &TABLE_ARGUMENTS,
+            Operator::Reverse => &REVERSE_ARGUMENTS,
+            Operator::Transpose => &TRANSPOSE_ARGUMENTS,
         }
     }
 }

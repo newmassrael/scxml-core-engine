@@ -433,6 +433,14 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
         Some(Role::Attribute(AttributeType::Bool))
     );
     assert_eq!(
+        of(Operator::Transpose, "perms"),
+        Some(Role::Attribute(AttributeType::I32List))
+    );
+    assert_eq!(
+        of(Operator::Reverse, "axis"),
+        Some(Role::Attribute(AttributeType::I32))
+    );
+    assert_eq!(
         of(Operator::Rescale, "rounding_mode"),
         Some(Role::Attribute(AttributeType::RoundingMode))
     );

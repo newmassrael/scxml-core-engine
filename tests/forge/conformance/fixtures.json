@@ -4840,6 +4840,11 @@
       "name": "tensor_graph_table",
       "kind": "tensor-graph",
       "ref_section": "tensor_graphs"
+    },
+    {
+      "name": "tensor_graph_layout",
+      "kind": "tensor-graph",
+      "ref_section": "tensor_graphs"
     }
   ]
 }
