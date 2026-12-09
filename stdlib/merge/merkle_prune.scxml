@@ -20,8 +20,11 @@
 
   `keep` must be at least 1 and `nodes` a digest (ascending (depth,
   prefix), depth at most 30); anything else fails `precondition`. The
-  result is in the same order. The comparison is O(30 · n²), which a
-  digest of this size affords.
+  result is in the same order. The digest is read once, at most 2048
+  nodes; a node is decided by the siblings after it and, where its parent
+  is a node, by the parent's verdict, and an ancestor that is no node is
+  found by a binary search of its depth's nodes: O(30 · n log n), and
+  O(n) for a digest that holds the parent of each of its nodes.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -38,35 +41,99 @@
   </sce:signature>
   <sce:body>
     <sce:require cond="keep &gt;= 1"/>
-    <sce:var name="out" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
+    <!-- The digest read once: the prefix of each node, and where the nodes
+         of each depth begin, so that the nodes of depth d stand from
+         startOf[d] up to startOf[d + 1], in ascending prefix. -->
+    <sce:var name="prefixOf" type="list&lt;uint64&gt;[2048]"/>
+    <sce:var name="startOf" type="list&lt;uint32&gt;[32]"/>
     <sce:var name="prevDepth" type="int32" init="-1"/>
     <sce:var name="prevPrefix" type="uint64" init="0"/>
+    <sce:foreach item="entry" in="nodes">
+      <sce:require cond="entry.depth &lt;= 30 &amp;&amp; (entry.depth &gt; prevDepth || (entry.depth === prevDepth &amp;&amp; entry.prefix &gt; prevPrefix))"/>
+      <sce:assign target="prevDepth" expr="entry.depth"/>
+      <sce:assign target="prevPrefix" expr="entry.prefix"/>
+      <sce:while cond="len(startOf) &lt;= entry.depth" max-iter="31">
+        <sce:append target="startOf" expr="len(prefixOf)"/>
+      </sce:while>
+      <sce:append target="prefixOf" expr="entry.prefix"/>
+    </sce:foreach>
+    <sce:while cond="len(startOf) &lt; 32" max-iter="32">
+      <sce:append target="startOf" expr="len(prefixOf)"/>
+    </sce:while>
+    <sce:var name="out" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
+    <!-- 1 for each node kept, 0 for each dropped, in the digest's order: a
+         node's parent stands before it, so it is decided first. -->
+    <sce:var name="keptOf" type="list&lt;uint32&gt;[2048]"/>
+    <sce:var name="i" type="uint32" init="0"/>
     <sce:foreach item="x" in="nodes">
-      <sce:require cond="x.depth &lt;= 30 &amp;&amp; (x.depth &gt; prevDepth || (x.depth === prevDepth &amp;&amp; x.prefix &gt; prevPrefix))"/>
-      <sce:assign target="prevDepth" expr="x.depth"/>
-      <sce:assign target="prevPrefix" expr="x.prefix"/>
       <!-- Walk from x up to the root: x is kept when, at every step, fewer
-           than `keep` siblings sort after it. -->
+           than `keep` siblings sort after it. At x's own depth they are the
+           nodes right after it; above it, where the ancestor would stand is
+           found by a binary search of its depth's nodes, and an ancestor
+           that is a node ends the walk with its own verdict. -->
       <sce:var name="kept" type="bool" init="true"/>
+      <sce:var name="depth" type="uint32" init="x.depth"/>
       <sce:var name="d" type="uint32" init="x.depth"/>
       <sce:var name="p" type="uint64" init="x.prefix"/>
-      <!-- One pass for each depth from x's, at most 30, down to 1. -->
-      <sce:while cond="kept &amp;&amp; d &gt;= 1" max-iter="30">
-        <sce:var name="after" type="uint32" init="0"/>
-        <sce:foreach item="y" in="nodes">
-          <sce:if cond="y.depth === d &amp;&amp; (d === 1 || y.prefix / 3 === p / 3) &amp;&amp; y.prefix &gt; p">
-            <sce:assign target="after" expr="after + 1"/>
+      <sce:var name="at" type="uint32" init="i + 1"/>
+      <sce:var name="walking" type="bool" init="x.depth &gt;= 1"/>
+      <sce:while cond="walking" max-iter="30">
+        <sce:var name="lo" type="uint32" init="startOf[d]"/>
+        <sce:var name="hi" type="uint32" init="startOf[d + 1]"/>
+        <sce:if cond="d &lt; depth">
+          <sce:assign target="at" expr="lo"/>
+          <sce:var name="top" type="uint32" init="hi"/>
+          <sce:while cond="at &lt; top" max-iter="12">
+            <sce:var name="mid" type="uint32" init="at + (top - at) / 2"/>
+            <sce:if cond="prefixOf[mid] &lt;= p">
+              <sce:assign target="at" expr="mid + 1"/>
+              <sce:else>
+                <sce:assign target="top" expr="mid"/>
+              </sce:else>
+            </sce:if>
+          </sce:while>
+        </sce:if>
+        <sce:var name="decided" type="bool" init="false"/>
+        <sce:if cond="d &lt; depth &amp;&amp; at &gt; lo">
+          <sce:if cond="prefixOf[at - 1] === p">
+            <sce:assign target="kept" expr="keptOf[at - 1] === 1"/>
+            <sce:assign target="decided" expr="true"/>
           </sce:if>
-        </sce:foreach>
-        <sce:if cond="after &gt;= keep">
-          <sce:assign target="kept" expr="false"/>
+        </sce:if>
+        <sce:if cond="!decided">
+          <sce:var name="after" type="uint32" init="0"/>
+          <sce:if cond="d === 1">
+            <sce:assign target="after" expr="hi - at"/>
+            <sce:else>
+              <!-- Three prefixes share a parent, and these ascend: the
+                   siblings after p are the next two nodes at the most. -->
+              <sce:if cond="at &lt; hi">
+                <sce:if cond="prefixOf[at] / 3 === p / 3">
+                  <sce:assign target="after" expr="after + 1"/>
+                </sce:if>
+              </sce:if>
+              <sce:if cond="at + 1 &lt; hi">
+                <sce:if cond="prefixOf[at + 1] / 3 === p / 3">
+                  <sce:assign target="after" expr="after + 1"/>
+                </sce:if>
+              </sce:if>
+            </sce:else>
+          </sce:if>
+          <sce:if cond="after &gt;= keep">
+            <sce:assign target="kept" expr="false"/>
+          </sce:if>
         </sce:if>
         <sce:assign target="p" expr="d &gt;= 2 ? p / 3 : 0"/>
         <sce:assign target="d" expr="d - 1"/>
+        <sce:assign target="walking" expr="kept &amp;&amp; !decided &amp;&amp; d &gt;= 1"/>
       </sce:while>
+      <sce:var name="mark" type="uint32" init="0"/>
       <sce:if cond="kept">
+        <sce:assign target="mark" expr="1"/>
         <sce:append target="out" expr="x"/>
       </sce:if>
+      <sce:append target="keptOf" expr="mark"/>
+      <sce:assign target="i" expr="i + 1"/>
     </sce:foreach>
     <sce:return expr="out"/>
   </sce:body>
