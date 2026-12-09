@@ -23,6 +23,11 @@
 //! Every run here reads a synthetic term list through `SCE_RESTRICTED_TERMS`.
 //! The real list lives outside the repository and is never opened by a test:
 //! reading it would copy the terms it exists to keep out.
+//!
+//! The host tier (ADR 0216) reads the names of an installation's machines from
+//! its host registry. Every run here names the registry through
+//! `SCE_HOST_REGISTRY`: one that does not exist, or a synthetic one with an
+//! `ssh_config` beside it, so no test reads the installation's own.
 
 #![cfg(unix)]
 
@@ -54,6 +59,11 @@ impl Sandbox {
 
     fn repo(&self) -> PathBuf {
         self.dir.join("repo")
+    }
+
+    /// A host registry that does not exist: the host tier says so and checks nothing.
+    fn no_registry(&self) -> PathBuf {
+        self.dir.join("no-registry/hosts.toml")
     }
 
     fn terms(&self, contents: &str) -> PathBuf {
@@ -102,6 +112,7 @@ impl Sandbox {
             .arg(script)
             .current_dir(self.repo())
             .env("SCE_RESTRICTED_TERMS", terms)
+            .env("SCE_HOST_REGISTRY", self.no_registry())
             .env_remove("SCE_RESTRICTED_OVERRIDE");
         if let Some(prefix) = path_prefix {
             let path = std::env::var("PATH").unwrap_or_default();
@@ -333,6 +344,7 @@ impl Sandbox {
             .arg(script)
             .current_dir(self.repo())
             .env("SCE_RESTRICTED_TERMS", terms)
+            .env("SCE_HOST_REGISTRY", self.no_registry())
             .env_remove("SCE_RESTRICTED_OVERRIDE")
             .output()
             .expect("bash runs the gate")
@@ -650,6 +662,7 @@ fn the_commit_msg_hook_refuses_a_term_before_it_looks_at_the_format_and_past_its
         .arg(&file)
         .current_dir(sb.repo())
         .env("SCE_RESTRICTED_TERMS", &terms)
+        .env("SCE_HOST_REGISTRY", sb.no_registry())
         .env("SKIP_COMMIT_MSG", "1")
         .env_remove("SCE_RESTRICTED_OVERRIDE")
         .output()
@@ -692,6 +705,7 @@ impl Sandbox {
             .arg(script)
             .current_dir(self.repo())
             .env("SCE_RESTRICTED_TERMS", terms)
+            .env("SCE_HOST_REGISTRY", self.no_registry())
             .env_remove("SCE_RESTRICTED_OVERRIDE")
             .env("SCE_RESTRICTED_OVERRIDE_LOG", self.dir.join("override.log"));
         for (key, value) in env {
@@ -1078,4 +1092,336 @@ fn every_hook_that_guards_the_list_carries_the_executable_bit() {
             .mode();
         assert!(mode & 0o111 != 0, "{} is not executable", path.display());
     }
+}
+
+// ── The host tier: the names of an installation's machines ────────────────
+
+/// A synthetic host registry in the shape bx generates: two machines, one account.
+const HOSTS: &str = "# synthetic registry for this suite\n\
+[[host]]\n\
+alias = \"probe-alpha\"\n\
+account = \"probeacct\"\n\
+state = \"active\"\n\
+\n\
+[[host]]\n\
+alias = \"probe7\"\n\
+skip_repos = [\"other\"]\n\
+account = \"probeacct\"\n";
+
+/// The `ssh_config` bx keeps beside its registry: an address, a second name for a host, a
+/// `Key = value` spelling, and a pattern that names no machine.
+const SSH_CONFIG: &str = "Host probe-alpha\n\
+    HostName 192.0.2.17\n\
+    User probeacct\n\
+\n\
+Host probe7 probe7-tunnel\n\
+    HostName = probe7.example.invalid\n\
+\n\
+Host *\n\
+    ServerAliveInterval 30\n";
+
+/// The machine's own name, as the `uname` shim of these tests says it.
+const MACHINE: &str = "probe-machine";
+
+impl Sandbox {
+    /// Write the synthetic registry and the `ssh_config` beside it; return the registry's path.
+    fn fleet(&self) -> PathBuf {
+        let dir = self.dir.join("fleet");
+        std::fs::create_dir_all(&dir).expect("create the registry's directory");
+        std::fs::write(dir.join("hosts.toml"), HOSTS).expect("write the registry");
+        std::fs::write(dir.join("ssh_config"), SSH_CONFIG).expect("write the ssh_config");
+        dir.join("hosts.toml")
+    }
+
+    /// The home directory the host tier is shown in these tests.
+    fn probe_home(&self) -> PathBuf {
+        self.dir.join("home-probe")
+    }
+
+    /// Point a run at `registry`, with a `uname` that answers [`MACHINE`] and the probe home.
+    fn with_hosts(&self, cmd: &mut Command, registry: &Path) {
+        let shim = self.dir.join("uname-shim");
+        if !shim.join("uname").exists() {
+            std::fs::create_dir_all(&shim).expect("create the uname shim's directory");
+            common::executable::install_executable(
+                &shim.join("uname"),
+                format!("#!/bin/sh\necho {MACHINE}\n"),
+            )
+            .expect("install the uname shim");
+        }
+        let path = std::env::var("PATH").unwrap_or_default();
+        cmd.env("SCE_HOST_REGISTRY", registry)
+            .env("HOME", self.probe_home())
+            .env("PATH", format!("{}:{path}", shim.display()));
+    }
+
+    /// Run `script` with the gate sourced, in a strict shell, against `registry`.
+    fn host_bash(&self, script: &str, terms: &Path, registry: &Path) -> Output {
+        let gate = common::repository::root().join("tools/git-hooks/restricted-term-gate.sh");
+        let script = format!("set -euo pipefail\nsource '{}'\n{script}\n", gate.display());
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg(script)
+            .current_dir(self.repo())
+            .env("SCE_RESTRICTED_TERMS", terms)
+            .env_remove("SCE_RESTRICTED_OVERRIDE");
+        self.with_hosts(&mut cmd, registry);
+        cmd.output().expect("bash runs the gate")
+    }
+
+    /// Hold `message` to the gate against `registry`, the way `commit-msg` does.
+    fn host_message(&self, terms: &Path, registry: &Path, message: &str) -> Output {
+        let file = self.dir.join("COMMIT_EDITMSG");
+        std::fs::write(&file, message).expect("write the message");
+        self.host_bash(
+            &format!("restricted_term_gate_message '{}'", file.display()),
+            terms,
+            registry,
+        )
+    }
+}
+
+/// The lines that name a hit of the host tier: `  <where>: line(s) <n,...> — host name #<k>`.
+fn host_lines(out: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|l| l.starts_with("  ") && l.contains(" — host name #"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the report carries any name of the synthetic registry or the probe machine.
+fn says_a_name(said: &str) -> bool {
+    [
+        "probe-alpha",
+        "probeacct",
+        "probe7",
+        "192.0.2.17",
+        MACHINE,
+        "home-probe",
+    ]
+    .iter()
+    .any(|name| said.contains(name))
+}
+
+#[test]
+fn the_host_names_are_read_from_the_registry_the_ssh_config_beside_it_and_this_machine() {
+    let sb = Sandbox::new("host-list");
+    let terms = sb.terms(TERMS);
+    let registry = sb.fleet();
+
+    let out = sb.host_bash("restricted_term_gate_host_names", &terms, &registry);
+
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            "#0 probe-alpha".to_string(),
+            "#1 probeacct".to_string(),
+            "#2 probe7".to_string(),
+            "#3 192.0.2.17".to_string(),
+            "#4 probe7-tunnel".to_string(),
+            "#5 probe7.example.invalid".to_string(),
+            format!("#6 {MACHINE}"),
+            format!("#7 {}", sb.probe_home().display()),
+        ],
+        "each alias and account once, then the ssh_config's names and addresses but no \
+         pattern, then this machine's name and home:\n{}",
+        stderr_of(&out)
+    );
+}
+
+#[test]
+fn a_machine_name_on_an_added_line_is_refused_by_its_number_as_a_whole_word_in_any_case() {
+    let sb = Sandbox::new("host-staged");
+    let terms = sb.terms(TERMS);
+    let registry = sb.fleet();
+    sb.stage(
+        "notes.txt",
+        b"fine\nran on PROBE-ALPHA today\nmeasured on probe7, cold\nprobe70 and xprobe7 are other words\nthe account probeacct\n",
+    );
+    sb.stage("ssh.txt", b"reach 192.0.2.17 or probe7-tunnel\n");
+    let home = sb.probe_home();
+    sb.stage(
+        "machine.txt",
+        format!("built on {MACHINE} in {}/src\n", home.display()).as_bytes(),
+    );
+
+    let out = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+
+    assert!(
+        !out.status.success(),
+        "a machine's name must refuse the commit"
+    );
+    assert!(hit_lines(&out).is_empty(), "{}", stderr_of(&out));
+    assert_eq!(
+        host_lines(&out),
+        vec![
+            "  machine.txt: line(s) 1 — host name #6",
+            "  machine.txt: line(s) 1 — host name #7",
+            "  notes.txt: line(s) 2 — host name #0",
+            "  notes.txt: line(s) 5 — host name #1",
+            "  notes.txt: line(s) 3 — host name #2",
+            "  ssh.txt: line(s) 1 — host name #2",
+            "  ssh.txt: line(s) 1 — host name #3",
+            "  ssh.txt: line(s) 1 — host name #4",
+        ],
+        "stderr was:\n{}",
+        stderr_of(&out)
+    );
+    let said = stderr_of(&out);
+    assert!(
+        said.contains("names a machine of the host registry"),
+        "{said}"
+    );
+    assert!(
+        !says_a_name(&said),
+        "the report must not carry a name:\n{said}"
+    );
+}
+
+#[test]
+fn a_line_that_named_a_machine_before_the_commit_is_not_the_commit_s_to_answer_for() {
+    let sb = Sandbox::new("host-old");
+    let terms = sb.terms(TERMS);
+    let registry = sb.fleet();
+    sb.stage("old.txt", b"probe7 was here\nother\n");
+    sb.commit("the file as it was");
+
+    sb.stage("old.txt", b"probe7 was here\nother, changed\n");
+    let beside = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+    assert!(beside.status.success(), "{}", stderr_of(&beside));
+
+    sb.stage(
+        "old.txt",
+        b"probe7 was here\nother, changed\nand PROBE7 again\n",
+    );
+    let added = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+    assert!(!added.status.success(), "an added line must be refused");
+    assert_eq!(
+        host_lines(&added),
+        vec!["  old.txt: line(s) 3 — host name #2"],
+        "{}",
+        stderr_of(&added)
+    );
+}
+
+#[test]
+fn a_message_that_names_a_machine_is_refused_and_a_comment_line_is_not_read() {
+    let sb = Sandbox::new("host-message");
+    let terms = sb.terms(TERMS);
+    let registry = sb.fleet();
+
+    let out = sb.host_message(
+        &terms,
+        &registry,
+        "subject\n\nmeasured on Probe-Alpha\n# a comment on probe7 is dropped by git\n",
+    );
+    assert!(!out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(
+        host_lines(&out),
+        vec!["  commit message: line(s) 3 — host name #0"],
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(!says_a_name(&stderr_of(&out)), "{}", stderr_of(&out));
+
+    let clean = sb.host_message(
+        &terms,
+        &registry,
+        "subject\n\n- measured on a build machine\n",
+    );
+    assert!(clean.status.success(), "{}", stderr_of(&clean));
+}
+
+#[test]
+fn without_a_registry_the_tier_says_so_in_one_line_and_an_unreadable_one_refuses() {
+    let sb = Sandbox::new("host-registry");
+    let terms = sb.terms(TERMS);
+    sb.stage("notes.txt", b"probe-alpha\n");
+
+    let absent = sb.host_bash("restricted_term_gate_staged", &terms, &sb.no_registry());
+    assert!(
+        absent.status.success(),
+        "no registry is no name to leak:\n{}",
+        stderr_of(&absent)
+    );
+    let said: Vec<String> = stderr_of(&absent)
+        .lines()
+        .filter(|l| l.contains("no host registry"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(said.len(), 1, "{}", stderr_of(&absent));
+    assert!(said[0].starts_with("pre-commit: "), "{}", said[0]);
+
+    let broken = sb.dir.join("broken/hosts.toml");
+    std::fs::create_dir_all(broken.parent().expect("a parent")).expect("create its directory");
+    std::fs::write(&broken, "[[host]\nalias = \n").expect("write a broken registry");
+    let refused = sb.host_bash("restricted_term_gate_staged", &terms, &broken);
+    assert!(
+        !refused.status.success(),
+        "a registry that exists and cannot be read is a check that did not run"
+    );
+    assert!(
+        stderr_of(&refused).contains("could not be read"),
+        "{}",
+        stderr_of(&refused)
+    );
+    let message = sb.host_message(&terms, &broken, "subject\n");
+    assert!(!message.status.success(), "{}", stderr_of(&message));
+}
+
+#[test]
+fn the_commit_hooks_refuse_a_machine_name_past_their_bypasses() {
+    let sb = Sandbox::new("host-hooks");
+    let terms = sb.terms(TERMS);
+    let registry = sb.fleet();
+    let hooks = common::repository::root().join("tools/git-hooks");
+    sb.stage("notes.txt", b"measured on probe7\n");
+
+    let mut pre_commit = Command::new("bash");
+    pre_commit
+        .arg(hooks.join("pre-commit"))
+        .current_dir(sb.repo())
+        .env("SCE_RESTRICTED_TERMS", &terms)
+        .env("SKIP_PRECOMMIT", "1")
+        .env_remove("SCE_RESTRICTED_OVERRIDE");
+    sb.with_hosts(&mut pre_commit, &registry);
+    let staged = pre_commit.output().expect("bash runs the hook");
+    assert!(
+        !staged.status.success(),
+        "SKIP_PRECOMMIT does not cover the host tier"
+    );
+    assert!(
+        stderr_of(&staged).contains("names a machine of the host registry"),
+        "{}",
+        stderr_of(&staged)
+    );
+
+    let file = sb.dir.join("COMMIT_EDITMSG");
+    std::fs::write(&file, "subject\n\nmeasured on probe7\n").expect("write the message");
+    let mut commit_msg = Command::new("bash");
+    commit_msg
+        .arg(hooks.join("commit-msg"))
+        .arg(&file)
+        .current_dir(sb.repo())
+        .env("SCE_RESTRICTED_TERMS", &terms)
+        .env("SKIP_COMMIT_MSG", "1")
+        .env_remove("SCE_RESTRICTED_OVERRIDE");
+    sb.with_hosts(&mut commit_msg, &registry);
+    let message = commit_msg.output().expect("bash runs the hook");
+    assert!(
+        !message.status.success(),
+        "SKIP_COMMIT_MSG does not cover the host tier"
+    );
+    assert!(
+        stderr_of(&message).contains("names a machine of the host registry"),
+        "{}",
+        stderr_of(&message)
+    );
+    assert!(!stderr_of(&message).contains("check skipped"));
 }

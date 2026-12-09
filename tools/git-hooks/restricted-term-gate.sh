@@ -35,6 +35,11 @@
 # formatting emergency is not a reason to disable a permanent-disclosure guard,
 # so the bypass for this gate is its own variable and it announces itself.
 #
+# A SECOND LIST, the names of this installation's machines, is held to the
+# lines a commit adds and to its message by the same functions. It is read from
+# bx's host registry, outside the repository for the same reason; see "The host
+# tier" below and ADR 0216.
+#
 # ⚠ It is only as wide as its patterns. A clean result means "no pattern
 # matched", never "there is nothing restricted here". Finding something the
 # gate missed is a reason to add a line to the term file, not to distrust the
@@ -184,6 +189,145 @@ _rt_log_override() {
     return 0
 }
 
+# ── The host tier: the names of this installation's machines ───────────────
+#
+# The remote is public, and a build machine's name, the account bx reaches it
+# with and the address it answers at describe infrastructure that is not the
+# project's to publish (ADR 0216). Like the term list, the list of those names
+# must not be written here: a list in the repository would publish what it
+# exists to keep out. So it is READ, at commit time, from where the
+# installation already keeps it: bx's host registry, the `hosts.toml` that
+# `bx-paths registry` names (or `SCE_HOST_REGISTRY`, which a test and an
+# installation without bx-paths set). This is a local rule in the sense of
+# git-secrets and gitleaks: the mechanism is shared, the patterns are each
+# machine's own.
+#
+# What is read, in this order, each name once (case ignored):
+#   * each `[[host]]`'s `alias` and `account`, in the registry's order;
+#   * the `ssh_config` beside the registry, when there is one (bx reaches a
+#     fleet machine with `ssh -F` on it): every `Host` name that is not a
+#     pattern, every `HostName` and every `User`;
+#   * this machine's own name (`uname -n`, unless it is `localhost`) and the
+#     home directory (`$HOME`, unless it is `/`): a path under it names the
+#     person's account.
+#
+# Each name is matched EXACTLY, as a whole word and with case ignored, over the
+# lines a commit adds and over its message, and over nothing else: a general
+# pattern (letters and a number) would refuse ordinary text, and a file that
+# already holds a name is not the commit's to answer for. History is not
+# rewritten by this gate or by its ADR.
+#
+# Where there is no registry (a hosted runner, a contributor without bx) the
+# tier says so in one line and checks nothing; that is not a failure, because
+# such a machine has no names of the installation to leak. A registry that
+# exists and cannot be read REFUSES, as the term list does: a check that could
+# not run is not reported as one that passed. As with the terms, the gate never
+# prints a name it matched, only its number; `restricted_term_gate_host_names`
+# prints the numbered list to the person who asks for it.
+RT_HOST_NAMES=()
+RT_HOST_REGISTRY=""
+
+# Read the names into RT_HOST_NAMES and the registry's path into
+# RT_HOST_REGISTRY. Returns 1 (after saying why under `label`) only when a
+# registry exists and cannot be read; no registry is an empty list and a line.
+_rt_host_load() {
+    local label="$1" registry="" asked out
+    RT_HOST_NAMES=()
+    RT_HOST_REGISTRY=""
+    if [[ -n "${SCE_HOST_REGISTRY+x}" ]]; then
+        registry="$SCE_HOST_REGISTRY"
+        asked="SCE_HOST_REGISTRY"
+    elif command -v bx-paths >/dev/null 2>&1; then
+        registry="$(bx-paths registry 2>/dev/null)" || registry=""
+        asked="bx-paths registry"
+    else
+        asked="no bx-paths on PATH"
+    fi
+    if [[ -z "$registry" || ! -e "$registry" ]]; then
+        printf '%s: no host registry (%s), so machine names are not checked\n' "$label" "$asked" >&2
+        return 0
+    fi
+    if ! out="$(python3 - "$registry" "$(uname -n 2>/dev/null || true)" "${HOME:-}" 2>/dev/null <<'PY'
+import os
+import re
+import sys
+import tomllib
+
+registry, machine, home = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
+names, seen = [], set()
+
+
+def add(value):
+    if not isinstance(value, str):
+        return
+    value = value.strip().strip('"')
+    if value and "\n" not in value and value.lower() not in seen:
+        seen.add(value.lower())
+        names.append(value)
+
+
+with open(registry, "rb") as handle:
+    hosts = tomllib.load(handle).get("host", [])
+if not isinstance(hosts, list):
+    sys.exit(2)
+for host in hosts:
+    if isinstance(host, dict):
+        add(host.get("alias"))
+        add(host.get("account"))
+
+ssh_config = os.path.join(os.path.dirname(registry), "ssh_config")
+if os.path.exists(ssh_config):
+    with open(ssh_config, encoding="utf-8") as handle:
+        for line in handle:
+            found = re.match(r"\s*(\w+)\s*(?:=|\s)\s*(.*?)\s*$", line.split("#", 1)[0])
+            if not found:
+                continue
+            key, value = found.group(1).lower(), found.group(2)
+            if key == "host":
+                for token in value.split():
+                    if not any(mark in token for mark in "*?!"):
+                        add(token)
+            elif key in ("hostname", "user"):
+                add(value)
+
+if machine and not machine.lower().startswith("localhost"):
+    add(machine)
+if home and home != "/":
+    add(home.rstrip("/"))
+print("\n".join(names))
+PY
+)"; then
+        printf '\nERROR %s: the host registry exists and could not be read:\n    %s\n' "$label" "$registry" >&2
+        printf '  It is read with python3 (3.11 or later, for tomllib). A registry that\n' >&2
+        printf '  cannot be read is a check that did not run, so this gate refuses.\n' >&2
+        return 1
+    fi
+    RT_HOST_REGISTRY="$registry"
+    [[ -n "$out" ]] && mapfile -t RT_HOST_NAMES <<<"$out"
+    return 0
+}
+
+# What a refusal of the host tier says, after its hits were named.
+_rt_host_refused() {
+    local label="$1" what="$2"
+    printf '\nERROR %s: %s names a machine of the host registry.\n' "$label" "$what" >&2
+    printf '  The name is deliberately NOT printed. Host name numbers count the names\n' >&2
+    printf '  read from (with the ssh_config beside it, this machine and its home):\n    %s\n' "$RT_HOST_REGISTRY" >&2
+    printf '  restricted_term_gate_host_names (source this file) prints the list.\n' >&2
+    printf '  Say "a build machine" instead (ADR 0216). SCE_RESTRICTED_OVERRIDE=1\n' >&2
+    printf '  covers this gate and says so.\n' >&2
+}
+
+# The numbered names the host tier checks, for the person who asks: the one place
+# this gate prints them, on standard output and only when called.
+restricted_term_gate_host_names() {
+    _rt_host_load host-names || return 1
+    local k
+    for k in "${!RT_HOST_NAMES[@]}"; do
+        printf '#%d %s\n' "$k" "${RT_HOST_NAMES[$k]}"
+    done
+}
+
 restricted_term_gate_staged() {
     if [[ "${SCE_RESTRICTED_OVERRIDE:-0}" == "1" ]]; then
         printf '\n⚠ pre-commit: SCE_RESTRICTED_OVERRIDE=1 — restricted-term gate DISABLED.\n' >&2
@@ -257,6 +401,7 @@ restricted_term_gate_staged() {
     local -a staged=()
     mapfile -d '' -t staged < <(git diff --cached --name-only -z --diff-filter=ACMR)
     [[ ${#staged[@]} -eq 0 ]] && return 0
+    _rt_host_load pre-commit || return 1
 
     # The STAGED blob is scanned, not the diff: content a commit merely carries
     # along is still published by that commit, and a diff-scoped check would
@@ -314,8 +459,10 @@ restricted_term_gate_staged() {
     # The loose tier, over the same scratch root and over the added lines only.
     local -A lfound=()
     local j rel n
-    if [[ ${#RT_LOOSE_PATS[@]} -gt 0 ]]; then
+    if [[ ${#RT_LOOSE_PATS[@]} -gt 0 || ${#RT_HOST_NAMES[@]} -gt 0 ]]; then
         _rt_added_ranges "${staged[@]}"
+    fi
+    if [[ ${#RT_LOOSE_PATS[@]} -gt 0 ]]; then
         for j in "${!RT_LOOSE_PATS[@]}"; do
             while IFS= read -r -d '' path && IFS= read -r hit; do
                 rel="${path#"$root"/}"
@@ -327,9 +474,22 @@ restricted_term_gate_staged() {
             done < <(grep -r -I -n -i -Z -E -- "${RT_LOOSE_PATS[$j]}" "$root" 2>/dev/null)
         done
     fi
+    # The host tier: each name as a fixed string, a whole word, case ignored,
+    # over the same scratch root and the added lines only.
+    local -A hfound=()
+    local k
+    for k in "${!RT_HOST_NAMES[@]}"; do
+        while IFS= read -r -d '' path && IFS= read -r hit; do
+            rel="${path#"$root"/}"
+            n="${hit%%:*}"
+            if _rt_is_added "$rel" "$n"; then
+                hfound["$k:$rel"]+="$n,"
+            fi
+        done < <(grep -r -I -n -i -w -F -Z -e "${RT_HOST_NAMES[$k]}" "$root" 2>/dev/null)
+    done
     rm -rf "$root"
 
-    local hits=0 nums
+    local hits=0 hhits=0 nums
     for f in "${staged[@]}"; do
         for i in "${!pats[@]}"; do
             nums="${found["$i:$f"]:-}"
@@ -346,6 +506,13 @@ restricted_term_gate_staged() {
                 hits=$((hits + 1))
             fi
         done
+        for k in "${!RT_HOST_NAMES[@]}"; do
+            nums="${hfound["$k:$f"]:-}"
+            if [[ -n "$nums" ]]; then
+                printf '  %s: line(s) %s — host name #%d\n' "$f" "${nums%,}" "$k" >&2
+                hhits=$((hhits + 1))
+            fi
+        done
     done
 
     if [[ $hits -gt 0 ]]; then
@@ -357,6 +524,11 @@ restricted_term_gate_staged() {
         printf '  left out by number in:\n    %s\n' "$RESTRICTED_LOOSE_EXCLUDE_FILE" >&2
         printf '  Remove the content and re-stage. SKIP_PRECOMMIT does NOT cover\n' >&2
         printf '  this gate; SCE_RESTRICTED_OVERRIDE=1 does, and says so loudly.\n' >&2
+    fi
+    if [[ $hhits -gt 0 ]]; then
+        _rt_host_refused pre-commit "a line this commit adds"
+    fi
+    if [[ $hits -gt 0 || $hhits -gt 0 ]]; then
         return 1
     fi
     return 0
@@ -385,6 +557,7 @@ restricted_term_gate_message() {
         printf '\nERROR commit-msg: the restricted-term list is empty (%s).\n' "$RESTRICTED_TERMS_FILE" >&2
         return 1
     fi
+    _rt_host_load commit-msg || return 1
 
     local body
     body="$(mktemp)" || return 1
@@ -415,6 +588,16 @@ restricted_term_gate_message() {
             hits=$((hits + 1))
         fi
     done
+    local k hhits=0
+    for k in "${!RT_HOST_NAMES[@]}"; do
+        nums=""
+        while IFS= read -r hit; do nums+="${hit%%:*},"; done \
+            < <(grep -n -i -w -F -e "${RT_HOST_NAMES[$k]}" "$body" 2>/dev/null)
+        if [[ -n "$nums" ]]; then
+            printf '  commit message: line(s) %s — host name #%d\n' "${nums%,}" "$k" >&2
+            hhits=$((hhits + 1))
+        fi
+    done
     rm -f "$body"
 
     if [[ $hits -gt 0 ]]; then
@@ -422,6 +605,11 @@ restricted_term_gate_message() {
         printf '  The matched text is deliberately NOT printed — see this gate.\n' >&2
         printf '  Term indexes refer to the non-comment lines of:\n    %s\n' "$RESTRICTED_TERMS_FILE" >&2
         printf '  Rewrite the message. SCE_RESTRICTED_OVERRIDE=1 covers this gate and says so.\n' >&2
+    fi
+    if [[ $hhits -gt 0 ]]; then
+        _rt_host_refused commit-msg "the message"
+    fi
+    if [[ $hits -gt 0 || $hhits -gt 0 ]]; then
         return 1
     fi
     return 0
