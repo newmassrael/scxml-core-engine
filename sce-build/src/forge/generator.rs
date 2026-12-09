@@ -5237,9 +5237,10 @@ fn render_event_schema(
             let held = match &f.sce_type {
                 // C11 holds a text over the buffer of the field's own bound
                 // (docs/adr/0055, step 9), which no algorithm slot has.
-                EntryType::Optional { elem } if _lang == crate::generator::Language::C11 => {
-                    Some(c11_schema_field_optional(&l, imports, elem, f)?.ty)
-                }
+                EntryType::Optional { elem } if _lang == crate::generator::Language::C11 => Some(
+                    c11_schema_field_optional(&l, imports, elem, &f.id, &f.sce_type, f.max_size)?
+                        .ty,
+                ),
                 EntryType::Optional { elem } => {
                     let held = algorithm_optional_type(
                         &l,
@@ -5615,7 +5616,10 @@ fn render_event_schema(
     if _lang == crate::generator::Language::C11 {
         for f in entries.iter().flatten() {
             if let EntryType::Optional { elem } = &f.sce_type {
-                if let Some(def) = c11_schema_field_optional(&l, imports, elem, f)?.declaration {
+                if let Some(def) =
+                    c11_schema_field_optional(&l, imports, elem, &f.id, &f.sce_type, f.max_size)?
+                        .declaration
+                {
                     optional_defs.insert(def);
                 }
             }
@@ -47138,24 +47142,28 @@ fn c11_algorithm_optional(
     }
 }
 
-/// The optional value of the field `field`, of the element `elem`, of an event
-/// schema's struct on C11 (docs/adr/0055, step 9): what [`c11_algorithm_optional`]
-/// holds, and a text over the buffer of the field's `sce:max-size`, as a record a
-/// machine holds has it. A text the schema bounds by nothing has no buffer to be
-/// held in, and is refused by name.
+/// The optional value of the field `id`, declared `declared` over the element
+/// `elem` with the `sce:max-size` `max_size`, of an event schema's struct on C11
+/// (docs/adr/0055, step 9): what [`c11_algorithm_optional`] holds, and a text over
+/// the buffer of the field's `sce:max-size`, as a record a machine holds has it. A
+/// text the schema bounds by nothing has no buffer to be held in, and is refused by
+/// name. The field's parts are handed apart, since the schema's own field
+/// ([`EntryField`]) and the field of the record an algorithm resolves
+/// ([`RecordField`]) both name the one type.
 fn c11_schema_field_optional(
     l: &LangCtx,
     imports: &[ImportContext],
     elem: &SceType,
-    field: &EntryField,
+    id: &str,
+    declared: &EntryType,
+    max_size: Option<u32>,
 ) -> Result<C11OptionalElem, ForgeError> {
-    match (elem, field.max_size) {
+    match (elem, max_size) {
         (SceType::String, None) => Err(crate::forge::static_lowering::optional_not_lowered(
             &format!(
-                "<data id=\"{}\" sce:type=\"{}\">, a text with no sce:max-size, which the buffer \
-                 it is held in is declared over",
-                field.id,
-                field.sce_type.as_attr()
+                "<data id=\"{id}\" sce:type=\"{}\">, a text with no sce:max-size, which the \
+                 buffer it is held in is declared over",
+                declared.as_attr()
             ),
             l.lang.canonical_name(),
         )
@@ -50579,8 +50587,15 @@ fn c11_assigned_optional(ctx: &AlgorithmLowerCtx<'_>, target: &str) -> Result<St
             let record = resolve_record(ctx.imports, alias, None, "<sce:assign>")?;
             if let Some(field) = record.field(field.trim()) {
                 if let EntryType::Optional { elem } = &field.ty {
-                    return c11_schema_field_optional(ctx.l, ctx.imports, elem, field)
-                        .map(|held| held.ty);
+                    return c11_schema_field_optional(
+                        ctx.l,
+                        ctx.imports,
+                        elem,
+                        &field.id,
+                        &field.ty,
+                        field.max_size,
+                    )
+                    .map(|held| held.ty);
                 }
             }
         }
