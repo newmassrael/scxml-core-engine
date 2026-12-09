@@ -2949,7 +2949,8 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_event_keep_
     memcpy(dst->invoke_id, src->invoke_id, sizeof(dst->invoke_id));
     memcpy(dst->target, src->target, sizeof(dst->target));
 {% if event_payload_active %}
-    dst->payload = src->payload;
+    /* docs/adr/0175, D11: the struct the view names, copied into the entry. */
+    {{ csym_prefix }}{{ model.name }}_payload_keep(&dst->payload, &src->payload);
 {% endif %}
 {% if event_tokens %}
     dst->has_host_invoke_token = src->has_host_invoke_token;
@@ -2983,14 +2984,14 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_event_frame_whole(
     }
 }
 
-/* docs/adr/0111, D4: release the hold an event of the record `payload` has of
+/* docs/adr/0111, D4: release the hold an event of the record `tag` names has of
    the slot `frame` of the pool its link's instances receive into, which the
    post of the event took. The slot returns to the pool at the release that
    leaves no hold. Nothing for a record no row that holds its frame makes. */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_frame_release({{ csym_prefix }}{{ model.name }}_t *sm,
-        const {{ event_payload_type }} *payload, sce_slot_index_t frame) {
+        {{ model.name }}_payload_tag_t tag, sce_slot_index_t frame) {
 #if SCE_MAX_INBOX > 0
-    switch (payload->tag) {
+    switch (tag) {
 {% for row in link_coupling.framed %}
     case {{ row.tag }}:
         if (sm->link_frames.{{ row.link }} != NULL) {
@@ -3004,7 +3005,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_frame_release({{ csym_pr
 #else
     /* A build with no inbox has no post, so none of its events holds a slot. */
     (void)sm;
-    (void)payload;
+    (void)tag;
     (void)frame;
 #endif
 }
@@ -3014,7 +3015,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_frame_release({{ csym_pr
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_event_frame_end({{ csym_prefix }}{{ model.name }}_t *sm,
         const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt) {
     if (evt->framed) {
-        {{ csym_prefix }}{{ model.name }}_frame_release(sm, &evt->payload, evt->frame);
+        {{ csym_prefix }}{{ model.name }}_frame_release(sm, evt->payload.tag, evt->frame);
     }
 }
 
@@ -3024,7 +3025,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_held_frame_end({{ csym_p
         {{ csym_prefix }}{{ model.name }}_queued_event_t *held) {
     if (held->framed) {
         held->framed = false;
-        {{ csym_prefix }}{{ model.name }}_frame_release(sm, &held->payload, held->frame);
+        {{ csym_prefix }}{{ model.name }}_frame_release(sm, held->payload.tag, held->frame);
     }
 }
 
@@ -3054,18 +3055,22 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_current_frame_end({{ csy
    keeping its count and aimed nowhere: the record counts them, since a byte
    string may hold a NUL. The data of any other event is a text, counted to its
    NUL. False for a record whose counts no post wrote: one past the bound of
-   its field, or bytes with nowhere to read them from. */
+   its field, or bytes with nowhere to read them from; and for a view of a
+   row's payload that names no record. */
 SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_link_event_kept(
         const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *src, size_t *len) {
     switch (src->payload.tag) {
 {% for row in link_coupling.kept %}
     case {{ row.tag }}: {
         size_t kept = 0u;
-{% for lent in row.lent %}
-        if (src->payload.as.{{ row.member }}.{{ lent.id }}.len > {{ lent.max }}u) {
+        if (src->payload.as.{{ row.member }} == NULL) {
             return false;
         }
-        kept += src->payload.as.{{ row.member }}.{{ lent.id }}.len;
+{% for lent in row.lent %}
+        if (src->payload.as.{{ row.member }}->{{ lent.id }}.len > {{ lent.max }}u) {
+            return false;
+        }
+        kept += src->payload.as.{{ row.member }}->{{ lent.id }}.len;
 {% endfor %}
         if (kept != 0u && src->data == NULL) {
             return false;
@@ -3139,7 +3144,8 @@ SCE_SM_FN static SCE_C_UNUSED {{ csym_prefix }}{{ model.name }}_event_with_meta_
     memcpy(view.invoke_id, src->invoke_id, sizeof(view.invoke_id));
     memcpy(view.target, src->target, sizeof(view.target));
 {% if event_payload_active %}
-    view.payload = src->payload;
+    /* docs/adr/0175, D11: a view of the payload `src` owns. */
+    view.payload = {{ csym_prefix }}{{ model.name }}_event_data_of(&src->payload);
 {% endif %}
 {% if event_tokens %}
     view.has_host_invoke_token = src->has_host_invoke_token;
@@ -8668,12 +8674,26 @@ SCE_SM_FN static void apply_inbox_input({{ csym_prefix }}{{ model.name }}_t *sm,
                                         const {{ csym_prefix }}{{ model.name }}_inbox_input_t *input) {
     switch (input->kind) {
 {% if model.needs_script_engine %}
+{% if event_payload_active %}
+    case {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT: {
+        /* The poster's storage, read as a view the queue copies into a text
+           the engine allocates, then released: the input is applied. The
+           typed payload is a view of the one the input holds, which the queue
+           copies too (docs/adr/0175, D11). */
+        {{ csym_prefix }}{{ model.name }}_event_with_meta_t record = input->as.event.record;
+        record.payload = {{ csym_prefix }}{{ model.name }}_event_data_of(&input->as.event.payload);
+        {{ csym_prefix }}{{ model.name }}_raise_external(sm, &record);
+        release_inbox_input(input);
+        break;
+    }
+{% else %}
     case {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT:
         /* The poster's storage, read as a view the queue copies into a text
            the engine allocates, then released: the input is applied. */
         {{ csym_prefix }}{{ model.name }}_raise_external(sm, &input->as.event.record);
         release_inbox_input(input);
         break;
+{% endif %}
     case {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT_BY_NAME:
         {{ csym_prefix }}{{ model.name }}_raise_external_forwarded(sm, &input->as.by_name.event);
         release_inbox_input(input);

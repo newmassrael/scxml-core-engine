@@ -743,9 +743,10 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    (a) and (d)): the one an event is handed in, whose `data` is a view of text
    another owner holds, valid for the call it is handed to, and the one a queue
    entry owns, whose `data` is the machine's slot. Neither has a member the
-   other lacks, so the members are written once, here, and `data` is the line
-   the caller gives. #}
-{% macro event_members(data_member) %}
+   other lacks, so the members are written once, here, and `data` and
+   `payload` are the lines the caller gives: a view of each in the one handed
+   in, and what the entry owns in the other (docs/adr/0175, D11). #}
+{% macro event_members(data_member, payload_member) %}
     {{ csym_prefix }}{{ model.name }}_event_t event;
     /* §scxml-5.10: `_event.name` is the name an event ARRIVED under. The event
        is carried as the enum member of a name the document writes, and
@@ -787,7 +788,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
        `EventWithMetadata<E, P>.payload`). The `tag` is `_PAYLOAD_NONE` for
        events raised without a typed payload, against which the native
        transition guards simply fail. */
-    {{ event_payload_type }} payload;
+{{ payload_member }}
 {% endif %}
 {% if event_tokens %}
     /* W3C SCXML 6.4: the token of the host-run invocation this event
@@ -821,9 +822,12 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    row of a link raised whose record lends a byte string, which the machine's
    coupling alone hands on: its `data` is the bytes the record's views name,
    end to end, counted by the record and aimed at by no view until the machine
-   takes the event (docs/adr/0086, section 8, item 8).{% endif %} */
+   takes the event (docs/adr/0086, section 8, item 8).{% endif %}{% if event_payload_active %} `payload` is a view
+   too, the tag of the event's typed payload and a pointer to its struct,
+   which the machine copies into the entry that owns the event; so no event
+   handed on holds a payload's struct by value (docs/adr/0175, D11).{% endif %} */
 typedef struct {{ csym_prefix }}{{ model.name }}_event_with_meta {
-{{ event_members('    const char *data;') }}
+{{ event_members('    const char *data;', '    ' ~ event_data_type ~ ' payload;') }}
 } {{ csym_prefix }}{{ model.name }}_event_with_meta_t;
 
 {% if model.needs_script_engine %}
@@ -838,7 +842,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_event_with_meta {
    the text is freed. Private to the machine: only it allocates, moves and
    frees one. */
 typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
-{{ event_members('    char *data;') }}
+{{ event_members('    char *data;', '    ' ~ event_payload_type ~ ' payload;') }}
     size_t data_size;
 } {{ csym_prefix }}{{ model.name }}_queued_event_t;
 {% else %}
@@ -848,7 +852,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
    record of a row a post kept lends (section 8, item 8), each with a NUL after
    it{% endif %}. */
 typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
-{{ event_members('    char data[' ~ data_slot.name ~ '];') }}
+{{ event_members('    char data[' ~ data_slot.name ~ '];', '    ' ~ event_payload_type ~ ' payload;') }}
 } {{ csym_prefix }}{{ model.name }}_queued_event_t;
 {% endif %}
 
@@ -1236,6 +1240,13 @@ typedef struct {{ csym_prefix }}{{ model.name }}_inbox_input {
             {{ csym_prefix }}{{ model.name }}_event_with_meta_t record;
             sce_inbox_release_fn release;
             void *release_context;
+{% if event_payload_active %}
+            /* The typed payload the event carries, held here, since a view of
+               the poster's would outlive the post: `record.payload` is not
+               read, and the event is handed on with a view of this one
+               (docs/adr/0175, D11). */
+            {{ event_payload_type }} payload;
+{% endif %}
         } event;
         /* An event by name, with its data handed over as `event`'s is:
            `event.data` is the poster's storage, released as above. */
