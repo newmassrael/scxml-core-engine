@@ -51,10 +51,13 @@ use super::client_core::{
 };
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
 use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
-use crate::endpoint::{Transport, TransportFailure};
+use crate::endpoint::{Transport, TransportFailure, ValueAsk};
 use crate::frame;
+use crate::key::key_in;
 use crate::outbound::Attempts;
-use crate::peers::{is_instance_id, HttpsAuthenticator, Peer, PeerLink, Receipt};
+use crate::peers::{
+    is_instance_id, HttpsAuthenticator, KeyFrom, Peer, PeerLink, Receipt, Subscribed,
+};
 use crate::reconnect::Backoff;
 
 /// How a client reaches its server.
@@ -96,6 +99,12 @@ pub struct ClientSettings {
     /// had not acknowledged ([`LinkEvent::Fenced`]) and joins anew. `None` for a machine that is
     /// not open.
     pub instance: Option<String>,
+    /// The values of the server this machine may subscribe to over the binding (docs/adr/0152,
+    /// D1 and D6): the link's `subscribed`. A subscribe the machine sends the server
+    /// (`event.subscribe.<value>`) is the client's ([`Transport::subscribe`]), and what the
+    /// subscription delivers it tells as [`LinkEvent::Notified`] and
+    /// [`LinkEvent::Unsubscribed`]. Empty for a binding that carries no subscription.
+    pub subscribed: Vec<Subscribed>,
 }
 
 impl ClientSettings {
@@ -118,6 +127,7 @@ impl ClientSettings {
             verify: None,
             durable: false,
             instance: None,
+            subscribed: Vec::new(),
         }
     }
 
@@ -140,7 +150,7 @@ impl ClientSettings {
             hold_ms,
             verify,
             receipt,
-            subscribed: _,
+            subscribed,
         } = peer.link
         else {
             return None;
@@ -160,6 +170,7 @@ impl ClientSettings {
             hold: Duration::from_millis(u64::from(hold_ms)),
             verify: trusted,
             durable: matches!(receipt, Receipt::Durable { .. }),
+            subscribed: subscribed.to_vec(),
             ..ClientSettings::new(url, own, peer.name, credential)
         })
     }
@@ -298,9 +309,58 @@ impl Transport for HttpsClientTransport {
     ) -> Result<(), TransportFailure> {
         self.carry(peer, Some(member), bytes, Attempts::default())
     }
+
+    /// docs/adr/0152, D6: a subscribe to a value of the server, or its end, is the client's,
+    /// carried as `valueSubscribe` by every request after it. One of a value the binding does
+    /// not list, or whose session's key its data does not name, is refused.
+    fn subscribe(
+        &mut self,
+        peer: &str,
+        ask: &ValueAsk<'_>,
+    ) -> Option<Result<(), TransportFailure>> {
+        (peer == self.shared.server).then(|| self.ask(ask))
+    }
 }
 
 impl HttpsClientTransport {
+    /// Give the core `ask` of a value of the server, its session's key read from its data where
+    /// the publisher keys its sessions by a field of it.
+    fn ask(&self, ask: &ValueAsk<'_>) -> Result<(), TransportFailure> {
+        let refused = |message: String| TransportFailure {
+            retryable: false,
+            message: Some(message),
+            queue_full: None,
+        };
+        let server = &self.shared.server;
+        let value = ask.value;
+        let mut state = self.shared.lock();
+        let Some(subscribed) = state.core.subscribed(value) else {
+            return Err(refused(alloc::format!(
+                "the binding to {server} carries no subscription to {value}"
+            )));
+        };
+        let session_key = match subscribed.key_from {
+            KeyFrom::Field(field) => Some(key_in(ask.data, field).map_err(|why| {
+                refused(alloc::format!(
+                    "the subscribe to {value} names no session of {server}: {why}"
+                ))
+            })?),
+            KeyFrom::Client | KeyFrom::One => None,
+        };
+        if state.core.stopped() {
+            return Err(refused(alloc::format!("the client of {server} stopped")));
+        }
+        self.shared.step(
+            &mut state,
+            Input::Subscribe {
+                value: value.to_string(),
+                session_key,
+                ends: ask.ends,
+            },
+        );
+        Ok(())
+    }
+
     /// Carry `envelope` to the server `peer` in a link frame for `member` alone, or, when it is
     /// `None`, for every other member of the group the server realises (SCE_MESH.md section 22.2).
     /// `attempts` are the attempts made to send it before this one, handed back with it.
@@ -400,6 +460,9 @@ impl HttpsClient {
             backoff: settings.backoff,
             durable: settings.durable,
             instance: settings.instance.is_some(),
+            own: settings.own.clone(),
+            own_instance: settings.instance.clone(),
+            subscribed: settings.subscribed,
         });
         let shared = Arc::new(Shared {
             server: settings.server,

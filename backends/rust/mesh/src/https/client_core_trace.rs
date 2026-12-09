@@ -267,6 +267,16 @@ fn input_of(input: &Input) -> Value {
             "epoch": received.epoch,
             "number": received.number,
         }),
+        Input::Subscribe {
+            value,
+            session_key,
+            ends,
+        } => json!({
+            "kind": "subscribe",
+            "value": value,
+            "session_key": session_key,
+            "ends": ends,
+        }),
         Input::Stop => json!({ "kind": "stop" }),
     }
 }
