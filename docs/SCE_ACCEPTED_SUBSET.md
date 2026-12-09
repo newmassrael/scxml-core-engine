@@ -2607,11 +2607,14 @@ on one of those fields does is §3.7.
 
 That is the script engine's `_event`. A machine of `datamodel="sce-static"` has no
 script engine and no `_event` of its own: it reads the payload of an event,
-`_event.data.<field>`, and no other member, so a `cond` or an `expr` that names one
-(`_event.origin`, `_event.name`, …) is refused where it is written
-(`scxml/static-datamodel-rule`), as it was not until 2026-10-17, when `check` accepted it
-and `generate` wrote `_event.origin` into the code of every language as it stood, for the
-compiler of the generated language to refuse as an unknown name.
+`_event.data.<field>`, and the origin of the event it processes, `_event.origin`, a text
+compared and stored as any text is (docs/adr/0113, D2, amended; docs/adr/0214, the
+amendment of 2026-12-09, S15), which the Rust machine holds and every other backend
+refuses by its name (`generate/unsupported-feature`). It reads no other member, so a
+`cond` or an `expr` that names one (`_event.name`, `_event.origintype`, …) is refused
+where it is written (`scxml/static-datamodel-rule`), as it was not until 2026-10-17, when
+`check` accepted it and `generate` wrote it into the code of every language as it stood,
+for the compiler of the generated language to refuse as an unknown name.
 `a_static_machine_reads_no_event_metadata` holds this. What a link may deliver to such a
 machine is decided where the link is known, by the host
 (`Endpoint::forbid_events_from` of the Rust Mesh host), and not by the machine.
