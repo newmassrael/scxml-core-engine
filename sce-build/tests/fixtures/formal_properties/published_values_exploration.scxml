@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the locker searched with at most three events from
+     outside, each a take or a give. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="published_values_exploration">
+  <sce:machine src="published_values.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="take"/>
+    <sce:event name="give"/>
+  </sce:outside>
+</scxml>

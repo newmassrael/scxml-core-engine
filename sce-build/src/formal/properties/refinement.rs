@@ -292,17 +292,17 @@ fn declared_list(text: &str) -> Vec<(String, bool)> {
 }
 
 /// The type of a map's value: a value of the model's domain, or a text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Valued {
     Typed(Ty),
     Text,
 }
 
 impl Valued {
-    fn word(self) -> &'static str {
+    fn word(&self) -> String {
         match self {
             Valued::Typed(ty) => ty.word(),
-            Valued::Text => "a text",
+            Valued::Text => "a text".to_string(),
         }
     }
 }
