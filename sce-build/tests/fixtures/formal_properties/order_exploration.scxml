@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7 and D15: the product of the two machines of
+     order_deploy.yaml. A wire holds two events at most, so it may hold a
+     first and the second sent with it at once. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="order_exploration">
+  <sce:deployment src="order_deploy.yaml"/>
+  <sce:member machine="sender" exploration="order_sender_exploration.scxml"/>
+  <sce:member machine="receiver" exploration="order_receiver_exploration.scxml"/>
+  <sce:wire most="2"/>
+</scxml>

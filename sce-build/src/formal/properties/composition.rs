@@ -88,6 +88,20 @@
 //!   statement, if any do, are found among those up to the number of counts
 //!   it reads, which is all the module quantifies over.
 //!
+//! - **Each order.** An assumption may compare what came of two events, the
+//!   order they came in, and a guarantee the sends of two events, the order
+//!   its machine sends in, which is read at each send (docs/adr/0214, D15).
+//!   Over a channel that keeps the order sent and loses nothing, a wire whose
+//!   binding declares `ordering: required` and `receipt: durable` or the
+//!   journal of a machine the receiver follows where its pool takes every
+//!   entry, what came to the receiver before an event is what its sender had
+//!   sent before it, so the module states the receiver's assumption at the
+//!   sender's counts where it sent the event, its guarantee of the order of
+//!   sends holding there. Over a channel that keeps no order the discharge
+//!   does not stand, the key the binding lacks named; a receiver that lets
+//!   more events come than its sender is a problem of the declaration, since
+//!   the guarantee is read where its counts are within the sender's most.
+//!
 //! A circle of discharges is sound because each assumption is a safety
 //! property of the events that come and each guarantee holds until the
 //! assumption it stands under breaks (Abadi and Lamport 1995): an arrival
@@ -118,8 +132,8 @@ use super::deployment::{
     Documents, Reader, EVENT_OF_ONE_MACHINE,
 };
 use super::{
-    atoms, conditions, count_call, strengthen, write as write_alone, Counted, PropertiesModule,
-    Strengthened, World, CAME_COUNT, SENT_COUNT,
+    atoms, conditions, count_call, sent_counts_read, strengthen, write as write_alone, Counted,
+    PropertiesModule, Strengthened, World, CAME_COUNT, SENT_COUNT, SENT_SO_FAR,
 };
 
 /// One machine of a deployment judged by composition.
@@ -153,10 +167,12 @@ pub enum By {
     Document { obligation: String },
     /// Nothing, for the reason `why`.
     Nothing { why: String },
-    /// The guarantee `by` of the sender, over a channel that is owed no
-    /// delivery of what it holds, for the reason `why`: that the sender
-    /// keeps sending an event is then not that it keeps coming
-    /// (docs/adr/0214, D14).
+    /// The guarantee `by` of the sender, over a channel that does not
+    /// promise what the guarantee needs of it, for the reason `why`: one
+    /// that is owed no delivery of what it holds, so that the sender keeps
+    /// sending an event is not that it keeps coming (docs/adr/0214, D14);
+    /// or one that may reorder or drop what it holds, so that the order the
+    /// sender sends in is not the order the receiver is given (D15).
     Unpromised { by: String, why: String },
 }
 
@@ -1001,12 +1017,30 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                         named.assume, names[of], names[sender]
                     ),
                 };
+                // docs/adr/0214, D15: each way the sender's events come to the
+                // receiver by, and whether it keeps the order they were sent in.
+                let ways = [
+                    (target.clone(), sent_to(sender, of)),
+                    (
+                        crate::forge::journal::SEND_TYPE.to_string(),
+                        said_to(sender, of),
+                    ),
+                ]
+                .into_iter()
+                .filter(|(_, made)| !made.is_empty())
+                .map(|(destination, made)| Way {
+                    unkept: unordered(documents, of, sender, &destination),
+                    events: made.into_iter().map(|sent| sent.event.as_str()).collect(),
+                    destination,
+                })
+                .collect();
                 let counted = Counting {
                     names: &names,
                     of,
                     receiver: &contract.counted,
+                    most: composed[of].written.most,
                     sender,
-                    events: sends.iter().map(|sent| sent.event.as_str()).collect(),
+                    ways,
                     number,
                     suffix: &suffix,
                 };
@@ -1364,6 +1398,19 @@ fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> 
         .find(|(req, _)| req == by)
     {
         Some((_, kept)) => Ok(kept.as_str()),
+        None if sender
+            .written
+            .contract
+            .kept_order
+            .iter()
+            .any(|(req, _)| req == by) =>
+        {
+            Err(Undischarged::Untranslated(format!(
+                "`{by}` is a guarantee of the order of sends, read at each send, and it \
+                 discharges an assumption that compares counts of what came alone, of the events \
+                 that come by the way its sends go (docs/adr/0214, D15)"
+            )))
+        }
         None => Err(
             match stated.guarantees.iter().find(|known| known.req == by) {
                 Some(other) => Undischarged::Untranslated(format!(
@@ -1594,21 +1641,66 @@ fn counts_alone(expr: &Expr) -> Result<(), String> {
     }
 }
 
+/// What a guarantee that discharges an assumption over counts says of the
+/// sender's counts (docs/adr/0214, D12 and D15).
+enum Bounding<'a> {
+    /// A bound of what was sent by what had come, its condition over
+    /// `sentSoFar` and `cameBefore`, which holds at every moment once it
+    /// holds where each macrostep ends (D12).
+    Count(&'a str),
+    /// The order of sends, its condition over the counts at a send
+    /// (`p_sent`), read at each send, and the one destination the sends it
+    /// compares name (D15).
+    Order { kept: &'a str, way: String },
+}
+
+/// Why a guarantee of the order of sends that compares sends of two ways
+/// discharges nothing.
+const ORDER_ONE_WAY: &str = "a guarantee of the order of sends that discharges an assumption \
+     compares sends that go by one way, a wire or a journal, since no order holds between two \
+     channels (docs/adr/0214, D15)";
+
 /// The condition of the guarantee `by` of `sender` over counts, as its
 /// module states it, where it may discharge an assumption over counts
-/// (docs/adr/0214, D12); or why it may not.
-fn counted_guarantee<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> {
+/// (docs/adr/0214, D12 and D15); or why it may not.
+fn counted_guarantee<'a>(sender: &'a Composed, by: &str) -> Result<Bounding<'a>, Undischarged> {
+    let cond = written_condition(sender, by);
+    if let Some((_, kept)) = sender
+        .written
+        .contract
+        .kept_order
+        .iter()
+        .find(|(req, _)| req == by)
+    {
+        let expr = parse_expression(cond.trim())
+            .map_err(|refusal| Undischarged::Untranslated(format!("`{by}`: {refusal}")))?;
+        let mut read = Vec::new();
+        sent_counts_read(&expr, &mut read);
+        let ways: BTreeSet<&str> = read
+            .iter()
+            .map(|(destination, _)| destination.as_str())
+            .collect();
+        let mut ways = ways.into_iter();
+        return match (ways.next(), ways.next()) {
+            (Some(way), None) => Ok(Bounding::Order {
+                kept: kept.as_str(),
+                way: way.to_string(),
+            }),
+            _ => Err(Undischarged::Untranslated(format!(
+                "`{by}`: {ORDER_ONE_WAY}"
+            ))),
+        };
+    }
     let kept = kept_of(sender, by)?;
     if !sender.written.contract.kept_counts.contains(by) {
         return Err(Undischarged::Untranslated(format!(
             "`{by}` reads no count, and {BOUNDED_BY_WHAT_CAME}"
         )));
     }
-    let cond = written_condition(sender, by);
     let expr = parse_expression(cond.trim())
         .map_err(|refusal| Undischarged::Untranslated(format!("`{by}`: {refusal}")))?;
     counts_alone(&expr).map_err(|why| Undischarged::Untranslated(format!("`{by}`: {why}")))?;
-    Ok(kept)
+    Ok(Bounding::Count(kept))
 }
 
 /// A quantity a discharge over counts reads (docs/adr/0214, D12): how many
@@ -1648,17 +1740,7 @@ impl Quantities {
     /// The variables of the counts the member `member` reads, numbered as
     /// its module numbers them: its sends, and what came to it.
     fn of_receiver(&mut self, counted: &Counted, member: usize) -> (Vec<String>, Vec<String>) {
-        let sent = counted
-            .sent
-            .iter()
-            .map(|(destination, event)| {
-                self.of(Quantity::Sent {
-                    member,
-                    destination: destination.clone(),
-                    event: event.clone(),
-                })
-            })
-            .collect();
+        let sent = self.of_sends(counted, member);
         let came = counted
             .came
             .iter()
@@ -1670,6 +1752,22 @@ impl Quantities {
             })
             .collect();
         (sent, came)
+    }
+
+    /// The variables of the counts of what the member `member` sent that it
+    /// reads, numbered as its module numbers them.
+    fn of_sends(&mut self, counted: &Counted, member: usize) -> Vec<String> {
+        counted
+            .sent
+            .iter()
+            .map(|(destination, event)| {
+                self.of(Quantity::Sent {
+                    member,
+                    destination: destination.clone(),
+                    event: event.clone(),
+                })
+            })
+            .collect()
     }
 
     /// The variable that holds `quantity`, where one does.
@@ -1724,17 +1822,65 @@ impl Quantities {
 /// event of a name comes to a member.
 type Sources<'a> = dyn Fn(usize, &str) -> Vec<(usize, String)> + 'a;
 
-/// What a discharge over counts is of: the receiver and the counts its
-/// assumption reads, the sender, and the events the sender's sends bring
-/// the receiver (docs/adr/0214, D12).
+/// What a discharge over counts is of: the receiver, the counts its
+/// assumption reads and the most events that come to it, the sender, and
+/// each way the sender's sends bring the receiver events by
+/// (docs/adr/0214, D12 and D15).
 struct Counting<'a> {
     names: &'a [&'a str],
     of: usize,
     receiver: &'a Counted,
+    most: u32,
     sender: usize,
-    events: BTreeSet<&'a str>,
+    ways: Vec<Way<'a>>,
     number: usize,
     suffix: &'a str,
+}
+
+/// One way the sends of a member bring another events by
+/// (docs/adr/0214, D15): the destination those sends name, the events they
+/// bring, and why it does not keep the order sent and lose nothing, or
+/// none where it does.
+struct Way<'a> {
+    destination: String,
+    events: BTreeSet<&'a str>,
+    unkept: Option<String>,
+}
+
+/// Why the way `destination` by which the sends of the member at `sender`
+/// come to the member at `of` does not keep the order sent and lose
+/// nothing, or none where it does (docs/adr/0214, D15): a wire whose
+/// binding declares `ordering: required` and `receipt: durable` keeps it,
+/// and so does the sender's journal where the receiver's pool takes every
+/// entry (`JournalService.tla`: a reader takes a session's entries in the
+/// order made, each once, and passes none).
+fn unordered(documents: &Documents, of: usize, sender: usize, destination: &str) -> Option<String> {
+    let members = &documents.members;
+    let (from, to) = (members[sender].name.as_str(), members[of].name.as_str());
+    if destination == crate::forge::journal::SEND_TYPE {
+        return members[of].keyed_by.as_ref().map(|field| {
+            format!(
+                "`{to}` follows the journal of `{from}` as a pool whose sessions each take the \
+                 entries of their own key (`sessions.key_from: data.{field}`), so the order \
+                 `{from}` says its facts in is not the order any one session takes them in \
+                 (docs/adr/0214, D5 and D15)"
+            )
+        });
+    }
+    let lacks = match members[sender].channels.get(to) {
+        Some(Channel::Wire(promise)) => match (promise.ordered, promise.durable) {
+            (true, true) => return None,
+            (false, true) => "no `ordering: required`",
+            (true, false) => "no `receipt: durable`",
+            (false, false) => "neither `ordering: required` nor `receipt: durable`",
+        },
+        _ => "no wire",
+    };
+    Some(format!(
+        "the binding of `{from}` for `#{to}` declares {lacks}: a wire that may reorder or \
+         drop what it holds gives `{to}` what `{from}` sent in another order, so the order \
+         `{from}` sends in is not the order `{to}` is given (docs/adr/0214, D6 and D15)"
+    ))
 }
 
 /// The sends whose count bounds what came of `event` to the member `to`:
@@ -1769,6 +1915,52 @@ fn one_source(
     }
 }
 
+/// The premises of what came to the receiver of a discharge over counts
+/// (docs/adr/0214, D12 and D15), each of a count `came` names of the events
+/// `receiver` counts: what came of an event, the event `p_e` that comes now
+/// with it, is at most what its one sender sent, since a wire forges and
+/// repeats nothing (D6). Where `exact` names the sender and the way that
+/// keeps order the event comes by, what came of an event that sender alone
+/// sends by that way is what it had sent of it, the sender's counts taken
+/// where it sent `p_e`; and of an event it sends by another of its ways
+/// nothing is said, since no order holds between two ways.
+fn came_premises(
+    counting: &Counting<'_>,
+    came: &[String],
+    exact: Option<&str>,
+    quantities: &mut Quantities,
+    sources: &Sources<'_>,
+) -> Result<Vec<String>, Undischarged> {
+    let mut holds = Vec::new();
+    for (event, variable) in counting.receiver.came.iter().zip(came) {
+        let Some(bound) = one_source(counting.names, counting.of, event, sources)? else {
+            continue;
+        };
+        let compared = match (&bound, exact) {
+            (
+                Quantity::Sent {
+                    member,
+                    destination,
+                    ..
+                },
+                Some(way),
+            ) if *member == counting.sender => {
+                if destination != way {
+                    continue;
+                }
+                "="
+            }
+            _ => "<=",
+        };
+        let wire = quantities.of(bound);
+        holds.push(format!(
+            "{variable} + (IF VariantTag(p_e) = {} THEN 1 ELSE 0) {compared} {wire}",
+            tla_string(&event_tag(event))
+        ));
+    }
+    Ok(holds)
+}
+
 /// What holds the sends of `sender` to an assumption over counts, and the
 /// statements of its obligation (docs/adr/0214, D12): the guarantee `by`,
 /// where a discharge names one, or the sender's document alone. The
@@ -1778,6 +1970,15 @@ fn one_source(
 /// event, the event that comes now with it, is at most what its one sender
 /// sent; what came to the sender likewise; and the guarantee holds of the
 /// sender's counts at that moment (D10).
+///
+/// Where `by` is a guarantee of the order of sends (D15), it is read where
+/// the sender sent the event that comes, of the events that come by the way
+/// its sends go: that way keeps the order sent and loses nothing, or the
+/// discharge does not stand, and the receiver lets no more events come than
+/// the sender, or the declaration is refused. Over that way what came
+/// before the event is what was sent before it ([`came_premises`]); an
+/// event that comes by another way is stated as D12 states it, with no
+/// premise of the guarantee.
 fn counted_by(
     sender: &Composed,
     by: Option<&str>,
@@ -1792,62 +1993,132 @@ fn counted_by(
         suffix,
         ..
     } = *counting;
+    let bounding = by.map(|by| counted_guarantee(sender, by)).transpose()?;
     let mut quantities = Quantities::default();
     let (sent, came) = quantities.of_receiver(receiver, of);
-    let mut holds = Vec::new();
-    for (event, variable) in receiver.came.iter().zip(&came) {
-        if let Some(bound) = one_source(names, of, event, sources)? {
-            let wire = quantities.of(bound);
-            holds.push(format!(
-                "{variable} + (IF VariantTag(p_e) = {} THEN 1 ELSE 0) <= {wire}",
-                tla_string(&event_tag(event))
-            ));
-        }
-    }
     let mut kept_text = String::new();
-    if let Some(by) = by {
-        let kept = counted_guarantee(sender, by)?;
-        let counted = &sender.written.contract.counted;
-        let (sent_by, came_to) = quantities.of_receiver(counted, counting.sender);
-        for (event, variable) in counted.came.iter().zip(&came_to) {
-            if let Some(bound) = one_source(names, counting.sender, event, sources)? {
-                let wire = quantities.of(bound);
-                holds.push(format!("{variable} <= {wire}"));
+    // The events of each part of the statement, with its premises: the
+    // events that come by the way an order of sends is read over, and the
+    // rest.
+    let mut parts: Vec<(BTreeSet<&str>, Vec<String>)> = Vec::new();
+    let mut over = String::new();
+    match (by, &bounding) {
+        (Some(by), Some(Bounding::Order { kept, way })) => {
+            let Some(ordered) = counting.ways.iter().find(|known| known.destination == *way) else {
+                return Err(Undischarged::Untranslated(format!(
+                    "`{by}` compares sends to `{way}`, by which no event of `{}` comes to \
+                     `{}`: a guarantee of the order of sends discharges an assumption of the \
+                     events that come by the way its sends go (docs/adr/0214, D15)",
+                    names[counting.sender], names[of]
+                )));
+            };
+            if counting.most > sender.written.most {
+                return Err(Undischarged::Undeclared(format!(
+                    "`{}` lets {} events come and `{}` {}: a guarantee of the order of sends \
+                     is read where the counts it compares are at most the most events that come \
+                     to its machine, and the receiver takes as many sends as its own most, so \
+                     the most events that come to the receiver is at most the sender's \
+                     (docs/adr/0214, D15)",
+                    names[of], counting.most, names[counting.sender], sender.written.most
+                )));
+            }
+            if let Some(why) = &ordered.unkept {
+                return Ok((
+                    By::Unpromised {
+                        by: by.to_string(),
+                        why: why.clone(),
+                    },
+                    String::new(),
+                ));
+            }
+            let mut holds = came_premises(
+                counting,
+                &came,
+                Some(way.as_str()),
+                &mut quantities,
+                sources,
+            )?;
+            let sent_by = quantities.of_sends(&sender.written.contract.counted, counting.sender);
+            kept_text = format!("OrderKept{suffix}(p_sent) == {kept}\n\n");
+            holds.push(format!("OrderKept{suffix}(<<{}>>)", sent_by.join(", ")));
+            over = format!(
+                "\\* By `{way}`, which keeps the order sent and loses nothing, what came\n\
+                 \\* before the event is what was sent before it, where it was sent\n\
+                 \\* (docs/adr/0214, D15).\n"
+            );
+            parts.push((ordered.events.clone(), holds));
+            let rest: BTreeSet<&str> = counting
+                .ways
+                .iter()
+                .filter(|other| other.destination != *way)
+                .flat_map(|other| other.events.iter().copied())
+                .collect();
+            if !rest.is_empty() {
+                let holds = came_premises(counting, &came, None, &mut quantities, sources)?;
+                parts.push((rest, holds));
             }
         }
-        kept_text = format!("CountKept{suffix}(sentSoFar, cameBefore) == {kept}\n\n");
-        holds.push(format!(
-            "CountKept{suffix}(<<{}>>, <<{}>>)",
-            sent_by.join(", "),
-            came_to.join(", ")
-        ));
+        _ => {
+            let mut holds = came_premises(counting, &came, None, &mut quantities, sources)?;
+            if let Some(Bounding::Count(kept)) = &bounding {
+                let counted = &sender.written.contract.counted;
+                let (sent_by, came_to) = quantities.of_receiver(counted, counting.sender);
+                for (event, variable) in counted.came.iter().zip(&came_to) {
+                    if let Some(bound) = one_source(names, counting.sender, event, sources)? {
+                        let wire = quantities.of(bound);
+                        holds.push(format!("{variable} <= {wire}"));
+                    }
+                }
+                kept_text = format!("CountKept{suffix}(sentSoFar, cameBefore) == {kept}\n\n");
+                holds.push(format!(
+                    "CountKept{suffix}(<<{}>>, <<{}>>)",
+                    sent_by.join(", "),
+                    came_to.join(", ")
+                ));
+            }
+            let events = counting
+                .ways
+                .iter()
+                .flat_map(|way| way.events.iter().copied())
+                .collect();
+            parts.push((events, holds));
+        }
     }
-    let events: Vec<String> = counting
-        .events
-        .iter()
-        .map(|event| event_value(event))
-        .collect();
-    let holds = if holds.is_empty() {
-        "TRUE".to_string()
-    } else {
-        holds.join(" /\\ ")
+    let bound = quantities.bound();
+    let each = |(events, holds): &(BTreeSet<&str>, Vec<String>), indent: &str| {
+        let events: Vec<String> = events.iter().map(|event| event_value(event)).collect();
+        let holds = if holds.is_empty() {
+            "TRUE".to_string()
+        } else {
+            holds.join(" /\\ ")
+        };
+        format!(
+            "\\A p_e \\in {{{}}} :\n{indent}    \
+             {bound}(({holds}) => Assumed{number}(p_e, <<{}>>, <<{}>>))",
+            events.join(", "),
+            sent.join(", "),
+            came.join(", ")
+        )
+    };
+    let stated = match parts.as_slice() {
+        [one] => format!("    {}", each(one, "    ")),
+        several => several
+            .iter()
+            .map(|part| format!("    /\\ {}", each(part, "       ")))
+            .collect::<Vec<_>>()
+            .join("\n"),
     };
     let legend = quantities.legend(names);
     let text = format!(
         "\\* What `{}` sends `{}`, held to an assumption over counts: at every count\n\
          \\* the wires and the guarantee allow, the event that comes is one the\n\
          \\* assumption lets come.\n\
+         {over}\
          {legend}\
          {kept_text}\
-         Counted{suffix} ==\n    \
-         \\A p_e \\in {{{}}} :\n        \
-         {}(({holds}) => Assumed{number}(p_e, <<{}>>, <<{}>>))\n\n",
-        names[counting.sender],
-        names[of],
-        events.join(", "),
-        quantities.bound(),
-        sent.join(", "),
-        came.join(", ")
+         Counted{suffix} ==\n\
+         {stated}\n\n",
+        names[counting.sender], names[of],
     );
     let obligation = format!("Counted{suffix}");
     let by = match by {
@@ -2148,6 +2419,7 @@ impl Together<'_> {
                     carriage: member.written.machine.tables.carriage,
                     named: None,
                     counted: None,
+                    sent_counts: SENT_SO_FAR,
                 },
             })
             .collect();
@@ -3743,6 +4015,136 @@ mod tests {
             ),
             _ => panic!("an event of two senders refused"),
         }
+    }
+
+    /// docs/adr/0214, D15: an assumption of the order events come in is
+    /// discharged by the sender's guarantee of the order it sends in, over a
+    /// wire that keeps the order sent and loses nothing: the module states
+    /// the assumption at the sender's counts where it sent the event that
+    /// comes, what came of each event the sender sends by that wire being
+    /// what it had sent of it, the event that comes now with it, and the
+    /// guarantee read there over the sender's sends. Turns red if what came
+    /// is read as at most what was sent, which lets a second come with no
+    /// first; if the guarantee is read of other counts than the sender's
+    /// sends to the receiver, or of what came; or if the statement is left
+    /// out.
+    #[test]
+    fn an_order_of_events_is_discharged_over_a_channel_that_keeps_it() {
+        let written = write(&read(
+            "order_properties.scxml",
+            "order_composed_exploration.scxml",
+        ))
+        .expect("a composition");
+        assert_eq!(
+            assumption(&written, "RECEIVER-ENV-1").senders,
+            [Sender {
+                name: "sender".to_string(),
+                member: Some(0),
+                by: By::Guarantee {
+                    by: "SENDER-1".to_string(),
+                    obligation: "Counted1x1".to_string(),
+                },
+            }]
+        );
+        let text = &written.text;
+        for expected in [
+            "Assumed1(e, sentSoFar, cameSoFar) == ",
+            "\\* By `#receiver`, which keeps the order sent and loses nothing, what came\n\
+             \\* before the event is what was sent before it, where it was sent\n\
+             \\* (docs/adr/0214, D15).\n\
+             \\* p_n1: the events `receiver.second` that came to `receiver`.\n\
+             \\* p_n2: the events `receiver.first` that came to `receiver`.\n\
+             \\* p_n3: the sends `sender` made of `receiver.second` to `#receiver`.\n\
+             \\* p_n4: the sends `sender` made of `receiver.first` to `#receiver`.\n\
+             OrderKept1x1(p_sent) == ",
+            "Counted1x1 ==\n    \\A p_e \\in {Variant(\"Ev_receiver_2efirst\", UNIT), \
+             Variant(\"Ev_receiver_2esecond\", UNIT)} :\n        \
+             \\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : ((p_n1 + (IF VariantTag(p_e) = \
+             \"Ev_receiver_2esecond\" THEN 1 ELSE 0) = p_n3 /\\ p_n2 + (IF VariantTag(p_e) = \
+             \"Ev_receiver_2efirst\" THEN 1 ELSE 0) = p_n4 /\\ OrderKept1x1(<<p_n3, p_n4>>)) => \
+             Assumed1(p_e, <<>>, <<p_n1, p_n2>>))\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let kept = text
+            .lines()
+            .find(|line| line.starts_with("OrderKept1x1(p_sent) == "))
+            .expect("the guarantee of the order of sends");
+        assert!(kept.contains("p_sent[1] <= p_sent[2]"), "{kept}");
+        assert!(!kept.contains("sentSoFar"), "{kept}");
+    }
+
+    /// docs/adr/0214, D15: a guarantee of the order of sends discharges
+    /// nothing over a channel that may reorder or drop what it holds, the
+    /// keys the binding lacks named, and the receiver may let no more events
+    /// come than its sender, since the guarantee is read where the counts it
+    /// compares are within the sender's most. Turns red if a discharge of an
+    /// order stands over a wire that promises only one of the order sent and
+    /// a durable receipt, or neither; if the key named is not the one the
+    /// binding lacks; or if a receiver whose most passes its sender's is
+    /// discharged.
+    #[test]
+    fn an_order_of_sends_discharges_nothing_over_a_channel_that_keeps_none() {
+        let unpromised = |why: &str| {
+            vec![Sender {
+                name: "sender".to_string(),
+                member: Some(0),
+                by: By::Unpromised {
+                    by: "SENDER-1".to_string(),
+                    why: format!(
+                        "the binding of `sender` for `#receiver` declares {why}: a wire that \
+                         may reorder or drop what it holds gives `receiver` what `sender` sent \
+                         in another order, so the order `sender` sends in is not the order \
+                         `receiver` is given (docs/adr/0214, D6 and D15)"
+                    ),
+                },
+            }]
+        };
+        let loose = write(&read(
+            "order_loose_properties.scxml",
+            "order_loose_composed_exploration.scxml",
+        ))
+        .expect("a composition");
+        assert_eq!(
+            assumption(&loose, "RECEIVER-ENV-1").senders,
+            unpromised("neither `ordering: required` nor `receipt: durable`")
+        );
+        assert!(!loose.text.contains("Counted1x1"), "{}", loose.text);
+        for (ordered, durable, why) in [
+            (true, false, "no `receipt: durable`"),
+            (false, true, "no `ordering: required`"),
+        ] {
+            let mut half = read("order_properties.scxml", "order_composed_exploration.scxml");
+            half.members[0].channels.insert(
+                "receiver".to_string(),
+                Channel::Wire(Promise { ordered, durable }),
+            );
+            let written = write(&half).expect("a composition");
+            assert_eq!(
+                assumption(&written, "RECEIVER-ENV-1").senders,
+                unpromised(why),
+                "{why}"
+            );
+        }
+        let mut wider = read("order_properties.scxml", "order_composed_exploration.scxml");
+        wider.members[1]
+            .contract
+            .as_mut()
+            .expect("the receiver's contract")
+            .exploration
+            .model
+            .most = Some(3);
+        assert_eq!(
+            undeclared(&wider),
+            [
+                "the discharge of `RECEIVER-ENV-1` of `receiver` by `SENDER-1` of `sender`: \
+                 `receiver` lets 3 events come and `sender` 2: a guarantee of the order of \
+                 sends is read where the counts it compares are at most the most events that \
+                 come to its machine, and the receiver takes as many sends as its own most, so \
+                 the most events that come to the receiver is at most the sender's \
+                 (docs/adr/0214, D15)"
+            ]
+        );
     }
 
     /// docs/adr/0214, D13: a guarantee of several machines is kept by the

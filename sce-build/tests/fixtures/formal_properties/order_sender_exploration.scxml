@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7 and D15: the sender of order_deploy.yaml, searched with
+     at most two requests arriving. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="order_sender_exploration">
+  <sce:machine src="order_sender.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="sender.go"/>
+  </sce:outside>
+</scxml>
