@@ -65,14 +65,26 @@ impl ModelTypes {
     }
 
     /// Whether the model tells the sends out of its session among its calls
-    /// (docs/adr/0214, D1): its calls have the alternative `Send`. A run
-    /// trace says the host's calls alone, and an observed run sees the sends
-    /// apart from the calls (D11).
+    /// (docs/adr/0214, D1): its calls have the alternative `Send`, or
+    /// `SendInstance`, a send to an instance of an open machine (the
+    /// amendment of 2026-12-09, S17). A run trace says the host's calls
+    /// alone, and an observed run sees the sends apart from the calls (D11).
     pub fn tells_sends(&self) -> bool {
+        self.calls_have(document_model::SEND_TAG) || self.tells_instance_sends()
+    }
+
+    /// Whether the model tells sends to an instance of an open machine among
+    /// its calls (docs/adr/0214, the amendment of 2026-12-09, S17): its calls
+    /// have the alternative `SendInstance`.
+    pub fn tells_instance_sends(&self) -> bool {
+        self.calls_have(document_model::SEND_INSTANCE_TAG)
+    }
+
+    /// Whether the calls have the alternative `tag`.
+    fn calls_have(&self, tag: &str) -> bool {
         matches!(
             &self.call,
-            Snowcat::Variants(alternatives)
-                if alternatives.iter().any(|(tag, _)| tag == document_model::SEND_TAG)
+            Snowcat::Variants(alternatives) if alternatives.iter().any(|(known, _)| known == tag)
         )
     }
 }
@@ -473,12 +485,15 @@ fn ticks(run: &ObservedRun, tick: u64) -> Vec<Option<u64>> {
 
 /// The trace module of `run`, seen from outside a run of `model`, whose
 /// observations are the values `values` ([`values`]); with a clock of
-/// `tick` milliseconds where the model is a timed module (D6).
+/// `tick` milliseconds where the model is a timed module (D6); a send seen
+/// is a send to an instance of an open machine too where the model tells
+/// those (`instances`, docs/adr/0214, the amendment of 2026-12-09, S17).
 pub fn observed_module(
     model: &str,
     run: &ObservedRun,
     values: &[Option<String>],
     tick: Option<u64>,
+    instances: bool,
 ) -> String {
     // Each observation the model has a value of, by its place from 1, as
     // the condition `is` makes of its value.
@@ -497,9 +512,14 @@ pub fn observed_module(
     // call is, read by the event it carries, since the run says no
     // destination.
     let send = tla_string(document_model::SEND_TAG);
+    let instance = tla_string(document_model::SEND_INSTANCE_TAG);
     let call_is = table(
         arms(&|kind, value| match kind {
             "call" => Some(format!("c = {value}")),
+            "send" if instances => Some(format!(
+                "(VariantTag(c) = {send} /\\ VariantGetUnsafe({send}, c).event = {value}) \\/ \
+                 (VariantTag(c) = {instance} /\\ VariantGetUnsafe({instance}, c).event = {value})"
+            )),
             "send" => Some(format!(
                 "VariantTag(c) = {send} /\\ VariantGetUnsafe({send}, c).event = {value}"
             )),
@@ -910,7 +930,7 @@ mod tests {
             None,
             "a model that tells no send makes none that was seen"
         );
-        let module = observed_module("M", &run, &found, None);
+        let module = observed_module("M", &run, &found, None, false);
         assert!(
             module.contains(
                 "TraceCallIs(i, c) ==\n    CASE i = 1 -> c = Variant(\"Call_open\", UNIT)\n    \
@@ -1069,6 +1089,43 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-09, S17: a send seen is the
+    /// output of a send out of the session or of a send to an instance of an
+    /// open machine where the model tells those, read by the event either
+    /// carries, and a model that tells them tells sends. Turns red if a send
+    /// to an instance cannot be the send seen, or is one where the model
+    /// tells none.
+    #[test]
+    fn a_send_seen_may_be_a_send_to_an_instance() {
+        let run = ObservedRun::from_json(
+            r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+                {"kind": "send", "event": "done"}
+            ]}"#,
+        )
+        .expect("an observed run");
+        let found = [Some("Variant(\"Ev_done\", UNIT)".to_string())];
+        let module = observed_module("M", &run, &found, None, true);
+        assert!(
+            module.contains(
+                "(VariantTag(c) = \"Send\" /\\ VariantGetUnsafe(\"Send\", c).event = \
+                 Variant(\"Ev_done\", UNIT)) \\/ (VariantTag(c) = \"SendInstance\" /\\ \
+                 VariantGetUnsafe(\"SendInstance\", c).event = Variant(\"Ev_done\", UNIT))"
+            ),
+            "{module}"
+        );
+        let alone = observed_module("M", &run, &found, None, false);
+        assert!(!alone.contains("SendInstance"), "{alone}");
+        let instances = ModelTypes {
+            call: parse_type(
+                "Call_open(UNIT) | SendInstance({machine: Str, instance: Seq(Int), event: $event})",
+            )
+            .expect("a type"),
+            ..types()
+        };
+        assert!(instances.tells_instance_sends() && instances.tells_sends());
+        assert!(!types().tells_sends());
+    }
+
     /// D2. Turns red if a step's calls are shown other than one at a time
     /// before anything else happens, or a receive, a due send, a call of a
     /// seam or a step is taken while a call waits, a chart's calls of seams
@@ -1077,7 +1134,7 @@ mod tests {
     fn an_observed_module_shows_a_steps_calls_one_at_a_time() {
         let run = seen();
         let found = values(&run, &types()).expect("values");
-        let module = observed_module("M", &run, &found, None);
+        let module = observed_module("M", &run, &found, None, false);
         assert!(module.starts_with("---- MODULE MObserved ----"), "{module}");
         assert!(module.contains("\nEXTENDS M\n"), "{module}");
         assert!(module.contains("TraceLength == 4\n"), "{module}");
@@ -1153,7 +1210,7 @@ mod tests {
     fn a_timed_observed_module_takes_each_time_at_its_tick() {
         let run = seen();
         let found = values(&run, &types()).expect("values");
-        let module = observed_module("MTimed", &run, &found, Some(100));
+        let module = observed_module("MTimed", &run, &found, Some(100), false);
         assert!(
             module.contains(
                 "TraceAt(i) ==\n    CASE i = 1 -> 0\n    [] i = 2 -> 2\n    [] i = 4 -> 2\n    [] \

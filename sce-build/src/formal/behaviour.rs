@@ -38,8 +38,8 @@ use serde_json::{Map, Value as Json};
 use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, LiftReadings,
-    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD, SEND_TAG,
-    SESSION_DATA,
+    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD,
+    SEND_INSTANCE_TAG, SEND_TAG, SESSION_DATA,
 };
 use super::tla_value::UNIT;
 use crate::run_trace::{
@@ -705,7 +705,10 @@ impl Reading<'_> {
         // that no lane's run trace says, and is left out of it.
         let called = calls
             .iter()
-            .filter(|call| !variant_of(call).is_some_and(|(tag, _)| tag == SEND_TAG))
+            .filter(|call| {
+                !variant_of(call)
+                    .is_some_and(|(tag, _)| tag == SEND_TAG || tag == SEND_INSTANCE_TAG)
+            })
             .map(|call| self.called(tables, call))
             .collect::<Result<Vec<Called>, String>>()?;
         Ok(Said {
