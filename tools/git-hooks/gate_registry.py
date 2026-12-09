@@ -3375,7 +3375,8 @@ SKIP_CONDITIONS = {
     "tests/w3c/ComprehensiveInteractiveTest.cpp": (
         ("declared",), "a fixture whose run is not the same run twice (test 579 and the "
         "BasicHTTP fixtures the registry names) has no replay to compare; a fixture that "
-        "cannot be found, loaded or started fails"),
+        "cannot be found, loaded or started fails, unless its manual verifier judges the "
+        "refusal at load its conformant outcome (test 301)"),
     "tests/w3c/TXMLConverterTest.cpp": (
         ("platform",), "WASM, where pthread and exceptions together are unstable under EXPECT_THROW"),
     "tools/authoring/tests/": (
