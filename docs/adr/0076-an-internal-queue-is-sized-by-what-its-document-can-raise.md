@@ -35,6 +35,16 @@
   longest of them in transitions that enqueue. A transition on an error that leaves the failing state for one that
   takes no error, which was read as raising it without end, raises it once (`sce-build/src/internal_queue_bound.rs`,
   `Chains`).
+- Amended (2026-12-09, second): what the chains from one internal event hold is counted along each chain. A link's
+  fan-out `f` is what the microstep its event starts enqueues (every transition that takes the event, summed); the
+  queue is first in, first out, so of one event of the first generation it holds at any moment some of one generation
+  not yet taken and the children of those taken, at most `H = max(1, f x max(1, H'))` along the chain that holds the
+  most, `H'` what a transition that follows holds. The depth is `R x (1 + D) x H`, `H` never more than `r^L`, which
+  it equals where every link of the longest chain fans out `r`. What is held to 65535 is that depth, what the queue
+  holds at once, the count a bare-metal queue keeps in 16 bits (`helpers::event_queue`, `head` and `len`), and a
+  push past it stops the program (`queue_full`); what a macrostep takes in all, every generation (ADR 0169, D2 item 5,
+  `MacrostepLength`), is `R x (1 + D) x (1 + F)`, `F = f x (1 + F')` never more than `r + ... + r^L`, and is read only
+  where the depth is proven (`sce-build/src/internal_queue_bound.rs`, `Chains::follow`).
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

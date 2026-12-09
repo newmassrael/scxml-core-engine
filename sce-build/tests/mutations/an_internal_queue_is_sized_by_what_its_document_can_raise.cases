@@ -178,8 +178,8 @@ PY
 # length of one pass, and the queue it grows without end a depth.
 mutation_case "a cycle of internal events is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            let chain = chains.longest(start, active).map_err(|at| {''',
-     r'''            let chain = Ok::<usize, usize>(active.len().min(1)).map_err(|at| {''')
+     r'''            let reach = chains.follow(start, active).map_err(|at| {''',
+     r'''            let reach = Ok::<Reach, usize>(Reach { chain: active.len().min(1), held: 1, after: 0 }).map_err(|at| {''')
 PY
 
 # A transition is taken to take an internal event whatever states are active
@@ -210,12 +210,12 @@ edit("sce-build/src/internal_queue_bound.rs",
                     active.extend(enters.iter().copied());''')
 PY
 
-# Each generation of internal events is counted once, not as a multiple of the
-# one before it.
+# Each link of a chain of internal events is counted once, not as a multiple of
+# what the links after it hold.
 mutation_case "the generations of internal events do not grow the bound" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                    .and_then(|depth| per_internal_event.checked_pow(depth)),''',
-     r'''                    .map(|_| per_internal_event),''')
+     r'''            held: fan_out.saturating_mul(below.held).max(1),''',
+     r'''            held: fan_out.max(1),''')
 PY
 
 # A `<final>`'s done events are not counted where a microstep enters it, so a

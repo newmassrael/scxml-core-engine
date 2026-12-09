@@ -36,7 +36,9 @@
 //!   `r` more, and the events those raise lead along chains of at most `L`
 //!   such events and never back to one before them (a `done.state` event
 //!   whose transition enters another `<final>`, whose own `done.state` event
-//!   is the next), the bound is `R x (1 + D) x r^L` (see below);
+//!   is the next), the bound is `R x (1 + D) x H`, where `H`, what one
+//!   event of the first generation and its chains hold at once, is at most
+//!   `r^L` and less where a chain's links fan out less than `r` (see below);
 //! - otherwise nothing is proven.
 //!
 //! A dequeued internal event puts nothing more on the queue in two cases.
@@ -72,6 +74,15 @@
 //! at most `R x (1 + D) x (1 + r + ... + r^(L - 1))`: together at most
 //! `R x (1 + D) x r^L`. A chain that can return to an event before it has no
 //! `L`, and nothing is proven.
+//!
+//! The same is counted along each chain, link by link (`Chains`): an event
+//! of the first generation and what its chains raise hold at most `H` on the
+//! queue at once, the most product of the fan-outs along one chain, which is
+//! `r^L` only where every link of the longest chain fans out `r`. The bound
+//! takes `R x (1 + D) x H`, `H` never more than `r^L`. What it bounds is
+//! what the queue holds at once, which a bare-metal queue counts in 16 bits,
+//! and so is held to 65535; what a macrostep takes in all, every generation
+//! of it (`MacrostepLength`), is more, and is no slot count.
 //!
 //! A chain is followed by the transitions that take its events, each only
 //! where its state can be active when the event is dequeued: the states a
@@ -280,6 +291,15 @@ pub enum ProvenCase {
         /// `L`: the most internal events one chain holds after its first, each
         /// raised by the microstep the one before started.
         cascade_depth: usize,
+        /// `H`: the most events one event raised before the first dequeue and
+        /// those raised along its chains hold on the queue at once, the
+        /// product of the fan-outs along a chain (`Chains`); never more than
+        /// `r^L`. The depth is `R x (1 + D) x H`.
+        held_at_once: usize,
+        /// `F`: the most internal events raised along the chains of one event
+        /// raised before the first dequeue, after it; never more than
+        /// `r + ... + r^L`.
+        followed_by: u128,
     },
 }
 
@@ -333,14 +353,38 @@ impl InternalQueueBound {
                         eventless_depth,
                         per_internal_event,
                         cascade_depth,
+                        held_at_once,
+                        ..
+                    },
+            } if generations(*per_internal_event, *cascade_depth).0 == *held_at_once as u128 => {
+                format!(
+                    "Proven depth {bound}: one microstep enqueues at most {per_microstep} \
+                     internal event(s), and at most 1 + {eventless_depth} microstep(s) run \
+                     before the first internal event is taken; each internal event taken starts \
+                     a microstep that enqueues at most {per_internal_event} more, along chains \
+                     of at most {cascade_depth} such event(s), so {per_microstep} x (1 + \
+                     {eventless_depth}) x {per_internal_event}^{cascade_depth} = {bound}."
+                )
+            }
+            Self::Proven {
+                bound,
+                case:
+                    ProvenCase::Cascade {
+                        per_microstep,
+                        eventless_depth,
+                        per_internal_event,
+                        cascade_depth,
+                        held_at_once,
+                        ..
                     },
             } => format!(
                 "Proven depth {bound}: one microstep enqueues at most {per_microstep} internal \
                  event(s), and at most 1 + {eventless_depth} microstep(s) run before the first \
                  internal event is taken; each internal event taken starts a microstep that \
                  enqueues at most {per_internal_event} more, along chains of at most \
-                 {cascade_depth} such event(s), so {per_microstep} x (1 + {eventless_depth}) x \
-                 {per_internal_event}^{cascade_depth} = {bound}."
+                 {cascade_depth} such event(s), whose fan-outs multiply to at most \
+                 {held_at_once} event(s) one of the first holds on the queue at once, so \
+                 {per_microstep} x (1 + {eventless_depth}) x {held_at_once} = {bound}."
             ),
             Self::NotProven { reason } => {
                 format!("No depth is proven, so it is the external queue's: {reason}.")
@@ -364,8 +408,9 @@ pub struct MacrostepLength {
     pub eventless_depth: usize,
     /// `E`, the most internal events one macrostep takes: none where nothing
     /// is raised; every one enqueued before the first is taken, `R x (1 + D)`,
-    /// where a taken event raises nothing more; and every generation up to the
-    /// longest chain, `R x (1 + D) x (1 + r + ... + r^L)`, where it does.
+    /// where a taken event raises nothing more; and each of those with what its
+    /// chains raise after it, `R x (1 + D) x (1 + F)`, where it does, `F`
+    /// never more than `r + ... + r^L`.
     pub internal_events: u128,
 }
 
@@ -387,18 +432,9 @@ impl MacrostepLength {
             ProvenCase::Chain { per_microstep, .. } => first(per_microstep),
             ProvenCase::Cascade {
                 per_microstep,
-                per_internal_event,
-                cascade_depth,
+                followed_by,
                 ..
-            } => {
-                let mut generation = first(per_microstep);
-                let mut taken = generation;
-                for _ in 0..cascade_depth {
-                    generation = generation.saturating_mul(per_internal_event as u128);
-                    taken = taken.saturating_add(generation);
-                }
-                taken
-            }
+            } => first(per_microstep).saturating_mul(followed_by.saturating_add(1)),
         };
         Ok(Self {
             eventless_depth,
@@ -459,12 +495,44 @@ struct Enqueued {
 }
 
 /// What the internal events a macrostep takes can raise in turn, where some
-/// can: the most one starts a microstep that enqueues, and the longest chain
-/// of internal events each raised by the one before, after its first.
+/// can: the most one starts a microstep that enqueues, the longest chain of
+/// internal events each raised by the one before, after its first, and what
+/// the chains from one internal event hold on the queue at once and raise in
+/// all ([`Reach`]), never more than the most of every link of the longest
+/// chain gives.
 #[derive(Debug, Clone, Copy)]
 struct InternalChains {
     per_internal_event: usize,
     cascade_depth: usize,
+    held_at_once: u128,
+    followed_by: u128,
+}
+
+/// What the chains from one transition that takes an internal event hold
+/// ([`Chains::follow`]), the event it takes their first.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    /// How many transitions that enqueue the longest of them holds.
+    chain: usize,
+    /// The most events the event it takes, and those raised along its chains,
+    /// hold on the queue at once.
+    held: u128,
+    /// The most internal events raised along its chains after the event it
+    /// takes.
+    after: u128,
+}
+
+/// `r^L` and `r + r^2 + ... + r^L`: what a chain of at most `cascade_depth`
+/// links, each enqueuing at most `per_internal_event`, holds on the queue at
+/// once and raises in all, saturated.
+fn generations(per_internal_event: usize, cascade_depth: usize) -> (u128, u128) {
+    let mut generation = 1u128;
+    let mut after = 0u128;
+    for _ in 0..cascade_depth {
+        generation = generation.saturating_mul(per_internal_event as u128);
+        after = after.saturating_add(generation);
+    }
+    (generation, after)
 }
 
 /// The states that can be active at one point of a macrostep, by name: a set
@@ -501,6 +569,28 @@ struct Taker<'m> {
 /// transition that raised it leaves no state to take leads nowhere further. A
 /// chain that returns to a transition from the states it started at has no
 /// end, and nothing is proven.
+///
+/// What the chains from a transition hold is counted along them
+/// ([`Reach`]). Each link is the microstep an event dequeued starts, which
+/// enqueues at most its event's fan-out, `f` (what every transition that takes
+/// the event enqueues, summed: one microstep may take them all), and each event
+/// it enqueues is taken, if at all, by a transition that follows it here. So one
+/// event's descendants `k` links down number at most the product of the
+/// fan-outs along some chain of `k` links, the largest such product: an event
+/// `x` with `f` children, each of whose descendants `k - 1` down number at most
+/// `P`, has at most `f x P`. The queue is first in, first out, and every event
+/// raised by the microstep of one of generation `k` is queued behind every event
+/// of generation `k`, so at any moment it holds, of the descendants of one event
+/// of the first generation, some of generation `k` not yet taken and the children
+/// of those taken: at most the generation's count with each event's fan-out in its
+/// place where that is more, `max(1, f)` for each. Along one chain that is
+/// `f1 x ... x fk x max(1, f(k+1))`, so one event and its chains hold at most
+/// `H = max(1, f x max(1, H'))`, `H'` the most a transition that follows holds,
+/// and raise at most `F = f x (1 + F')`. Both are at most what the longest chain
+/// gives with the most fan-out at every link, `r^L` and `r + ... + r^L`, and are
+/// less where a chain's links fan out less than the most: a chain that fans out
+/// wide once and then narrow holds the wide one's events, not the wide one's
+/// raised to the chain's length.
 struct Chains<'a, 'm> {
     tree: Tree<'m>,
     takers: &'a [Taker<'m>],
@@ -508,17 +598,25 @@ struct Chains<'a, 'm> {
     /// enters states: an eventless one, or one that takes an event the queue
     /// can hold, with a target; its state, and the states it can enter.
     moves: Vec<(&'m str, Vec<&'m str>)>,
-    /// The longest chain from a transition taken from some states, as
-    /// [`Self::longest`] counts it.
-    longest: BTreeMap<(usize, Active<'m>), usize>,
+    /// The fan-out of each event the queue can hold, by its place among them:
+    /// what every transition that takes it enqueues, summed.
+    fan_outs: Vec<u128>,
+    /// What the chains from a transition taken from some states hold, as
+    /// [`Self::follow`] counts it.
+    followed: BTreeMap<(usize, Active<'m>), Reach>,
     /// The transitions, each with its states, on the chain being followed.
     on_path: BTreeSet<(usize, Active<'m>)>,
 }
 
 impl<'a, 'm> Chains<'a, 'm> {
-    /// The chains of `model`, whose internal queue can hold `held`, through
-    /// `takers`.
-    fn of(model: &'m SCXMLModel, held: &[String], takers: &'a [Taker<'m>]) -> Self {
+    /// The chains of `model`, whose internal queue can hold `held`, each of
+    /// fan-out `fan_outs`, through `takers`.
+    fn of(
+        model: &'m SCXMLModel,
+        held: &[String],
+        fan_outs: Vec<u128>,
+        takers: &'a [Taker<'m>],
+    ) -> Self {
         let tree = Tree::of(model);
         let mut moves = Vec::new();
         for (id, state) in &model.states {
@@ -538,7 +636,8 @@ impl<'a, 'm> Chains<'a, 'm> {
             tree,
             takers,
             moves,
-            longest: BTreeMap::new(),
+            fan_outs,
+            followed: BTreeMap::new(),
             on_path: BTreeSet::new(),
         }
     }
@@ -584,37 +683,65 @@ impl<'a, 'm> Chains<'a, 'm> {
         }
     }
 
-    /// How many transitions that enqueue the longest chain from `taker`, taken
-    /// with `active` the states that can be active, holds: `0` for one whose
-    /// microstep enqueues nothing, and one more than the longest of the chains
-    /// from what takes what it enqueues. `Err` names a transition the chain
-    /// can return to from the same states.
-    fn longest(&mut self, taker: usize, active: Active<'m>) -> Result<usize, usize> {
+    /// The most fan-out of an event `taker` takes ([`Self::fan_outs`]).
+    fn fan_out(&self, taker: &Taker<'m>) -> u128 {
+        taker
+            .takes
+            .iter()
+            .map(|&event| self.fan_outs[event])
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// What the chains from `taker`, taken with `active` the states that can be
+    /// active, hold ([`Reach`]): a longest chain of `0` transitions that enqueue
+    /// for one whose microstep enqueues nothing, and one more than the longest of
+    /// the chains from what takes what it enqueues; on the queue at once and in
+    /// all, its event's fan-out times the most those chains hold. `Err` names a
+    /// transition the chain can return to from the same states.
+    fn follow(&mut self, taker: usize, active: Active<'m>) -> Result<Reach, usize> {
         let takers = self.takers;
         let at = &takers[taker];
+        let fan_out = self.fan_out(at);
         if at.enqueues.is_empty() {
-            return Ok(0);
+            return Ok(Reach {
+                chain: 0,
+                held: fan_out.max(1),
+                after: fan_out,
+            });
         }
         let key = (taker, active);
-        if let Some(&known) = self.longest.get(&key) {
+        if let Some(&known) = self.followed.get(&key) {
             return Ok(known);
         }
         if !self.on_path.insert(key.clone()) {
             return Err(taker);
         }
         let reached = self.reached(self.after(at, &key.1));
-        let mut below = 0usize;
+        let mut below = Reach {
+            chain: 0,
+            held: 1,
+            after: 0,
+        };
         for (next, taking) in takers.iter().enumerate() {
             if taking.takes.iter().any(|event| at.enqueues.contains(event))
                 && reached.contains(taking.source)
             {
                 let active = self.beside(taking.source, reached.iter().copied());
-                below = below.max(self.longest(next, active)?);
+                let reach = self.follow(next, active)?;
+                below.chain = below.chain.max(reach.chain);
+                below.held = below.held.max(reach.held);
+                below.after = below.after.max(reach.after);
             }
         }
         self.on_path.remove(&key);
-        self.longest.insert(key, below + 1);
-        Ok(below + 1)
+        let reach = Reach {
+            chain: below.chain + 1,
+            held: fan_out.saturating_mul(below.held).max(1),
+            after: fan_out.saturating_mul(below.after.saturating_add(1)),
+        };
+        self.followed.insert(key, reach);
+        Ok(reach)
     }
 }
 
@@ -722,6 +849,8 @@ impl<'m> Analysis<'m> {
         let Some(InternalChains {
             per_internal_event,
             cascade_depth,
+            held_at_once,
+            followed_by,
         }) = cascade
         else {
             let bound = before_first_dequeue
@@ -740,18 +869,18 @@ impl<'m> Analysis<'m> {
                 },
             });
         };
-        let bound = before_first_dequeue
-            .zip(
-                u32::try_from(cascade_depth)
-                    .ok()
-                    .and_then(|depth| per_internal_event.checked_pow(depth)),
-            )
-            .and_then(|(queued, growth)| queued.checked_mul(growth))
-            .filter(|bound| *bound <= usize::from(u16::MAX))
+        // What the queue holds at once, never what a macrostep takes in all: a
+        // queue of a bare-metal build counts its slots in 16 bits.
+        let (bound, held_at_once) = before_first_dequeue
+            .zip(usize::try_from(held_at_once).ok())
+            .and_then(|(queued, held)| Some((queued.checked_mul(held)?, held)))
+            .filter(|(bound, _)| *bound <= usize::from(u16::MAX))
             .ok_or_else(|| {
                 format!(
-                    "{per_microstep} x (1 + {eventless_depth}) x \
-                     {per_internal_event}^{cascade_depth} is more than a queue counts (65535)"
+                    "{per_microstep} x (1 + {eventless_depth}) x {held_at_once}, what each event \
+                     raised before the first dequeue and its chains of at most {cascade_depth} \
+                     internal event(s), each enqueuing at most {per_internal_event}, hold at \
+                     once, is more than a queue counts (65535)"
                 )
             })?;
         Ok(InternalQueueBound::Proven {
@@ -761,6 +890,8 @@ impl<'m> Analysis<'m> {
                 eventless_depth,
                 per_internal_event,
                 cascade_depth,
+                held_at_once,
+                followed_by,
             },
         })
     }
@@ -1305,11 +1436,14 @@ impl<'m> Analysis<'m> {
         // Each transition that takes an event the queue can hold leads to the
         // transitions that take what its microstep enqueues, where their
         // state can be active when that event is dequeued.
-        let mut chains = Chains::of(model, &held, &takers);
+        let fan_outs = raised.iter().map(|event| event.count as u128).collect();
+        let mut chains = Chains::of(model, &held, fan_outs, &takers);
         let mut cascade_depth = 0usize;
+        let mut held_at_once = 1u128;
+        let mut followed_by = 0u128;
         for (start, taker) in takers.iter().enumerate() {
             let active = chains.beside(taker.source, model.states.keys().map(String::as_str));
-            let chain = chains.longest(start, active).map_err(|at| {
+            let reach = chains.follow(start, active).map_err(|at| {
                 format!(
                     "an internal event `{}` starts a microstep that raises more, and what that \
                      raises leads back to it, so the internal events of one macrostep are not \
@@ -1317,11 +1451,18 @@ impl<'m> Analysis<'m> {
                     held[takers[at].takes[0]]
                 )
             })?;
-            cascade_depth = cascade_depth.max(chain);
+            cascade_depth = cascade_depth.max(reach.chain);
+            held_at_once = held_at_once.max(reach.held);
+            followed_by = followed_by.max(reach.after);
         }
+        // Each is sound, and so is the most of every link along the longest
+        // chain: the bound takes the less.
+        let (uniform_held, uniform_after) = generations(per_internal_event, cascade_depth);
         Ok(Some(InternalChains {
             per_internal_event,
             cascade_depth,
+            held_at_once: held_at_once.min(uniform_held),
+            followed_by: followed_by.min(uniform_after),
         }))
     }
 
@@ -1779,6 +1920,10 @@ mod tests {
                 eventless_depth: 0,
                 per_internal_event,
                 cascade_depth,
+                held_at_once: per_internal_event.pow(cascade_depth as u32),
+                followed_by: (1..=cascade_depth)
+                    .map(|link| per_internal_event.pow(link as u32) as u128)
+                    .sum(),
             },
         }
     }
@@ -1943,6 +2088,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
+                    held_at_once: 2,
+                    followed_by: 2,
                 },
             }
         );
@@ -2270,6 +2417,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
+                    held_at_once: 1,
+                    followed_by: 1,
                 },
             }
         );
@@ -2302,6 +2451,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
+                    held_at_once: 1,
+                    followed_by: 1,
                 },
             }
         );
@@ -2331,6 +2482,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
+                    held_at_once: 1,
+                    followed_by: 1,
                 },
             }
         );
@@ -2362,6 +2515,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
+                    held_at_once: 2,
+                    followed_by: 2,
                 },
             }
         );
@@ -2392,6 +2547,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
+                    held_at_once: 2,
+                    followed_by: 2,
                 },
             }
         );
@@ -2615,6 +2772,8 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 1,
                     cascade_depth: 1,
+                    held_at_once: 1,
+                    followed_by: 1,
                 },
             }
         );
@@ -2664,15 +2823,18 @@ mod tests {
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 1,
+                    held_at_once: 2,
+                    followed_by: 2,
                 },
             }
         );
     }
 
     /// An internal event whose microstep raises two, one of which raises one
-    /// more: each generation is at most twice the one before, and the second
-    /// is the last that raises, so the first microstep's four can grow to
-    /// `4 x 2^2`.
+    /// more: the chain is two long and fans out two at its first link and one
+    /// at its second, so one of the first microstep's four holds at most
+    /// `2 x 1` on the queue at once, where the most fan-out at every link would
+    /// give `2^2`, and raises at most `2 x (1 + 1)` after it.
     #[test]
     fn internal_events_that_raise_more_grow_the_bound_by_each_generation() {
         let doc = Doc::new()
@@ -2685,13 +2847,72 @@ mod tests {
         assert_eq!(
             doc.bound(),
             InternalQueueBound::Proven {
-                bound: 16,
+                bound: 8,
                 case: ProvenCase::Cascade {
                     per_microstep: 4,
                     eventless_depth: 0,
                     per_internal_event: 2,
                     cascade_depth: 2,
+                    held_at_once: 2,
+                    followed_by: 4,
                 },
+            }
+        );
+    }
+
+    /// Two chains from the first microstep's events, of other fan-outs: `x`
+    /// raises two `p` and each `p` three `q`, a chain of two links that
+    /// holds at most `2 x 3` at once; `y` raises one `u`, `u` one `v` and `v`
+    /// one `w`, a chain of three links of one each. The longest chain is three
+    /// links and the most fan-out three, so `r^L` is `3^3`; no chain holds
+    /// more than six. `R` is every block: `go`'s two, `x`'s two, `p`'s three
+    /// and one each for `y`, `u` and `v`. What one of the first raises after
+    /// it is at most `2 x (1 + 3)`, where `3 + 3^2 + 3^3` would be read.
+    #[test]
+    fn a_chain_is_bounded_by_the_product_of_its_own_fan_outs() {
+        let doc = Doc::new()
+            .list("pairs", 2)
+            .list("triples", 3)
+            .state("s", None)
+            .transition("s", on("go", "", vec![raise("x"), raise("y")]))
+            .transition(
+                "s",
+                on("x", "", vec![foreach_over("pairs", vec![raise("p")])]),
+            )
+            .transition(
+                "s",
+                on("p", "", vec![foreach_over("triples", vec![raise("q")])]),
+            )
+            .transition("s", on("y", "", vec![raise("u")]))
+            .transition("s", on("u", "", vec![raise("v")]))
+            .transition("s", on("v", "", vec![raise("w")]));
+        let bound = doc.bound();
+        assert_eq!(
+            bound,
+            InternalQueueBound::Proven {
+                bound: 60,
+                case: ProvenCase::Cascade {
+                    per_microstep: 10,
+                    eventless_depth: 0,
+                    per_internal_event: 3,
+                    cascade_depth: 3,
+                    held_at_once: 6,
+                    followed_by: 8,
+                },
+            }
+        );
+        assert!(
+            bound.basis().contains("multiply to at most 6")
+                && bound.basis().contains("10 x (1 + 0) x 6 = 60"),
+            "{}",
+            bound.basis()
+        );
+        let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
+        assert_eq!(
+            length,
+            MacrostepLength {
+                eventless_depth: 0,
+                internal_events: 10 * (1 + 8),
             }
         );
     }
