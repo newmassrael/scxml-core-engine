@@ -1,0 +1,137 @@
+{
+  "v": 1,
+  "events": [
+    {
+      "trace": "subscriptions/served.jsonl",
+      "module": "SubscriptionsTrace",
+      "config": "SubscriptionsTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "MapInit",
+        "step": "Recorded",
+        "hidden": "Unrecorded",
+        "next": "Next",
+        "vars": "vars"
+      },
+      "altered": [
+        {
+          "at": 0,
+          "event": "start",
+          "field": "state",
+          "value": [
+            [
+              0,
+              1
+            ]
+          ],
+          "refused_at": 2,
+          "why": "a start is any state the changelog may begin with: its first key is read where the first answer carries it"
+        },
+        {
+          "at": 1,
+          "event": "send",
+          "field": "cursors",
+          "value": [
+            {
+              "mode": "whole",
+              "g": 1,
+              "v": 1,
+              "k": 0
+            }
+          ]
+        },
+        {
+          "at": 2,
+          "event": "answer",
+          "field": "resp",
+          "value": {
+            "kind": "page",
+            "a": 1,
+            "g": 1,
+            "to": 1,
+            "f": 1,
+            "k": 1,
+            "row": 0,
+            "parts": [
+              {
+                "kind": "none",
+                "from": 0,
+                "rows": [
+                  -1,
+                  -1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "at": 3,
+          "event": "take",
+          "field": "cursors",
+          "value": [
+            {
+              "mode": "whole",
+              "g": 1,
+              "v": 1,
+              "k": 0
+            }
+          ]
+        },
+        {
+          "at": 7,
+          "event": "write",
+          "field": "state",
+          "value": [
+            [
+              1,
+              1
+            ]
+          ],
+          "refused_at": 9,
+          "why": "a write is any state the session is asked to keep: its rows are read where the next answer carries them"
+        },
+        {
+          "at": 12,
+          "event": "stop",
+          "field": "cursors",
+          "value": [
+            {
+              "mode": "none",
+              "g": 0,
+              "v": 0,
+              "k": 0
+            }
+          ]
+        },
+        {
+          "at": 23,
+          "event": "drop",
+          "field": "sent",
+          "value": [
+            {
+              "mode": "whole",
+              "g": 1,
+              "v": 2,
+              "k": 0
+            }
+          ]
+        },
+        {
+          "at": 26,
+          "event": "woken",
+          "field": "sent",
+          "value": [
+            {
+              "mode": "whole",
+              "g": 1,
+              "v": 6,
+              "k": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -293,6 +293,8 @@ on:
       # (docs/adr/0169, D6), which
       # `an_executors_file_validates_against_the_wire_schema` compiles in.
       - 'docs/formal/executors.json'
+      # The event runs of this repository's code and their manifest.
+      - 'docs/formal/runs/**'
       # The laws of the formal reader of a delay, whose cases
       # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
       # shared duration table.
@@ -554,6 +556,8 @@ on:
       # (docs/adr/0169, D6), which
       # `an_executors_file_validates_against_the_wire_schema` compiles in.
       - 'docs/formal/executors.json'
+      # The event runs of this repository's code and their manifest.
+      - 'docs/formal/runs/**'
       # The laws of the formal reader of a delay, whose cases
       # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
       # shared duration table.

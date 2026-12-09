@@ -537,6 +537,9 @@ fn parts_of(held: &[&Live], owing: Vec<Option<Owing>>) -> Vec<Part> {
 }
 
 #[cfg(test)]
+mod trace;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
@@ -564,7 +567,7 @@ mod tests {
     const PHONE: &str = "phone/a1";
 
     /// The incarnation `member` stands under once its join is confirmed.
-    fn joined(store: &MemoryStore, member: &str) -> u64 {
+    pub(super) fn joined(store: &MemoryStore, member: &str) -> u64 {
         let terms = Terms {
             lease_ms: 10_000,
             provisional_ms: 1_000,
@@ -584,7 +587,7 @@ mod tests {
 
     /// The subscriptions of a server machine `rooms` whose keys come from `key_from`, kept in
     /// `store`, an instance of `phone` holding at most two.
-    fn served(store: &MemoryStore, key_from: KeyFrom) -> Subscriptions {
+    pub(super) fn served(store: &MemoryStore, key_from: KeyFrom) -> Subscriptions {
         Subscriptions {
             values: Arc::new(PublishedValues::new(Arc::new(store.clone()))),
             machine: "rooms",
