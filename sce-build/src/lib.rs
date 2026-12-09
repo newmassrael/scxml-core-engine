@@ -83,6 +83,9 @@ mod bound_reading;
 // backend's tests, so `sce-codegen check-broadcast-history` judges the
 // history of every backend.
 pub mod broadcast_history;
+// The file-scope C names the documents of one unit write, and the refusal of
+// two documents that write one identifier (docs/adr/0213, step 8d).
+pub mod c_unit_names;
 // The `sce-codegen` command line and its commands, so that any program
 // linking this library can serve as the generator (ADR 0097). Only with the
 // `cli` feature, which brings the argument parser, and never in the WASM
@@ -8656,6 +8659,9 @@ fn compile_document_set(
         }
     }
 
+    // docs/adr/0213, step 8d: the set is one C unit, held to one file-scope
+    // name per identifier before any of its files is written.
+    outputs.refuse_c_identifier_collisions(language)?;
     reads.sort();
     reads.dedup();
     Ok(CompiledSet {
@@ -8745,6 +8751,26 @@ impl ProducedArtifacts {
             generated_from,
         });
         Ok(())
+    }
+
+    /// Refuse a C11 set two of whose documents write one file-scope
+    /// identifier, read off the files the set holds
+    /// ([`c_unit_names::refuse_collisions`]); each file is its writer's.
+    fn refuse_c_identifier_collisions(
+        &self,
+        language: generator::Language,
+    ) -> Result<(), CompileError> {
+        let files: Vec<c_unit_names::UnitFile<'_>> = self
+            .outputs
+            .iter()
+            .flat_map(|set_output| set_output.output.files.iter())
+            .map(|(path, text)| c_unit_names::UnitFile {
+                document: self.writers.get(path).map_or("", String::as_str),
+                path,
+                text,
+            })
+            .collect();
+        c_unit_names::refuse_collisions(language, &files)
     }
 
     fn into_outputs(self) -> Vec<SetOutput> {

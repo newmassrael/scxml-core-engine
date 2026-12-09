@@ -1641,6 +1641,23 @@ statechart `machine` and a forge document `machine_sm` both write
 `machine_sm.rs`) — are rejected as `manifest/artifact-path-collision`
 rather than one overwriting the other.
 
+Two documents of one C11 unit (the documents one run generates together,
+`generate --with-imports` or a set) that write one file-scope identifier are
+rejected as `manifest/c-identifier-collision`, naming both documents, both files
+and what each declares the name as. C holds the file-scope names of a program in
+one namespace, and the C11 backend keeps one document's names apart from
+another's by a prefix of the document's name, which does not hold them apart:
+the machine `sm` writes `SM_STATE_X_0J_MIN_BYTES` for its state
+`x_0j.min_bytes`, and so does an enum named `sm_state_x_0j` for its variant
+`min_bytes`. The names are read off the files the unit writes, so two documents
+whose names begin alike and never meet (`sm` and `sm_reading`) are accepted.
+Every header is held against every other, a source file against the headers it
+includes, and every definition the link joins against every other; a macro
+defined again with the same replacement, a type defined again as the same type,
+and a definition two documents write under one `#ifndef` guard of its own are
+no collision. A build that generates each document by a run of its own is not
+held to this rule across its documents: no run of it sees the unit.
+
 A statechart's document name is its file stem, not its `name`
 attribute, so two statecharts sharing a file name in different
 directories are one name declared twice.
@@ -14519,6 +14536,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `manifest/circular-dependency` | Manifest |
 | `manifest/duplicate-document-name` | Manifest |
 | `manifest/artifact-path-collision` | Manifest |
+| `manifest/c-identifier-collision` | Manifest |
 | `cli/unknown-language` | Cli |
 | `cli/unsupported-language` | Cli |
 | `cli/unknown-script-engine` | Cli |

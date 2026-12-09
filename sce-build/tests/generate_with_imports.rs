@@ -1606,3 +1606,70 @@ fn check_with_imports_is_refused_on_a_lone_document() {
     assert_eq!(run.status.code(), Some(20), "{}", stderr(&run));
     assert_eq!(record(&run)["code"], "cli/usage", "{}", stderr(&run));
 }
+
+/// docs/adr/0213, step 8d: the machine `sm` spells its state
+/// `x_0j.min_bytes` as the constant its enum `sm_state_x_0j` spells the
+/// variant `min_bytes`, and a run that generates both for C11 is refused,
+/// naming the identifier and both documents.
+#[test]
+fn generate_with_imports_refuses_two_documents_that_write_one_c_identifier() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let machine = tmp.path().join("sm.scxml");
+    fs::write(
+        &machine,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="x_0j.min_bytes" datamodel="sce-static" name="sm">
+  <sce:import kind="enum" src="sm_state_x_0j.scxml" as="Bytes"/>
+  <datamodel>
+    <data id="bytes" sce:type="enum:Bytes" expr="Bytes.low" sce:direction="out"/>
+  </datamodel>
+  <state id="x_0j.min_bytes">
+    <transition event="go" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>
+"#,
+    )
+    .expect("write the machine");
+    fs::write(
+        tmp.path().join("sm_state_x_0j.scxml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="enum" name="sm_state_x_0j" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="min_bytes" value="1"/>
+      <sce:variant name="low" value="2"/>
+    </data>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("write the enum");
+    let run = Command::new(codegen())
+        .args(["--error-format", "json", "generate"])
+        .arg(&machine)
+        .args(["--with-imports", "-l", "c11", "--output-dir"])
+        .arg(tmp.path().join("out"))
+        .output()
+        .expect("run sce-codegen");
+    assert!(
+        !run.status.success(),
+        "the two documents were generated together: {}",
+        stderr(&run)
+    );
+    let refusal = record(&run);
+    assert_eq!(
+        refusal["code"],
+        "manifest/c-identifier-collision",
+        "{}",
+        stderr(&run)
+    );
+    let message = refusal["message"].as_str().unwrap_or_default();
+    for named in [
+        "'SM_STATE_X_0J_MIN_BYTES'",
+        "sm.scxml",
+        "sm_state_x_0j.scxml",
+    ] {
+        assert!(message.contains(named), "`{named}` in: {message}");
+    }
+}
