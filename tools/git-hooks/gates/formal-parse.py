@@ -33,15 +33,34 @@
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",
               "sce-build/tests/fixtures/formal_properties/**",
-              "scripts/gates/formal-models.sh"],
+              "scripts/gates/formal-models.sh",
+              # The suite of the test named in `ignored_tests` below.
+              "sce-build/tests/formal_judge.rs"],
+    # The tests marked `#[ignore]` that this gate runs by name with
+    # `--ignored`, by the file each is in: they need the pinned Java runtime,
+    # TLC and Apalache, which no Rust lane has and this gate installs, so none
+    # would run anywhere else. The registry's self-test
+    # (`ignored-tests-are-run`) holds each to being ignored in its file, the
+    # file to this gate's triggers, and the gate's script to naming it.
+    "ignored_tests": {
+        "sce-build/tests/formal_judge.rs": [
+            # A generation that defines `Refines` twice, imitated, must be
+            # refused by `formal properties --parse` though SANY ends 0.
+            "a_generation_that_defines_refines_twice_is_refused_by_sany",
+        ],
+    },
     # Not timed as a gate yet: SANY read the 82 modules of docs/formal, one
     # process each and eight at once, in 5 s on a developer's machine
     # (2026-12-09, TLC 1.7.4), and the fixtures hold a few modules each; the
     # tools are fetched once into the image's home. The properties fixture
     # adds 54 readings of its pairs of documents, each a process of the
     # generator and one SANY process for each root a run names, guessed at a
-    # second or two each. Its first run reads it (UNMEASURED_COST_CEILING in
-    # gate_registry.py).
+    # second or two each. The test it runs by name builds sce-build's
+    # `formal_judge` suite in the image's kept target, which is nothing where
+    # the suite is built and the time of a build of sce-build where a change
+    # moved it: not in this figure, which 120s would put over PUSH_BUDGET_S.
+    # Its first run reads what the gate takes (UNMEASURED_COST_CEILING in
+    # gate_registry.py), and the budget then says whether it stays local.
     "cost_s": 60,
     "summary": "every TLA+ module the formal models and the properties judge read is parsed by SANY",
     # SANY reads the staged modules and nothing else, with the tools the pins

@@ -733,7 +733,9 @@ root a run names (the properties module, the module that carries the condition o
 of its parts made stronger, a deployment's product module, the module of a composition's discharges), each judged from
 SANY's report. It takes no `--record`, `--recorded`, `--scenarios` or `--coverage`. The gate `formal-parse` reads
 so every pair of documents of `sce-build/tests/fixtures/formal_properties` that `formal-models` judges, and fails
-where that gate judges a pair it does not read.
+where that gate judges a pair it does not read. It also runs by name, with `--ignored`, the test of `formal_judge` that
+imitates a generation defining `Refines` twice, which must be refused though SANY ends 0: the test needs the pinned
+tools, which no Rust lane has, and `ignored_tests` in the gate's registry entry binds it there.
 
 A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks

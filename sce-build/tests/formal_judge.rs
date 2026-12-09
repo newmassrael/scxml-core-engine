@@ -760,7 +760,9 @@ fn the_properties_judge_reads_its_modules_alone_with_parse() {
 /// a generation would write it that defines `Refines` twice, a semantic
 /// error, is refused by name and is `formal/verdict`. Turns red if a module
 /// is judged by SANY's status alone, or the module the runs name is not
-/// among the modules read.
+/// among the modules read. The gate formal-parse runs it by name with
+/// `--ignored`, where the pinned tools are (`ignored_tests` in its registry
+/// entry).
 #[test]
 #[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
 fn a_generation_that_defines_refines_twice_is_refused_by_sany() {
