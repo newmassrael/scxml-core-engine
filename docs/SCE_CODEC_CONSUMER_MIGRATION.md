@@ -7641,3 +7641,14 @@ Landing: the commit that adds this section. The generated Rust peer tables move:
 - **`MeshCodegenInputs` gains `values: &Values`**, what `mesh::subscribable::values` reads of a machine's
   subscriptions. A consumer that builds one by its fields passes `&Values::default()` for a machine that takes part
   in none.
+
+## A pool writes the values its sessions publish (ADR 0152, D2 and D5)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`Pool::publishing` and `Pool::observed_publishing`** pool a machine whose sessions publish values, over a
+  `sce_rust_session_store::PublishingStore` (a store that keeps subscriptions and changelogs, which every store of
+  the crate is). **`PoolConfigError` gains `NoValues { machine }`**, what `Pool::new` and `Pool::with_members`
+  answer for such a machine. A consumer that matches the enum exhaustively adds the arm.
+- **`Pool::values`** gives the `sce_rust_mesh::values::PublishedValues` a server reads the changelogs from and is
+  told of their changes by.
