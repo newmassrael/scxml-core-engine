@@ -40,6 +40,25 @@ export type EventName = Event["name"];
 
 /** The name of each event the machine takes, as the module lists them. */
 export declare const EVENTS: readonly EventName[];
+{% if values %}
+
+/**
+ * A value the machine subscribes to on its server, by the name of its publisher's variable
+ * (docs/adr/0152, D6): its core gives it as field.notify.<name>, which no page raises.
+ */
+export type ValueName = {{ value_names }};
+
+/**
+ * What each value the machine subscribes to holds, by its name: the whole value, in the wire form
+ * of the event schema of field.notify.<name> its document imports.
+ */
+export interface Subscribed {
+{{ subscribed }}
+}
+
+/** The name of each value the machine subscribes to, as the module lists them. */
+export declare const VALUES: readonly ValueName[];
+{% endif %}
 
 /** A state of the machine, by its id. */
 export type StateId = {{ states }};
@@ -67,6 +86,13 @@ export interface Snapshot {
 export interface MachinePort {
   raise(name: EventName, data: string | null): void | Promise<void>;
   subscribe(listener: (snapshot: string) => void): () => void;
+{% if values %}
+  /**
+   * Call listener with the JSON text of the whole value name each time its version moves, as
+   * the server gives it to the node (docs/adr/0152, D7); answers a function that stops it.
+   */
+  subscribeValue(name: ValueName, listener: (value: string) => void): () => void;
+{% endif %}
 }
 
 /** What a page raises and what it is told, over a port. */
@@ -79,6 +105,13 @@ export interface Surface {
   raise(event: Event): Promise<void>;
   /** Call listener with each snapshot the machine publishes; answers a function that stops it. */
   subscribe(listener: (snapshot: Snapshot) => void): () => void;
+{% if values %}
+  /**
+   * Call listener with the whole value name each time its version moves, in the shape a snapshot
+   * reaches the page (docs/adr/0152, D7); answers a function that stops it.
+   */
+  subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N]) => void): () => void;
+{% endif %}
 }
 
 /** The surface over port. */
