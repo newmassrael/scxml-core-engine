@@ -249,11 +249,13 @@ impl ObligationKind {
         }
     }
 
-    /// What discharges it where the document is read.
-    pub const fn discharger(self) -> &'static str {
+    /// What discharges it where the document is read, as docs/adr/0169's
+    /// manifest lists an obligation's dischargers: one, the check inside the
+    /// generator that refuses a graph it does not hold for.
+    pub const fn dischargers(self) -> &'static [&'static str] {
         match self {
-            ObligationKind::WellFormed => "operator-check",
-            ObligationKind::Total => "interval-analysis",
+            ObligationKind::WellFormed => &["operator-check"],
+            ObligationKind::Total => &["interval-analysis"],
         }
     }
 }

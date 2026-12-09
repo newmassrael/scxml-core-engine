@@ -72,6 +72,14 @@
 //! the call or the machine ([`crate::forge::exemption`]); the ledger lists what
 //! the documents write.
 //!
+//! A tensor graph (docs/adr/0177, D2 and order step 6) derives the
+//! obligations of D2.1 and D2.2 of each of its operators: that no condition
+//! that makes the graph invalid holds (`well-formed`), and that no `REQUIRE`
+//! of its operation function fails on the graph's domain (`total`). Each is
+//! discharged where the document is read, by the operator's check and by the
+//! interval analysis, which refuse a graph one of them fails; the manifest
+//! lists them so that a set's account is whole (docs/adr/0169, D5).
+//!
 //! The manifest is a build output, never committed (docs/adr/0097): the judge
 //! and the editor compute it. Its wire form is
 //! `schemas/sce-obligations.v1.schema.json`.
@@ -94,6 +102,7 @@ use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
 use crate::forge::error::{Located, ValidationError};
 use crate::forge::model::{ForgeDocument, ForgeKind, PropertyNoninterference};
+use crate::forge::tensor_graph;
 use crate::forge::view::held::{BoundTable, Shown};
 use crate::internal_queue_bound::{InternalQueueBound, Unproven};
 use crate::manifest::DocumentKind;
@@ -172,17 +181,19 @@ pub const INDUCTIVE_DISCHARGERS: &[&str] = &["apalache", "tlc"];
 
 /// The kinds of obligation docs/adr/0169 names that this generator does not
 /// derive yet, each with the decision that names it and the step of its order
-/// of work that derives it.
+/// of work that derives it. A tensor graph's `well-formed` and `total`
+/// obligations are derived (docs/adr/0177, order step 6); a statechart's are
+/// not, and are listed here.
 pub const UNDERIVED: [(&str, &str, &str); 7] = [
     (
         "well-formed",
         "ADR 0169 D2.1",
-        "refused by the generator as it reads a document, not listed until order step 4 counts it",
+        "of a statechart: refused by the generator as it reads a document, not listed until order step 4 counts it",
     ),
     (
         "total",
         "ADR 0169 D2.2",
-        "held by the interval analysis and by TLC on every state it explores, not listed until order step 4 counts it",
+        "of a statechart: held by the interval analysis and by TLC on every state it explores, not listed until order step 4 counts it",
     ),
     (
         "ends",
@@ -431,13 +442,14 @@ pub struct ModelRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct Obligation {
     /// `<kind>:<document>:<node>:<invariant>:<case>`, the case `initial` or
-    /// an action of `Next`.
+    /// an action of `Next` of a statechart's inductive obligation; a tensor
+    /// graph's `<kind>:<document>:<node>`, the node its operator's `<sce:op>`.
     pub name: String,
     pub kind: &'static str,
     pub document: String,
     /// The path of the node it is of: [`ROOT_NODE`] for one of the whole
-    /// machine, the `<data>` that holds a view, or a binding of a
-    /// deployment.
+    /// machine, the `<data>` that holds a view, a binding of a deployment,
+    /// or the `<sce:op>` of a tensor graph's operator.
     pub node: String,
     pub statement: String,
     pub dischargers: &'static [&'static str],
@@ -461,6 +473,19 @@ pub enum ObligationInputs {
     Composition(CompositionInputs),
     Property(PropertyInputs),
     View(ViewInputs),
+    /// Of a tensor graph's operator (docs/adr/0177, order step 6).
+    Graph(GraphInputs),
+}
+
+/// What a tensor graph's obligation reads (docs/adr/0177, order step 6).
+#[derive(Debug, Clone, Serialize)]
+pub struct GraphInputs {
+    /// The document's source hash, which holds the digest of each file a
+    /// CONST reads.
+    pub document: String,
+    /// The digest of the generator's sources: the operators' checks and the
+    /// interval analysis that discharge the obligation are its own code.
+    pub generator: String,
 }
 
 /// What an obligation of a view's statement of two runs reads, each by its
@@ -654,6 +679,26 @@ pub fn derive_written(
         // A root that cannot be read is read as a statechart, whose parser
         // refuses it with its own diagnostic.
         let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
+        if kind == ForgeKind::TensorGraph.as_attr() {
+            let graph = GraphStated {
+                document: &shown,
+                source_hash: source_hash(path, &shown, reading)?,
+                features: serde_json::to_string(&manifest.limits.features)
+                    .expect("the features of a manifest are JSON: texts"),
+            };
+            for obligation in graph_obligations(path, &shown, &text)? {
+                manifest.obligations.push(graph.obligation(obligation));
+            }
+            manifest.documents.push(Document {
+                source_hash: graph.source_hash,
+                document: shown,
+                kind,
+                model: None,
+                composition: None,
+                state_bound: None,
+            });
+            continue;
+        }
         if kind != "statechart" {
             let source_hash = source_hash(path, &shown, reading)?;
             // An algorithm's exemptions stand in its signature, read by the
@@ -841,6 +886,81 @@ pub fn derive_written(
 /// case [`INITIAL`] or an action of `Next`) of the machine of `document`.
 pub fn inductive_name(document: &str, candidate: &str, case: &str) -> String {
     format!("{INDUCTIVE}:{document}:{ROOT_NODE}:{candidate}:{case}")
+}
+
+/// The obligations of D2 each operator of the tensor graph at `path`, whose
+/// text is `text`, carries (docs/adr/0177, D2), once the build has held the
+/// graph to every one of them ([`tensor_graph::check`]); or the refusal of a
+/// graph its parser or its check refuses, with its own diagnostic.
+fn graph_obligations(
+    path: &Path,
+    shown: &str,
+    text: &str,
+) -> Result<Vec<tensor_graph::Obligation>, Unread> {
+    let parsed =
+        crate::forge::parser::parse_forge_with_imports(text, DocumentLabel::for_input_path(shown))?;
+    let Some(parsed) = parsed else {
+        return Err(Unread::Formal(FormalError::Declaration {
+            manifest: shown.to_string(),
+            problems: vec!["is not read as a document of sce:kind=\"tensor-graph\"".to_string()],
+        }));
+    };
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    tensor_graph::check(&parsed, base_dir, shown)?;
+    match &parsed.document {
+        ForgeDocument::TensorGraph(model) => Ok(tensor_graph::obligations(model)),
+        other => Err(Unread::Formal(FormalError::Declaration {
+            manifest: shown.to_string(),
+            problems: vec![format!(
+                "is read as a document of sce:kind=\"{}\", not a tensor graph",
+                other.kind()
+            )],
+        })),
+    }
+}
+
+/// What every obligation of one tensor graph is stated over (docs/adr/0177,
+/// order step 6).
+struct GraphStated<'a> {
+    document: &'a str,
+    /// The document's source hash.
+    source_hash: String,
+    /// The features the manifest was derived at, as its limits record them.
+    features: String,
+}
+
+impl GraphStated<'_> {
+    /// The manifest's record of `obligation`: named by its kind and by the
+    /// `<sce:op>` that carries it, which a value defined once names while the
+    /// document keeps the operator, and keyed by its statement, its node, the
+    /// document, the features and the generator, which holds the checks that
+    /// discharge it. No limit of a statechart's queue and no pinned model
+    /// checker is an input.
+    fn obligation(&self, obligation: tensor_graph::Obligation) -> Obligation {
+        let kind = obligation.kind.name();
+        let node = format!("{ROOT_NODE}/sce:op[@output='{}']", obligation.output);
+        let key = KeyInputs::obligation(kind)
+            .field("statement", obligation.statement.as_bytes())
+            .field("node", node.as_bytes())
+            .field("document", self.source_hash.as_bytes())
+            .field("features", self.features.as_bytes())
+            .field("generator", crate::GENERATOR_SOURCE_DIGEST.as_bytes())
+            .key();
+        Obligation {
+            name: format!("{kind}:{}:{node}", self.document),
+            kind,
+            document: self.document.to_string(),
+            node,
+            statement: obligation.statement,
+            dischargers: obligation.kind.dischargers(),
+            inputs: ObligationInputs::Graph(GraphInputs {
+                document: self.source_hash.clone(),
+                generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+            }),
+            key: key.as_str().to_string(),
+            why: None,
+        }
+    }
 }
 
 /// The statements of two runs one properties document declares
@@ -1704,6 +1824,17 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                 document.document,
                 of.len()
             )),
+            (None, None) if document.kind == ForgeKind::TensorGraph.as_attr() => {
+                lines.push(format!(
+                    "{}: {} obligation(s) of its {} operator(s), each discharged as the document \
+                     is read",
+                    document.document,
+                    of.len(),
+                    of.iter()
+                        .filter(|o| o.kind == tensor_graph::ObligationKind::WellFormed.name())
+                        .count()
+                ))
+            }
             (None, None) if !of.is_empty() => lines.push(format!(
                 "{}: {} obligation(s) of its invariants, each under each exploration of its \
                  machine",
@@ -1772,6 +1903,21 @@ mod tests {
 </scxml>
 "#;
 
+    /// A tensor graph whose sum may leave `i32_t`: x at its most value plus
+    /// one, which the interval analysis refuses (docs/adr/0177, D2).
+    const OVERFLOW: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="overflow" sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="y" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 4]">1 1 1 1</sce:op>
+  <sce:op operator="ADD" output="y" dtype="i32_t" shape="[1, 4]" input1="x" input2="bias"/>
+</scxml>
+"#;
+
     const ENUM: &str = "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
                         xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\" \
                         sce:kind=\"enum\" name=\"colour\"/>\n";
@@ -1788,6 +1934,22 @@ mod tests {
             .with_draft(jsonschema::Draft::Draft7)
             .compile(schema)
             .expect("the obligations schema compiles")
+    }
+
+    /// The graph of every operator of the first set the numerical harness
+    /// holds to its oracle (docs/adr/0177, order step 6).
+    fn mlp_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources/tensor_graph_mlp.scxml")
+    }
+
+    /// The manifest of the graph at `path`.
+    fn graph_manifest(path: PathBuf) -> Manifest {
+        match derive(&[path], no_limits(), document_model::Reading::default()) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("the graph is refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("the graph has no obligations: {err}"),
+        }
     }
 
     fn no_limits() -> Limits<'static> {
@@ -3003,6 +3165,164 @@ mod tests {
             let mut changed = valid.clone();
             change(&mut changed["obligations"][at]["inputs"]);
             assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
+    }
+
+    /// Turns red if a tensor graph is listed with no obligation, if an
+    /// operator's `well-formed` one or the `total` one of an operator that
+    /// states a `REQUIRE` is left out, if one is named, discharged or read
+    /// other than docs/adr/0177's order step 6 writes, or if the manifest
+    /// leaves its schema.
+    #[test]
+    fn a_tensor_graph_lists_the_obligations_of_its_operators() {
+        let path = mlp_path();
+        let shown = path.to_string_lossy().into_owned();
+        let manifest = graph_manifest(path);
+        assert_eq!(manifest.documents.len(), 1);
+        assert_eq!(manifest.documents[0].kind, "tensor-graph");
+        assert!(manifest.documents[0].model.is_none());
+        let source_hash = manifest.documents[0].source_hash.clone();
+        assert_eq!(source_hash.len(), 64);
+        // Twenty operators, each well-formed, and the seven that state a
+        // REQUIRE total: the MATMUL, two ADDs, two RESCALEs, the CLAMP and
+        // the ARGMAX.
+        assert_eq!(manifest.obligations.len(), 27);
+        let of_kind = |kind: &str| {
+            manifest
+                .obligations
+                .iter()
+                .filter(|o| o.kind == kind)
+                .count()
+        };
+        assert_eq!(of_kind("well-formed"), 20);
+        assert_eq!(of_kind("total"), 7);
+        let first = &manifest.obligations[0];
+        assert_eq!(first.node, "/scxml/sce:op[@output='w1']");
+        assert_eq!(
+            first.name,
+            format!("well-formed:{shown}:/scxml/sce:op[@output='w1']")
+        );
+        let matmul: Vec<&Obligation> = manifest
+            .obligations
+            .iter()
+            .filter(|o| o.node == "/scxml/sce:op[@output='h1']")
+            .collect();
+        let kinds: Vec<&str> = matmul.iter().map(|o| o.kind).collect();
+        assert_eq!(
+            kinds,
+            ["well-formed", "total"],
+            "an operator's well-formedness comes first"
+        );
+        assert_eq!(matmul[0].dischargers, ["operator-check"]);
+        assert_eq!(matmul[1].dischargers, ["interval-analysis"]);
+        for obligation in &manifest.obligations {
+            match &obligation.inputs {
+                ObligationInputs::Graph(inputs) => {
+                    assert_eq!(inputs.document, source_hash);
+                    assert_eq!(inputs.generator, crate::GENERATOR_SOURCE_DIGEST);
+                }
+                _ => panic!("{} reads no graph's inputs", obligation.name),
+            }
+        }
+        let distinct: std::collections::BTreeSet<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.key.as_str())
+            .collect();
+        assert_eq!(distinct.len(), 27, "two obligations share a key");
+        let names: std::collections::BTreeSet<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.name.as_str())
+            .collect();
+        assert_eq!(names.len(), 27, "two obligations share a name");
+
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        let found: Vec<String> = match validator(&schema()).validate(&instance) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.map(|e| e.to_string()).collect(),
+        };
+        assert!(found.is_empty(), "{found:?}");
+
+        let lines = listing(&manifest);
+        assert_eq!(
+            lines[0],
+            format!(
+                "{shown}: 27 obligation(s) of its 20 operator(s), each discharged as the document is read"
+            )
+        );
+        assert!(lines.contains(&format!(
+            "  total:{shown}:/scxml/sce:op[@output='h1']: no REQUIRE of MATMUL fails for an input of the graph's domain"
+        )));
+    }
+
+    /// Turns red if the schema takes an obligation of a tensor graph that the
+    /// generator never writes: each case changes one field of a graph's
+    /// manifest first shown valid.
+    #[test]
+    fn the_obligations_schema_rejects_a_graphs_obligation_the_generator_does_not_write() {
+        let schema = schema();
+        let held = validator(&schema);
+        let valid = serde_json::to_value(graph_manifest(mlp_path())).expect("the manifest is JSON");
+        assert!(
+            held.validate(&valid).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        assert_eq!(valid["obligations"][0]["kind"], "well-formed");
+        assert_eq!(valid["obligations"][12]["kind"], "total");
+        let cases: [Mutation; 5] = [
+            ("a well-formed obligation a model checker takes", |m| {
+                m["obligations"][0]["dischargers"] = serde_json::json!(["tlc"]);
+            }),
+            (
+                "a well-formed obligation the interval analysis takes",
+                |m| {
+                    m["obligations"][0]["dischargers"] = serde_json::json!(["interval-analysis"]);
+                },
+            ),
+            ("a total obligation the operator check takes", |m| {
+                m["obligations"][12]["dischargers"] = serde_json::json!(["operator-check"]);
+            }),
+            ("a graph's obligation that reads a flat module", |m| {
+                m["obligations"][0]["inputs"]["model"] = serde_json::json!("0".repeat(64));
+            }),
+            ("a graph's obligation that names no generator", |m| {
+                m["obligations"][0]["inputs"]
+                    .as_object_mut()
+                    .expect("the inputs are an object")
+                    .remove("generator");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed);
+            assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
+    }
+
+    /// Turns red if a tensor graph that its check refuses is listed, its
+    /// obligations taken as discharged, rather than refused with the
+    /// check's own diagnostic (the `tensor_graph::check` call in
+    /// `graph_obligations`).
+    #[test]
+    fn a_tensor_graph_its_check_refuses_lists_nothing() {
+        let dir = WorkDir::new("obligations-graph-refused").expect("a scratch directory");
+        let path = dir.path().join("overflow.scxml");
+        std::fs::write(&path, OVERFLOW).expect("the graph is written");
+        match derive(&[path], no_limits(), document_model::Reading::default()) {
+            Err(Unread::Document(refused)) => assert!(
+                matches!(
+                    refused.error,
+                    crate::forge::error::ForgeError::Validation(ref v)
+                        if matches!(
+                            **v,
+                            crate::forge::error::ValidationError::TensorGraphUnpredictableReachable { .. }
+                        )
+                ),
+                "{refused:?}"
+            ),
+            Err(Unread::Formal(err)) => panic!("refused as no graph: {err}"),
+            Ok(manifest) => panic!("listed: {:?}", manifest.obligations),
         }
     }
 
