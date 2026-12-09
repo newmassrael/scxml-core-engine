@@ -58078,6 +58078,35 @@ impl<'a> AlgorithmTypes<'a> {
         for name in &self.optional_record_values {
             type_ctx.insert_record(name.as_str(), RecordShape::Closed);
         }
+        // Each record the body holds is a place of the type its schema
+        // declares, walked in the scope its imports name records in: a field
+        // read from one at any depth holds at most the bound its schema states
+        // of it, which a value read from it is bounded by and a call it is
+        // lent to is held to, the one reading a statechart's record has
+        // (`TypeCtx::declared_place`).
+        for &(name, alias, _) in &self.records {
+            type_ctx.held_records.insert(
+                name,
+                crate::forge::value_path::Place::of(crate::forge::value_type::ValueType::Record {
+                    alias: alias.to_string(),
+                }),
+            );
+        }
+        for &(name, alias, _) in &self.optional_records {
+            type_ctx.held_records.insert(
+                name,
+                crate::forge::value_path::Place::of(
+                    crate::forge::value_type::ValueType::Optional {
+                        elem: Box::new(crate::forge::value_type::ValueType::Record {
+                            alias: alias.to_string(),
+                        }),
+                    },
+                ),
+            );
+        }
+        if !type_ctx.held_records.is_empty() {
+            type_ctx.record_scope = Some(&self.scope);
+        }
         for (name, ty) in &self.members {
             type_ctx.insert_var(name.as_str(), InferredType::from_sce_type(ty));
         }
