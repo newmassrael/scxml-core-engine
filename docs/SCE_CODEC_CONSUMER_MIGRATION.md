@@ -7511,3 +7511,7 @@ macrostep of the machine its root declares or the default; a deployment's `react
   (`Vec::new()`); a `match` over `DiagnosticCode` names the three codes; a `match` over the page's `Word` names
   `Word::Exempt` and `Word::Answers`. The forge-AST carries `exemptions` on a signature and a machine that declare
   one, and a pseudo page writes each as `exempt <obligation>` with its `reason` and `answers` nested under it.
+- The standard algorithms whose cost is a square of `merge_entries` or `merge_values` (`orset_union`, `orset_live`,
+  `undo_set_readds`, `register_values`) declare their budgets as terms of that limit, so a build that moves it, as the
+  build of a team at 65536 does, holds them to a budget that moved with it; a generated tree's `source-hash` and its
+  `SCE-MAP` lines move, and what each returns is unchanged.

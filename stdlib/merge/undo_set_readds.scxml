@@ -28,11 +28,16 @@
     <sce:param name="batchTombstones" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:param name="live" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:return type="list&lt;uint64&gt;[256]" may-fail="true"/>
-    <!-- A call costs at most about |batchTombstones| * |live| * 14 ticks, 1.4e7
-         at the bounds its parameters state (docs/adr/0169, D2 item 5): within a
-         factor of two of the default budget of a call, 2^24, so the budget it
-         needs is declared with that room. -->
-    <sce:budget ticks="33554432"/>
+    <!-- A call costs at most about 9 * |batchTombstones| * |live| + 4376 *
+         |batchTombstones| ticks, 1.4e7 at the bounds its parameters state
+         (docs/adr/0169, D2 item 5): each tombstone is looked for by a walk of
+         `live`, and among the elements listed so far by a walk of at most 256.
+         The walk of `live` is the least degree, as in orset_union: a lookup in
+         a map or a set is a walk of its entries by its contract, and no list's
+         bound states the passes of a sort as `merge_entries` moves. The
+         budget is a term of that limit, so it holds at every number a build
+         gives it. -->
+    <sce:budget ticks="16 * merge_entries=1024 * merge_entries=1024 + 8192 * merge_entries=1024 + 64"/>
   </sce:signature>
   <sce:body>
     <sce:require cond="len(batchTombstones) &lt;= 256"/>
