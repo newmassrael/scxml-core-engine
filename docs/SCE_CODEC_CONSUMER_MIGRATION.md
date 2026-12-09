@@ -7610,3 +7610,16 @@ Landing: the commit that adds this section. No generated tree moves.
   holding a view with parameters. A consumer that matches the enum exhaustively adds the arm.
 - **`ResolvedView` gains `parameters: bool`**, whether the view declares parameters. A consumer that builds one by its
   fields writes it.
+
+## Four standard walks do less work, and two take a work struct on C11 (ADR 0082 §7)
+
+Landing: the commits that add this section. `sce:std/acl/acl_granted`, `sce:std/sync/changes_apply`,
+`sce:std/merge/undo_field_plan` and `sce:std/merge/merkle_prune` answer as their earlier bodies did, in less time.
+
+- **C11 `undo_field_plan` and `merkle_prune` take `<symbol>_work_t *` after their destination**, as the section above
+  states: `undo_field_plan_work_t` holds the batch's writes (256 records), `merkle_prune_work_t` where each of a
+  digest's depths begins (32 `uint32_t`). Every other lane's signature is the one it was.
+- **`merkle_prune` judges its whole list before it keeps a node.** A list that is no digest fails `precondition`
+  wherever it breaks the order; the earlier body failed `capacity-exceeded` instead when more than `merge_digest` nodes
+  it kept stood before the break, a failure of its own buffer and not of the list. A digest of any length whose kept
+  nodes fit `merge_digest` is pruned.
