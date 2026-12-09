@@ -1624,6 +1624,12 @@ pub struct NativeActions {
     /// refusal, at the machine's construction, of a host that only simulates.
     /// A document with no duty is built exactly as before.
     pub has_duty: bool,
+    /// The bytes of the buffer the calls' arguments write their joins of
+    /// strings into, the most any one call takes (docs/adr/0175, D11): a C11
+    /// machine holds it in its one buffer for joins, beside its statements'
+    /// ([`crate::forge::static_lowering::StaticLowering::joined`]). 0 for every
+    /// other backend and for a call that joins nothing.
+    pub joined: usize,
 }
 
 /// The line the host interface declares for its realization when the machine
@@ -2265,6 +2271,7 @@ fn render_with_options(
         recording_def,
         trace_calls_def,
         has_duty,
+        joined: static_scope.as_ref().map_or(0, |scope| scope.joins.held()),
     }
 }
 
@@ -3180,6 +3187,11 @@ impl CallRendering<'_> {
     ) {
         let lang = self.lang;
         let name = action.native_action_name.clone();
+        // A call is a statement of its own: its arguments read their joins
+        // before any other statement runs (docs/adr/0175, D11).
+        if let Some(scope) = self.static_scope {
+            scope.joins.open_statement();
+        }
 
         if let Some(act) = self.seam_acts.get(&name).cloned() {
             match &act {

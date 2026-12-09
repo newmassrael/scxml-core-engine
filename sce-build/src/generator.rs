@@ -5686,12 +5686,12 @@ fn c11_compiled_machine(
     model: &SCXMLModel,
     lowered: &SCXMLModel,
     carries_payload: bool,
-    holds_variables: bool,
+    holds_storage: bool,
 ) -> Option<serde_json::Value> {
     use crate::effect_plan::Plan;
 
     let compiled = CompiledPlan::of(model, lowered)?;
-    if let Some(lean) = c11_reactive_machine(&compiled, lowered, carries_payload, holds_variables) {
+    if let Some(lean) = c11_reactive_machine(&compiled, lowered, carries_payload, holds_storage) {
         return Some(lean);
     }
     match &compiled.plan {
@@ -5720,19 +5720,20 @@ fn c11_compiled_machine(
 /// macrostep, raises no done event, keeps no done data and starts nothing,
 /// every `<final>` of it a child of the `<scxml>` element, and whose content is
 /// host calls alone ([`c11_runs_host_calls_alone`]). A machine that reads a
-/// typed payload (`carries_payload`) or holds a variable of the static data
-/// model (`holds_variables`) reads what the struct of its tables keeps, which
-/// the lean machine keeps none of.
+/// typed payload (`carries_payload`), or holds a variable of the static data
+/// model or the buffer its joins of strings are written into
+/// (`holds_storage`, docs/adr/0175, D11), reads or writes what the struct of
+/// its tables keeps, which the lean machine keeps none of.
 fn c11_reactive_machine(
     compiled: &CompiledPlan<'_>,
     lowered: &SCXMLModel,
     carries_payload: bool,
-    holds_variables: bool,
+    holds_storage: bool,
 ) -> Option<serde_json::Value> {
     use crate::document_tables::StateKind;
     use crate::effect_plan::Plan;
 
-    if carries_payload || holds_variables {
+    if carries_payload || holds_storage {
         return None;
     }
     let Plan::Rows(plan) = &compiled.plan else {
@@ -6399,6 +6400,21 @@ fn render_c11(
         model.events.contains("error.execution"),
     )?;
     let seam_includes = crate::forge::seam_call::c11_includes(model);
+    // docs/adr/0175, D11: the one buffer the machine's statements, its host's
+    // calls and its seams' starts write their joins of strings into, each
+    // statement from its start, as long as the most any one of them takes.
+    let joined = static_lowering
+        .joined
+        .max(native.joined)
+        .max(seam_call_sites.joined);
+    let static_scratch_members: Vec<String> = static_lowering
+        .scratch
+        .as_ref()
+        .map(|scratch| scratch.members.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .chain(crate::forge::static_lowering::c11_joined_member(joined))
+        .collect();
 
     let header_tmpl = env
         .get_template("c/state_machine.h.jinja2")
@@ -6436,12 +6452,13 @@ fn render_c11(
     // transitions beside its tables, from the plan of its effects; any other
     // is printed over its tables alone.
     // A value the deployment supplies is a variable the machine holds as much as
-    // one of its own (docs/adr/0109, D12), which the lean machine keeps none of.
+    // one of its own (docs/adr/0109, D12), and the buffer for joins is storage
+    // of its scratch (docs/adr/0175, D11), which the lean machine keeps none of.
     let compiled = c11_compiled_machine(
         model,
         &model_lowered,
         payload.active,
-        !static_lowering.fields.is_empty() || static_lowering.deployment.is_some(),
+        !static_lowering.fields.is_empty() || static_lowering.deployment.is_some() || joined > 0,
     );
     model_lowered.into_artifact_coordinates();
     let model_val = minijinja::Value::from_serialize(&model_lowered);
@@ -6488,7 +6505,7 @@ fn render_c11(
         // docs/adr/0170: the calls of a seam the machine makes, the record each
         // completes with, and whether it imports a seam at all, whose breach
         // it then writes.
-        seam_call_sites => &seam_call_sites,
+        seam_call_sites => &seam_call_sites.sites,
         seam_results => &host_invoker.seam_results,
         // docs/adr/0055: what a completion's field that may be absent is held
         // in and written with.
@@ -6591,11 +6608,7 @@ fn render_c11(
             .unwrap_or_default(),
         // The members of the machine's one scratch record that hold it, beside the
         // roles of its slot (docs/adr/0086, section 8.5 (d)).
-        static_scratch_members => static_lowering
-            .scratch
-            .as_ref()
-            .map(|scratch| scratch.members.clone())
-            .unwrap_or_default(),
+        static_scratch_members => &static_scratch_members,
         static_format2_shape => format2_keys(&static_lowering),
         static_saved_shape => &static_saved_shape,
         // docs/adr/0110, D2: the saved form of each type the machine declares,

@@ -67,14 +67,38 @@ fn run_beside(args: &[&str], doc: &str, siblings: &[(&str, &str)]) -> (bool, Str
 
 /// The text of every C source `generate -l c` wrote into `dir`, joined.
 fn generated_c(dir: &std::path::Path) -> String {
+    generated_with(dir, "c")
+}
+
+/// Every generated header in `dir`, concatenated.
+fn generated_h(dir: &std::path::Path) -> String {
+    generated_with(dir, "h")
+}
+
+/// Every generated file in `dir` whose extension is `extension`, concatenated.
+fn generated_with(dir: &std::path::Path, extension: &str) -> String {
     let mut text = String::new();
     for entry in std::fs::read_dir(dir).expect("the output directory") {
         let path = entry.expect("an entry").path();
-        if path.extension().is_some_and(|e| e == "c") {
-            text.push_str(&std::fs::read_to_string(&path).expect("a generated source"));
+        if path.extension().is_some_and(|e| e == extension) {
+            text.push_str(&std::fs::read_to_string(&path).expect("a generated file"));
         }
     }
     text
+}
+
+/// Whether `source` writes a join of `capacity` bytes whose first part is
+/// `first` into the buffer the machine holds for joins, at the offset its
+/// statement gave it, and writes no join into a buffer on the stack
+/// (docs/adr/0175, D11).
+fn joins_into_the_machine(source: &str, capacity: usize, first: &str) -> bool {
+    let head = "SCE_FORGE_CONCAT(&sm->scratch.joined[";
+    let written = source.match_indices(head).any(|(at, _)| {
+        let rest = &source[at + head.len()..];
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with(&format!("], {capacity}, {first}"))
+    });
+    written && !source.contains("SCE_FORGE_CONCAT((char[")
 }
 
 /// A statechart with the given `datamodel` value and `<datamodel>` body.
@@ -3546,9 +3570,22 @@ fn a_send_eventexpr_that_joins_text_is_written_for_c_into_a_buffer_the_model_siz
     );
     assert!(ok, "operands the model sizes have a C11 lowering:\n{out}");
     let source = generated_c(out_dir.path());
+    // A statement's joins take the machine's buffer from its start
+    // (docs/adr/0175, D11).
     assert!(
-        source.contains(r#"SCE_FORGE_CONCAT((char[14]){0}, 14, sce_forge_wire_string("on.")"#),
-        "the join is a buffer of 3 + 10 + 1 bytes:\n{source}"
+        source.contains(
+            r#"SCE_FORGE_CONCAT(&sm->scratch.joined[0], 14, sce_forge_wire_string("on.")"#
+        ),
+        "the join is a part of 3 + 10 + 1 bytes of the machine's buffer:\n{source}"
+    );
+    assert!(
+        !source.contains("SCE_FORGE_CONCAT((char["),
+        "no join is written on the stack:\n{source}"
+    );
+    let header = generated_h(out_dir.path());
+    assert!(
+        header.contains("    char joined[14];"),
+        "the machine's scratch holds the buffer for joins:\n{header}"
     );
 
     let out_dir = tempdir().expect("tempdir");
@@ -3599,7 +3636,7 @@ fn a_join_for_c_is_sized_by_a_variables_capacity_and_an_integers_width() {
     // (1), an `int8` by its three digits and its sign (4), and the terminator.
     let source = generate("prefix + '.' + level");
     assert!(
-        source.contains("SCE_FORGE_CONCAT((char[12]){0}, 12, sce_forge_wire_string("),
+        joins_into_the_machine(&source, 12, "sce_forge_wire_string("),
         "6 + 1 + 4 + 1 bytes:\n{source}"
     );
     // A chain is one buffer, not a join of a join.
@@ -3612,8 +3649,50 @@ fn a_join_for_c_is_sized_by_a_variables_capacity_and_an_integers_width() {
     // A conditional is as long as its longer branch, whichever it is.
     let source = generate("(ready ? 'ab' : prefix) + 'x'");
     assert!(
-        source.contains("SCE_FORGE_CONCAT((char[8]){0}, 8, "),
+        joins_into_the_machine(&source, 8, ""),
         "6 + 1 + 1 bytes:\n{source}"
+    );
+}
+
+/// docs/adr/0175, D11: the argument of a host's action that joins text is
+/// written into the buffer the machine holds for joins, which its scratch holds
+/// as long as the action's join though no statement of the machine joins
+/// anything. Red if the host's calls write their joins on the stack, or if the
+/// machine's buffer leaves out what they take.
+#[test]
+fn a_host_actions_join_is_written_for_c_into_the_machines_buffer_for_joins() {
+    let out_dir = tempdir().expect("tempdir");
+    let (ok, out) = run(
+        &[
+            "generate",
+            "-l",
+            "c",
+            "-o",
+            out_dir.path().to_str().expect("a path"),
+        ],
+        &machine(
+            r#"<state id="s"><onentry><sce:action name="show" effect="notice"><sce:arg name="text" expr="'on.' + count"/></sce:action></onentry></state>"#,
+        ),
+    );
+    assert!(
+        ok,
+        "a host's action that joins text generates for C11:\n{out}"
+    );
+    let source = generated_c(out_dir.path());
+    assert!(
+        source.contains(
+            r#"SCE_FORGE_CONCAT(&sm->scratch.joined[0], 14, sce_forge_wire_string("on.")"#
+        ),
+        "the join is a part of 3 + 10 + 1 bytes of the machine's buffer:\n{source}"
+    );
+    assert!(
+        !source.contains("SCE_FORGE_CONCAT((char["),
+        "no join is written on the stack:\n{source}"
+    );
+    let header = generated_h(out_dir.path());
+    assert!(
+        header.contains("    char joined[14];"),
+        "the machine's scratch holds the buffer the action's join takes:\n{header}"
     );
 }
 
@@ -3734,8 +3813,8 @@ fn a_cancel_sendidexpr_that_joins_text_is_written_for_c_into_a_buffer_the_model_
     assert!(ok, "operands the model sizes have a C11 lowering:\n{out}");
     let source = generated_c(out_dir.path());
     assert!(
-        source.contains(r#"SCE_FORGE_CONCAT((char[17]){0}, 17, sce_forge_wire_string("timer.")"#),
-        "the join is a buffer of 6 + 10 + 1 bytes:\n{source}"
+        joins_into_the_machine(&source, 17, r#"sce_forge_wire_string("timer.")"#),
+        "the join is a part of 6 + 10 + 1 bytes of the machine's buffer:\n{source}"
     );
 
     let out_dir = tempdir().expect("tempdir");
@@ -5177,8 +5256,8 @@ fn a_host_run_invoke_content_expr_that_joins_text_is_written_for_c_into_a_buffer
     assert!(ok, "operands the model sizes have a C11 lowering:\n{out}");
     let source = generated_c(out_dir.path());
     assert!(
-        source.contains(r#"SCE_FORGE_CONCAT((char[18]){0}, 18, sce_forge_wire_string("report ")"#),
-        "the join is a buffer of 7 + 10 + 1 bytes:\n{source}"
+        joins_into_the_machine(&source, 18, r#"sce_forge_wire_string("report ")"#),
+        "the join is a part of 7 + 10 + 1 bytes of the machine's buffer:\n{source}"
     );
 }
 
@@ -5458,8 +5537,8 @@ fn a_host_run_invoke_srcexpr_that_joins_text_is_written_for_c_into_a_buffer_the_
     assert!(ok, "operands the model sizes have a C11 lowering:\n{out}");
     let source = generated_c(out_dir.path());
     assert!(
-        source.contains(r#"SCE_FORGE_CONCAT((char[17]){0}, 17, sce_forge_wire_string("job://")"#),
-        "the join is a buffer of 6 + 10 + 1 bytes:\n{source}"
+        joins_into_the_machine(&source, 17, r#"sce_forge_wire_string("job://")"#),
+        "the join is a part of 6 + 10 + 1 bytes of the machine's buffer:\n{source}"
     );
 }
 
