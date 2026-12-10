@@ -266,7 +266,7 @@ impl Run {
             .zip(present)
             .filter(|(_, row)| *row == 1)
             .map(|(key, _)| StoreRow {
-                key: *key,
+                key,
                 bytes: ROW,
                 blobs: &[],
             })
@@ -289,7 +289,7 @@ impl Run {
             .zip(before.iter().zip(present))
             .filter(|(_, (was, now))| **was == 0 && *now == 1)
             .map(|(key, _)| StoreRow {
-                key: *key,
+                key,
                 bytes: ROW,
                 blobs: &[],
             })
@@ -413,7 +413,7 @@ impl Run {
                         Form::List(
                             KEYS.iter()
                                 .enumerate()
-                                .map(|(at, key)| Form::Int(row(*key, at)))
+                                .map(|(at, key)| Form::Int(row(key, at)))
                                 .collect()
                         ),
                     ),
