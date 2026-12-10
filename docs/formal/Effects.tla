@@ -89,16 +89,31 @@ Failed(data, errors) == [Effect(data, errors, <<>>, <<>>, <<>>) EXCEPT !.ended =
 \* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Cut(data) == [Effect(data, <<>>, <<>>, <<>>, <<>>) EXCEPT !.cut = TRUE]
 
+\* The effect f of a statement composed after the effect e of the statements
+\* before it.
+\* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+ComposedEffect(e, f) ==
+    [data |-> f.data, raise |-> e.raise \o f.raise, send |-> e.send \o f.send,
+     timers |-> e.timers \o f.timers, call |-> e.call \o f.call,
+     ended |-> e.ended \/ f.ended, cut |-> f.cut]
+
+\* Then, of the effect e of the statements before the statement S, given as
+\* a value: S runs only where e neither ended nor was cut, and its effect is
+\* given to ComposedEffect as a value too, read once by the record's EXCEPT
+\* whose @ it is, as Values.tla's strict folds read their accumulator.
+\* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+ThenRead(e, S(_)) ==
+    IF e.cut \/ (FailureEndsBlock /\ e.ended) THEN e
+    ELSE [[value |-> S(e.data)] EXCEPT !.value = ComposedEffect(e, @)].value
+
 \* The effect f of a statement after the effect e of the statements before
 \* it: f is S of the datamodel e leaves, and runs only where e neither ended
-\* nor was cut.
+\* nor was cut. A block is a chain of these, one a statement, so e is read
+\* once, by the record whose @ ThenRead is given: where TLC keeps no value
+\* (under a prime) a chain of n statements whose step read e k times would
+\* cost k^n (docs/adr/0115, D15, "Labelled by the alias").
 \* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
-Then(e, S(_)) ==
-    IF e.cut \/ (FailureEndsBlock /\ e.ended) THEN e
-    ELSE LET f == S(e.data)
-         IN [data |-> f.data, raise |-> e.raise \o f.raise, send |-> e.send \o f.send,
-             timers |-> e.timers \o f.timers, call |-> e.call \o f.call,
-             ended |-> e.ended \/ f.ended, cut |-> f.cut]
+Then(e, S(_)) == [[value |-> e] EXCEPT !.value = ThenRead(@, S)].value
 
 \* A statement whose expression answered r: OnOk of its value, the failure
 \* where it failed, the cut where it is Beyond.
@@ -179,7 +194,7 @@ FreeMark(armed, now) ==
     LET held == armed \o now
         \* @type: (Int, $pending) => Int;
         Past(n, p) == IF \E i \in DOMAIN held : held[i].mark = n THEN n + 1 ELSE n
-    IN ApaFoldSeqLeft(Past, 1, held)
+    IN FoldSeqLeftStrict(Past, 1, held)
 
 \* The sends pending after the timer t ran on the sends pending now: a
 \* Delay, a DelayInternal or a DelayOut appends its send under FreeMark of
@@ -196,7 +211,7 @@ TimerRan(now, t, armed) ==
     ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
              \* @type: (Seq($pending), $pending) => Seq($pending);
              Survivors(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
-         IN ApaFoldSeqLeft(Survivors, <<>>, now)
+         IN FoldSeqLeftStrict(Survivors, <<>>, now)
 
 \* The sends pending after the timers of a block ran, in the order set, on
 \* the sends pending before it (TimerRan), armed the sends pending when the
@@ -205,7 +220,7 @@ TimerRan(now, t, armed) ==
 Timed(pending, timers, armed) ==
     LET \* @type: (Seq($pending), $timer) => Seq($pending);
         TimerOn(now, t) == TimerRan(now, t, armed)
-    IN ApaFoldSeqLeft(TimerOn, pending, timers)
+    IN FoldSeqLeftStrict(TimerOn, pending, timers)
 
 \* The most sends pending at any point while the timers ran on pending
 \* (Timed): what a scheduler of fixed capacity must hold. A cancel that
@@ -217,7 +232,7 @@ TimedPeak(pending, timers, armed) ==
         PeakOn(acc, t) ==
             LET next == TimerRan(acc.now, t, armed)
             IN [now |-> next, peak |-> IF Len(next) > acc.peak THEN Len(next) ELSE acc.peak]
-    IN ApaFoldSeqLeft(PeakOn, [now |-> pending, peak |-> Len(pending)], timers).peak
+    IN FoldSeqLeftStrict(PeakOn, [now |-> pending, peak |-> Len(pending)], timers).peak
 
 \* The sends the timers of a block made while they ran on pending (Timed),
 \* in the order made, each by the mark it was made under and the delay it
@@ -233,7 +248,7 @@ TimedMade(pending, timers, armed) ==
                       THEN Append(acc.made, [mark |-> FreeMark(armed, acc.now),
                                              delay |-> DelayOf(t).delay])
                       ELSE acc.made]
-    IN ApaFoldSeqLeft(MadeOn, [now |-> pending, made |-> <<>>], timers).made
+    IN FoldSeqLeftStrict(MadeOn, [now |-> pending, made |-> <<>>], timers).made
 
 \* The marks of the sends pending.
 \* @type: Seq($pending) => Set(Int);
@@ -246,7 +261,7 @@ PendingMarks(pending) == {pending[i].mark : i \in DOMAIN pending}
 MadeDelay(made, n) ==
     LET \* @type: (Seq(Int), $made) => Seq(Int);
         LaterMade(found, sent) == IF sent.mark = n THEN sent.delay ELSE found
-    IN ApaFoldSeqLeft(LaterMade, <<>>, made)
+    IN FoldSeqLeftStrict(LaterMade, <<>>, made)
 
 \* The id the machine gives a send that names none of its own and has an
 \* idlocation: prefix, which no text the document writes begins with,
@@ -273,9 +288,9 @@ FreshId(prefix, pending, timers, places) ==
         PastTimer(n, t) == IF Taken(n) THEN n + 1 ELSE n
         \* @type: (Int, Seq(Int)) => Int;
         PastPlace(n, t) == IF Taken(n) THEN n + 1 ELSE n
-        free == ApaFoldSeqLeft(PastPlace,
-                               ApaFoldSeqLeft(PastTimer, ApaFoldSeqLeft(PastPending, 1, pending), timers),
-                               places)
+        free == FoldSeqLeftStrict(PastPlace,
+                                  FoldSeqLeftStrict(PastTimer, FoldSeqLeftStrict(PastPending, 1, pending), timers),
+                                  places)
     IN prefix \o DecimalText(free)
 
 \* <if>, <elseif> and <else> as one condition and its two branches: a
@@ -297,7 +312,7 @@ ForEach(data, items, Body(_, _, _)) ==
             LET \* @type: $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
                 BodyOfItem(d0) == Body(d0, item, acc.index)
             IN [effect |-> Then(acc.effect, BodyOfItem), index |-> acc.index + 1]
-    IN ApaFoldSeqLeft(PassItem, [effect |-> Unchanged(data), index |-> 0], items).effect
+    IN FoldSeqLeftStrict(PassItem, [effect |-> Unchanged(data), index |-> 0], items).effect
 
 \* What a condition answers the step that tests it: whether it holds, the
 \* errors it raised, and whether it computed Beyond.

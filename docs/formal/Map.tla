@@ -38,7 +38,7 @@ MapHas(m, k) == \E i \in DOMAIN m : m[i][1] = k
 MapGet(m, k) ==
     LET \* @type: (Ok(v) | Fail(Str) | Beyond(UNIT), <<k, v>>) => Ok(v) | Fail(Str) | Beyond(UNIT);
         ValueAtKey(found, entry) == IF entry[1] = k THEN Ok(entry[2]) ELSE found
-    IN ApaFoldSeqLeft(ValueAtKey, Fail(OutOfRange), m)
+    IN FoldSeqLeftStrict(ValueAtKey, Fail(OutOfRange), m)
 
 \* The number of entries, len(m).
 \* @type: Seq(<<k, v>>) => Int;
@@ -49,7 +49,7 @@ MapLen(m) == Len(m)
 MapKeys(m) ==
     LET \* @type: (Seq(k), <<k, v>>) => Seq(k);
         Key(ks, entry) == Append(ks, entry[1])
-    IN ApaFoldSeqLeft(Key, <<>>, m)
+    IN FoldSeqLeftStrict(Key, <<>>, m)
 
 \* m[k] = v in a map of at most capacity entries: the map after it and the
 \* outcome. A present key's value is replaced where it stands; an absent key
@@ -59,7 +59,7 @@ MapPut(m, k, v, capacity) ==
     LET \* @type: (Seq(<<k, v>>), <<k, v>>) => Seq(<<k, v>>);
         Replace(acc, entry) == Append(acc, IF entry[1] = k THEN <<k, v>> ELSE entry)
     IN IF MapHas(m, k)
-       THEN [map |-> IF PutInPlace THEN ApaFoldSeqLeft(Replace, <<>>, m) ELSE Append(m, <<k, v>>),
+       THEN [map |-> IF PutInPlace THEN FoldSeqLeftStrict(Replace, <<>>, m) ELSE Append(m, <<k, v>>),
              outcome |-> "replaced"]
        ELSE IF Len(m) >= capacity THEN [map |-> m, outcome |-> "full"]
        ELSE [map |-> Append(m, <<k, v>>), outcome |-> "inserted"]
@@ -87,7 +87,7 @@ MapWalk(m, KeyBefore(_, _)) ==
                 \* @type: <<k, v>> => Bool;
                 After(e) == ~KeyBefore(e[1], entry[1])
             IN SelectSeq(sorted, Before) \o <<entry>> \o SelectSeq(sorted, After)
-    IN IF WalkInPutOrder THEN m ELSE ApaFoldSeqLeft(Insert, <<>>, m)
+    IN IF WalkInPutOrder THEN m ELSE FoldSeqLeftStrict(Insert, <<>>, m)
 
 \* A map or a set read by its contents: its entries, or its keys, as a set.
 \* @type: Seq(a) => Set(a);

@@ -33,6 +33,33 @@ CONSTANTS
     \* @type: Bool;
     BoundInBytes
 
+\* The folds of the semantics and of every model written over it: Apalache's
+\* Repeat and ApaFoldSeqLeft, whose step is given the value of the fold
+\* before it, read once. TLC binds what an operator is given without
+\* evaluating it, and keeps the value once it is evaluated only where the
+\* evaluation has a next state; it evaluates the operand of a prime with
+\* none, so there a step that read its accumulator k times would evaluate
+\* the fold before it k times, and a fold of n passes would cost k^n
+\* (docs/adr/0115, D15, "Labelled by the alias"). Here the accumulator is a
+\* record of one field, which the step replaces by EXCEPT: the record is
+\* read once, and the field's value is @, which TLC binds to the value
+\* itself, so the step given @ reads the value as often as it likes. Apalache
+\* reads the same text as the fold it is. A fold of the semantics is one of
+\* these, never Repeat or ApaFoldSeqLeft given a step that reads its
+\* accumulator more than once (document_model's
+\* every_fold_step_reads_its_accumulator_once).
+\* @type: ((a, Int) => a, Int, a) => a;
+RepeatStrict(StrictStep(_, _), n, start) ==
+    Repeat(LAMBDA strictHeld, strictPass:
+               [strictHeld EXCEPT !.value = StrictStep(@, strictPass)],
+           n, [value |-> start]).value
+
+\* @type: ((a, b) => a, a, Seq(b)) => a;
+FoldSeqLeftStrict(StrictStep(_, _), start, items) ==
+    ApaFoldSeqLeft(LAMBDA strictHeld, strictItem:
+                       [strictHeld EXCEPT !.value = StrictStep(@, strictItem)],
+                   [value |-> start], items).value
+
 \* The integers TLC holds, a signed 32-bit integer's range. The least is no
 \* literal TLC can read, so it is formed from one it can.
 \* @type: Int;
@@ -140,7 +167,7 @@ Utf8Width(c) ==
 Utf8Length(t) ==
     LET \* @type: (Int, Int) => Int;
         AddUtf8Width(n, c) == n + Utf8Width(c)
-    IN ApaFoldSeqLeft(AddUtf8Width, 0, t)
+    IN FoldSeqLeftStrict(AddUtf8Width, 0, t)
 
 \* What a text's bound is counted in.
 \* @type: Seq(Int) => Int;
@@ -166,7 +193,7 @@ TextOrder(a, b) ==
             ELSE IF read.at > Len(b) THEN [at |-> read.at, order |-> 1]
             ELSE [at |-> read.at + 1,
                   order |-> IF c < b[read.at] THEN -1 ELSE IF c > b[read.at] THEN 1 ELSE 0]
-        textOrderRead == ApaFoldSeqLeft(TextOrderRead, [at |-> 1, order |-> 0], a)
+        textOrderRead == FoldSeqLeftStrict(TextOrderRead, [at |-> 1, order |-> 0], a)
     IN IF textOrderRead.order # 0 THEN textOrderRead.order
        ELSE IF Len(a) < Len(b) THEN -1
        ELSE 0
@@ -195,9 +222,9 @@ RegexpTest(reads, next, closure, start, accept, search, t) ==
                          \cup (IF search THEN closure[start] ELSE {})
             IN [states |-> after, found |-> walk.found \/ accept \in after]
         regexpWalked ==
-            ApaFoldSeqLeft(RegexpFed,
-                           [states |-> closure[start], found |-> accept \in closure[start]],
-                           t)
+            FoldSeqLeftStrict(RegexpFed,
+                              [states |-> closure[start], found |-> accept \in closure[start]],
+                              t)
     IN IF search THEN regexpWalked.found ELSE accept \in regexpWalked.states
 
 \* A time, as every lane reads a <send>'s delay (ARCHITECTURE.md, "Durations
@@ -291,10 +318,10 @@ TimeRead(r, c) ==
 \* The reading of the text t whole.
 \* @type: Seq(Int) => $timeReading;
 TimeReading(t) ==
-    ApaFoldSeqLeft(TimeRead,
-                   [at |-> "lead", unit |-> 0, mLen |-> 0, mOrder |-> 0, mUp |-> FALSE,
-                    sLen |-> 0, sOrder |-> 0, sUp |-> FALSE, frac |-> 0],
-                   t)
+    FoldSeqLeftStrict(TimeRead,
+                      [at |-> "lead", unit |-> 0, mLen |-> 0, mOrder |-> 0, mUp |-> FALSE,
+                       sLen |-> 0, sOrder |-> 0, sUp |-> FALSE, frac |-> 0],
+                      t)
 
 \* The count of microseconds of len significant digits that compare with
 \* LargestDelayDigits as order, read with frac fraction digits where the
@@ -303,7 +330,7 @@ TimeReading(t) ==
 MicrosCount(len, order, frac, width) ==
     LET \* @type: ({len: Int, order: Int}, Int) => {len: Int, order: Int};
         PadOnce(acc, i) == IF i <= width - frac THEN DigitFed(acc.len, acc.order, 0) ELSE acc
-    IN Repeat(PadOnce, width, [len |-> len, order |-> order])
+    IN RepeatStrict(PadOnce, width, [len |-> len, order |-> order])
 
 \* Whether the text t is a time. With unitNamed FALSE a bare number is read
 \* too, as milliseconds, as some lanes read one before the table held them
@@ -334,7 +361,7 @@ DecimalText(n) ==
         Digit(acc, i) ==
             IF acc.rest = 0 /\ i > 1 THEN acc
             ELSE [rest |-> acc.rest \div 10, text |-> <<48 + (acc.rest % 10)>> \o acc.text]
-    IN Repeat(Digit, 20, [rest |-> n, text |-> <<>>]).text
+    IN RepeatStrict(Digit, 20, [rest |-> n, text |-> <<>>]).text
 
 \* The text of the integer n as every lane joins an integer to a text: its
 \* decimal digits (DecimalText), after a minus sign where it is below zero.
@@ -383,10 +410,10 @@ MicrosParts(t, cap) ==
               [] c \in {83, 115} -> [r EXCEPT !.at = "unit", !.unit = IF r.at = "m" THEN 1 ELSE 1000]
               [] OTHER -> r
         microsRead ==
-            ApaFoldSeqLeft(MicrosRead,
-                           [at |-> "lead", unit |-> 0, whole |-> 0, frac |-> 0, digits |-> 0,
-                            up |-> FALSE],
-                           t)
+            FoldSeqLeftStrict(MicrosRead,
+                              [at |-> "lead", unit |-> 0, whole |-> 0, frac |-> 0, digits |-> 0,
+                               up |-> FALSE],
+                              t)
         \* The first six digits of the fraction, as millionths.
         millionths ==
             microsRead.frac * (CASE microsRead.digits = 0 -> 0
