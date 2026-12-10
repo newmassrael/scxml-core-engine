@@ -203,6 +203,81 @@ pub enum FormalError {
         manifest: String,
         refusals: Vec<String>,
     },
+
+    /// An import of a models manifest that resolves to no manifest the judge
+    /// may read (`formal/import-unresolved`; docs/adr/0220, D4): no file at
+    /// the path it names, a file outside the folder the judge is confined to,
+    /// which is answered in the same words, a text that is no models manifest,
+    /// or a module it declares with no text beside it. `findings` names each,
+    /// by the manifest that imports it and the path it names.
+    #[error(
+        "{manifest}: {} import(s) resolve to no models manifest the judge may read: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ImportUnresolved {
+        manifest: String,
+        findings: Vec<String>,
+    },
+
+    /// A module an import takes that the manifest it names does not declare
+    /// as a model (`formal/import-undeclared`; docs/adr/0220, D4): only a
+    /// module a manifest declares is judged by it, so only one is taken.
+    #[error(
+        "{manifest}: {} imported module(s) are not declared by the manifest they are taken \
+         from: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ImportUndeclared {
+        manifest: String,
+        findings: Vec<String>,
+    },
+
+    /// A module name that an imported module and another module of the same
+    /// judgement both hold (`formal/import-clash`; docs/adr/0220, D4): a
+    /// module beside the manifest, one it declares, or one another import
+    /// brings with another text. A run reads one module by a name, so two
+    /// would leave which one it read to the order they were staged in.
+    #[error(
+        "{manifest}: {} module name(s) are held by an imported module and by another: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ImportClash {
+        manifest: String,
+        findings: Vec<String>,
+    },
+
+    /// An import that leads back to a manifest on the way to it
+    /// (`formal/import-cycle`; docs/adr/0220, D4): each manifest's verdict
+    /// would assume the other's, and an assumption that rests on itself
+    /// proves nothing. `findings` names each circle, manifest by manifest.
+    #[error(
+        "{manifest}: {} import(s) lead back to a manifest on the way to them: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ImportCycle {
+        manifest: String,
+        findings: Vec<String>,
+    },
+
+    /// An import whose modules, or their declaration by their own manifest,
+    /// are not those of the digest the manifest records
+    /// (`formal/import-changed`; docs/adr/0220, D3 and D4): the counts the
+    /// manifest records were measured over other modules, so none of them
+    /// stands. The repair is to judge again with `--record` and read the diff.
+    #[error(
+        "{manifest}: {} import(s) changed since their digest was recorded, so nothing this \
+         manifest records stands over them: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ImportChanged {
+        manifest: String,
+        findings: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -272,7 +347,12 @@ impl ToDiagnostics for FormalError {
             | FormalError::ProofIncomplete { .. }
             | FormalError::ScheduleNotABehaviour { .. }
             | FormalError::SeamHarnessIncomplete { .. }
-            | FormalError::Allowlist { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::Allowlist { .. }
+            | FormalError::ImportUnresolved { .. }
+            | FormalError::ImportUndeclared { .. }
+            | FormalError::ImportClash { .. }
+            | FormalError::ImportCycle { .. }
+            | FormalError::ImportChanged { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. }
             | FormalError::OutOfMemory { .. }
             | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
@@ -369,6 +449,31 @@ impl SingleDiagnostic for FormalError {
             FormalError::Allowlist { manifest, refusals } => (
                 DiagnosticCode::FormalAllowlist,
                 refusals.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ImportUnresolved { manifest, findings } => (
+                DiagnosticCode::FormalImportUnresolved,
+                findings.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ImportUndeclared { manifest, findings } => (
+                DiagnosticCode::FormalImportUndeclared,
+                findings.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ImportClash { manifest, findings } => (
+                DiagnosticCode::FormalImportClash,
+                findings.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ImportCycle { manifest, findings } => (
+                DiagnosticCode::FormalImportCycle,
+                findings.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ImportChanged { manifest, findings } => (
+                DiagnosticCode::FormalImportChanged,
+                findings.clone(),
                 Some(manifest.clone()),
             ),
         };

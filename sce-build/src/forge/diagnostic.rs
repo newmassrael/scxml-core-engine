@@ -3745,6 +3745,30 @@ pub enum DiagnosticCode {
     /// (docs/adr/0169, D13 and D14).
     #[serde(rename = "formal/allowlist")]
     FormalAllowlist,
+    /// An import of a models manifest that resolves to no manifest the judge
+    /// may read: no file at its path, one outside the folder the judge is
+    /// confined to, a text that is no models manifest, or a module it
+    /// declares with no text (docs/adr/0220, D4).
+    #[serde(rename = "formal/import-unresolved")]
+    FormalImportUnresolved,
+    /// A module a models manifest imports that the manifest it names does
+    /// not declare as a model (docs/adr/0220, D4).
+    #[serde(rename = "formal/import-undeclared")]
+    FormalImportUndeclared,
+    /// A module name an imported module shares with a module beside the
+    /// importing manifest, one it declares, or one another import brings with
+    /// another text (docs/adr/0220, D4).
+    #[serde(rename = "formal/import-clash")]
+    FormalImportClash,
+    /// An import of a models manifest that leads back to a manifest on the
+    /// way to it (docs/adr/0220, D4).
+    #[serde(rename = "formal/import-cycle")]
+    FormalImportCycle,
+    /// An import whose modules, or their declaration by their own manifest,
+    /// are not those of the digest the importing manifest records
+    /// (docs/adr/0220, D3 and D4).
+    #[serde(rename = "formal/import-changed")]
+    FormalImportChanged,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5532,6 +5556,11 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalScheduleNotABehaviour,
         FormalSeamHarnessIncomplete,
         FormalAllowlist,
+        FormalImportUnresolved,
+        FormalImportUndeclared,
+        FormalImportClash,
+        FormalImportCycle,
+        FormalImportChanged,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6012,6 +6041,11 @@ impl DiagnosticCode {
             FormalScheduleNotABehaviour => Some("ADR 0178 D7"),
             FormalSeamHarnessIncomplete => Some("ADR 0170 D5"),
             FormalAllowlist => Some("ADR 0169 D14"),
+            FormalImportUnresolved
+            | FormalImportUndeclared
+            | FormalImportClash
+            | FormalImportCycle
+            | FormalImportChanged => Some("ADR 0220 D4"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7616,6 +7650,11 @@ impl DiagnosticCode {
             | FormalScheduleNotABehaviour
             | FormalSeamHarnessIncomplete
             | FormalAllowlist
+            | FormalImportUnresolved
+            | FormalImportUndeclared
+            | FormalImportClash
+            | FormalImportCycle
+            | FormalImportChanged
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8464,6 +8503,11 @@ impl DiagnosticCode {
             FormalScheduleNotABehaviour => "formal/schedule-not-a-behaviour",
             FormalSeamHarnessIncomplete => "formal/seam-harness-incomplete",
             FormalAllowlist => "formal/allowlist",
+            FormalImportUnresolved => "formal/import-unresolved",
+            FormalImportUndeclared => "formal/import-undeclared",
+            FormalImportClash => "formal/import-clash",
+            FormalImportCycle => "formal/import-cycle",
+            FormalImportChanged => "formal/import-changed",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26200,6 +26244,46 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:2a92b480cce4c618","code":"formal/allowlist","stage":"formal","spec":"ADR 0169 D14","message":"formal-allowlist.json: 1 thing(s) the allowlist does not accept: bodies/src/generated/lamp.rs: the generated file is not what the pinned generator writes","actual":"formal-allowlist.json"}"#,
             ),
+            (
+                "formal/import-unresolved",
+                FormalError::ImportUnresolved {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json: not read: No such file or directory (os error 2)".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:c2ffdc780196163c","code":"formal/import-unresolved","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) resolve to no models manifest the judge may read: formal/models.json imports ../../service/formal/models.json: not read: No such file or directory (os error 2)","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-undeclared",
+                FormalError::ImportUndeclared {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json: takes Channel, which it does not declare".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:93b6d62db329aa99","code":"formal/import-undeclared","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 imported module(s) are not declared by the manifest they are taken from: formal/models.json imports ../../service/formal/models.json: takes Channel, which it does not declare","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-clash",
+                FormalError::ImportClash {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["Service.tla: brought by ../../service/formal/models.json, and beside formal/models.json".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:67d8d8739ef8cb6b","code":"formal/import-clash","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 module name(s) are held by an imported module and by another: Service.tla: brought by ../../service/formal/models.json, and beside formal/models.json","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-cycle",
+                FormalError::ImportCycle {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["formal/models.json imports ../../service/formal/models.json, which imports formal/models.json".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:421443c73bc6dce0","code":"formal/import-cycle","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) lead back to a manifest on the way to them: formal/models.json imports ../../service/formal/models.json, which imports formal/models.json","actual":"formal/models.json"}"#,
+            ),
+            (
+                "formal/import-changed",
+                FormalError::ImportChanged {
+                    manifest: "formal/models.json".into(),
+                    findings: vec!["../../service/formal/models.json: sha256 0123456789ab recorded, and its modules now give 89abcdef0123".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:8f6d98ff6aec749f","code":"formal/import-changed","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) changed since their digest was recorded, so nothing this manifest records stands over them: ../../service/formal/models.json: sha256 0123456789ab recorded, and its modules now give 89abcdef0123","actual":"formal/models.json"}"#,
+            ),
         ]
     }
 
@@ -27835,6 +27919,13 @@ mod tests {
             // with the pinned generator, keep a body to the generator's
             // signatures, or give the exemption its reason: no candidate list.
             | FormalAllowlist
+            // The repair of an import is an edit to a manifest (a path, a
+            // module, a name) or a judgement recorded again: no candidate list.
+            | FormalImportUnresolved
+            | FormalImportUndeclared
+            | FormalImportClash
+            | FormalImportCycle
+            | FormalImportChanged
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -28927,6 +29018,8 @@ mod tests {
                 | FormalScheduleNotABehaviour
                 | FormalSeamHarnessIncomplete
                 | FormalAllowlist
+                | FormalImportUnresolved | FormalImportUndeclared | FormalImportClash
+                | FormalImportCycle | FormalImportChanged
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -29225,9 +29318,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            738,
+            743,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 738 distinct variants to match the DiagnosticCode \
+             expected 743 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30242,6 +30335,13 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // The allowlist reads a downstream checkout's files, no statechart
             // this harness drives.
             | FormalAllowlist
+            // The imports of a models manifest are read from manifests and
+            // TLA+ modules, no statechart this harness drives.
+            | FormalImportUnresolved
+            | FormalImportUndeclared
+            | FormalImportClash
+            | FormalImportCycle
+            | FormalImportChanged
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.
