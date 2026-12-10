@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The wheel python-requirements.txt names, one line `<sha256> <URL>` for
+# `sce_fetch_list` (fetch_by_digest.sh): the file PyPI serves for that release
+# whose SHA-256 the requirement gives. The registry's self-test holds the two
+# files to one set of digests.
+f4906fb463dd2033032978f56962caab268c9428a384126b9400543eb667f11c https://files.pythonhosted.org/packages/3c/e7/0e526915a3a4a23100cc721c24226a192fa0385d394019d06920dc83fe6c/clang_format-19.1.7-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The configuration cargo builds zenoh-c with in the host image's stage
+# mesh-transports (./Containerfile), which has no network: the crates of
+# crates.io come from the directory the stage unpacks mesh-crates.txt's
+# into, each held to the checksum zenoh-c's Cargo.lock records, and the crates
+# zenoh-c takes from zenoh's repository come from that repository's archive at
+# the commit the lock names (ZENOH_COMMIT), unpacked at /tmp/mesh/zenoh. The
+# crates of that repository the patched ones depend on are its own path
+# dependencies, so they come from the same archive. Cargo asks no registry and
+# no repository.
+
+[net]
+offline = true
+
+[source.crates-io]
+replace-with = "sce-vendored"
+
+[source.sce-vendored]
+directory = "/tmp/mesh/vendor"
+
+[patch."https://github.com/eclipse-zenoh/zenoh.git"]
+zenoh = { path = "/tmp/mesh/zenoh/zenoh" }
+zenoh-ext = { path = "/tmp/mesh/zenoh/zenoh-ext" }
+zenoh-protocol = { path = "/tmp/mesh/zenoh/commons/zenoh-protocol" }
+zenoh-runtime = { path = "/tmp/mesh/zenoh/commons/zenoh-runtime" }
+zenoh-util = { path = "/tmp/mesh/zenoh/commons/zenoh-util" }

@@ -19,9 +19,9 @@
 # (`arch` of bx.toml's platform), and the first step refuses any other. The
 # package archive is a dated snapshot of the Ubuntu archive, its release,
 # update and security pockets alike, so a rebuild resolves every package to
-# the version it resolved to on that date. Every toolchain downloaded beside
-# the packages is named by its release and the SHA-256 its publisher gives, and
-# the archive is refused before it is unpacked when the two differ.
+# the version it resolved to on that date. Everything else the image is built
+# from is named by the SHA-256 of its bytes and read with no network, as "What
+# the image fetches beside the packages" says.
 #
 # The snapshot service is served over HTTPS only, and the base image carries no
 # certificate authority to check it with. The first step fetches the package
@@ -66,6 +66,26 @@
 # log there the time of the build and the command they ran, which would make
 # two builds of one context two images.
 #
+# ## What the image fetches beside the packages
+#
+# Every input that is not a package of the archive is named by the SHA-256 of
+# its bytes: the one its publisher gives where it gives one (Go, the JDK, Node,
+# the Arm toolchain, Chrome, Firefox, TypeScript, wasm-bindgen, wasm-pack,
+# Bazel, Kotlin, Swift, the Rust release zenoh-c builds with, the crates
+# zenoh-c's lock files record and the wheels PyPI lists), and otherwise the
+# one measured when the pin was written, with its date beside it (GitHub's
+# archives of the commits of the mesh SDKs, zenoh, GenMC and emsdk, and the
+# two archives emsdk installs). The stage `fetched` fetches them and does
+# nothing else, through fetch_by_digest.sh beside this file: `sce_fetch` asks
+# the cache of fetched artifacts the build may be given (the secret
+# `artifact-cache`, which scripts/gate hands from BX_ARTIFACT_CACHE) and
+# then the origin, and keeps only the bytes of the digest named. Every other
+# instruction but apt's runs with no network (`RUN --network=none`) and reads
+# them from that stage, which the image does not copy: a build that would
+# fetch anything more fails there, and a rebuild reads the same bytes
+# (docs/adr/0215, D6). The registry's self-test holds every instruction to
+# this (`a-gate-image-fetches-only-what-it-names-by-digest`).
+#
 # Moving a version is an edit of this directory: a new digest, a new image, and
 # a change every gate that runs here judges.
 #
@@ -79,7 +99,8 @@
 # handed in the same way: their pins are the tree's and the runner provisions
 # them. zenoh-c, one of the mesh transport SDKs, is a Rust build: it is built
 # in a stage of its own, with the release zenoh-c's own rust-toolchain.toml
-# names, and only what it installs is copied into the image.
+# names, installed from that release's own archives, and the crates its lock
+# files name, and only what it installs is copied into the image.
 #
 # ## The pins, and where each one is the tree's
 #
@@ -106,6 +127,98 @@
 # `[platform.linux.tools.swift]` of bx.toml, as the swift image's is.
 # The JDK, Node and wasm-pack were named by the lanes' setup steps alone, and
 # this file is now where they are pinned.
+#
+# Every pin is an `ARG` written once here, before the first stage, so that the
+# stage that fetches an input and the one that installs it read one value; a
+# stage names each it reads again with a bare `ARG <name>`.
+
+# ── The pins ─────────────────────────────────────────────────────────
+#
+# Each toolchain's release and the SHA-256 its publisher gives for the archive
+# below; where each release is the tree's is said above.
+ARG GO_RELEASE=1.23.0
+ARG GO_SHA256=905a297f19ead44780548933e0ff1a1b86e8327bb459e92f9c0012569f76f5e3
+ARG JDK_RELEASE=17.0.21.1+2
+ARG JDK_ARCHIVE=OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz
+ARG JDK_SHA256=0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
+ARG NODE_RELEASE=22.23.5
+ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+ARG ARM_GNU_TOOLCHAIN_REV=13.2.rel1
+ARG ARM_GNU_TOOLCHAIN_SHA256=6cd1bbc1d9ae57312bcd169ae283153a9572bd6a8e4eeae2fedfbc33b115fdbb
+ARG CHROME_REV=157.0.8103.38
+ARG CHROME_ZIP_SHA256=8cdeb344e9b2cefe59f4aea8d1d93d5d93054c03cde217665c16fc1f62e72a66
+ARG FIREFOX_REV=161.0
+ARG FIREFOX_SHA256=3e9b1e5132d7b53b1ad968c7300281e90e6a0ef57d0656b1516202d686d25733
+ARG TYPESCRIPT_REV=5.9.3
+ARG TYPESCRIPT_SHA256=10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3
+ARG WASM_BINDGEN_REV=0.2.117
+ARG WASM_BINDGEN_SHA256=97f527f7c7956f69a88a4bdb5176142ebc4e255c2dbe3805ec4f373421028240
+ARG WASM_PACK_RELEASE=v0.15.0
+ARG WASM_PACK_SHA256=c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+ARG BAZEL_RELEASE=9.3.1
+ARG BAZEL_SHA256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
+ARG KOTLIN_RELEASE=2.1.20
+ARG KOTLIN_SHA256=a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a
+ARG SWIFT_RELEASE=6.4.0
+ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
+
+# The Rust release zenoh-c's rust-toolchain.toml names at its tag, as the
+# three archives of that release a build needs (the compiler, cargo and the
+# standard library for x86_64 Linux), each with the SHA-256
+# static.rust-lang.org publishes beside it. No rustup: the release is the one
+# these archives hold.
+ARG ZENOH_C_RUST=1.85.0
+ARG ZENOH_C_RUSTC_SHA256=7436f13797475082cd87aa65547449e01659d6a810b4cd5f8aedc48bb9f89dfb
+ARG ZENOH_C_CARGO_SHA256=0aff33b57b0e0b102d762a2b53042846c1ca346cff4b7bd96b5c03c9e8e51d81
+ARG ZENOH_C_RUST_STD_SHA256=285e105d25ebdf501341238d4c0594ecdda50ec9078f45095f793a736b1f1ac2
+
+# The mesh transport SDKs, each at the tag scripts/install_mesh_transports.sh
+# pins and the commit that tag names, fetched as GitHub's archive of that
+# commit (codeload.github.com/<repository>/tar.gz/<commit>), whose SHA-256 is
+# the one that archive had on 2026-12-10, measured twice. zenoh is the
+# repository zenoh-c's Cargo.lock takes its zenoh crates from, at the commit
+# that lock names (branch release/1.5.0); the crates of crates.io the two
+# lock files of zenoh-c name are mesh-crates.txt.
+ARG MESH_TRANSPORTS_REV=1
+ARG CYCLONEDDS_TAG=11.0.1
+ARG CYCLONEDDS_COMMIT=e54e991f75a3e67f8e628da3171122e36ea5b872
+ARG CYCLONEDDS_SHA256=a2a9743f17b4e6b79e991ff3289ceac9239db88a839c474fbce8455edf81872e
+ARG CYCLONEDDS_CXX_TAG=11.0.1
+ARG CYCLONEDDS_CXX_COMMIT=20ccaa519ca09a7b1776b8630389aa19ce8da61a
+ARG CYCLONEDDS_CXX_SHA256=4ee7dcf2d8ab3ec5e1c3421e8341d3cfdab27ed86cb8d8ecbe6230d0d1d40466
+ARG VSOMEIP_TAG=3.7.3
+ARG VSOMEIP_COMMIT=6171fdfe109a3af8fb64190136029aadd1fa0c6f
+ARG VSOMEIP_SHA256=74bbda3dfcd36b1316bda168aa06f26eff402187ca7651100f6b3cd94ee18f5f
+ARG ZENOH_C_TAG=1.5.0
+ARG ZENOH_C_COMMIT=f5d5a90d720d96d50f13b2718c4e1acd6714682a
+ARG ZENOH_C_SHA256=11c9d41e0d5b3fe681e4e62ce9e4e9891a9023501695703dfd3c8d02ea36dcbc
+ARG ZENOH_CPP_TAG=1.5.0
+ARG ZENOH_CPP_COMMIT=a96589bfabce428fca1f915a8aa51dc4340545f9
+ARG ZENOH_CPP_SHA256=e703bf01871cd224a14b8ccb14118c2d35d45aad3df96612d3d20946a667f0ea
+ARG ZENOH_COMMIT=49c8a538da0b965b337ee169bb70eb3cf3523c4c
+ARG ZENOH_SHA256=6c23e321e4a0432be7df4307c9e1f3be10deeabbb608baad86f73635787bea20
+
+# GenMC at the release scripts/install_genmc.sh pins and the commit its tag
+# names, as GitHub's archive of that commit, measured as the mesh SDKs' are.
+ARG GENMC_REV=v0.19.0
+ARG GENMC_COMMIT=9f6c4c0772d0c42b325681581acc6a0f3eb9b5f7
+ARG GENMC_SHA256=d1a2bf4c0d63433bb64308140b55cea76ab7c23bad4e34cb3149be9247d1fb9c
+
+# emsdk at the commit its tag of the release scripts/install_emsdk.sh pins
+# names, as GitHub's archive of that commit, and the two archives its
+# `emsdk install` of that release reads on x86_64 Linux: the release's build,
+# whose name emscripten-releases-tags.json gives for the release
+# (EMSDK_RELEASES_HASH), and the Node emsdk_manifest.json names for it. emsdk
+# publishes no digest for either; each is the SHA-256 of what its URL served on
+# 2026-12-10. The release itself is written on the install line below, which
+# `the-fleet-and-the-lanes-install-one-emsdk` reads.
+ARG EMSDK_COMMIT=35659964bc2762fffec0d257997fb61475f765b7
+ARG EMSDK_SHA256=e3ef5e4a46753aecc700ec72f81abda6d0601a262c5afe2669323ce2721a22b8
+ARG EMSDK_RELEASES_HASH=eb132757325583b787fe9414b09afea9442b72ad
+ARG EMSDK_RELEASES_SHA256=cda6801012ff3319a539111826ed02a9abd7eff135c2ef261c8941caf5a3763e
+ARG EMSDK_NODE_RELEASE=24.19.0
+ARG EMSDK_NODE_SHA256=14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647
+
 FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS base
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -113,7 +226,7 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG DEBIAN_FRONTEND=noninteractive
 ARG UBUNTU_SNAPSHOT=20261126T000000Z
 
-RUN [[ "$(dpkg --print-architecture)" == amd64 ]] \
+RUN --network=none [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
 # The snapshot as the one package source, a fetch that a failing answer does
@@ -222,6 +335,169 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         patch rsync perl gawk time \
         iproute2 util-linux
 
+# ── What the image is built from beside the packages ────────────────────
+#
+# Every input the stages below read, fetched by the digest its pin names and
+# nothing else ("What the image fetches beside the packages" above). The
+# image copies nothing of this stage: the stages that install read it from
+# /fetched with no network.
+FROM base AS fetched
+
+ARG GO_RELEASE
+ARG GO_SHA256
+ARG JDK_RELEASE
+ARG JDK_ARCHIVE
+ARG JDK_SHA256
+ARG NODE_RELEASE
+ARG NODE_SHA256
+ARG ARM_GNU_TOOLCHAIN_REV
+ARG ARM_GNU_TOOLCHAIN_SHA256
+ARG CHROME_REV
+ARG CHROME_ZIP_SHA256
+ARG FIREFOX_REV
+ARG FIREFOX_SHA256
+ARG TYPESCRIPT_REV
+ARG TYPESCRIPT_SHA256
+ARG WASM_BINDGEN_REV
+ARG WASM_BINDGEN_SHA256
+ARG WASM_PACK_RELEASE
+ARG WASM_PACK_SHA256
+ARG BAZEL_RELEASE
+ARG BAZEL_SHA256
+ARG KOTLIN_RELEASE
+ARG KOTLIN_SHA256
+ARG SWIFT_RELEASE
+ARG SWIFT_SHA256
+ARG ZENOH_C_RUST
+ARG ZENOH_C_RUSTC_SHA256
+ARG ZENOH_C_CARGO_SHA256
+ARG ZENOH_C_RUST_STD_SHA256
+ARG CYCLONEDDS_COMMIT
+ARG CYCLONEDDS_SHA256
+ARG CYCLONEDDS_CXX_COMMIT
+ARG CYCLONEDDS_CXX_SHA256
+ARG VSOMEIP_COMMIT
+ARG VSOMEIP_SHA256
+ARG ZENOH_C_COMMIT
+ARG ZENOH_C_SHA256
+ARG ZENOH_CPP_COMMIT
+ARG ZENOH_CPP_SHA256
+ARG ZENOH_COMMIT
+ARG ZENOH_SHA256
+ARG GENMC_COMMIT
+ARG GENMC_SHA256
+ARG EMSDK_COMMIT
+ARG EMSDK_SHA256
+ARG EMSDK_RELEASES_HASH
+ARG EMSDK_RELEASES_SHA256
+ARG EMSDK_NODE_RELEASE
+ARG EMSDK_NODE_SHA256
+
+# The Rust release, the mesh SDKs, zenoh, and the crates zenoh-c builds from.
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    --mount=type=bind,source=mesh-crates.txt,target=/run/sce-fetch/mesh-crates.txt \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch "${ZENOH_C_RUSTC_SHA256}" \
+        "https://static.rust-lang.org/dist/rustc-${ZENOH_C_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/rust/rustc.tar.xz \
+    && sce_fetch "${ZENOH_C_CARGO_SHA256}" \
+        "https://static.rust-lang.org/dist/cargo-${ZENOH_C_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/rust/cargo.tar.xz \
+    && sce_fetch "${ZENOH_C_RUST_STD_SHA256}" \
+        "https://static.rust-lang.org/dist/rust-std-${ZENOH_C_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/rust/rust-std.tar.xz \
+    && sce_fetch "${CYCLONEDDS_SHA256}" \
+        "https://codeload.github.com/eclipse-cyclonedds/cyclonedds/tar.gz/${CYCLONEDDS_COMMIT}" \
+        /fetched/mesh/cyclonedds.tar.gz \
+    && sce_fetch "${CYCLONEDDS_CXX_SHA256}" \
+        "https://codeload.github.com/eclipse-cyclonedds/cyclonedds-cxx/tar.gz/${CYCLONEDDS_CXX_COMMIT}" \
+        /fetched/mesh/cyclonedds-cxx.tar.gz \
+    && sce_fetch "${VSOMEIP_SHA256}" \
+        "https://codeload.github.com/COVESA/vsomeip/tar.gz/${VSOMEIP_COMMIT}" \
+        /fetched/mesh/vsomeip.tar.gz \
+    && sce_fetch "${ZENOH_C_SHA256}" \
+        "https://codeload.github.com/eclipse-zenoh/zenoh-c/tar.gz/${ZENOH_C_COMMIT}" \
+        /fetched/mesh/zenoh-c.tar.gz \
+    && sce_fetch "${ZENOH_CPP_SHA256}" \
+        "https://codeload.github.com/eclipse-zenoh/zenoh-cpp/tar.gz/${ZENOH_CPP_COMMIT}" \
+        /fetched/mesh/zenoh-cpp.tar.gz \
+    && sce_fetch "${ZENOH_SHA256}" \
+        "https://codeload.github.com/eclipse-zenoh/zenoh/tar.gz/${ZENOH_COMMIT}" \
+        /fetched/mesh/zenoh.tar.gz \
+    && sce_fetch_list /run/sce-fetch/mesh-crates.txt /fetched/mesh/crates
+
+# The toolchains the image unpacks by path.
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch "${GO_SHA256}" "https://go.dev/dl/go${GO_RELEASE}.linux-amd64.tar.gz" \
+        /fetched/go.tar.gz \
+    && sce_fetch "${JDK_SHA256}" \
+        "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-${JDK_RELEASE/+/%2B}/${JDK_ARCHIVE}" \
+        /fetched/jdk.tar.gz \
+    && sce_fetch "${NODE_SHA256}" \
+        "https://nodejs.org/dist/v${NODE_RELEASE}/node-v${NODE_RELEASE}-linux-x64.tar.xz" \
+        /fetched/node.tar.xz \
+    && sce_fetch "${ARM_GNU_TOOLCHAIN_SHA256}" \
+        "https://developer.arm.com/-/media/Files/downloads/gnu/${ARM_GNU_TOOLCHAIN_REV}/binrel/arm-gnu-toolchain-${ARM_GNU_TOOLCHAIN_REV}-x86_64-arm-none-eabi.tar.xz" \
+        /fetched/arm-gnu-toolchain.tar.xz \
+    && sce_fetch "${CHROME_ZIP_SHA256}" \
+        "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_REV}/linux64/chrome-linux64.zip" \
+        /fetched/chrome-linux64.zip \
+    && sce_fetch "${FIREFOX_SHA256}" \
+        "https://archive.mozilla.org/pub/firefox/releases/${FIREFOX_REV}/linux-x86_64/en-US/firefox-${FIREFOX_REV}.tar.xz" \
+        /fetched/firefox.tar.xz \
+    && sce_fetch "${TYPESCRIPT_SHA256}" \
+        "https://registry.npmjs.org/typescript/-/typescript-${TYPESCRIPT_REV}.tgz" \
+        /fetched/typescript.tgz \
+    && sce_fetch "${WASM_BINDGEN_SHA256}" \
+        "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_REV}/wasm-bindgen-${WASM_BINDGEN_REV}-x86_64-unknown-linux-musl.tar.gz" \
+        /fetched/wasm-bindgen.tar.gz \
+    && sce_fetch "${WASM_PACK_SHA256}" \
+        "https://github.com/wasm-bindgen/wasm-pack/releases/download/${WASM_PACK_RELEASE}/wasm-pack-${WASM_PACK_RELEASE}-x86_64-unknown-linux-musl.tar.gz" \
+        /fetched/wasm-pack.tar.gz \
+    && sce_fetch "${BAZEL_SHA256}" \
+        "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_RELEASE}/bazel-${BAZEL_RELEASE}-linux-x86_64" \
+        /fetched/bazel \
+    && sce_fetch "${KOTLIN_SHA256}" \
+        "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_RELEASE}/kotlin-compiler-${KOTLIN_RELEASE}.zip" \
+        /fetched/kotlin-compiler.zip \
+    && sce_fetch "${SWIFT_SHA256}" \
+        "https://download.swift.org/swift-${SWIFT_RELEASE}-release/ubuntu2404/swift-${SWIFT_RELEASE}-RELEASE/swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
+        /fetched/swift.tar.gz
+
+# The sources built here, and the SDK the wasm gates build with. emsdk reads a
+# download that is already where it would put it (EMSDK_KEEP_DOWNLOADS), so the
+# two archives its install would fetch are fetched here, under the names it
+# gives them.
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch "${GENMC_SHA256}" \
+        "https://codeload.github.com/MPI-SWS/genmc/tar.gz/${GENMC_COMMIT}" \
+        /fetched/genmc.tar.gz \
+    && sce_fetch "${EMSDK_SHA256}" \
+        "https://codeload.github.com/emscripten-core/emsdk/tar.gz/${EMSDK_COMMIT}" \
+        /fetched/emsdk/emsdk.tar.gz \
+    && sce_fetch "${EMSDK_RELEASES_SHA256}" \
+        "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/${EMSDK_RELEASES_HASH}/wasm-binaries.tar.xz" \
+        "/fetched/emsdk/downloads/${EMSDK_RELEASES_HASH}-wasm-binaries.tar.xz" \
+    && sce_fetch "${EMSDK_NODE_SHA256}" \
+        "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/node-v${EMSDK_NODE_RELEASE}-linux-x64.tar.xz" \
+        "/fetched/emsdk/downloads/node-v${EMSDK_NODE_RELEASE}-linux-x64.tar.xz"
+
+# The wheels of the Python environment below.
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    --mount=type=bind,source=python-wheels.txt,target=/run/sce-fetch/python-wheels.txt \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch_list /run/sce-fetch/python-wheels.txt /fetched/wheels
+
 # ── The mesh transport SDKs, built apart ────────────────────────────────
 #
 # vsomeip3, zenohcxx and CycloneDDS with their C++ bindings, at the tags
@@ -230,22 +506,40 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # C++ suites register their transport suites only where find_package finds
 # all three. zenoh-c is a Rust build, so this stage, and only this one, holds
 # the Rust release zenoh-c's rust-toolchain.toml names at its tag (1.85.0),
-# installed by rustup-init of a pinned release and SHA-256; the image below
-# copies the prefix and nothing of this stage's toolchain.
+# installed from that release's archives; the image below copies the prefix
+# and nothing of this stage's toolchain.
 FROM base AS mesh-transports
 
-ARG RUSTUP_INIT_RELEASE=1.28.2
-ARG RUSTUP_INIT_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
-ARG ZENOH_C_RUST=1.85.0
-ENV RUSTUP_HOME=/tmp/sce-rust/rustup \
-    CARGO_HOME=/tmp/sce-rust/cargo \
-    PATH=/tmp/sce-rust/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_RELEASE}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum --check --strict - \
-    && chmod +x /tmp/rustup-init \
-    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${ZENOH_C_RUST}" \
-    && rm /tmp/rustup-init
+ARG ZENOH_C_RUST
+ENV CARGO_HOME=/tmp/sce-rust/cargo \
+    PATH=/tmp/sce-rust/toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The Rust release, and what cargo builds zenoh-c from with no network
+# (mesh-cargo-config.toml): the crates of mesh-crates.txt, each unpacked as a
+# directory source holds it, with the checksum cargo checks against the one
+# zenoh-c's Cargo.lock records, and zenoh's repository at the commit that lock
+# names, for the crates zenoh-c takes from it.
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=bind,source=mesh-cargo-config.toml,target=/run/sce-mesh/config.toml \
+    mkdir -p /tmp/sce-rust/archives /tmp/mesh/vendor /tmp/mesh/zenoh "$CARGO_HOME" \
+    && tar -xJf /fetched/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
+    && tar -xJf /fetched/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
+    && tar -xJf /fetched/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
+    && for component in rustc cargo rust-std; do \
+        "/tmp/sce-rust/archives/$component-${ZENOH_C_RUST}-x86_64-unknown-linux-gnu/install.sh" \
+            --prefix=/tmp/sce-rust/toolchain --disable-ldconfig >/dev/null || exit 1; \
+    done \
+    && rm -rf /tmp/sce-rust/archives \
+    && [[ "$(rustc --version)" == "rustc ${ZENOH_C_RUST} "* ]] \
+    && [[ "$(cargo --version)" == "cargo ${ZENOH_C_RUST} "* ]] \
+    && for crate in /fetched/mesh/crates/*.crate; do \
+        name="$(basename "$crate" .crate)"; \
+        tar -xzf "$crate" -C /tmp/mesh/vendor || exit 1; \
+        sum="$(sha256sum "$crate" | cut -d ' ' -f 1)" || exit 1; \
+        printf '{"files":{},"package":"%s"}\n' "$sum" >"/tmp/mesh/vendor/$name/.cargo-checksum.json" || exit 1; \
+    done \
+    && tar -xzf /fetched/mesh/zenoh.tar.gz -C /tmp/mesh/zenoh --strip-components=1 \
+    && cp /run/sce-mesh/config.toml "$CARGO_HOME/config.toml"
 
 # How many compiles a build step runs at once. `nproc` counts the machine's
 # cores, not the memory a build was given: vsomeip's units take about 1.5 GB
@@ -253,33 +547,24 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/rustup-init \
 # runner that builds the image passes the count it can hold
 # (`gate_image_build_jobs` in scripts/gate); a bare `docker build` gets nproc.
 ARG BUILD_JOBS=
-ARG MESH_TRANSPORTS_REV=1
-ARG CYCLONEDDS_TAG=11.0.1
-ARG CYCLONEDDS_COMMIT=e54e991f75a3e67f8e628da3171122e36ea5b872
-ARG CYCLONEDDS_CXX_TAG=11.0.1
-ARG CYCLONEDDS_CXX_COMMIT=20ccaa519ca09a7b1776b8630389aa19ce8da61a
-ARG VSOMEIP_TAG=3.7.3
-ARG VSOMEIP_COMMIT=6171fdfe109a3af8fb64190136029aadd1fa0c6f
-ARG ZENOH_C_TAG=1.5.0
-ARG ZENOH_C_COMMIT=f5d5a90d720d96d50f13b2718c4e1acd6714682a
-ARG ZENOH_CPP_TAG=1.5.0
-ARG ZENOH_CPP_COMMIT=a96589bfabce428fca1f915a8aa51dc4340545f9
-RUN prefix=/opt/sce-mesh-transports \
-    && fetch() { git clone --quiet --depth 1 --branch "$2" "https://github.com/$1" "/tmp/mesh/$4" \
-        && [[ "$(git -C "/tmp/mesh/$4" rev-parse HEAD)" == "$3" ]]; } \
+ARG MESH_TRANSPORTS_REV
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    prefix=/opt/sce-mesh-transports \
+    && unpack() { mkdir -p "/tmp/mesh/$1" \
+        && tar -xzf "/fetched/mesh/$1.tar.gz" -C "/tmp/mesh/$1" --strip-components=1; } \
     && build() { local src="/tmp/mesh/$1"; shift; \
         cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" "$@" \
         && cmake --build "$src/build" --parallel "${BUILD_JOBS:-$(nproc)}" \
         && cmake --install "$src/build"; } \
-    && fetch eclipse-cyclonedds/cyclonedds "${CYCLONEDDS_TAG}" "${CYCLONEDDS_COMMIT}" cyclonedds \
+    && unpack cyclonedds \
     && build cyclonedds -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
-    && fetch eclipse-cyclonedds/cyclonedds-cxx "${CYCLONEDDS_CXX_TAG}" "${CYCLONEDDS_CXX_COMMIT}" cyclonedds-cxx \
+    && unpack cyclonedds-cxx \
     && build cyclonedds-cxx -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$prefix" \
-    && fetch COVESA/vsomeip "${VSOMEIP_TAG}" "${VSOMEIP_COMMIT}" vsomeip \
+    && unpack vsomeip \
     && build vsomeip -DENABLE_SIGNAL_HANDLING=1 \
-    && fetch eclipse-zenoh/zenoh-c "${ZENOH_C_TAG}" "${ZENOH_C_COMMIT}" zenoh-c \
+    && unpack zenoh-c \
     && build zenoh-c -DZENOHC_BUILD_WITH_UNSTABLE_API=TRUE \
-    && fetch eclipse-zenoh/zenoh-cpp "${ZENOH_CPP_TAG}" "${ZENOH_CPP_COMMIT}" zenoh-cpp \
+    && unpack zenoh-cpp \
     && build zenoh-cpp -DZENOHCXX_ZENOHC=ON -DZENOHCXX_ZENOHPICO=OFF -DCMAKE_PREFIX_PATH="$prefix" \
     && mkdir -p "$prefix/bin" \
     && printf '#!/bin/sh\necho "sce-mesh-transports %s"\n' "${MESH_TRANSPORTS_REV}" >"$prefix/bin/sce-mesh-transports" \
@@ -331,17 +616,23 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/zenohd.crate \
 # ── The image the gates run in ──────────────────────────────────────
 FROM base
 
+ARG GO_RELEASE
+ARG NODE_RELEASE
+ARG ARM_GNU_TOOLCHAIN_REV
+ARG CHROME_REV
+ARG FIREFOX_REV
+ARG TYPESCRIPT_REV
+ARG WASM_BINDGEN_REV
+ARG KOTLIN_RELEASE
+ARG SWIFT_RELEASE
+
 # Go, the release every backends/go/*/go.mod declares (`go 1.23.0`), with the
 # SHA-256 go.dev publishes, which scripts/install_go.sh pins. forge-go, w3c-go,
 # workspace-tests, mutation-rounds' Go rounds and regen-reproduces run it.
 # GOTOOLCHAIN=local below: a module asking for another release fails here
 # rather than fetching one at run time.
-ARG GO_RELEASE=1.23.0
-ARG GO_SHA256=905a297f19ead44780548933e0ff1a1b86e8327bb459e92f9c0012569f76f5e3
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_RELEASE}.linux-amd64.tar.gz" \
-    && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum --check --strict - \
-    && tar -xzf /tmp/go.tar.gz -C /usr/local \
-    && rm /tmp/go.tar.gz \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    tar -xzf /fetched/go.tar.gz -C /usr/local \
     && [[ "$(GOTOOLCHAIN=local /usr/local/go/bin/go version)" == "go version go${GO_RELEASE} "* ]]
 
 # The JDK the Kotlin lanes run Gradle on: Eclipse Temurin 17, the distribution
@@ -350,15 +641,9 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl
 # ecma262-lowered-kotlin, forge-kotlin, formal-models and workspace-tests (the
 # Kotlin jars its suites start) run it; `sce_gate_require_jdk` in
 # scripts/gates/lib.sh takes JAVA_HOME below.
-ARG JDK_RELEASE=17.0.21.1+2
-ARG JDK_ARCHIVE=OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz
-ARG JDK_SHA256=0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/jdk.tar.gz \
-        "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-${JDK_RELEASE/+/%2B}/${JDK_ARCHIVE}" \
-    && echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum --check --strict - \
-    && mkdir -p /opt/jdk-17 \
-    && tar -xzf /tmp/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
-    && rm /tmp/jdk.tar.gz \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/jdk-17 \
+    && tar -xzf /fetched/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
     && /opt/jdk-17/bin/javac -version \
     && /opt/jdk-17/bin/java -version
 
@@ -366,47 +651,38 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/jdk.tar.gz \
 # nodejs.org published as the newest 22 on 2026-11-26, with the SHA-256 of its
 # SHASUMS256.txt. wasm32-scenarios runs the wasm32 machines on it, and the
 # suites' BasicHTTP fixtures post to the echo server it runs.
-ARG NODE_RELEASE=22.23.5
-ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/node.tar.xz \
-        "https://nodejs.org/dist/v${NODE_RELEASE}/node-v${NODE_RELEASE}-linux-x64.tar.xz" \
-    && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum --check --strict - \
-    && mkdir -p /opt/node \
-    && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
-    && rm /tmp/node.tar.xz \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/node \
+    && tar -xJf /fetched/node.tar.xz -C /opt/node --strip-components=1 \
     && [[ "$(/opt/node/bin/node --version)" == "v${NODE_RELEASE}" ]]
 
 # The Arm cross compiler c11-mcu builds its images with: Arm's own build of
 # the release its footprint budget is measured with, and the SHA-256 Arm
 # publishes, both of which scripts/install_arm_gnu_toolchain.sh pins
 # (docs/adr/0110, D4). The gate refuses a compiler that is not Arm's build.
-ARG ARM_GNU_TOOLCHAIN_REV=13.2.rel1
-ARG ARM_GNU_TOOLCHAIN_SHA256=6cd1bbc1d9ae57312bcd169ae283153a9572bd6a8e4eeae2fedfbc33b115fdbb
-RUN archive="arm-gnu-toolchain-${ARM_GNU_TOOLCHAIN_REV}-x86_64-arm-none-eabi.tar.xz" \
-    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
-        "https://developer.arm.com/-/media/Files/downloads/gnu/${ARM_GNU_TOOLCHAIN_REV}/binrel/${archive}" \
-    && echo "${ARM_GNU_TOOLCHAIN_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
-    && mkdir -p /opt/arm-gnu-toolchain \
-    && tar -xJf "/tmp/${archive}" -C /opt/arm-gnu-toolchain --strip-components=1 \
-    && rm "/tmp/${archive}" \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/arm-gnu-toolchain \
+    && tar -xJf /fetched/arm-gnu-toolchain.tar.xz -C /opt/arm-gnu-toolchain --strip-components=1 \
     && /opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | grep -F "Arm GNU Toolchain ${ARM_GNU_TOOLCHAIN_REV}" >/dev/null
 
 # The Emscripten SDK at the release scripts/install_emsdk.sh pins, from the
 # emsdk repository at the commit its tag of that release names: w3c-wasm,
-# cpp-suite-wasm, visualizer-wasm and visualizer-layout build with it. As that
-# script does, the cache is frozen and a program is linked from it, so an SDK
-# that would build its system libraries at the first link fails here. The gate
-# library finds it at EMSDK_ROOT below (`sce_gate_activate_emsdk`) and moves
-# its cache where the gate's account can write (`sce_gate_writable_em_cache`).
-# The release is written on the install line itself, which
-# `the-fleet-and-the-lanes-install-one-emsdk` reads.
-ARG EMSDK_COMMIT=35659964bc2762fffec0d257997fb61475f765b7
-RUN git clone --quiet https://github.com/emscripten-core/emsdk.git /opt/emsdk \
-    && git -C /opt/emsdk checkout --quiet "${EMSDK_COMMIT}" \
-    && /opt/emsdk/emsdk install 6.0.13 \
+# cpp-suite-wasm, visualizer-wasm and visualizer-layout build with it. Its
+# install reads the two archives fetched above, which are where it looks for a
+# download it keeps (EMSDK_KEEP_DOWNLOADS), and fetches nothing. As
+# scripts/install_emsdk.sh does, the cache is frozen and a program is linked
+# from it, so an SDK that would build its system libraries at the first link
+# fails here. The gate library finds it at EMSDK_ROOT below
+# (`sce_gate_activate_emsdk`) and moves its cache where the gate's account can
+# write (`sce_gate_writable_em_cache`).
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/emsdk/downloads \
+    && tar -xzf /fetched/emsdk/emsdk.tar.gz -C /opt/emsdk --strip-components=1 \
+    && cp /fetched/emsdk/downloads/* /opt/emsdk/downloads/ \
+    && EMSDK_KEEP_DOWNLOADS=1 /opt/emsdk/emsdk install 6.0.13 \
     && /opt/emsdk/emsdk activate 6.0.13 \
     && printf '\nFROZEN_CACHE = True\n' >>/opt/emsdk/.emscripten \
-    && rm -rf /opt/emsdk/.git /opt/emsdk/downloads \
+    && rm -rf /opt/emsdk/downloads \
     && /opt/emsdk/upstream/emscripten/emcc --version | grep -F " 6.0.13 " >/dev/null \
     && printf '#include <pthread.h>\nint main(void) { return 0; }\n' >/tmp/probe.c \
     && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/probe.c -o /tmp/probe.js \
@@ -415,10 +691,9 @@ RUN git clone --quiet https://github.com/emscripten-core/emsdk.git /opt/emsdk \
 # GenMC, the C11 memory-model checker genmc-queue runs, at the release
 # scripts/install_genmc.sh pins and the commit its tag names, built the way
 # that script builds it (g++-14, LLVM 19) and installed at GENMC_ROOT below.
-ARG GENMC_REV=v0.19.0
-ARG GENMC_COMMIT=9f6c4c0772d0c42b325681581acc6a0f3eb9b5f7
-RUN git clone --quiet --depth 1 --branch "${GENMC_REV}" https://github.com/MPI-SWS/genmc /tmp/genmc \
-    && [[ "$(git -C /tmp/genmc rev-parse HEAD)" == "${GENMC_COMMIT}" ]] \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /tmp/genmc \
+    && tar -xzf /fetched/genmc.tar.gz -C /tmp/genmc --strip-components=1 \
     && cmake -S /tmp/genmc -B /tmp/genmc/build -G Ninja \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DCMAKE_CXX_COMPILER=g++-14 \
@@ -433,14 +708,9 @@ RUN git clone --quiet --depth 1 --branch "${GENMC_REV}" https://github.com/MPI-S
 # at the release scripts/install_chrome.sh pins and with the SHA-256 that
 # script records for its linux64 archive, unpacked at CHROME_ROOT below as
 # that script unpacks it. Its shared libraries are group 8 above.
-ARG CHROME_REV=157.0.8103.38
-ARG CHROME_ZIP_SHA256=8cdeb344e9b2cefe59f4aea8d1d93d5d93054c03cde217665c16fc1f62e72a66
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/chrome-linux64.zip \
-        "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_REV}/linux64/chrome-linux64.zip" \
-    && echo "${CHROME_ZIP_SHA256}  /tmp/chrome-linux64.zip" | sha256sum --check --strict - \
-    && mkdir -p /opt/chrome-for-testing \
-    && unzip -q -o /tmp/chrome-linux64.zip -d /opt/chrome-for-testing \
-    && rm /tmp/chrome-linux64.zip \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/chrome-for-testing \
+    && unzip -q -o /fetched/chrome-linux64.zip -d /opt/chrome-for-testing \
     && /opt/chrome-for-testing/chrome-linux64/chrome --version | grep -F " ${CHROME_REV}" >/dev/null
 
 # Firefox, the second engine wasm32-scenarios runs the browser node's kit in,
@@ -448,14 +718,9 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/chrome-linux64.zip \
 # publishes for its linux-x86_64 archive, which that script records, unpacked
 # at FIREFOX_ROOT below as that script unpacks it. Its shared libraries are
 # groups 8 and 9 above.
-ARG FIREFOX_REV=161.0
-ARG FIREFOX_SHA256=3e9b1e5132d7b53b1ad968c7300281e90e6a0ef57d0656b1516202d686d25733
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/firefox.tar.xz \
-        "https://archive.mozilla.org/pub/firefox/releases/${FIREFOX_REV}/linux-x86_64/en-US/firefox-${FIREFOX_REV}.tar.xz" \
-    && echo "${FIREFOX_SHA256}  /tmp/firefox.tar.xz" | sha256sum --check --strict - \
-    && mkdir -p /opt/firefox \
-    && tar -xJf /tmp/firefox.tar.xz -C /opt/firefox \
-    && rm /tmp/firefox.tar.xz \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/firefox \
+    && tar -xJf /fetched/firefox.tar.xz -C /opt/firefox \
     && /opt/firefox/firefox/firefox --version | grep -F " ${FIREFOX_REV}" >/dev/null
 
 # TypeScript, the compiler wasm32-scenarios holds the page surface's
@@ -463,14 +728,9 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/firefox.tar.xz \
 # scripts/install_typescript.sh pins and with the SHA-256 that script records
 # for its archive on the npm registry, unpacked at TYPESCRIPT_ROOT below as
 # that script unpacks it. It runs on the Node above.
-ARG TYPESCRIPT_REV=5.9.3
-ARG TYPESCRIPT_SHA256=10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/typescript.tgz \
-        "https://registry.npmjs.org/typescript/-/typescript-${TYPESCRIPT_REV}.tgz" \
-    && echo "${TYPESCRIPT_SHA256}  /tmp/typescript.tgz" | sha256sum --check --strict - \
-    && mkdir -p /opt/typescript \
-    && tar -xzf /tmp/typescript.tgz -C /opt/typescript \
-    && rm /tmp/typescript.tgz \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/typescript \
+    && tar -xzf /fetched/typescript.tgz -C /opt/typescript \
     && chmod 0755 /opt/typescript/package/bin/tsc \
     && [[ "$(/opt/node/bin/node /opt/typescript/package/bin/tsc --version)" == "Version ${TYPESCRIPT_REV}" ]]
 
@@ -480,43 +740,27 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/typescript.tgz \
 # Rust this image does not carry; the release's own x86_64 build is unpacked
 # here instead, held to the SHA-256 its release publishes, at
 # WASM_BINDGEN_ROOT below.
-ARG WASM_BINDGEN_REV=0.2.117
-ARG WASM_BINDGEN_SHA256=97f527f7c7956f69a88a4bdb5176142ebc4e255c2dbe3805ec4f373421028240
-RUN archive="wasm-bindgen-${WASM_BINDGEN_REV}-x86_64-unknown-linux-musl.tar.gz" \
-    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
-        "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_REV}/${archive}" \
-    && echo "${WASM_BINDGEN_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
-    && mkdir -p /opt/wasm-bindgen/bin \
-    && tar -xzf "/tmp/${archive}" -C /opt/wasm-bindgen/bin --strip-components=1 \
-    && rm "/tmp/${archive}" \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/wasm-bindgen/bin \
+    && tar -xzf /fetched/wasm-bindgen.tar.gz -C /opt/wasm-bindgen/bin --strip-components=1 \
     && [[ "$(/opt/wasm-bindgen/bin/wasm-bindgen --version)" == "wasm-bindgen ${WASM_BINDGEN_REV}" ]]
 
 # wasm-pack, which visualizer-wasm builds the codegen WASM with, at the release
 # deploy-visualizer.yml installed before this image held it, with the SHA-256
 # its release publishes for the x86_64 build.
-ARG WASM_PACK_RELEASE=v0.15.0
-ARG WASM_PACK_SHA256=c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
-RUN archive="wasm-pack-${WASM_PACK_RELEASE}-x86_64-unknown-linux-musl.tar.gz" \
-    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
-        "https://github.com/wasm-bindgen/wasm-pack/releases/download/${WASM_PACK_RELEASE}/${archive}" \
-    && echo "${WASM_PACK_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
-    && mkdir -p /tmp/wasm-pack \
-    && tar -xzf "/tmp/${archive}" -C /tmp/wasm-pack --strip-components=1 \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /tmp/wasm-pack \
+    && tar -xzf /fetched/wasm-pack.tar.gz -C /tmp/wasm-pack --strip-components=1 \
     && install -m 0755 /tmp/wasm-pack/wasm-pack /usr/local/bin/wasm-pack \
-    && rm -rf /tmp/wasm-pack "/tmp/${archive}" \
+    && rm -rf /tmp/wasm-pack \
     && wasm-pack --version
 
 # Bazel, which the Bazel consumer smoke of the embed gates builds with, at the
 # release scripts/lib/bazel_pins.sh pins and the SHA-256 scripts/install_bazel.sh
 # records for its x86_64 binary, installed at BAZEL_ROOT below.
-ARG BAZEL_RELEASE=9.3.1
-ARG BAZEL_SHA256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
-RUN curl --proto =https --tlsv1.2 -fsSL --retry 3 --retry-all-errors -o /tmp/bazel \
-        "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_RELEASE}/bazel-${BAZEL_RELEASE}-linux-x86_64" \
-    && echo "${BAZEL_SHA256}  /tmp/bazel" | sha256sum --check --strict - \
-    && mkdir -p /opt/bazel/bin \
-    && install -m 0755 /tmp/bazel /opt/bazel/bin/bazel \
-    && rm /tmp/bazel
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/bazel/bin \
+    && install -m 0755 /fetched/bazel /opt/bazel/bin/bazel
 
 # The Kotlin compiler the workspace suite compiles each generated Kotlin file
 # with alone (`kotlinc` of sce_build::toolchain::HARNESS_TOOLS), at the release
@@ -527,18 +771,13 @@ RUN curl --proto =https --tlsv1.2 -fsSL --retry 3 --retry-all-errors -o /tmp/baz
 # (f62504c8f40) the hosted runner carried a kotlinc of its own; this image
 # carried none, and every Kotlin compile check of the suite failed under
 # SCE_REQUIRE_TOOLS.
-ARG KOTLIN_RELEASE=2.1.20
-ARG KOTLIN_SHA256=a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/kotlin-compiler.zip \
-        "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_RELEASE}/kotlin-compiler-${KOTLIN_RELEASE}.zip" \
-    && echo "${KOTLIN_SHA256}  /tmp/kotlin-compiler.zip" | sha256sum --check --strict - \
-    && unzip -q /tmp/kotlin-compiler.zip -d /opt \
-    && rm /tmp/kotlin-compiler.zip \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    unzip -q /fetched/kotlin-compiler.zip -d /opt \
     && JAVA_HOME=/opt/jdk-17 /opt/kotlinc/bin/kotlinc -version 2>&1 | grep -F "kotlinc-jvm ${KOTLIN_RELEASE}" >/dev/null
 
 # The Swift toolchain, swift.org's tarball of the release bx.toml pins for
-# Ubuntu 24.04 (`[platform.linux.tools.swift]`), refused before it is unpacked
-# unless its SHA-256 is the one bx.toml carries: the release and the digest
+# Ubuntu 24.04 (`[platform.linux.tools.swift]`), fetched only as the bytes of
+# the SHA-256 bx.toml carries: the release and the digest
 # tools/ci-images/swift/Containerfile installs for the Swift gates. The
 # workspace suite compiles a generated Swift file alone with `swiftc` and
 # builds a generated machine as a package with `swift`
@@ -547,15 +786,9 @@ RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/kotlin-compiler.zip \
 # toolchain links against is group 5 above. Its `usr/bin` is LAST on PATH
 # below: it holds a clang, an lld and LLVM tools of Swift's own build beside
 # swift and swiftc, and none of them may stand in for the image's.
-ARG SWIFT_RELEASE=6.4.0
-ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
-RUN archive="swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
-    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
-        "https://download.swift.org/swift-${SWIFT_RELEASE}-release/ubuntu2404/swift-${SWIFT_RELEASE}-RELEASE/${archive}" \
-    && echo "${SWIFT_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
-    && mkdir -p /opt/swift \
-    && tar -xzf "/tmp/${archive}" -C /opt/swift --strip-components=1 \
-    && rm "/tmp/${archive}" \
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/swift \
+    && tar -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
     && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null \
     && /opt/swift/usr/bin/swiftc --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null
 
@@ -569,17 +802,19 @@ COPY --from=zenoh-router /opt/zenohd /opt/zenohd
 # The Python environment the Python suites run in: what
 # scripts/install_sce_python.sh puts in the repository's environment (the
 # runtime's `lupa`, pytest, PyYAML, jsonschema, pypdfium2), every distribution
-# at one version with the SHA-256 of its wheel, and nothing resolved at build
-# time that the file does not name (`--require-hashes`). authoring-core,
-# targets, w3c-python and workspace-tests run on it: it is first on PATH, so it
-# is the `python3` of `sce_gate_python` here.
-COPY python-requirements.txt /tmp/python-requirements.txt
-RUN python3 -m venv /opt/sce-python \
+# at one version with the SHA-256 of its wheel, installed from the wheels
+# fetched above (python-wheels.txt) and nothing resolved at build time that
+# python-requirements.txt does not name (`--require-hashes`). authoring-core,
+# targets, w3c-python and workspace-tests run on it: it is first on PATH, so
+# it is the `python3` of `sce_gate_python` here.
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=bind,source=python-requirements.txt,target=/run/sce-python/requirements.txt \
+    python3 -m venv /opt/sce-python \
     && /opt/sce-python/bin/python -m pip install --no-cache-dir --disable-pip-version-check \
-        --require-hashes --only-binary :all: -r /tmp/python-requirements.txt \
+        --no-index --find-links /fetched/wheels \
+        --require-hashes --only-binary :all: -r /run/sce-python/requirements.txt \
     && /opt/sce-python/bin/python -m pip check \
-    && /opt/sce-python/bin/python -c 'import lupa.lua54, pytest, yaml, jsonschema, pypdfium2' \
-    && rm /tmp/python-requirements.txt
+    && /opt/sce-python/bin/python -c 'import lupa.lua54, pytest, yaml, jsonschema, pypdfium2'
 
 # The toolchain roots, under the names their install scripts read
 # (scripts/install_*.sh) and the gates look for them by; the mesh SDKs where
