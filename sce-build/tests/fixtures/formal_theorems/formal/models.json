@@ -37,6 +37,49 @@
           "obligations": 0
         }
       ]
+    },
+    {
+      "module": "Links",
+      "decision": "docs/adr/0221",
+      "parts": {
+        "Resets": "TRUE"
+      },
+      "no_progress": "links that promise a closed link has sent nothing, and no link its turn",
+      "runs": [
+        {
+          "config": "Links.cfg",
+          "expect": "holds",
+          "states": 16
+        },
+        {
+          "config": "Links_without_resets.cfg",
+          "expect": "violates",
+          "invariant": "Silent",
+          "without": "Resets"
+        }
+      ],
+      "theorems": [
+        {
+          "module": "LinksProof",
+          "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+          "invariant": {"name": "Inv", "parts": [
+            "Busy",
+            {"name": "Quiet", "over": {"name": "j", "set": "Peers"}},
+            {"name": "Member", "over": {"name": "j", "set": "Peers"}}
+          ]},
+          "type_invariant": {"name": "TypeOK", "parts": ["TState", "TSent", "TBusy"]},
+          "actions": [
+            {"name": "Open", "params": [{"name": "l", "set": "Peers"}]},
+            {"name": "Send", "params": [{"name": "l", "set": "Peers"}]},
+            {"name": "Close", "params": [{"name": "l", "set": "Peers"}]}
+          ],
+          "assumptions": {"module": "LinksAssumptions", "facts": ["Assumptions"]},
+          "implies": ["Silent"],
+          "without": "Quiet",
+          "budget": {"smt": "r5"},
+          "obligations": 0
+        }
+      ]
     }
   ]
 }

@@ -1681,22 +1681,35 @@ fn the_theorems_fixture_is_declared_whole_and_takes_nothing_on_trust() {
         Vec::<String>::new()
     );
     let library = declared::Library::of(&formal);
-    let model = &parsed.models[0];
-    let theorem = &model.theorems[0];
-    let variables = library.variables_of(&model.module);
-    assert_eq!(variables, vec!["pc".to_string(), "lock".to_string()]);
-    for skeleton in [
-        tlaps_skeleton::print(&model.module, theorem, &variables),
-        tlaps_skeleton::print_without(&model.module, theorem, &variables),
-    ] {
-        let mut with = library.clone();
-        for (name, text) in &skeleton.modules {
-            with.add(name, text);
+    let variables: Vec<Vec<String>> = parsed
+        .models
+        .iter()
+        .map(|model| library.variables_of(&model.module))
+        .collect();
+    assert_eq!(
+        variables,
+        [
+            vec!["pc".to_string(), "lock".to_string()],
+            vec!["state".to_string(), "sent".to_string(), "busy".to_string()]
+        ]
+    );
+    for (model, variables) in parsed.models.iter().zip(&variables) {
+        assert_eq!(model.theorems.len(), 1, "{}", model.module);
+        for theorem in &model.theorems {
+            for skeleton in [
+                tlaps_skeleton::print(&model.module, theorem, variables),
+                tlaps_skeleton::print_without(&model.module, theorem, variables),
+            ] {
+                let mut with = library.clone();
+                for (name, text) in &skeleton.modules {
+                    with.add(name, text);
+                }
+                assert_eq!(
+                    declared::taken_on_trust(theorem, &with),
+                    Vec::<String>::new()
+                );
+            }
         }
-        assert_eq!(
-            declared::taken_on_trust(theorem, &with),
-            Vec::<String>::new()
-        );
     }
 }
 
@@ -1900,6 +1913,53 @@ fn a_theorem_naming_an_undefined_action_is_refused_with_exit_1() {
     );
 }
 
+/// Turns red if a theorem whose invariant is defined otherwise than its
+/// declaration reads it, the type invariant and then its parts, is judged at
+/// all rather than refused as a declaration before TLAPS is admitted
+/// (docs/adr/0221, D1), or if a part over a set out of its place is.
+#[test]
+fn an_invariant_defined_otherwise_than_declared_is_refused_with_exit_1() {
+    for (name, edit, said) in [
+        (
+            "shape",
+            (
+                "Links.tla",
+                "Inv == TypeOK /\\ Busy /\\ \\A k \\in Peers : Quiet(k) /\\ Member(k)",
+                "Inv == TypeOK /\\ \\A k \\in Peers : Quiet(k) /\\ Member(k) /\\ Busy",
+            ),
+            "LinksProof: the invariant Inv is defined otherwise than its declaration reads it, \
+             TypeOK /\\ Busy /\\ \\A j \\in Peers : Quiet(j) /\\ Member(j)",
+        ),
+        (
+            "types",
+            (
+                "Links.tla",
+                "TypeOK == TState /\\ TSent /\\ TBusy",
+                "TypeOK == TState /\\ TSent",
+            ),
+            "LinksProof: the type invariant TypeOK is defined otherwise than as the conjunction \
+             of its parts, TState /\\ TSent /\\ TBusy",
+        ),
+        (
+            "order",
+            (
+                "models.json",
+                "\"Busy\",\n            {\"name\": \"Quiet\", \"over\": {\"name\": \"j\", \"set\": \"Peers\"}},",
+                "{\"name\": \"Quiet\", \"over\": {\"name\": \"j\", \"set\": \"Peers\"}},\n            \"Busy\",",
+            ),
+            "LinksProof: the part Busy takes no argument and follows a part over Peers",
+        ),
+    ] {
+        let manifest = theorems_copy(&format!("shape-{name}"), &[edit]);
+        let home = empty_home(&format!("shape-{name}"));
+        theorems(&["--manifest", shown(&manifest), "--record"], &home).refused(
+            1,
+            "formal/declaration",
+            said,
+        );
+    }
+}
+
 /// Turns red if `--emit-skeleton` admits TLAPS, proves anything, or does
 /// not write every module of the skeleton and of the run without its part.
 #[test]
@@ -1997,7 +2057,13 @@ fn the_theorems_fixture_is_proved_and_needs_its_part() {
             ),
         )
     };
-    let (status, printed) = run(&["--manifest", shown(&manifest), "--record"]);
+    let (status, printed) = run(&[
+        "--manifest",
+        shown(&manifest),
+        "--only",
+        "Mutex",
+        "--record",
+    ]);
     assert_eq!(status, Some(0), "{printed}");
     assert!(printed.contains("unproved, as they must be"), "{printed}");
     let written: serde_json::Value =
@@ -2008,7 +2074,7 @@ fn the_theorems_fixture_is_proved_and_needs_its_part() {
         .expect("a count");
     assert!(count > 0, "{printed}");
 
-    let (status, printed) = run(&["--manifest", shown(&manifest)]);
+    let (status, printed) = run(&["--manifest", shown(&manifest), "--only", "Mutex"]);
     assert_eq!(status, Some(0), "{printed}");
     assert!(
         printed.contains(&format!("every obligation proved, {count} as recorded")),
@@ -2035,7 +2101,7 @@ fn the_work_z3_spends_is_reported_and_is_the_same_on_every_run() {
         let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
             .args(["formal", "theorems", "--manifest"])
             .arg(&manifest)
-            .args(["--record", "--guard", "3600"])
+            .args(["--only", "Mutex", "--record", "--guard", "3600"])
             .env("HOME", &home)
             .env("SCE_DISCHARGE_CACHE", &cache)
             .output()
@@ -2062,6 +2128,55 @@ fn the_work_z3_spends_is_reported_and_is_the_same_on_every_run() {
     assert_eq!(proved("rlimit-first"), proved("rlimit-second"));
 }
 
+/// The fixture's theorem of parts over a set, of a type invariant by its
+/// parts and of a declared budget (docs/adr/0221) is proved by the pinned
+/// TLAPS, its count recorded, and its part over a set needed: the run without
+/// it leaves an obligation unproved; z3 is given the declared budget on every
+/// obligation, and no other. Turns red if a cell at a new element of the set
+/// or the assembly of its quantifier is not proved, the run without the part
+/// proves it too, or the budget is not the bound z3 is given.
+#[test]
+#[ignore = "needs the pinned TLAPS: sce-codegen formal install"]
+fn the_theorem_by_parts_over_a_set_is_proved_within_its_budget() {
+    let _ = pinned_tlaps();
+    let manifest = theorems_copy("parts", &[]);
+    let cache = empty_home("parts-cache");
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["formal", "theorems", "--manifest"])
+        .arg(&manifest)
+        .args(["--only", "Links", "--record", "--guard", "3600"])
+        .env("HOME", &home)
+        .env("SCE_DISCHARGE_CACHE", &cache)
+        .output()
+        .expect("sce-codegen runs");
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(ran.status.code(), Some(0), "{printed}");
+    assert!(printed.contains("unproved, as they must be"), "{printed}");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).expect("the manifest"))
+            .expect("json");
+    assert_eq!(written["models"][1]["module"], "Links", "{written}");
+    let count = written["models"][1]["theorems"][0]["obligations"]
+        .as_u64()
+        .expect("a count");
+    assert!(count > 0, "{printed}");
+    let work: Vec<&str> = printed
+        .lines()
+        .filter(|line| line.starts_with("ok   ") && line.contains("z3's most work"))
+        .collect();
+    assert!(!work.is_empty(), "z3's work was not read back: {printed}");
+    let bound = format!(" of {} (", 5 * 3_000_000);
+    assert!(
+        work.iter().all(|line| line.contains(&bound)),
+        "z3 is not given the declared budget: {printed}"
+    );
+}
+
 /// Every module of the fixture's skeletons, and of the run without its part,
 /// is parsed by SANY with `TLAPS.tla` beside it. Turns red if the printer
 /// writes a form SANY does not read, or reads otherwise than it is laid out.
@@ -2084,36 +2199,56 @@ fn every_printed_skeleton_is_parsed_by_sany() {
     );
     assert_eq!(ran.status, Some(0), "{}", ran.stderr);
     let formal = theorems_fixture();
-    for dir in [into.clone(), into.join("MutexProofWithoutOwner")] {
-        for name in ["Mutex.tla", "MutexAssumptions.tla"] {
-            std::fs::copy(formal.join(name), dir.join(name)).expect("copied");
-        }
-        std::fs::copy(library.join("TLAPS.tla"), dir.join("TLAPS.tla")).expect("TLAPS.tla");
-        for module in [
-            "MutexProofBase",
-            "MutexProofStepAcquire",
-            "MutexProofStepRelease",
-            "MutexProof",
-        ] {
-            let ran = Command::new(&java)
-                .arg("-cp")
-                .arg(&jar)
-                .arg("tla2sany.SANY")
-                .arg(format!("{module}.tla"))
-                .current_dir(&dir)
-                .output()
-                .expect("SANY runs");
-            let printed = format!(
-                "{}{}",
-                String::from_utf8_lossy(&ran.stdout),
-                String::from_utf8_lossy(&ran.stderr)
-            );
-            assert!(ran.status.success(), "{}: {printed}", dir.display());
-            assert!(
-                !printed.contains("*** Errors") && !printed.contains("Fatal errors"),
-                "{module} in {}: {printed}",
-                dir.display()
-            );
+    let skeletons: [(&str, &str, &[&str]); 2] = [
+        (
+            "MutexProofWithoutOwner",
+            "Mutex",
+            &[
+                "MutexProofBase",
+                "MutexProofStepAcquire",
+                "MutexProofStepRelease",
+                "MutexProof",
+            ],
+        ),
+        (
+            "LinksProofWithoutQuiet",
+            "Links",
+            &[
+                "LinksProofBase",
+                "LinksProofStepOpen",
+                "LinksProofStepSend",
+                "LinksProofStepClose",
+                "LinksProof",
+            ],
+        ),
+    ];
+    for (without, model, modules) in skeletons {
+        for dir in [into.clone(), into.join(without)] {
+            for name in [format!("{model}.tla"), format!("{model}Assumptions.tla")] {
+                std::fs::copy(formal.join(&name), dir.join(&name)).expect("copied");
+            }
+            std::fs::copy(library.join("TLAPS.tla"), dir.join("TLAPS.tla")).expect("TLAPS.tla");
+            for module in modules {
+                let ran = Command::new(&java)
+                    .arg("-cp")
+                    .arg(&jar)
+                    .arg("tla2sany.SANY")
+                    .arg(format!("{module}.tla"))
+                    .current_dir(&dir)
+                    .output()
+                    .expect("SANY runs");
+                let printed = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&ran.stdout),
+                    String::from_utf8_lossy(&ran.stderr)
+                );
+                assert!(ran.status.success(), "{}: {printed}", dir.display());
+                assert!(
+                    !printed.contains("*** Errors") && !printed.contains("Fatal errors"),
+                    "{module} in {}: {printed}",
+                    dir.display()
+                );
+            }
         }
     }
 }

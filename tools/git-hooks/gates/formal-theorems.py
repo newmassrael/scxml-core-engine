@@ -5,8 +5,8 @@
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
 # The fixture of the judge of theorems (sce-build/tests/fixtures/formal_theorems,
-# docs/adr/0179) proved by the pinned TLAPS, and the skeletons the judge prints
-# read by SANY with `TLAPS.tla` beside them: the two tests of
+# docs/adr/0179 and docs/adr/0221) proved by the pinned TLAPS, and the skeletons
+# the judge prints read by SANY with `TLAPS.tla` beside them: the tests of
 # sce-build/tests/formal_judge.rs that need TLAPS, which no other gate installs,
 # run by name. formal-models judges the same fixture as a models manifest, its
 # runs under TLC.
@@ -39,6 +39,7 @@
             "the_theorems_fixture_is_proved_and_needs_its_part",
             "every_printed_skeleton_is_parsed_by_sany",
             "the_work_z3_spends_is_reported_and_is_the_same_on_every_run",
+            "the_theorem_by_parts_over_a_set_is_proved_within_its_budget",
         ],
     },
     "ci_only": "TLAPS is built from its pinned source into the image's home, "
@@ -49,8 +50,9 @@
     # Not timed as a gate yet: with TLAPS kept in the image's home, the build
     # of sce-build's `formal_judge` suite in the image's kept target and two
     # tests, one fixture's theorem proved twice (the second from the discharge
-    # cache) and a run without its part, and SANY over four modules in each
-    # of two directories, guessed at ten minutes. A cold cache adds TLAPS's
+    # cache) and a run without its part, its other theorem proved once with a
+    # run without its part, and SANY over the modules of each skeleton in two
+    # directories each, guessed at ten minutes. A cold cache adds TLAPS's
     # build. Its first run reads what the gate takes (UNMEASURED_COST_CEILING
     # in gate_registry.py).
     "cost_s": 600,

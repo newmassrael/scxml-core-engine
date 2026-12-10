@@ -800,8 +800,10 @@ fn judged_commit(
         }
         // Level 4 (docs/adr/0179): what a theorem implies is the specification,
         // as an inductive invariant's theorems are; its invariant, the parts of
-        // it and its type invariant are the proof, which tlapm checks. What it
-        // assumes is a promise; its lemmas are proof alone.
+        // it and its type invariant, with the parts of that (docs/adr/0221), are
+        // the proof, which tlapm checks; its budget bounds that check and states
+        // nothing, so it is no key of THEOREM_STATES. What it assumes is a
+        // promise; its lemmas are proof alone.
         for theorem in listed(model, "theorems") {
             checked.entry(module.clone()).or_default().extend(
                 listed(theorem, "implies")
@@ -809,15 +811,28 @@ fn judged_commit(
                     .filter_map(Value::as_str)
                     .map(str::to_string),
             );
+            // A part, or a type invariant, is its name, or an object that
+            // carries it.
+            let named = |value: &Value| {
+                value
+                    .as_str()
+                    .or_else(|| value.get("name").and_then(Value::as_str))
+                    .map(str::to_string)
+            };
             let invariant = theorem.get("invariant");
+            let type_invariant = theorem.get("type_invariant");
             proof.entry(module.clone()).or_default().extend(
                 invariant
                     .and_then(|i| i.get("name"))
                     .into_iter()
                     .chain(invariant.map(|i| listed(i, "parts")).unwrap_or_default())
-                    .chain(theorem.get("type_invariant"))
-                    .filter_map(Value::as_str)
-                    .map(str::to_string),
+                    .chain(type_invariant)
+                    .chain(
+                        type_invariant
+                            .map(|t| listed(t, "parts"))
+                            .unwrap_or_default(),
+                    )
+                    .filter_map(named),
             );
             assumed.extend(
                 theorem
@@ -1865,6 +1880,39 @@ mod tests {
             "docs/formal/ML.tla",
             "LEMMA L == TRUE",
             "LEMMA L == TRUE /\\ TRUE",
+        );
+        f.put("docs/adr/1.md", "why");
+        assert_eq!(f.judged(REASONED), "");
+    }
+
+    /// Turns red if a part over a set, the type invariant declared by its
+    /// parts or a part of it (docs/adr/0221) is not read as the proof, and so
+    /// is held as the model itself beside a property.
+    #[test]
+    fn the_parts_of_a_theorem_declared_as_objects_are_its_proof() {
+        let f = Fixture::new();
+        f.put(
+            DEFAULT_MODELS,
+            &THEOREM_MODELS.replace(
+                r#""invariant": {"name": "Inv", "parts": ["Safe"]}"#,
+                r#""invariant": {"name": "Inv", "parts": ["Safe", {"name": "Each", "over": {"name": "k", "set": "0..9"}}]}, "type_invariant": {"name": "TypeOK", "parts": ["Typed"]}"#,
+            ),
+        );
+        f.put("docs/formal/MA.tla", ASSUMED);
+        f.put("docs/formal/ML.tla", LEMMA);
+        f.swap(
+            "docs/formal/M.tla",
+            "Next ==",
+            "Bound == x < 5\nEach(k) == x # k + 10\nTyped == x \\in 0..9\nTypeOK == Typed\nNext ==",
+        );
+        f.commit("feat: Prove by parts");
+        f.swap("docs/formal/M.tla", "x < 3", "x < 9");
+        f.swap("docs/formal/M.tla", "x # k + 10", "x # k + 20");
+        f.swap("docs/formal/M.tla", "x \\in 0..9", "x \\in 0..19");
+        f.swap(
+            "docs/formal/M.tla",
+            "TypeOK == Typed",
+            "TypeOK == Typed /\\ TRUE",
         );
         f.put("docs/adr/1.md", "why");
         assert_eq!(f.judged(REASONED), "");
