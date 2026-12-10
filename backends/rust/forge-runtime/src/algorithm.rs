@@ -349,14 +349,21 @@ pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError
 /// What is left of each operation's failure is the proof's, and it is here,
 /// once, in the runtime that owns the proof.
 ///
-/// Each function computes what the operator computes. An arithmetic operation
-/// is the operator itself, so a build that checks overflow
-/// (`overflow-checks`) asserts the proof as it asserted it at the operator,
-/// and one that does not computes what it computed there; nothing changes
-/// meaning. An index read takes the element where it is, and panics past the
-/// end as the index panics, from one cold site for every read of every
-/// algorithm: a broken proof stops the program, as it did, and never reads
-/// past the end.
+/// Each function computes what the operator computes. An addition, a
+/// subtraction, a multiplication, a negation and a shift are the operator
+/// itself, so a build that checks overflow (`overflow-checks`) asserts the
+/// proof as it asserted it at the operator, and one that does not computes
+/// what it computed there; nothing changes meaning. A division, a remainder
+/// and an index read test the proof where the operator would have tested
+/// it, and stop the program where it is broken through the runtime's one
+/// stop (docs/adr/0219, D2): a panic where debug assertions are on, and none
+/// where they are off, so a release image reaches no panic from here. A
+/// broken proof stops the program and never reads past the end.
+///
+/// An index read is out of line, one body for each element type, because a
+/// test, a load and a call of the stop are more than the call that replaces
+/// them at each read (docs/adr/0219, D4). The arithmetic is one instruction
+/// and inlined.
 ///
 /// That stop is the answer of a body that has no failure to return. A body
 /// that declares `may-fail` has one, so the generator reads each index there,
@@ -385,16 +392,30 @@ pub mod proven {
     }
 
     /// `a / b`, truncated toward zero, `b` proven not zero and the quotient
-    /// proven in range.
+    /// proven in range. The operator itself panics on a zero divisor and on
+    /// the one quotient past a signed width (`MIN / -1`) whatever the build
+    /// checks, so the quotient is the checked one, which tests what `/`
+    /// tests, and a broken proof takes the runtime's stop.
     #[inline(always)]
-    pub fn div<T: CheckedInt + core::ops::Div<Output = T>>(a: T, b: T) -> T {
-        a / b
+    pub fn div<T: CheckedInt>(a: T, b: T) -> T {
+        match a.checked_div_(b) {
+            Some(quotient) => quotient,
+            None => crate::stop::broken(
+                "a division SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
+            ),
+        }
     }
 
-    /// `a % b`, of the dividend's sign, `b` proven not zero.
+    /// `a % b`, of the dividend's sign, `b` proven not zero: checked as
+    /// [`div`] is, for the same reason.
     #[inline(always)]
-    pub fn rem<T: CheckedInt + core::ops::Rem<Output = T>>(a: T, b: T) -> T {
-        a % b
+    pub fn rem<T: CheckedInt>(a: T, b: T) -> T {
+        match a.checked_rem_(b) {
+            Some(remainder) => remainder,
+            None => crate::stop::broken(
+                "a remainder SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
+            ),
+        }
     }
 
     /// `-a`, proven in range.
@@ -419,28 +440,54 @@ pub mod proven {
     }
 
     /// The element of `xs` at `i`, `i` proven at least 0 and below the
-    /// length. The index is taken at its own type, as [`super::at`] takes it.
+    /// length. The index is taken at its own type, as [`super::at`] takes it,
+    /// and read by `value_at`, out of line.
     #[inline(always)]
     pub fn at<T: Copy, I: TryInto<usize>>(xs: &[T], i: I) -> T {
-        *at_ref(xs, i)
+        value_at(xs, index(i))
     }
 
-    /// [`at`] for an element that is not `Copy`, handed back by reference.
+    /// [`at`] for an element that is not `Copy`, handed back by reference,
+    /// read by `element_at`, out of line.
     #[inline(always)]
     pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> &T {
-        match i.try_into().ok().and_then(|i| xs.get(i)) {
-            Some(element) => element,
-            None => index_proven_in_range_was_not(),
-        }
+        element_at(xs, index(i))
     }
 
-    /// The panic of [`at_ref`], out of line and cold, so that each read
-    /// inlines a test and a call that takes no argument, and a build holds one
-    /// panic site and one file name for every proven read of every algorithm.
-    #[cold]
+    /// `i` as a `usize`, or `usize::MAX` for an index below 0 or past what a
+    /// `usize` holds. No slice holds an element at `usize::MAX`: an element's
+    /// index is below its slice's length, and no length is past `usize::MAX`.
+    /// So an index no `usize` holds is read as one past the end, and the read
+    /// takes it to the same stop.
+    #[inline(always)]
+    fn index<I: TryInto<usize>>(i: I) -> usize {
+        i.try_into().unwrap_or(usize::MAX)
+    }
+
+    /// The read of [`at`]: one body for each element type, called from every
+    /// proven read of it, since the test, the load and the call of the stop
+    /// are more than the call (docs/adr/0219, D4).
     #[inline(never)]
-    fn index_proven_in_range_was_not() -> ! {
-        panic!("an index SCE's interval analysis proved in range was not (SCE_FORGE.md §3.4.1)")
+    fn value_at<T: Copy>(xs: &[T], i: usize) -> T {
+        *element(xs, i)
+    }
+
+    /// The read of [`at_ref`], out of line as [`value_at`] is.
+    #[inline(never)]
+    fn element_at<T>(xs: &[T], i: usize) -> &T {
+        element(xs, i)
+    }
+
+    /// The element of `xs` at `i`, or the runtime's stop where the proof that
+    /// `i` is below the length was broken: no read past the end.
+    #[inline(always)]
+    fn element<T>(xs: &[T], i: usize) -> &T {
+        match xs.get(i) {
+            Some(element) => element,
+            None => crate::stop::broken(
+                "an index SCE's interval analysis proved in range was not (SCE_FORGE.md §3.4.1)",
+            ),
+        }
     }
 
     /// The appends to a buffer, `written` their answer, that the interval
@@ -448,23 +495,16 @@ pub mod proven {
     /// §4.12): what an algorithm that returns a byte string and declares no
     /// `may-fail` reads, of its body written over the whole of its caller's
     /// destination (docs/adr/0210), in place of the failure it has no channel
-    /// for. Each append is made whole; a refused one stops the program, from
-    /// one cold site, as a broken index proof does, and never drops in
+    /// for. Each append is made whole; a refused one stops the program, through
+    /// the runtime's one stop, as a broken index proof does, and never drops in
     /// silence what it appends.
     #[inline(always)]
     pub fn appended<E>(written: Result<(), E>) {
         if written.is_err() {
-            append_proven_within_capacity_was_not();
+            crate::stop::broken(
+                "an append SCE's interval analysis proved within its buffer's capacity was not (SCE_FORGE.md §4.12)",
+            );
         }
-    }
-
-    /// The panic of [`appended`], out of line and cold.
-    #[cold]
-    #[inline(never)]
-    fn append_proven_within_capacity_was_not() -> ! {
-        panic!(
-            "an append SCE's interval analysis proved within its buffer's capacity was not (SCE_FORGE.md §4.12)"
-        )
     }
 }
 
@@ -545,16 +585,55 @@ mod tests {
         assert_eq!(ushr(1u16, -8i8), Err(AlgorithmError::OutOfRange));
     }
 
+    /// A proven read reads the element at an index of any integer type.
+    #[test]
+    fn a_proven_index_reads_the_element_where_it_is() {
+        assert_eq!(proven::at(&[3u8, 5, 7], 2u32), 7);
+        assert_eq!(proven::at(&[3u8, 5, 7], 0i64), 3);
+        assert_eq!(proven::at_ref(&["a", "b"], 1usize), &"b");
+    }
+
+    // A broken proof stops the program through the runtime's one stop, which
+    // panics where debug assertions are on (docs/adr/0219, D2); a release
+    // build halts, which no test in the process can observe, and the probe of
+    // `scripts/codec_frame_probe.sh` reads that build instead.
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_at_the_length_panics() {
         let _ = proven::at(&[3u8, 5, 7], 3u32);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_below_zero_panics_and_reads_nothing_from_the_end() {
         let _ = proven::at_ref(&[3u8, 5, 7], -1i32);
+    }
+
+    /// A proven division and remainder compute what the operators compute.
+    #[test]
+    fn a_proven_division_is_the_operators_quotient_and_remainder() {
+        assert_eq!(proven::div::<i32>(-7, 2), -3);
+        assert_eq!(proven::rem::<i32>(-7, 3), -1);
+        assert_eq!(proven::div::<u8>(200, 7), 28);
+        assert_eq!(proven::rem::<u8>(200, 7), 4);
+    }
+
+    /// A division whose proof was broken takes the runtime's stop, not the
+    /// operator's panic, which a release build would keep.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a division SCE's interval analysis proved defined was not")]
+    fn a_proven_division_by_zero_stops_the_program() {
+        let _ = proven::div::<u32>(1, 0);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a remainder SCE's interval analysis proved defined was not")]
+    fn a_proven_remainder_of_the_one_quotient_past_its_width_stops_the_program() {
+        let _ = proven::rem::<i8>(i8::MIN, -1);
     }
 
     /// SCE_FORGE.md §4.12: each append a body makes under the proof (a byte,
@@ -576,6 +655,7 @@ mod tests {
 
     /// ... and each one that breaks the proof stops the program: a byte, a
     /// byte string and a code point past the bound are never cut or dropped.
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved within its buffer's capacity was not")]
     fn a_proven_push_past_the_bound_stops_the_program() {
@@ -584,6 +664,7 @@ mod tests {
         proven::appended(bytes.push(2));
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved within its buffer's capacity was not")]
     fn a_proven_extension_past_the_bound_stops_the_program() {
@@ -591,6 +672,7 @@ mod tests {
         proven::appended(bytes.extend_from_slice(&[1, 2, 3]));
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved within its buffer's capacity was not")]
     fn a_proven_code_point_past_the_bound_stops_the_program() {

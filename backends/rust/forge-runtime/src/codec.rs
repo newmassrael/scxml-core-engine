@@ -479,7 +479,7 @@ where
     if let Some(at) = spare {
         SceList::remove_at(list, at);
         if SceList::try_push(list, entry).is_err() {
-            unreachable!("a list holds an entry where it gave one up");
+            crate::stop::broken("a list holds an entry where it gave one up");
         }
     }
 }
@@ -1549,21 +1549,21 @@ impl<'s, C: SourceWrite<S>, S: ?Sized> Measured<'s, C, S> {
 
     /// Write the frame into `window`, which is exactly [`Self::len`] bytes.
     ///
-    /// Panics if the window is another length, or if the source does not say
-    /// the same thing the second time as the first (its accessors are reads of
-    /// a value, and a source that changes under the encode has broken that, see
-    /// docs/adr/0061 §3). It never writes outside the window.
+    /// Stops the program if the window is another length, or if the source
+    /// does not say the same thing the second time as the first (its accessors
+    /// are reads of a value, and a source that changes under the encode has
+    /// broken that, see docs/adr/0061 §3), through the runtime's one stop: a
+    /// panic only where debug assertions are on (docs/adr/0219, D2). It never
+    /// writes outside the window.
     #[inline(always)]
     pub fn write_into(self, window: &mut [u8]) {
-        assert!(
-            window.len() == self.len,
-            "the window is not the length Measured::len reported"
-        );
+        if window.len() != self.len {
+            crate::stop::broken("the window is not the length Measured::len reported");
+        }
         let written = C::write_window(self.src, window);
-        assert!(
-            matches!(written, Ok(n) if n == self.len),
-            "the source changed between measure and write_into"
-        );
+        if !matches!(written, Ok(n) if n == self.len) {
+            crate::stop::broken("the source changed between measure and write_into");
+        }
     }
 }
 
@@ -3795,6 +3795,8 @@ mod tests {
         ));
     }
 
+    // The stop panics where debug assertions are on (docs/adr/0219, D2).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "not the length")]
     fn a_window_of_another_length_panics() {
@@ -3827,6 +3829,7 @@ mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "changed between")]
     fn a_source_that_grows_under_the_write_panics_and_never_overruns() {
@@ -3840,6 +3843,7 @@ mod tests {
         m.write_into(&mut window);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "changed between")]
     fn a_source_that_shrinks_under_the_write_panics() {

@@ -965,7 +965,8 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str>
 pub trait ByteRun: Entries + RunWalk + Copy {
     /// Write the run into `w`: each slice by one write, in order, so no slice is
     /// copied and no byte is written alone. A run whose walk hands other bytes
-    /// than its length panics, naming the run (docs/adr/0204, decision 4).
+    /// than its length stops the program, naming the run (docs/adr/0204,
+    /// decision 4), through the runtime's one stop (docs/adr/0219, D2).
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         write_walked(self, RunWalk::len(self), w)
     }
@@ -1050,12 +1051,12 @@ fn holds_at(walk: &dyn RunWalk, at: usize, want: &[u8]) -> bool {
     agree && matched == want.len()
 }
 
-/// The one panic of a run's write, shared by every instance so that each costs
-/// a call and not a message of its own.
-#[cold]
-#[inline(never)]
+/// The stop of a run's write: the runtime's one stop (docs/adr/0219, D2), a
+/// panic only where debug assertions are on, so each instance costs a call of
+/// it and no message of its own.
+#[inline(always)]
 pub(crate) fn run_changed() -> ! {
-    panic!("a byte run's walk handed other bytes than its length (docs/adr/0204)")
+    crate::stop::broken("a byte run's walk handed other bytes than its length (docs/adr/0204)")
 }
 
 impl ByteRun for &[u8] {
@@ -1648,7 +1649,9 @@ impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> ExactSizeIterator
 /// (a read of a value, docs/adr/0061 §3), and the walk stops the program rather
 /// than write a frame whose count disagrees with its entries: no error can be
 /// carried where a codec writes it, whose error is its sink's own (docs/adr/0204
-/// §4). A walk whose count is its own length never holds this one.
+/// §4). The stop is the runtime's one (docs/adr/0219, D2): a panic where debug
+/// assertions are on, and none in a release build. A walk whose count is its
+/// own length never holds this one.
 #[derive(Debug, Clone)]
 pub struct CountedEntries<I> {
     iter: I,
@@ -1873,12 +1876,14 @@ where
     Ok(Aligned { first, second })
 }
 
-/// The one panic of a counted walk ([`CountedEntries`]), shared by every
-/// instance so that each costs a call and not a message of its own.
-#[cold]
-#[inline(never)]
+/// The stop of a counted walk ([`CountedEntries`]): the runtime's one stop
+/// (docs/adr/0219, D2), a panic only where debug assertions are on, so each
+/// instance costs a call of it and no message of its own.
+#[inline(always)]
 fn entries_changed() -> ! {
-    panic!("a list's entries changed between its count and its walk (docs/adr/0061 §3)")
+    crate::stop::broken(
+        "a list's entries changed between its count and its walk (docs/adr/0061 §3)",
+    )
 }
 
 #[cfg(test)]
@@ -2316,6 +2321,9 @@ mod tests {
         }
     }
 
+    // A counted walk that breaks its count takes the runtime's one stop, which
+    // panics where debug assertions are on (docs/adr/0219, D2).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a list's entries changed between its count and its walk")]
     fn a_counted_walk_longer_than_its_count_panics() {
@@ -2330,6 +2338,7 @@ mod tests {
         for _ in entries {}
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a list's entries changed between its count and its walk")]
     fn a_counted_walk_shorter_than_its_count_panics() {
@@ -2667,8 +2676,10 @@ mod tests {
     }
 
     // A walk whose length says another count than the bytes it hands has had
-    // its length prefix written already, so its write panics by name, as a list
-    // whose walk is not its count does (docs/adr/0061 §3, docs/adr/0204).
+    // its length prefix written already, so its write stops by name, as a list
+    // whose walk is not its count does (docs/adr/0061 §3, docs/adr/0204): a
+    // panic where debug assertions are on (docs/adr/0219, D2).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a byte run's walk handed other bytes than its length")]
     fn a_walk_that_hands_fewer_bytes_than_its_length_panics_by_name() {
@@ -2681,6 +2692,7 @@ mod tests {
         let Ok(()) = FrameRun::walked(&lying).write_to(&mut written);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a byte run's walk handed other bytes than its length")]
     fn a_walk_that_hands_more_bytes_than_its_length_panics_by_name() {
