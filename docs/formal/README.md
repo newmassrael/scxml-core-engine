@@ -858,15 +858,28 @@ declared part taken out of the invariant that proves everything (`formal/verdict
 (docs/adr/0217): z3 is bounded by a count of its work, `rlimit`, declared in tlapm's own syntax, `SMTT("rN")` (N units of
 3,000,000 of z3's resource count; `USE SMTT("rN")` for every obligation of a module, `BY SMTT("rN")` for one step), and
 an obligation that declares none is given 10 units by the judge; each line reports the most work z3 spent on an
-obligation against its bound. The default methods
-are `smt,zenon`, each ended by a bound of its own; Isabelle is tried where a proof names it. A wall-clock guard
+obligation against its bound. A theorem may declare its bound once, `"budget": {"smt": "rN"}`, which the skeleton
+prints as `USE SMTT("rN"), Zenon` in every module it writes, so it is a part of each module's key (docs/adr/0221,
+D3). The default methods are `smt,zenon`, each ended by a bound of its own; Isabelle is tried where a proof names it. A wall-clock guard
 (`--guard <seconds>`, 4 hours by default) ends a run that never ends, and a run it ends, like an obligation a clock of
 tlapm's own ended, is undecided (`formal/tool-undecided`, exit 15), never a failure of a proof. A module whose every obligation was
 proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
-everything it reads and is not run again. `sce-build/tests/fixtures/formal_theorems` is a manifest with one theorem,
-whose runs the formal-models gate judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves its theorem
-with the pinned TLAPS and reads every printed skeleton with SANY, the two tests of `sce-build/tests/formal_judge.rs` that
-need TLAPS, run by name. No theorem of docs/formal is declared yet.
+everything it reads and is not run again.
+
+A part of a theorem's invariant may range over a set, `{"name": "P", "over": {"name": "j", "set": "S"}}`, its
+conjunct `\A j \in S : P(j)`: each such part is proved at a new element of the set (`ASSUME NEW j \in S PROVE
+P(j)'`), from the parts over that set before the step, and their quantifier assembled from those cells. The type
+invariant may be declared by its parts, `{"name": "TypeOK", "parts": ["TV1", ..]}`, a cell for each, every leaf
+keeping each definition. The invariant is defined as its entry reads it, `TypeOK /\ C1 /\ .. /\ \A x \in S : P1(x) /\
+..`, the parts of no argument first and the parts over one set together, and a type invariant by its parts as their
+conjunction; the judge compares the words of each definition with the entry and refuses any other shape before tlapm
+runs (`formal/declaration`, docs/adr/0221).
+
+`sce-build/tests/fixtures/formal_theorems` is a manifest of two models with a theorem each (`Mutex`, and `Links`,
+whose theorem has parts over a set, a type invariant by its parts and a budget), whose runs the formal-models gate
+judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves the theorems with the pinned TLAPS and
+reads every printed skeleton with SANY, the tests of `sce-build/tests/formal_judge.rs` that need TLAPS, run by name.
+No theorem of docs/formal is declared yet.
 
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
