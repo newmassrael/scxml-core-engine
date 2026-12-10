@@ -45,11 +45,12 @@
 //! No clock decides an obligation (docs/adr/0217). z3 is bounded by its
 //! count of work (its `rlimit`), which a proof declares in tlapm's own
 //! syntax, `SMTT("rN")` (`USE` for every obligation of a module, `BY` for
-//! one step), and which an obligation that declares none is given by the
-//! judge ([`DEFAULT_RLIMIT`]) on the command line of tlapm's solver
-//! ([`solver_command`]); the count z3 spent on each obligation is read back
-//! and reported beside its bound. The default
-//! methods are the two whose every run ends by a bound of its own
+//! one step; a theorem's declared budget is printed as that `USE` in every
+//! module of its skeleton, docs/adr/0221, D3, so it is a part of each
+//! module's text and of its key), and which an obligation that declares none
+//! is given by the judge ([`DEFAULT_RLIMIT`]) on the command line of tlapm's
+//! solver ([`solver_command`]); the count z3 spent on each obligation is read
+//! back and reported beside its bound. The default methods are the two whose every run ends by a bound of its own
 //! ([`DEFAULT_METHODS`]); tlapm's own timeouts are stretched past the judge's
 //! wall-clock guard ([`stretch`]), which ends a run that never ends. A run the
 //! guard ended, and an obligation a clock ended, are undecided (tool), never a
@@ -2102,6 +2103,51 @@ mod tests {
             key,
             key_of(&pin("1.6.0"), "b", &library(base), "Top", Some("apalache"))
         );
+    }
+
+    /// The key of each module of the skeleton of a theorem that declares the
+    /// budget `budget`, or none.
+    fn budgeted_keys(budget: Option<&str>) -> Vec<Key> {
+        let mut declared = serde_json::json!({
+            "module": "MutexProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "parts": ["Owner"]},
+            "type_invariant": "TypeOK",
+            "actions": [{"name": "Acquire"}],
+            "assumptions": {"module": "MutexAssumptions", "facts": ["Assumptions"]},
+            "without": "Owner"
+        });
+        if let Some(smt) = budget {
+            declared["budget"] = serde_json::json!({ "smt": smt });
+        }
+        let theorem: Theorem = serde_json::from_value(declared).expect("a theorem");
+        let skeleton = tlaps_skeleton::print("Mutex", &theorem, &["lock".to_string()]);
+        let mut library = Library::default();
+        library.add("Mutex", "---- MODULE Mutex ----\nVARIABLE lock\n====\n");
+        let library = with_skeleton(&library, &skeleton);
+        skeleton
+            .modules
+            .iter()
+            .map(|(module, _)| key_of(&pin("1.6.0"), "b", &library, module, None))
+            .collect()
+    }
+
+    /// Turns red if a declared budget leaves the key of a module of the
+    /// skeleton where it was, so a record proved under one bound of z3's
+    /// work is reused under another, or if the same budget does not give
+    /// the same keys (docs/adr/0221, D3; docs/adr/0169, D6).
+    #[test]
+    fn a_declared_budget_moves_the_key_of_every_module_of_the_skeleton() {
+        let none = budgeted_keys(None);
+        let five = budgeted_keys(Some("r5"));
+        let six = budgeted_keys(Some("r6"));
+        assert_eq!(five, budgeted_keys(Some("r5")));
+        assert_eq!(none.len(), 3, "a base, a step and the top module");
+        assert_eq!(five.len(), none.len());
+        for (at, ((five, none), six)) in five.iter().zip(&none).zip(&six).enumerate() {
+            assert_ne!(five, none, "module {at}");
+            assert_ne!(five, six, "module {at}");
+        }
     }
 
     /// Turns red if a module that reads Apalache through another is not

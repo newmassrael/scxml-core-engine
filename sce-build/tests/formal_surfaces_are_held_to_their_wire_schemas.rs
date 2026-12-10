@@ -225,6 +225,57 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
         v["models"][0]["theorems"][0]["hints"]["stuttering"] =
             serde_json::json!({"facts": ["L1, L2"]});
     });
+    // docs/adr/0221: parts over a set, a type invariant by its parts and a
+    // budget of z3's work.
+    let mut by_parts = theorem.clone();
+    by_parts[0]["invariant"]["parts"] = serde_json::json!([
+        "Safe",
+        {"name": "Each", "over": {"name": "j", "set": "Procs"}}
+    ]);
+    by_parts[0]["type_invariant"] = serde_json::json!({"name": "TypeOK", "parts": ["TA", "TB"]});
+    by_parts[0]["budget"] = serde_json::json!({"smt": "r5"});
+    let mut parted = whole.clone();
+    parted["models"][0]["theorems"] = by_parts.clone();
+    let found = errors(&schema, &parted);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a theorem by parts the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a part over a set that names no set", &|v| {
+        v["models"][0]["theorems"] = by_parts.clone();
+        v["models"][0]["theorems"][0]["invariant"]["parts"][1]["over"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("set");
+    });
+    refused("a part declared as an object over nothing", &|v| {
+        v["models"][0]["theorems"] = by_parts.clone();
+        v["models"][0]["theorems"][0]["invariant"]["parts"][1] =
+            serde_json::json!({"name": "Each"});
+    });
+    refused("a type invariant by no parts", &|v| {
+        v["models"][0]["theorems"] = by_parts.clone();
+        v["models"][0]["theorems"][0]["type_invariant"]["parts"] = serde_json::json!([]);
+    });
+    refused("a type invariant as an object of no parts", &|v| {
+        v["models"][0]["theorems"] = by_parts.clone();
+        v["models"][0]["theorems"][0]["type_invariant"] = serde_json::json!({"name": "TypeOK"});
+    });
+    for (what, smt) in [
+        ("a budget of no unit", "5"),
+        ("a budget of none", "r0"),
+        ("a budget not in units", "r5.5"),
+    ] {
+        refused(what, &|v| {
+            v["models"][0]["theorems"] = by_parts.clone();
+            v["models"][0]["theorems"][0]["budget"] = serde_json::json!({ "smt": smt });
+        });
+    }
+    refused("an unknown key of a budget", &|v| {
+        v["models"][0]["theorems"] = by_parts.clone();
+        v["models"][0]["theorems"][0]["budget"] = serde_json::json!({"smt": "r5", "zenon": 9});
+    });
     refused("types that are no name", &|v| {
         v["models"][0]["inductive"] = inductive.clone();
         v["models"][0]["inductive"][0]["types"] = serde_json::json!("Typed, Other");
