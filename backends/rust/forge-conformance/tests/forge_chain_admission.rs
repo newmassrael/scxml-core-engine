@@ -111,10 +111,11 @@ fn place(v: &Value) -> usize {
         .expect("a place")
 }
 
-/// The identity of an entry by its header: the flags Z and M left out, as the
-/// chain's admission reads it.
+/// The identity of an entry by its header, whole: the flag Z left out and the
+/// mark M among its bits, as the chain's admission reads it (docs/adr/0199,
+/// amendment of 2026-12-10).
 fn identity(header: u8) -> u8 {
-    header & 0x6f
+    header & 0x7f
 }
 
 /// Hold the entries `view` keeps to the last entry of each kept identity

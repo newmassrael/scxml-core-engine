@@ -1070,7 +1070,7 @@ fn read_of(
                     filters::to_upper_snake_case(f.id.clone())
                 )
             });
-            let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
+            let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()), &m.admission_sets);
             // docs/adr/0199, D2 and D4: the rules the chain's admission is
             // ruled by are a constant of the value's table, as its admission
             // is, which the admission names through `Self`.
@@ -2024,8 +2024,8 @@ mod tests {
                    max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M">
-      <sce:known id="0x1"/>
-      <sce:known id="0x2" repeat="refuse"/>
+      <sce:known id="0x1" mandatory="false"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>
     </sce:tlv-chain>"#;
 
     /// A chain is a row of its entry's table, scanned by the rule its layout
@@ -2093,8 +2093,8 @@ mod tests {
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    place="by-identity">
-      <sce:known id="0x1" keep="one"/>
-      <sce:known id="0x2" repeat="refuse" keep="two"/>
+      <sce:known id="0x1" mandatory="false" keep="one"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" keep="two"/>
     </sce:tlv-chain>"#;
         let why = NotATable(
             "the chain `extensions` places its parts by identity, which no table writes".into(),
@@ -2345,6 +2345,7 @@ mod tests {
         pick.codec_arm_documents = vec![crate::forge::generator::ArmDocument {
             value: Some(0x02),
             document_name: "inner".into(),
+            presents_nothing: false,
         }];
         pick.rust_laid_out = false;
         let field = r#"<sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;

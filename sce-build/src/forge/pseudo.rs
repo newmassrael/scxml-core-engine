@@ -303,6 +303,7 @@
 //!   codec <name> endian <e> [input-length <n>] [encode-may-fail]
 //!     admission-set <name> unknown-mandatory <refuse|read-past> reserved <refuse|read>
 //!       unread-body <refuse|read-past>
+//!       body <chain> <id> codec <alias> (one per body the set reads, nested)
 //!     flag-input <name> width <n>
 //!     field <id>: <type> at byte <n> [bit <n>] size <bit-size>
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
@@ -311,8 +312,8 @@
 //!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
 //!       admit-reserved <carrier>.<flag> value <v> (after admit)
 //!       admit-place by-identity (after admit and admit-reserved)
-//!       known <id> repeat <last|refuse> [keep <field>] [feature <name>] [body <alias>]
-//!         (one per identity, after admit)
+//!       known <id> mandatory <true|false> repeat <last|refuse> [keep <field>]
+//!         [feature <name>] [body <alias>] (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       fixed <v>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
@@ -5308,6 +5309,18 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
                     "read-past"
                 },
             ));
+            // Each body the set reads by a codec of its own, under the set
+            // (docs/adr/0199, amendment of 2026-12-10).
+            out.nested(|out| {
+                for body in &set.bodies {
+                    out.line(&format!(
+                        "body {} {} codec {}",
+                        word(&body.chain),
+                        crate::source_literal::as_written(&body.id_text, body.id),
+                        word(&body.codec)
+                    ));
+                }
+            });
         }
         for fi in &m.flag_inputs {
             out.line(&format!("flag-input {} width {}", text(&fi.name), fi.width));
@@ -5704,18 +5717,20 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             if admission.place_by_identity {
                 out.line("admit-place by-identity");
             }
-            // Each optional part of an identity after its repeat, in one
-            // order: the field it is kept in, its build feature and the
-            // codec its body is read by (docs/adr/0180 D6, docs/adr/0199 D3
-            // and D4).
+            // Each identity whole, its id and the mandatory mark its entries
+            // bear (docs/adr/0199, amendment of 2026-12-10), then its repeat,
+            // then each optional part in one order: the field it is kept in,
+            // its build feature and the codec its body is read by
+            // (docs/adr/0180 D6, docs/adr/0199 D3 and D4).
             for known in &admission.known {
                 // Each a value in the middle of the line, spelled as one word.
                 let part = |keyword: &str, value: Option<&str>| {
                     value.map_or_else(String::new, |value| format!(" {keyword} {}", word(value)))
                 };
                 out.line(&format!(
-                    "known {} repeat {}{}{}{}",
+                    "known {} mandatory {} repeat {}{}{}{}",
                     crate::source_literal::as_written(&known.id_text, known.id),
+                    known.mandatory,
                     match known.repeat {
                         TlvRepeat::Last => "last",
                         TlvRepeat::Refuse => "refuse",

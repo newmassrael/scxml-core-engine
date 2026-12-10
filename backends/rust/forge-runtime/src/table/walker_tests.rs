@@ -2212,10 +2212,12 @@ const EXTS_SCAN: ChainScanTable = ChainScanTable::new(
 );
 
 /// What the chain admits: the identity 1 once, the identity 2 as often as it
-/// comes, and no other identity marked mandatory.
+/// comes, neither marked mandatory, and no other identity marked mandatory.
+/// An identity is the low seven bits of the header, the mark, bit 6, among
+/// them (docs/adr/0199, amendment of 2026-12-10).
 const EXTS_ADMIT: ChainAdmit = ChainAdmit::new(
     &[(1, Repeat::Refuse), (2, Repeat::Last)],
-    Span::range(0, 6),
+    Span::range(0, 7),
     Span::range(6, 1),
 );
 
@@ -2618,7 +2620,7 @@ fn a_views_table_judges_by_the_set_its_hook_chooses_and_hands_it_the_refusal() {
         Some((
             EXTS_SITE,
             RefusedEntry {
-                identity: 5,
+                identity: 0x45,
                 mandatory: true,
                 why: Refusal::UnknownMandatory,
             }

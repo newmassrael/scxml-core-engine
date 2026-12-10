@@ -602,12 +602,14 @@ class Field:
     after_key: dict[str, int] = field(default_factory=dict)
     #: Of a chain that states which entries it admits (docs/adr/0173 decision
     #: 5): the one-bit flag of its kind's carrier that marks an entry
-    #: mandatory, and each kind it knows with what a second entry of it does
-    #: (`last` or `refuse`). It says nothing of the wire: the frame is the
-    #: one the peer sent, which the decode reads whole; it is what a
-    #: participant's read shows of it ([`Field.participant`]).
+    #: mandatory, and each identity it knows, whole, its kind with the flag
+    #: clear and the mark its entries bear (docs/adr/0199, amendment of
+    #: 2026-12-10), with what a second entry of it does (`last` or
+    #: `refuse`). It says nothing of the wire: the frame is the one the peer
+    #: sent, which the decode reads whole; it is what a participant's read
+    #: shows of it ([`Field.participant`]).
     mandatory: tuple[str, str] | None = None
-    known: dict[int, str] = field(default_factory=dict)
+    known: dict[tuple[int, bool], str] = field(default_factory=dict)
     #: Of a field aligned to a DMA burst: the byte it starts at, up to which
     #: the encode writes zeros and which the decode skips to unread.
     aligned_at: int | None = None
@@ -658,23 +660,26 @@ class Field:
         """What a participant's read of this chain's `entries` shows its hook
         (docs/adr/0173 decision 5): the place of each entry it is shown, and
         the place of the entry that refuses the frame, or `None`. An entry's
-        identity is its kind with the mandatory flag clear. An entry of a kind
-        the chain knows is shown, and refuses the frame where it repeats a
-        kind whose repeat is `refuse`; one of a kind it does not know refuses
-        the frame where the flag marks it mandatory and is read past unshown
-        where it does not. Nothing is read past a refusal."""
+        identity is whole: its kind with the mandatory flag clear, and that
+        flag (docs/adr/0199, amendment of 2026-12-10). An entry of an identity
+        the chain knows is shown, and refuses the frame where it repeats an
+        identity whose repeat is `refuse`; one of an identity it does not
+        know, a known kind whose flag is not the mark its identity states
+        among them, refuses the frame where the flag marks it mandatory and is
+        read past unshown where it does not. Nothing is read past a refusal."""
         carrier, flag = self.mandatory
         mark = self.child.flag(carrier, flag)
         # A kind that is a whole carrier holds the mark, which an identity has
         # clear; a kind that is one flag of it does not.
         whole = not self.entry_id.partition(".")[2]
         shown: list[int] = []
-        seen: set[int] = set()
+        seen: set[tuple[int, bool]] = set()
         for place, entry in enumerate(entries):
-            identity = self.kind_of(entry)
+            kind = self.kind_of(entry)
             if whole:
-                identity &= ~(1 << mark.bit)
+                kind &= ~(1 << mark.bit)
             mandatory = (entry[carrier] >> mark.bit) & 1
+            identity = (kind, bool(mandatory))
             repeat = self.known.get(identity)
             if repeat is None:
                 if mandatory:
@@ -1488,23 +1493,28 @@ def read_held(
     flag its import dispatches it by (`<sce:variant-dispatch>`)."""
     id = node.get("id")
     after_key: dict[str, int] = {}
-    known: dict[int, str] = {}
+    known: dict[tuple[int, bool], str] = {}
     for child_node in node:
         if (kind == "tlv-chain" and child_node.tag == f"{SCE}entry-flag-bind"
                 and set(child_node.attrib) == {"input", "previous-entry-id"}):
             after_key[child_node.get("input")] = int(child_node.get("previous-entry-id"), 0)
         elif (kind == "tlv-chain" and child_node.tag == f"{SCE}known"
-                and set(child_node.attrib) <= {"id", "repeat", "keep"}):
+                and set(child_node.attrib) <= {"id", "mandatory", "repeat", "keep"}):
             identity = int(child_node.get("id"), 0)
             repeat = child_node.get("repeat", "last")
-            if repeat not in ("last", "refuse") or identity in known:
+            if repeat not in ("last", "refuse") or any(k == identity for k, _ in known):
                 raise Unread(f"{stem}: `{id}` knows the kind {identity} as {repeat!r}")
+            # docs/adr/0199, amendment of 2026-12-10: every known kind states
+            # the mark its entries bear, a bit of the identity the chain knows.
+            marked = child_node.get("mandatory")
+            if marked not in ("true", "false"):
+                raise Unread(f"{stem}: `{id}` knows the kind {identity} marked {marked!r}")
             # The field the view keeps the entry in (docs/adr/0180 D6) is no
             # part of the decoded value the cases state.
             keep = child_node.get("keep")
             if keep is not None and not keep.strip().isidentifier():
                 raise Unread(f"{stem}: `{id}` keeps the kind {identity} in {keep!r}")
-            known[identity] = repeat
+            known[(identity, marked == "true")] = repeat
         else:
             raise Unread(f"{stem}: `{id}` holds <{child_node.tag}>, which is not read yet")
     alias = node.get("type")
@@ -4056,7 +4066,8 @@ FIXTURES = {
              "a kind the chain does not know, marked mandatory: the participant refuses the "
              "frame there"),
             ({"kind": 7, "extensions": [{"header": 0x11, "value": 4}], "trailer": 9},
-             "a known kind marked mandatory is shown"),
+             "a known kind marked mandatory, where its identity states it is not: an "
+             "identity the chain does not know, so the participant refuses the frame there"),
             ({"kind": 7, "extensions": [{"header": 0x82, "value": 1},
                                         {"header": 0x81, "value": 2},
                                         {"header": 0x02, "value": 3}], "trailer": 9},

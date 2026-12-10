@@ -11502,7 +11502,7 @@ fn parse_tlv_admission(
                 "id",
                 raw,
                 "an unsigned integer (decimal, 0x or 0b): an identity the chain's entry-id \
-                 holds, with the mandatory flag clear",
+                 holds, with the mandatory flag clear, which `mandatory` states",
             ));
         };
         let repeat = match child.attribute("repeat").map(str::trim) {
@@ -11566,6 +11566,35 @@ fn parse_tlv_admission(
                 ));
             }
         };
+        // docs/adr/0199, amendment of 2026-12-10: the mandatory mark the
+        // identity's entries bear, a bit of the identity the chain knows, which
+        // every `<sce:known>` states: a document states what its chain declares.
+        let mandatory = match child.attribute("mandatory").map(str::trim) {
+            None => {
+                return Err(located(
+                    child,
+                    doc_name,
+                    ValidationError::MissingAttribute {
+                        element: format!("<sce:known id='{}'>", raw.trim()),
+                        attr: "mandatory".into(),
+                    },
+                ));
+            }
+            Some("true") => true,
+            Some("false") => false,
+            Some(other) => {
+                return Err(located(
+                    child,
+                    doc_name,
+                    ValidationError::InvalidAttribute {
+                        element: format!("<sce:known id='{}'>", raw.trim()),
+                        attr: "mandatory".into(),
+                        value: other.to_string(),
+                        allowed: vec!["true".into(), "false".into()],
+                    },
+                ));
+            }
+        };
         // docs/adr/0199, D7: a placed chain's parts name each identity's
         // place by the field its view keeps the entry in.
         if place_by_identity && keep.is_none() {
@@ -11581,6 +11610,7 @@ fn parse_tlv_admission(
             keep,
             feature,
             body,
+            mandatory,
             line: Some(row_of(child)),
         });
     }
@@ -11713,8 +11743,10 @@ fn parse_tlv_reserved(
 
 /// The admission sets a codec document names (`<sce:admission-set>`, docs/adr/0199, D1), children
 /// of its root, in the order it names them: each a name in a build feature's grammar, distinct
-/// within the document, and three rules, each one of two values, its default the document's
-/// admission of docs/adr/0173 decision 5.
+/// within the document, three rules, each one of two values, its default the document's
+/// admission of docs/adr/0173 decision 5, and the known identities whose body it reads by a codec
+/// of its own (`<sce:body>`, amendment of 2026-12-10), each named once, judged against the
+/// document's chains and imports once they are read (`validate_admission_set_bodies`).
 fn parse_admission_sets(
     root: &roxmltree::Node,
     doc_name: &str,
@@ -11763,15 +11795,103 @@ fn parse_admission_sets(
                 },
             )),
         };
+        let bodies = parse_set_bodies(&node, doc_name, name)?;
         sets.push(crate::forge::model::AdmissionSetDecl {
             name: name.to_string(),
             refuse_unknown_mandatory: rule("unknown-mandatory", "refuse", "read-past", true)?,
             refuse_reserved: rule("reserved", "refuse", "read", false)?,
             refuse_unread_body: rule("unread-body", "refuse", "read-past", false)?,
+            bodies,
             line: Some(row_of(&node)),
         });
     }
     Ok(sets)
+}
+
+/// The bodies the admission set `set`, the element `node`, reads by a codec of its own
+/// (`<sce:body chain="..." id="..." codec="..."/>`, docs/adr/0199, amendment of 2026-12-10), in
+/// the order it names them: each names a chain of the document by its id, an identity as the
+/// chain's `<sce:known id>` states it and the alias of a codec import, all three required, and no
+/// two name one identity of one chain.
+fn parse_set_bodies(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    set: &str,
+) -> Result<Vec<crate::forge::model::SetBodyDecl>, Located<ForgeError>> {
+    let is_ident = crate::scxml_identifier::is_code_identifier;
+    let mut bodies: Vec<crate::forge::model::SetBodyDecl> = Vec::new();
+    for child in sce_children(node, "body") {
+        let element = format!("<sce:body> of <sce:admission-set name='{set}'>");
+        let required = |attr: &str| {
+            child.attribute(attr).map(str::trim).ok_or_else(|| {
+                located(
+                    &child,
+                    doc_name,
+                    ValidationError::MissingAttribute {
+                        element: element.clone(),
+                        attr: attr.into(),
+                    },
+                )
+            })
+        };
+        let refuse = |attr: &str, value: &str, rule: &str| {
+            located(
+                &child,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: element.clone(),
+                    attr: attr.into(),
+                    value: value.to_string(),
+                    rule: rule.into(),
+                },
+            )
+        };
+        let chain = required("chain")?;
+        if !is_ident(chain) {
+            return Err(refuse(
+                "chain",
+                chain,
+                "a non-empty identifier: the id of the document's <sce:tlv-chain> that knows \
+                 the identity",
+            ));
+        }
+        let raw = required("id")?;
+        let Some(id) = parse_int_u64(raw) else {
+            return Err(refuse(
+                "id",
+                raw,
+                "an unsigned integer (decimal, 0x or 0b): the identity as the chain's \
+                 <sce:known id> states it",
+            ));
+        };
+        let codec = required("codec")?;
+        if !is_ident(codec) {
+            return Err(refuse(
+                "codec",
+                codec,
+                "a non-empty identifier: the alias of the imported codec the body is read by",
+            ));
+        }
+        if bodies
+            .iter()
+            .any(|body| body.chain == chain && body.id == id)
+        {
+            return Err(refuse(
+                "id",
+                raw,
+                "an identity no other <sce:body> of the set names of the same chain: a set \
+                 reads a body by one codec",
+            ));
+        }
+        bodies.push(crate::forge::model::SetBodyDecl {
+            chain: chain.to_string(),
+            id,
+            id_text: raw.to_string(),
+            codec: codec.to_string(),
+            line: Some(row_of(&child)),
+        });
+    }
+    Ok(bodies)
 }
 
 /// The most identities one chain's admission knows: the width of the set its

@@ -1296,7 +1296,8 @@ pub(super) fn chain_notes_local(chain: &str) -> String {
 }
 
 /// A field a view keeps the entry of a known identity of one of its chains in
-/// (`keep="<field>"`, docs/adr/0180, D6): its name, the identity, and the
+/// (`keep="<field>"`, docs/adr/0180, D6): its name, the identity, whole, as the
+/// chain's admission knows it (docs/adr/0199, amendment of 2026-12-10), and the
 /// entry's view, by its unit's module as a table's row names it. The field is
 /// a `Maybe` of the entry ([`Self::ty`]), which holds the last entry of the
 /// identity the chain holds, and none where it holds none.
@@ -1323,6 +1324,7 @@ impl KeptField {
 pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<KeptField> {
     let BitSize::TlvChain {
         admission: Some(admission),
+        entry_id: Some(identifier),
         ..
     } = &chain.bit_size
     else {
@@ -1332,6 +1334,13 @@ pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<
     let Some(import) = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == "codec")
+    else {
+        return Vec::new();
+    };
+    // Each identity whole, as the chain's admission knows it and the view's
+    // read compares it (docs/adr/0199, amendment of 2026-12-10); an admission
+    // that does not resolve is refused before anything is printed.
+    let Ok(spans) = super::resolve_chain_admission(identifier, admission, &import.codec_fields)
     else {
         return Vec::new();
     };
@@ -1347,7 +1356,7 @@ pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<
             let keep = known.keep.as_ref()?;
             Some(KeptField {
                 id: codec_field_local_name(keep, crate::generator::Language::Rust),
-                identity: known.id,
+                identity: spans.whole(known.id, known.mandatory),
                 entry: entry.clone(),
                 feature: known.feature.clone(),
             })
@@ -1756,8 +1765,15 @@ impl ChainScanPlan {
 
     /// What the template prints the chain's `static` named `name` from, its
     /// entries shown at the chain field `site.1` of the codec whose document
-    /// name is `site.0` (docs/adr/0130).
-    pub(super) fn context(&self, name: &str, site: (&str, &str)) -> serde_json::Value {
+    /// name is `site.0` (docs/adr/0130), that document naming the admission
+    /// sets `sets`, whose bodies the chain's rules read from the byte its own
+    /// do (docs/adr/0199, amendment of 2026-12-10).
+    pub(super) fn context(
+        &self,
+        name: &str,
+        site: (&str, &str),
+        sets: &[crate::forge::model::AdmissionSetDecl],
+    ) -> serde_json::Value {
         let end = if self.flag { "Flag" } else { "Frame" };
         let depth = self
             .depth
@@ -1788,8 +1804,10 @@ impl ChainScanPlan {
                 })
                 .collect();
             // What the chain adds to the identities it knows (docs/adr/0199,
-            // D2 and D4), where it adds anything: its reserved value and the
-            // read of each body a codec reads.
+            // D2 and D4), where it adds anything: its reserved value, the read
+            // of each body a codec its document names reads, and the byte a
+            // body starts at, which a set that reads a body of the chain by a
+            // codec of its own reads from too (amendment of 2026-12-10).
             let bodies: Vec<serde_json::Value> = spans
                 .known
                 .iter()
@@ -1802,7 +1820,12 @@ impl ChainScanPlan {
                     })
                 })
                 .collect();
-            let rules = (spans.reserved.is_some() || !bodies.is_empty()).then(|| {
+            let set_reads = sets
+                .iter()
+                .flat_map(|set| &set.bodies)
+                .any(|body| body.chain == site.1);
+            let reads = !bodies.is_empty() || set_reads;
+            let rules = (spans.reserved.is_some() || reads).then(|| {
                 let rules = format!("{}_RULES", name.trim_end_matches("_SCAN"));
                 serde_json::json!({
                     "name": rules,
@@ -1812,6 +1835,7 @@ impl ChainScanPlan {
                         "width": reserved.width,
                         "value": format!("{:#x}", reserved.value),
                     })),
+                    "reads": reads,
                     "body_at": spans.body_at.unwrap_or(0),
                     "bodies": bodies,
                 })
@@ -1887,8 +1911,11 @@ pub(super) fn admission_set_name(set: &str) -> String {
 
 /// The `static` of each admission set the document of `m` names
 /// (docs/adr/0199, D1), in the order it names them: the set a hook hands a
-/// read of a chain that states its admission. Empty where it names none.
-pub(super) fn admission_set_items(m: &CodecModel) -> String {
+/// read of a chain that states its admission, each body it reads by a codec of
+/// its own (amendment of 2026-12-10) a read printed before it. `imports` are
+/// the document's imports, those it names only as a body's codec among them.
+/// Empty where it names none.
+pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> String {
     m.admission_sets
         .iter()
         .map(|set| {
@@ -1899,14 +1926,52 @@ pub(super) fn admission_set_items(m: &CodecModel) -> String {
                     otherwise
                 }
             };
+            let mut reads = String::new();
+            let mut bodies = Vec::new();
+            for body in &set.bodies {
+                // The validator refuses a body of no identity a chain knows or
+                // of no codec import before anything is printed.
+                let Some(read) = set_body_read(m, imports, body) else {
+                    continue;
+                };
+                let name = set_body_read_name(&m.name, &body.chain, read.id, &set.name);
+                reads.push_str(&format!(
+                    "/// The read of the body of an entry of the identity {id:#x} the chain `{field}`\n\
+                     /// knows, by `{alias}`, in the admission set `{set}` (docs/adr/0199,\n\
+                     /// amendment of 2026-12-10).\n\
+                     fn {name}(reader: &mut {RUNTIME_CODEC}::SceReader<'_>) {{\n    \
+                         let _ = {view}::read(reader);\n\
+                     }}\n\n",
+                    id = read.id,
+                    field = body.chain,
+                    alias = body.codec,
+                    set = set.name,
+                    view = read.view,
+                ));
+                bodies.push(format!(
+                    "{RUNTIME_CODEC}::SetBody {{ site: {site}, id: {id:#x}, codec: \"{codec}\", read: {name} }}",
+                    site = chain_site_name(&m.name, &body.chain),
+                    id = read.id,
+                    codec = read.document,
+                ));
+            }
+            let bodies = if bodies.is_empty() {
+                "&[]".to_string()
+            } else {
+                format!(
+                    "&[\n        {},\n    ]",
+                    bodies.join(",\n        ")
+                )
+            };
             format!(
-                "/// The admission set `{name}` of the document (docs/adr/0199, D1): an\n\
+                "{reads}/// The admission set `{name}` of the document (docs/adr/0199, D1): an\n\
                  /// unknown mandatory entry {unknown}, the reserved value {reserved}, the\n\
                  /// bytes a known body leaves unread {unread}.\n\
                  pub static {item}: {RUNTIME_CODEC}::AdmissionSet = {RUNTIME_CODEC}::AdmissionSet {{\n    \
                      refuse_unknown_mandatory: {},\n    \
                      refuse_reserved: {},\n    \
-                     refuse_unread_body: {},\n\
+                     refuse_unread_body: {},\n    \
+                     bodies: {bodies},\n\
                  }};\n",
                 set.refuse_unknown_mandatory,
                 set.refuse_reserved,
@@ -1920,6 +1985,64 @@ pub(super) fn admission_set_items(m: &CodecModel) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What the read of a body an admission set reads by a codec of its own is
+/// printed from ([`set_body_read`]).
+struct SetBodyRead {
+    /// The identity, whole, as the chain's admission knows it.
+    id: u64,
+    /// The path of the view of the codec the body is read by.
+    view: String,
+    /// The name of that codec's document.
+    document: String,
+}
+
+/// The read of the body `body` of an admission set of `m` (docs/adr/0199,
+/// amendment of 2026-12-10): the identity, whole, its chain's admission knows,
+/// resolved as the chain's `ChainAdmit` is ([`super::resolve_chain_admission`]),
+/// and the view of the codec `imports` holds under the body's alias. `None`
+/// where the validator refuses the body.
+fn set_body_read(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    body: &crate::forge::model::SetBodyDecl,
+) -> Option<SetBodyRead> {
+    let chain = m.fields.iter().find(|f| f.id == body.chain)?;
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        entry_id: Some(identifier),
+        ..
+    } = &chain.bit_size
+    else {
+        return None;
+    };
+    let alias = crate::forge::codec_totality::child_alias(chain)?;
+    let entry = imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")?;
+    let spans = super::resolve_chain_admission(identifier, admission, &entry.codec_fields).ok()?;
+    let known = admission.known.iter().find(|known| known.id == body.id)?;
+    let codec = imports
+        .iter()
+        .find(|i| i.alias == body.codec && i.kind == "codec")?;
+    Some(SetBodyRead {
+        id: spans.whole(known.id, known.mandatory),
+        view: format!("{}::{}View", codec.module, codec.type_name),
+        document: codec.document_name.clone(),
+    })
+}
+
+/// The name of the function that reads the body of an entry of the known
+/// identity `id` of the chain field `field` of codec `codec` by the codec the
+/// admission set `set` names for it (docs/adr/0199, amendment of 2026-12-10):
+/// [`chain_body_read_name`], then `_by_{set}`.
+pub(super) fn set_body_read_name(codec: &str, field: &str, id: u64, set: &str) -> String {
+    format!(
+        "{}_by_{}",
+        chain_body_read_name(codec, field, id),
+        filters::to_upper_snake_case(set.to_string()).to_lowercase()
+    )
 }
 
 /// The name of the function that reads the body of an entry of the known
@@ -2315,8 +2438,9 @@ mod tests {
     }
 
     /// A chain that states which entries it admits reads them off the carrier
-    /// its flag is of: the identity, the header with the flag that ends the
-    /// chain and the mark cleared, its known identities ascending.
+    /// its flag is of: the identity, whole, the header with the flag that ends
+    /// the chain cleared and the mark among its bits, its known identities
+    /// ascending (docs/adr/0199, amendment of 2026-12-10).
     #[test]
     fn a_chains_admission_is_read_off_the_carrier_its_flag_is_of() {
         let chain = field_of("codec_chain_admit", "extensions");
@@ -2332,7 +2456,10 @@ mod tests {
                 admit: Some(AdmissionSpans {
                     carrier: "header".to_string(),
                     id_shift: 0,
-                    id_mask: 0x6f,
+                    // The header with the flag that ends the chain cleared, the
+                    // mark among its bits: the identity is whole.
+                    id_mask: 0x7f,
+                    stated_shift: 0,
                     mandatory: 4,
                     known: vec![
                         KnownSpan {
@@ -2380,6 +2507,51 @@ mod tests {
             chain_scan_plan(&chain, &entry.fields, 0),
             Err(ChainScanByType::AdmissionOfAnotherCarrier)
         );
+    }
+
+    /// docs/adr/0199, amendment of 2026-12-10: a chain whose document reads
+    /// none of its bodies has no rules, and one a set reads a body of by a
+    /// codec of its own is ruled, reading from the byte a body starts at, by
+    /// no codec its document names; a set's body of another chain rules none.
+    #[test]
+    fn a_chain_a_set_reads_a_body_of_is_ruled_from_the_byte_its_body_starts_at() {
+        let chain = field_of("codec_chain_admit", "extensions");
+        let entry = codec("codec_chain_admit_entry");
+        let plan = chain_scan_plan(&chain, &entry.fields, 0).expect("the chain is scanned");
+        let site = ("codec_chain_admit", "extensions");
+        let set = |chain: &str| crate::forge::model::AdmissionSetDecl {
+            name: "audit".to_string(),
+            refuse_unknown_mandatory: true,
+            refuse_reserved: false,
+            refuse_unread_body: true,
+            bodies: vec![crate::forge::model::SetBodyDecl {
+                chain: chain.to_string(),
+                id: 1,
+                id_text: "0x1".to_string(),
+                codec: "audit_body".to_string(),
+                line: None,
+            }],
+            line: None,
+        };
+        let context = plan.context("CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN", site, &[]);
+        assert!(context["admit"]["rules"].is_null(), "{context}");
+        let context = plan.context(
+            "CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN",
+            site,
+            &[set("elsewhere")],
+        );
+        assert!(context["admit"]["rules"].is_null(), "{context}");
+        let context = plan.context(
+            "CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN",
+            site,
+            &[set("extensions")],
+        );
+        let rules = &context["admit"]["rules"];
+        assert_eq!(rules["name"], "CODEC_CHAIN_ADMIT_EXTENSIONS_RULES");
+        assert_eq!(rules["reads"], true);
+        assert_eq!(rules["body_at"], 1);
+        assert_eq!(rules["bodies"], serde_json::json!([]));
+        assert!(rules["reserved"].is_null(), "{rules}");
     }
 
     /// Every reason a scan keeps its typed rule is named, each by its own words.

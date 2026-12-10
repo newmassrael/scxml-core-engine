@@ -26,6 +26,7 @@
 
 use core::marker::PhantomData;
 
+use crate::chain::BodyRead;
 use crate::codec::CodecError;
 use crate::reader::SceReader;
 
@@ -57,8 +58,10 @@ impl From<EntryRefused> for CodecError {
 /// The rules a chain that states which entries it admits is judged by, as one
 /// read chooses them (docs/adr/0199, D1): what an entry of an identity the
 /// chain does not know and marked mandatory does, whether an entry whose
-/// carrier holds the chain's reserved value is refused, and whether the bytes a
-/// known identity's body leaves unread are. A document names its sets
+/// carrier holds the chain's reserved value is refused, whether the bytes a
+/// known identity's body leaves unread are, and the codec the set reads a
+/// known identity's body by where it reads one by a codec of its own
+/// (amendment of 2026-12-10). A document names its sets
 /// (`<sce:admission-set>`), each a `static` of the codec's module, and a hook
 /// hands the read the one it chooses ([`ChainHook::admission`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +75,12 @@ pub struct AdmissionSet {
     /// The bytes a known identity's body leaves unread refuse the frame;
     /// otherwise they are read past.
     pub refuse_unread_body: bool,
+    /// The known identities whose body the set reads by a codec of its own,
+    /// each of a chain of the set's document, in place of the codec the
+    /// document names for it, if it names one (`<sce:body>` of an
+    /// `<sce:admission-set>`); empty for a set that reads every body by the
+    /// document's codec.
+    pub bodies: &'static [SetBody],
 }
 
 impl AdmissionSet {
@@ -83,7 +92,58 @@ impl AdmissionSet {
         refuse_unknown_mandatory: true,
         refuse_reserved: false,
         refuse_unread_body: false,
+        bodies: &[],
     };
+
+    /// The read of the body of an entry of the known identity `id` of the
+    /// chain at `site` this set names, if it names one.
+    #[inline]
+    pub fn body_of(&self, site: ChainSite, id: u64) -> Option<BodyRead> {
+        self.bodies
+            .iter()
+            .find(|body| body.id == id && body.site == site)
+            .map(|body| body.read)
+    }
+}
+
+/// A known identity whose body a set reads by a codec of its own
+/// (`<sce:body>` of an `<sce:admission-set>`, docs/adr/0199, amendment of
+/// 2026-12-10): the chain, the identity, whole, as the chain's admission knows
+/// it, the name of the codec's document and the read. The body is the bytes
+/// the chain's rules say it is, and the read is judged as the document's
+/// codec's would be: its refusal is the entry's, and the bytes it leaves
+/// unread are refused where the set refuses them.
+#[derive(Clone, Copy)]
+pub struct SetBody {
+    /// The chain whose identity it is.
+    pub site: ChainSite,
+    /// The identity, one the chain knows.
+    pub id: u64,
+    /// The name of the document of the codec the body is read by.
+    pub codec: &'static str,
+    /// The read of the body.
+    pub read: BodyRead,
+}
+
+impl PartialEq for SetBody {
+    /// Two are one where they read the same identity of the same chain by the
+    /// same codec: a read is a function, compared by the codec it reads and not
+    /// by its address, which a build may merge or split.
+    fn eq(&self, other: &Self) -> bool {
+        self.site == other.site && self.id == other.id && self.codec == other.codec
+    }
+}
+
+impl Eq for SetBody {}
+
+impl core::fmt::Debug for SetBody {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SetBody")
+            .field("site", &self.site)
+            .field("id", &self.id)
+            .field("codec", &self.codec)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for AdmissionSet {
@@ -112,11 +172,12 @@ pub enum Refusal {
 
 /// An entry a chain's admission refused, as the hook is handed it
 /// ([`ChainHook::refused`], docs/adr/0199, D5): its identity as the admission
-/// reads it, the flag that marks it mandatory clear; whether it was marked
-/// mandatory; and why it was refused.
+/// reads it, whole, the flag that marks it mandatory among its bits
+/// (amendment of 2026-12-10); whether it was marked mandatory; and why it was
+/// refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefusedEntry {
-    /// The entry's identity, the mandatory flag clear.
+    /// The entry's identity, whole, its mandatory flag as the entry holds it.
     pub identity: u64,
     /// Whether the entry was marked mandatory.
     pub mandatory: bool,

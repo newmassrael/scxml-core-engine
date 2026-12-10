@@ -74,6 +74,13 @@ const ADMITS: &str = r#"unknown-mandatory="refuse" mandatory-flag="header.M""#;
 const SETS: &str = r#"<sce:admission-set name="lenient" unknown-mandatory="read-past"/>
   <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse" unread-body="refuse"/>"#;
 
+/// docs/adr/0199, amendment of 2026-12-10: a set that reads the body of the
+/// identity 0x1 of the chain `exts` by the codec `zint_body` in place of the
+/// document's, and refuses the bytes it leaves unread.
+const AUDIT: &str = r#"<sce:admission-set name="audit" unread-body="refuse">
+    <sce:body chain="exts" id="0x1" codec="zint_body"/>
+  </sce:admission-set>"#;
+
 /// The codec `xml` parses to, its grammar first where the build runs it.
 fn parsed(xml: &str) -> CodecModel {
     match sce_build::forge::parser::parse_forge(xml, DocumentLabel::symmetric("push_message")) {
@@ -150,9 +157,9 @@ fn a_document_states_its_sets_and_a_chain_its_reserved_value_features_and_bodies
     let m = parsed(&chain(
         SETS,
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
-        r#"<sce:known id="0x1" body="zint_body"/>
-      <sce:known id="0x2" repeat="refuse" feature="transport-shm"/>
-      <sce:known id="0x3"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" feature="transport-shm"/>
+      <sce:known id="0x3" mandatory="false"/>"#,
     ));
     let sets: Vec<(&str, bool, bool, bool)> = m
         .admission_sets
@@ -205,7 +212,11 @@ fn a_document_states_its_sets_and_a_chain_its_reserved_value_features_and_bodies
 
 #[test]
 fn a_document_that_states_none_of_it_keeps_its_ast() {
-    let m = parsed(&chain("", ADMITS, r#"<sce:known id="0x1"/>"#));
+    let m = parsed(&chain(
+        "",
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
+    ));
     let ast = serde_json::to_value(&m).expect("the codec serializes");
     assert!(
         ast.get("admission_sets").is_none(),
@@ -216,6 +227,7 @@ fn a_document_that_states_none_of_it_keeps_its_ast() {
         "\"reserved\"",
         "\"feature\"",
         "\"body\"",
+        "\"bodies\"",
         "\"place_by_identity\"",
     ] {
         assert!(
@@ -223,6 +235,89 @@ fn a_document_that_states_none_of_it_keeps_its_ast() {
             "a chain that states none of docs/adr/0199 carries no {key}: {text}"
         );
     }
+    // The mark is a part of every known identity (amendment of 2026-12-10).
+    assert!(text.contains("\"mandatory\":false"), "{text}");
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: every `<sce:known>` states the
+/// mandatory mark its identity's entries bear, `true` or `false`.
+#[test]
+fn a_known_identity_states_the_mandatory_mark_its_entries_bear() {
+    let m = parsed(&chain(
+        "",
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="true"/>
+      <sce:known id="0x2" mandatory="false"/>"#,
+    ));
+    let marks: Vec<(u64, bool)> = admission(&m)
+        .known
+        .iter()
+        .map(|k| (k.id, k.mandatory))
+        .collect();
+    assert_eq!(marks, vec![(1, true), (2, false)]);
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: a `<sce:known>` that states no
+/// mandatory mark is refused: by the grammar where the build checks it, and
+/// by the parser, which names the element and the attribute, where it does
+/// not (`cargo test -p sce-build --no-default-features --test
+/// a_chain_is_admitted_by_a_set_its_reader_chooses`).
+///
+/// Turns red where `parse_tlv_admission` of `parser.rs` reads a missing
+/// `mandatory` as a default, or where the grammar's `known` element leaves
+/// it optional.
+#[test]
+fn a_known_identity_that_states_no_mark_is_refused() {
+    let refused = match sce_build::forge::parser::parse_forge(
+        &chain(
+            "",
+            ADMITS,
+            r#"<sce:known id="0x1" mandatory="false" repeat="refuse"/>"#,
+        ),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a known identity that states no mark must be refused"),
+    };
+    if cfg!(feature = "xsd") {
+        assert_eq!(
+            refused.diagnostic_payload().code.as_str(),
+            "xml/schema-validation"
+        );
+        return;
+    }
+    match refused.error {
+        ForgeError::Validation(boxed) => match *boxed {
+            ValidationError::MissingAttribute { element, attr } => {
+                assert_eq!(
+                    (element.as_str(), attr.as_str()),
+                    ("<sce:known id='0x1'>", "mandatory")
+                );
+            }
+            other => panic!("expected validation/missing-attribute, got {other:?}"),
+        },
+        other => panic!("expected a validation refusal, got {other:?}"),
+    }
+}
+
+/// A mark that is not `true` or `false` is refused: by the grammar where the
+/// build checks it, and by the parser, which names the attribute, where it
+/// does not.
+#[test]
+fn a_mark_that_is_no_word_it_takes_is_refused() {
+    let refused = match sce_build::forge::parser::parse_forge(
+        &chain("", ADMITS, r#"<sce:known id="0x1" mandatory="yes"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a mark that is no word it takes must be refused"),
+    };
+    let expected = if cfg!(feature = "xsd") {
+        "xml/schema-validation"
+    } else {
+        "validation/invalid-attribute"
+    };
+    assert_eq!(refused.diagnostic_payload().code.as_str(), expected);
 }
 
 #[test]
@@ -230,7 +325,7 @@ fn a_set_named_twice_is_refused() {
     let sets = r#"<sce:admission-set name="strict" reserved="refuse"/>
   <sce:admission-set name="strict"/>"#;
     match sce_build::forge::parser::parse_forge(
-        &chain(sets, ADMITS, r#"<sce:known id="0x1"/>"#),
+        &chain(sets, ADMITS, r#"<sce:known id="0x1" mandatory="false"/>"#),
         DocumentLabel::symmetric("push_message"),
     ) {
         Err(located) => match located.error {
@@ -257,7 +352,7 @@ fn a_set_named_twice_is_refused() {
 fn a_rule_of_a_set_that_is_no_word_it_takes_is_refused() {
     let sets = r#"<sce:admission-set name="strict" unread-body="maybe"/>"#;
     let refused = match sce_build::forge::parser::parse_forge(
-        &chain(sets, ADMITS, r#"<sce:known id="0x1"/>"#),
+        &chain(sets, ADMITS, r#"<sce:known id="0x1" mandatory="false"/>"#),
         DocumentLabel::symmetric("push_message"),
     ) {
         Err(located) => located,
@@ -311,7 +406,7 @@ fn a_reserved_flag_of_no_flag_of_the_carrier_or_a_value_past_it_is_refused() {
         let (element, attr, value, rule) = attribute_refusal(&chain(
             "",
             &format!(r#"{ADMITS} reserved-flag="{flag}" reserved-value="1""#),
-            r#"<sce:known id="0x1"/>"#,
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
         ));
         assert_eq!(element, "<sce:tlv-chain id='exts'>");
         assert_eq!((attr.as_str(), value.as_str()), ("reserved-flag", flag));
@@ -323,7 +418,7 @@ fn a_reserved_flag_of_no_flag_of_the_carrier_or_a_value_past_it_is_refused() {
     let (_, attr, value, rule) = attribute_refusal(&chain(
         "",
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0x10""#),
-        r#"<sce:known id="0x1"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
     ));
     assert_eq!((attr.as_str(), value.as_str()), ("reserved-value", "0x10"));
     assert_eq!(rule, "the flag 'header.ext_id' holds 4 bits (0..=15)");
@@ -334,7 +429,7 @@ fn a_known_identity_that_holds_the_reserved_value_is_refused() {
     let xml = chain(
         "",
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0b11""#),
-        r#"<sce:known id="0x1"/><sce:known id="0x3"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x3" mandatory="false"/>"#,
     );
     match validation(&xml) {
         ValidationError::CodecChainKnownIdOutsideIdentity { id, why, .. } => {
@@ -348,18 +443,34 @@ fn a_known_identity_that_holds_the_reserved_value_is_refused() {
     }
 }
 
-/// A value reserved of a flag outside the identity (here the mandatory mark,
-/// which an identity is read with clear) is held by no known identity, so it
-/// is refused of none.
+/// docs/adr/0199, amendment of 2026-12-10: the mandatory mark is a bit of the
+/// identity, whole, so a value reserved of it is held by each known identity
+/// that states that mark, which is refused, and by none that states the other.
+///
+/// Turns red where `resolve_chain_admission` of `generator.rs` judges the
+/// reserved value against the identity with its mark clear.
 #[test]
-fn a_value_reserved_outside_the_identity_refuses_no_known_identity() {
+fn a_value_reserved_of_the_mark_is_held_by_the_identities_that_state_it() {
+    let reserved = format!(r#"{ADMITS} reserved-flag="header.M" reserved-value="1""#);
     let xml = chain(
         SETS,
-        &format!(r#"{ADMITS} reserved-flag="header.M" reserved-value="1""#),
-        r#"<sce:known id="0x1"/><sce:known id="0x3"/>"#,
+        &reserved,
+        r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x3" mandatory="true"/>"#,
+    );
+    match validation(&xml) {
+        ValidationError::CodecChainKnownIdOutsideIdentity { id, why, .. } => {
+            assert_eq!(id, "0x3");
+            assert_eq!(why, "holds the value 1 the chain reserves of 'header.M'");
+        }
+        other => panic!("expected codec/chain-known-id-outside-identity, got {other:?}"),
+    }
+    let xml = chain(
+        SETS,
+        &reserved,
+        r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x3" mandatory="false"/>"#,
     );
     generated_in(&xml, &resources())
-        .unwrap_or_else(|e| panic!("a value reserved outside the identity generates: {e:?}"));
+        .unwrap_or_else(|e| panic!("a value no known identity holds generates: {e:?}"));
 }
 
 #[test]
@@ -385,7 +496,7 @@ fn a_body_is_read_by_a_codec_import_whose_decode_takes_no_input() {
             NO_BODY,
             "",
             ADMITS,
-            &format!(r#"<sce:known id="0x1" body="{body}"/>"#),
+            &format!(r#"<sce:known id="0x1" mandatory="false" body="{body}"/>"#),
         ));
         assert_eq!(element, "<sce:known id='0x1'>");
         assert_eq!((attr.as_str(), value.as_str()), ("body", body));
@@ -396,7 +507,7 @@ fn a_body_is_read_by_a_codec_import_whose_decode_takes_no_input() {
         &chain(
             SETS,
             ADMITS,
-            r#"<sce:known id="0x1" body="zint_body"/><sce:known id="0x2"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" body="zint_body"/><sce:known id="0x2" mandatory="false"/>"#,
         ),
         &resources(),
     )
@@ -436,7 +547,11 @@ fn late_carrier_fixture() -> PathBuf {
 fn a_body_of_an_entry_whose_carrier_is_not_its_first_field_is_refused() {
     let dir = late_carrier_fixture();
     let refused = generated_in(
-        &chain("", ADMITS, r#"<sce:known id="0x1" body="zint_body"/>"#),
+        &chain(
+            "",
+            ADMITS,
+            r#"<sce:known id="0x1" mandatory="false" body="zint_body"/>"#,
+        ),
         &dir,
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -479,7 +594,11 @@ const RUNTIME: &str = "::sce_forge_runtime::codec::";
 /// another set, or `codec.rs.jinja2` leaves out `admission_set_items`.
 #[test]
 fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
-    let code = flat_rust(&chain(SETS, ADMITS, r#"<sce:known id="0x1"/>"#));
+    let code = flat_rust(&chain(
+        SETS,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
+    ));
     for (name, rules) in [
         ("LENIENT", [false, false, false]),
         ("STRICT", [true, true, true]),
@@ -488,14 +607,18 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
         let said = format!(
             "pub static ADMISSION_{name}: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
              refuse_unknown_mandatory: {unknown}, refuse_reserved: {reserved}, \
-             refuse_unread_body: {unread}, }};"
+             refuse_unread_body: {unread}, bodies: &[], }};"
         );
         assert!(
             code.contains(&said),
             "the set is not printed as `{said}`:\n{code}"
         );
     }
-    let none = flat_rust(&chain("", ADMITS, r#"<sce:known id="0x1"/>"#));
+    let none = flat_rust(&chain(
+        "",
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
+    ));
     assert!(
         !none.contains("pub static ADMISSION_"),
         "a document that names no set prints one:\n{none}"
@@ -516,7 +639,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
         SETS,
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
-        r#"<sce:known id="0x1" body="zint_body"/><sce:known id="0x2"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body"/><sce:known id="0x2" mandatory="false"/>"#,
     ));
     for said in [
         format!(
@@ -527,7 +650,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         format!(
             "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
              &[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
-             {RUNTIME}Span {{ shift: 0, mask: 0x6f }}, {RUNTIME}Span::range(4, 1), )"
+             {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )"
         ),
         ".ruled(PUSH_MESSAGE_EXTS_RULES);".to_string(),
         format!("fn read_push_message_exts_body_0x1(reader: &mut {RUNTIME}SceReader<'_>) {{ let _ = "),
@@ -541,7 +664,11 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
     }
     // A chain that adds nothing to the identities it knows is ruled by nothing.
-    let plain = flat_rust(&chain(SETS, ADMITS, r#"<sce:known id="0x1"/>"#));
+    let plain = flat_rust(&chain(
+        SETS,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
+    ));
     assert!(
         !plain.contains("ChainRules") && !plain.contains(".ruled("),
         "a chain that reserves nothing and reads no body is ruled:\n{plain}"
@@ -560,8 +687,8 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
     let code = flat_rust(&chain(
         SETS,
         ADMITS,
-        r#"<sce:known id="0x1" keep="one_ext"/>
-      <sce:known id="0x2" feature="transport-shm" keep="shm_ext"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false" feature="transport-shm" keep="shm_ext"/>"#,
     ));
     for said in [
         format!(
@@ -579,6 +706,46 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
             "push_message does not print `{said}`:\n{code}"
         );
     }
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: the admission knows each identity
+/// whole, its mark one of its bits, ascending as the runtime checks them
+/// distinct by, and reads the identity off an entry with its mark; the view
+/// keeps an entry by its whole identity. Nothing else rules the chain: a
+/// mark is no rule apart from the identity it is a bit of.
+///
+/// Turns red where `resolve_chain_admission` of `generator.rs` leaves the
+/// mark out of the identity's span or `AdmissionSpans::whole` out of the
+/// identity, or where `kept_fields` of `rust_view.rs` keeps by the identity
+/// `<sce:known id>` states rather than whole.
+#[test]
+fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
+    let code = flat_rust(&chain(
+        SETS,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="true" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false" feature="transport-shm"/>
+      <sce:known id="0x3" mandatory="false" keep="three_ext"/>"#,
+    ));
+    for said in [
+        format!(
+            "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
+             &[#[cfg(feature = \"transport-shm\")] (0x2, {RUNTIME}Repeat::Last), \
+             (0x3, {RUNTIME}Repeat::Last), (0x11, {RUNTIME}Repeat::Last)], \
+             {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), );"
+        ),
+        "if _id == 0x11 { self.kept_one_ext.set(_e.clone()); }".to_string(),
+        "if _id == 0x3 { self.kept_three_ext.set(_e.clone()); }".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("ChainRules") && !code.contains(".ruled("),
+        "a chain that reserves nothing and reads no body is ruled:\n{code}"
+    );
 }
 
 /// The documents of the tree's fixtures that hold a chain, each by its file's
@@ -711,21 +878,85 @@ fn push_message_dir(xml: &str) -> PathBuf {
 /// `table_answers` of `rust_view.rs` answer no set.
 #[test]
 fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
-    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
-    let xml = chain(
+    let code = flat_rust_by_tables(&chain(
         SETS,
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
-        r#"<sce:known id="0x1" body="zint_body" keep="one_ext"/>
-      <sce:known id="0x2" feature="transport-shm" keep="shm_ext"/>"#,
-    );
-    let dir = push_message_dir(&xml);
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false" feature="transport-shm" keep="shm_ext"/>"#,
+    ));
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+    for said in [
+        format!(
+            "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
+             .reserving({RUNTIME}Span::range(0, 4), 0xf) \
+             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
+        ),
+        ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
+        format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
+        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
+        format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::admission(self, site));"),
+        format!("<Self as {RUNTIME}ChainHook<'f, {entry}>>::refused(self, site, refused);"),
+        format!(
+            "<H as PushMessageHook<'f>>::table_admission(self.0, entry, site) \
+             .unwrap_or(&{RUNTIME}AdmissionSet::DOCUMENT)"
+        ),
+        "<H as PushMessageHook<'f>>::table_refused(self.0, entry, site, refused);".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message's table does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+/// docs/adr/0199, amendment of 2026-12-10, on a view read by its table: a
+/// chain a set reads a body of is ruled by the table's rules, which read from
+/// the byte a body starts at and name no body its document reads, and the
+/// table keeps an entry by its whole identity.
+///
+/// Turns red where `read_of` of `rust_table.rs` loses the rules of a chain
+/// only a set reads a body of, where `chain_rules_new` prints no read for it,
+/// or where the table's `KeptEntry` names the identity with its mark clear.
+#[test]
+fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
+    let code = flat_rust_by_tables(&chain(
+        AUDIT,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="true" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false"/>"#,
+    ));
+    for said in [
+        format!(
+            "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
+             .reading(1, &[]);"
+        ),
+        ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
+        format!("{RUNTIME}KeptEntry {{ id: 0x11,"),
+        format!(
+            "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
+             codec: \"codec_zenoh_ext_zint\", read: read_push_message_exts_body_0x11_by_audit }}"
+        ),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message's table does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+/// What `xml` generates to for Rust with its views read by their tables
+/// (docs/adr/0180), its whitespace read as one space: a fresh directory holds
+/// it and the fixtures it imports, every codec cold.
+fn flat_rust_by_tables(xml: &str) -> String {
+    use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+    let dir = push_message_dir(xml);
     let document = dir.join("push_message.scxml").display().to_string();
     let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
     let generated = sce_build::compile_forge_with_imports(
-        &xml,
+        xml,
         DocumentLabel::symmetric("push_message"),
         Language::Rust,
         &dir,
@@ -752,29 +983,7 @@ fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
         code.contains("::sce_forge_runtime::table::TableType for PushMessageView"),
         "push_message's view is not read by its table:\n{code}"
     );
-    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
-    for said in [
-        format!(
-            "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
-             .reserving({RUNTIME}Span::range(0, 4), 0xf) \
-             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
-        ),
-        ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
-        format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
-        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
-        format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::admission(self, site));"),
-        format!("<Self as {RUNTIME}ChainHook<'f, {entry}>>::refused(self, site, refused);"),
-        format!(
-            "<H as PushMessageHook<'f>>::table_admission(self.0, entry, site) \
-             .unwrap_or(&{RUNTIME}AdmissionSet::DOCUMENT)"
-        ),
-        "<H as PushMessageHook<'f>>::table_refused(self.0, entry, site, refused);".to_string(),
-    ] {
-        assert!(
-            code.contains(&said),
-            "push_message's table does not print `{said}`:\n{code}"
-        );
-    }
+    code
 }
 
 /// Every backend but Rust, each with the options its generation names: Go
@@ -816,20 +1025,25 @@ fn refused_on(lang: Language, options: &ForgeCompileOptions, xml: &str) -> Strin
 }
 
 /// Each construct is named in the order the refusal reads them: a known
-/// identity's `feature`, then its `body`, then the chain's reserved value, and
-/// a document whose chains state no admission by its first set.
+/// identity's `feature`, then its `body`, then the chain's reserved value,
+/// and a document whose chains state no admission by its first set, a set
+/// that reads a body by a codec of its own among them.
 #[test]
 fn every_backend_but_rust_refuses_each_construct_by_name() {
     let feature = chain(
         "",
         ADMITS,
-        r#"<sce:known id="0x1" feature="transport-shm" body="zint_body"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" feature="transport-shm" body="zint_body"/>"#,
     );
-    let body = chain("", ADMITS, r#"<sce:known id="0x1" body="zint_body"/>"#);
+    let body = chain(
+        "",
+        ADMITS,
+        r#"<sce:known id="0x1" body="zint_body" mandatory="true"/>"#,
+    );
     let reserved = chain(
         "",
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
-        r#"<sce:known id="0x1"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
     );
     let sets_alone = format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -905,8 +1119,8 @@ fn gated_chain(attrs: &str, children: &str) -> String {
 const PLACED: &str = r#"place="by-identity""#;
 
 /// Two identities, stated in the order the chain writes them: 0x2 before 0x1.
-const PLACES: &str = r#"<sce:known id="0x2" repeat="refuse" keep="two_ext"/>
-      <sce:known id="0x1" keep="one_ext"/>"#;
+const PLACES: &str = r#"<sce:known id="0x2" mandatory="false" repeat="refuse" keep="two_ext"/>
+      <sce:known id="0x1" mandatory="false" keep="one_ext"/>"#;
 
 #[test]
 fn a_chain_states_that_its_parts_are_placed_by_identity() {
@@ -961,7 +1175,7 @@ fn a_place_without_the_admission_or_a_keep_is_refused() {
     );
     let without_keep = gated_chain(
         PLACED,
-        r#"<sce:known id="0x1" keep="one_ext"/><sce:known id="0x2"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" keep="one_ext"/><sce:known id="0x2" mandatory="false"/>"#,
     );
     for (xml, missing) in [
         (without_admission, r#"unknown-mandatory="refuse""#),
@@ -994,21 +1208,24 @@ fn a_placed_chain_its_parts_cannot_write_whole_is_refused() {
     assert_eq!((attr.as_str(), value.as_str()), ("place", "by-identity"));
     assert!(rule.contains("gate it by sce:present-if"), "{rule}");
     let five: String = (1..=5)
-        .map(|id| format!(r#"<sce:known id="0x{id}" keep="ext_{id}"/>"#))
+        .map(|id| format!(r#"<sce:known id="0x{id}" mandatory="false" keep="ext_{id}"/>"#))
         .collect();
     let (_, attr, _, rule) = attribute_refusal(&gated_chain(PLACED, &five));
     assert_eq!(attr, "place");
     assert!(rule.ends_with("its max-depth (4); it knows 5"), "{rule}");
     let (element, attr, value, rule) = attribute_refusal(&gated_chain(
         PLACED,
-        r#"<sce:known id="0x1" keep="forwarded"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" keep="forwarded"/>"#,
     ));
     assert!(element.starts_with("<sce:known id='0x1'>"), "{element}");
     assert_eq!((attr.as_str(), value.as_str()), ("keep", "forwarded"));
     assert!(rule.contains("forwarded unread"), "{rule}");
     // The same chain held as its list keeps a field named `forwarded`.
     generated_in(
-        &gated_chain("", r#"<sce:known id="0x1" keep="forwarded"/>"#),
+        &gated_chain(
+            "",
+            r#"<sce:known id="0x1" mandatory="false" keep="forwarded"/>"#,
+        ),
         &resources(),
     )
     .unwrap_or_else(|e| panic!("a listed chain keeps `forwarded`: {e:?}"));
@@ -1071,4 +1288,326 @@ fn every_backend_but_rust_refuses_a_placed_chain_by_its_place() {
             )
         );
     }
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: a set names each body it reads by a
+/// codec of its own, by the chain, the identity as its `<sce:known id>` states
+/// it and the codec's import alias, in the order it names them; a set that
+/// names none carries no key.
+#[test]
+fn a_set_states_the_bodies_it_reads_by_codecs_of_their_own() {
+    let m = parsed(&chain(
+        &format!("{AUDIT}\n  {SETS}"),
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="true" body="zint_body"/>"#,
+    ));
+    let bodies: Vec<(&str, Vec<(&str, u64, &str)>)> = m
+        .admission_sets
+        .iter()
+        .map(|set| {
+            (
+                set.name.as_str(),
+                set.bodies
+                    .iter()
+                    .map(|body| (body.chain.as_str(), body.id, body.codec.as_str()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        vec![
+            ("audit", vec![("exts", 1, "zint_body")]),
+            ("lenient", vec![]),
+            ("strict", vec![]),
+        ]
+    );
+    let ast = serde_json::to_value(&m).expect("the codec serializes");
+    let sets = ast["admission_sets"]
+        .as_array()
+        .expect("the sets serialize");
+    assert_eq!(
+        sets[0]["bodies"],
+        serde_json::json!([{ "chain": "exts", "id": 1, "codec": "zint_body" }])
+    );
+    assert!(sets[1].get("bodies").is_none(), "{ast}");
+}
+
+/// A set that names one identity of one chain twice is refused by the parser,
+/// which the grammar leaves it to.
+///
+/// Turns red where `parse_set_bodies` of `parser.rs` keeps a second body of
+/// an identity.
+#[test]
+fn a_set_that_reads_one_body_twice_is_refused() {
+    let sets = r#"<sce:admission-set name="audit">
+    <sce:body chain="exts" id="0x1" codec="zint_body"/>
+    <sce:body chain="exts" id="1" codec="zint_body"/>
+  </sce:admission-set>"#;
+    match sce_build::forge::parser::parse_forge(
+        &chain(sets, ADMITS, r#"<sce:known id="0x1" mandatory="false"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => match located.error {
+            ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr,
+                    value,
+                    rule,
+                } => {
+                    assert_eq!(element, "<sce:body> of <sce:admission-set name='audit'>");
+                    assert_eq!((attr.as_str(), value.as_str()), ("id", "1"));
+                    assert!(rule.contains("no other <sce:body>"), "{rule}");
+                }
+                other => panic!("expected validation/attribute-rule-violated, got {other:?}"),
+            },
+            other => panic!("expected a validation refusal, got {other:?}"),
+        },
+        Ok(_) => panic!("a set that reads one body twice must be refused"),
+    }
+}
+
+/// A body that names no attribute it needs: the grammar refuses it first where
+/// it runs, and the parser names the attribute where it does not.
+#[test]
+fn a_set_body_without_its_codec_is_refused() {
+    let sets = r#"<sce:admission-set name="audit">
+    <sce:body chain="exts" id="0x1"/>
+  </sce:admission-set>"#;
+    let refused = match sce_build::forge::parser::parse_forge(
+        &chain(sets, ADMITS, r#"<sce:known id="0x1" mandatory="false"/>"#),
+        DocumentLabel::symmetric("push_message"),
+    ) {
+        Err(located) => located,
+        Ok(_) => panic!("a body without its codec must be refused"),
+    };
+    let expected = if cfg!(feature = "xsd") {
+        "xml/schema-validation"
+    } else {
+        "validation/missing-attribute"
+    };
+    assert_eq!(refused.diagnostic_payload().code.as_str(), expected);
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: a set reads the body of an identity
+/// a chain of its document knows, by a codec import whose decode takes no
+/// input; a body of another chain, of an identity the chain does not know, or
+/// by a codec it may not read by, is refused by the attribute that names it.
+///
+/// Turns red where `validate_admission_set_bodies` of `generator.rs` lets
+/// one of them through, or names another attribute.
+#[test]
+fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
+    for (body, attr, value, why) in [
+        (
+            r#"chain="nope" id="0x1" codec="zint_body""#,
+            "chain",
+            "nope",
+            "that states which entries it admits (unknown-mandatory)",
+        ),
+        (
+            r#"chain="exts" id="0x9" codec="zint_body""#,
+            "id",
+            "0x9",
+            "as its <sce:known id> states it, and it knows 0x1",
+        ),
+        (
+            r#"chain="exts" id="0x1" codec="nothing""#,
+            "codec",
+            "nothing",
+            "'nothing' names no <sce:import> of the codec",
+        ),
+        (
+            r#"chain="exts" id="0x1" codec="nrc""#,
+            "codec",
+            "nrc",
+            "'nrc' names an import of kind 'enum', and a body is read by a codec",
+        ),
+        (
+            r#"chain="exts" id="0x1" codec="flag_body""#,
+            "codec",
+            "flag_body",
+            "'flag_body' names the codec 'codec_chain_flag_entry', whose decode takes flag \
+             inputs the chain does not hand it",
+        ),
+    ] {
+        let sets = format!(
+            r#"<sce:admission-set name="audit">
+    <sce:body {body}/>
+  </sce:admission-set>"#
+        );
+        let (element, said_attr, said_value, rule) = attribute_refusal(&chain_importing(
+            NO_BODY,
+            &sets,
+            ADMITS,
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
+        ));
+        assert_eq!(element, "<sce:body> of <sce:admission-set name='audit'>");
+        assert_eq!((said_attr.as_str(), said_value.as_str()), (attr, value));
+        assert!(rule.ends_with(why), "{rule}");
+    }
+    // A body of an entry whose carrier is not its first field is refused as a
+    // body its document names is.
+    let dir = late_carrier_fixture();
+    let refused = generated_in(
+        &chain(AUDIT, ADMITS, r#"<sce:known id="0x1" mandatory="false"/>"#),
+        &dir,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    match refused {
+        Err(ForgeError::Validation(boxed)) => match *boxed {
+            ValidationError::AttributeRuleViolated { attr, rule, .. } => {
+                assert_eq!(attr, "id");
+                assert!(
+                    rule.ends_with("'header' of the chain 'exts' is not"),
+                    "{rule}"
+                );
+            }
+            other => panic!("expected validation/attribute-rule-violated, got {other:?}"),
+        },
+        other => panic!("expected a validation refusal, got {other:?}"),
+    }
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: a set's body is printed as a read of
+/// the view of its codec and a `SetBody` of the set's `static`, at the chain's
+/// site and the identity whole; the chain it reads a body of is ruled, reading
+/// from the byte a body starts at, though its document reads none of its
+/// bodies. A chain no set reads a body of is ruled by nothing.
+///
+/// Turns red where `admission_set_items` of `rust_view.rs` prints no body,
+/// names the identity with its mark clear or another site, where
+/// `ChainScanPlan::context` leaves the chain unruled, or where
+/// `chain_rules_new` of `forge_rust_table.jinja2` prints no read for it.
+#[test]
+fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
+    let code = flat_rust(&chain(
+        AUDIT,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="true"/>"#,
+    ));
+    for said in [
+        format!(
+            "fn read_push_message_exts_body_0x11_by_audit(reader: &mut {RUNTIME}SceReader<'_>) \
+             {{ let _ = "
+        ),
+        "::CodecZenohExtZintView::read(reader); }".to_string(),
+        format!(
+            "pub static ADMISSION_AUDIT: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
+             refuse_unknown_mandatory: true, refuse_reserved: false, refuse_unread_body: true, \
+             bodies: &[ {RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
+             codec: \"codec_zenoh_ext_zint\", read: read_push_message_exts_body_0x11_by_audit }}, \
+             ], }};"
+        ),
+        format!(
+            "const PUSH_MESSAGE_EXTS_RULES: &{RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
+             .reading(1, &[]);"
+        ),
+        ".ruled(PUSH_MESSAGE_EXTS_RULES);".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+/// A codec of a chain of Zenoh extensions (`codec_zenoh_ext_entry`: `ext_id`
+/// at bits 0 to 3, `M` at bit 4, `enc` at bits 5 and 6, `Z` at bit 7, its
+/// variant's arm chosen by `enc`), the root holding `sets`, the chain holding
+/// `children`. It imports the integer codec of the ZInt arm as `zint_body`,
+/// the empty codec of the Unit arm as `unit_body`, and a timestamp, a codec of
+/// no arm that frames its bytes by a length, as `stamp_body`.
+fn zenoh_chain(sets: &str, children: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
+  <sce:import src="codec_zenoh_ext_zint.scxml" kind="codec" as="zint_body"/>
+  <sce:import src="codec_zenoh_ext_unit.scxml" kind="codec" as="unit_body"/>
+  <sce:import src="codec_zenoh_timestamp_ext.scxml" kind="codec" as="stamp_body"/>
+  {sets}
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_zenoh_ext_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z" max-depth="4"
+                   entry-id="header" entry-id-except="header.Z"
+                   {ADMITS}>
+      {children}
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: where the entry codec's variant
+/// dispatches on bits of the identity, the identity states its encoding, the
+/// arm those bits select, and a body's codec agrees with it: that arm's own
+/// codec, or a codec of no arm that presents something where the arm does.
+/// Another arm's codec, or a codec that presents something for an arm that
+/// presents nothing, is refused, of a `<sce:known body>` and of a set's
+/// `<sce:body>` alike.
+///
+/// Turns red where `body_encoding_refusal` of `generator.rs` reads the tag
+/// off other bits than the identity's, compares the body to no arm, or is not
+/// asked by `validate_chain_bodies` or `validate_admission_set_bodies`.
+#[test]
+fn a_body_whose_codec_disagrees_with_its_identitys_encoding_is_refused() {
+    let rule = "the body of an entry of the chain 'exts' of 'push_message' is read by a \
+                codec whose encoding agrees with the identity's, the arm of the variant of \
+                its entry codec 'codec_zenoh_ext_entry' the identity's bits select; ";
+    for (id, body, why) in [
+        (
+            "0x41",
+            "zint_body",
+            "'zint_body' is the codec 'codec_zenoh_ext_zint' of the arm 0x1, and the \
+             identity's bits select the arm 0x2, whose codec is 'codec_zenoh_ext_zbuf'",
+        ),
+        (
+            "0x21",
+            "unit_body",
+            "'unit_body' is the codec 'codec_zenoh_ext_unit' of the arm 0x0, and the \
+             identity's bits select the arm 0x1, whose codec is 'codec_zenoh_ext_zint'",
+        ),
+        (
+            "0x02",
+            "stamp_body",
+            "'stamp_body' presents fields, and the arm 0x0 the identity's bits select, \
+             'codec_zenoh_ext_unit', presents nothing: an entry of the identity holds no \
+             byte after its carrier",
+        ),
+    ] {
+        let (element, attr, value, said) = attribute_refusal(&zenoh_chain(
+            "",
+            &format!(r#"<sce:known id="{id}" mandatory="false" body="{body}"/>"#),
+        ));
+        assert_eq!(element, format!("<sce:known id='{id}'>"));
+        assert_eq!((attr.as_str(), value.as_str()), ("body", body));
+        assert_eq!(said, format!("{rule}{why}"));
+    }
+    // A set's body is held to the same encoding.
+    let (element, attr, value, said) = attribute_refusal(&zenoh_chain(
+        r#"<sce:admission-set name="audit">
+    <sce:body chain="exts" id="0x41" codec="zint_body"/>
+  </sce:admission-set>"#,
+        r#"<sce:known id="0x41" mandatory="false" body="stamp_body"/>"#,
+    ));
+    assert_eq!(element, "<sce:body> of <sce:admission-set name='audit'>");
+    assert_eq!((attr.as_str(), value.as_str()), ("codec", "zint_body"));
+    assert!(said.starts_with(rule), "{said}");
+    // The arm's own codec agrees, and so does a codec of no arm that presents
+    // something where the arm does.
+    generated_in(
+        &zenoh_chain(
+            r#"<sce:admission-set name="audit">
+    <sce:body chain="exts" id="0x41" codec="stamp_body"/>
+  </sce:admission-set>"#,
+            r#"<sce:known id="0x21" mandatory="false" body="zint_body"/>
+      <sce:known id="0x41" mandatory="false"/>
+      <sce:known id="0x02" mandatory="true" body="unit_body"/>"#,
+        ),
+        &resources(),
+    )
+    .unwrap_or_else(|e| panic!("bodies that agree with their encodings generate: {e:?}"));
 }

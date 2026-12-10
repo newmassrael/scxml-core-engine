@@ -30,9 +30,9 @@
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    place="by-identity">
-      <sce:known id="0x3" keep="ext_three"/>
-      <sce:known id="0x1" keep="ext_one"/>
-      <sce:known id="0x2" repeat="refuse" keep="ext_two"/>
+      <sce:known id="0x3" mandatory="false" keep="ext_three"/>
+      <sce:known id="0x1" mandatory="false" keep="ext_one"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" keep="ext_two"/>
     </sce:tlv-chain>
     <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
   </datamodel>

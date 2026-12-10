@@ -9203,8 +9203,10 @@ fn codec_empty_arms(
 
 /// Each arm of the variant of `cm`, the default arm among them, with the name of
 /// the document of its body (docs/adr/0100 §1.2): the codec an arm of a codec
-/// that imports `cm` holds where its tag names that arm. An arm whose body
-/// cannot be read is left out.
+/// that imports `cm` holds where its tag names that arm, and whether that body
+/// presents nothing, which the encoding of a chain's known identity is judged
+/// by (docs/adr/0199, amendment of 2026-12-10). An arm whose body cannot be
+/// read is left out.
 fn codec_arm_documents(
     cm: &forge::model::CodecModel,
     imports: &[forge::model::ForgeImport],
@@ -9229,6 +9231,7 @@ fn codec_arm_documents(
                 Some(forge::generator::ArmDocument {
                     value,
                     document_name: body.model.name.clone(),
+                    presents_nothing: body.model.fields.is_empty() && body.model.variant.is_none(),
                 })
             })
         })

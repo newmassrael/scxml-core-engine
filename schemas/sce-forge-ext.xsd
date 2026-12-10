@@ -2852,10 +2852,15 @@
     </xs:restriction>
   </xs:simpleType>
 
-  <!-- `<sce:known id="V" repeat="last|refuse" keep="F" feature="N" body="A"/>`, a child of
+  <!-- `<sce:known id="V" mandatory="true|false" repeat="last|refuse" keep="F"
+       feature="N" body="A"/>`, a child of
        `<sce:tlv-chain unknown-mandatory="refuse">`: an identity the chain
        knows, the value of its `entry-id` with the mandatory flag clear
-       (decimal, 0x or 0b). At most 64 per chain, each named once
+       (decimal, 0x or 0b), and `mandatory`, required, the mark its entries
+       bear: the identity the chain knows is the two together, whole, as the
+       wire carries it (docs/adr/0199, amendment of 2026-12-10), and an entry
+       whose mandatory flag says otherwise is an entry of an identity the
+       chain does not know. At most 64 per chain, each named once
        (`codec/chain-known-id-duplicate`); sce-build checks where the import
        is resolved that the value is one an entry can have
        (`codec/chain-known-id-outside-identity`). `keep` names a field the
@@ -2867,7 +2872,8 @@
        import alias of the codec the entry's body, its bytes past the
        identifier carrier, is read by (docs/adr/0199, D4): a codec whose decode
        takes no input, the carrier the entry codec's first field and of whole
-       bytes. A backend that does not lower them refuses the codec by name. -->
+       bytes, and whose encoding agrees with the identity's. A backend that
+       does not lower them refuses the codec by name. -->
   <xs:element name="known">
     <xs:complexType>
       <xs:attribute name="id" type="xs:string" use="required"/>
@@ -2881,6 +2887,14 @@
         </xs:simpleType>
       </xs:attribute>
       <xs:attribute name="body" type="xs:NCName"/>
+      <xs:attribute name="mandatory" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="true"/>
+            <xs:enumeration value="false"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
     </xs:complexType>
   </xs:element>
 
@@ -2891,10 +2905,24 @@
        upper snake case of `name` (a build feature's grammar, distinct within
        the document). Each rule's default is the admission of docs/adr/0173
        decision 5: an unknown mandatory entry refused, the reserved value read,
-       the bytes a body leaves unread read past. A backend that does not lower
-       it refuses the codec by name. -->
+       the bytes a body leaves unread read past. Its `<sce:body chain="C"
+       id="V" codec="A"/>` children (docs/adr/0199, amendment of 2026-12-10)
+       each read the body of the identity the chain `C` of the document knows
+       as `<sce:known id="V">` by the codec the import alias `A` names, in
+       place of the document's: a codec whose decode takes no input and whose
+       encoding agrees with the identity's, each identity of a chain named
+       once. A backend that does not lower it refuses the codec by name. -->
   <xs:element name="admission-set">
     <xs:complexType>
+      <xs:sequence>
+        <xs:element name="body" minOccurs="0" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:attribute name="chain" type="xs:NCName" use="required"/>
+            <xs:attribute name="id" type="xs:string" use="required"/>
+            <xs:attribute name="codec" type="xs:NCName" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
       <xs:attribute name="name" use="required">
         <xs:simpleType>
           <xs:restriction base="xs:NCName">

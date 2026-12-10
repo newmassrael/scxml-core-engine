@@ -419,6 +419,13 @@
     "AdmissionSetDecl": {
       "description": "A set of rules a read may judge the chains that state their admission by (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a `static` of the codec's module a read's hook hands its chains. Each rule's default is the document's admission of docs/adr/0173 decision 5.",
       "properties": {
+        "bodies": {
+          "description": "The known identities whose body the set reads by a codec of its own (`<sce:body>`, docs/adr/0199, amendment of 2026-12-10), in the order the set names them. Empty for a set that reads every body by the document's codec, and then left out of the serialized model.",
+          "items": {
+            "$ref": "#/definitions/SetBodyDecl"
+          },
+          "type": "array"
+        },
         "name": {
           "description": "The set's name, in a build feature's grammar (`[a-z][a-z0-9-]*`), distinct within its document.",
           "type": "string"
@@ -10568,6 +10575,31 @@
         }
       ]
     },
+    "SetBodyDecl": {
+      "description": "A known identity whose body an admission set reads by a codec of its own (`<sce:body chain=\"...\" id=\"...\" codec=\"...\"/>` in an `<sce:admission-set>`, docs/adr/0199, amendment of 2026-12-10): the chain of the document that knows it, the identity as that chain's `<sce:known id>` states it, and the import alias of the codec the body is read by in place of the document's.",
+      "properties": {
+        "chain": {
+          "description": "The id of the document's `<sce:tlv-chain>` that knows the identity.",
+          "type": "string"
+        },
+        "codec": {
+          "description": "The import alias of the codec the body is read by.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The identity, as the chain's `<sce:known id>` states it.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain",
+        "codec",
+        "id"
+      ],
+      "type": "object"
+    },
     "ShapeArm": {
       "description": "`<sce:when type>`, one arm of a `<sce:shape>` (docs/adr/0209, D3): the pattern a field's type has, the variables the pattern is written over, the imports an instance holds as its own at what the field makes of them, and the statements the field is written as.",
       "properties": {
@@ -12312,7 +12344,7 @@
           ]
         },
         "id": {
-          "description": "The identity: the value of the chain's `entry-id` with the mandatory flag clear.",
+          "description": "The identity the chain's `entry-id` reads, with the mandatory flag clear: the identity the chain knows is it and [`Self::mandatory`] together, whole, as the wire carries it (docs/adr/0199, amendment of 2026-12-10).",
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"
@@ -12323,6 +12355,10 @@
             "string",
             "null"
           ]
+        },
+        "mandatory": {
+          "description": "The mandatory mark the identity's entries bear (`mandatory=\"true|false\"`, required, docs/adr/0199, amendment of 2026-12-10), a bit of the identity the chain knows: an entry whose mandatory flag says otherwise is an entry of an identity the chain does not know.",
+          "type": "boolean"
         },
         "repeat": {
           "allOf": [
@@ -12335,6 +12371,7 @@
       },
       "required": [
         "id",
+        "mandatory",
         "repeat"
       ],
       "type": "object"
