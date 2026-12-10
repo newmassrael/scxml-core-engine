@@ -1713,6 +1713,51 @@ fn the_theorems_fixture_is_proved_and_needs_its_part() {
     assert!(printed.contains("(cached)"), "{printed}");
 }
 
+/// The pinned tlapm's z3 is bounded by its count of work and no clock
+/// (docs/adr/0217): an obligation whose proof declares no `SMTT("rN")` is
+/// given the judge's bound, each module's line reports the most work z3 spent
+/// on an obligation against that bound, and two runs with nothing cached
+/// between them report the same work. Turns red if the judge's bound is not
+/// the one z3 is given, z3's work is not read back, or it moves from one run
+/// to the next.
+#[test]
+#[ignore = "needs the pinned TLAPS: sce-codegen formal install"]
+fn the_work_z3_spends_is_reported_and_is_the_same_on_every_run() {
+    let _ = pinned_tlaps();
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let proved = |name: &str| {
+        let manifest = theorems_copy(name, &[]);
+        let cache = empty_home(&format!("{name}-cache"));
+        let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .args(["formal", "theorems", "--manifest"])
+            .arg(&manifest)
+            .args(["--record", "--guard", "3600"])
+            .env("HOME", &home)
+            .env("SCE_DISCHARGE_CACHE", &cache)
+            .output()
+            .expect("sce-codegen runs");
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(ran.status.code(), Some(0), "{printed}");
+        let work: Vec<String> = printed
+            .lines()
+            .filter(|line| line.starts_with("ok   ") && line.contains("z3's most work"))
+            .map(str::to_string)
+            .collect();
+        assert!(!work.is_empty(), "z3's work was not read back: {printed}");
+        let bound = format!(" of {} (", 10 * 3_000_000);
+        assert!(
+            work.iter().all(|line| line.contains(&bound)),
+            "an obligation that declares no bound is not given the judge's: {printed}"
+        );
+        work
+    };
+    assert_eq!(proved("rlimit-first"), proved("rlimit-second"));
+}
+
 /// Every module of the fixture's skeletons, and of the run without its part,
 /// is parsed by SANY with `TLAPS.tla` beside it. Turns red if the printer
 /// writes a form SANY does not read, or reads otherwise than it is laid out.

@@ -521,6 +521,7 @@
         "formal/verdict",
         "formal/tool-unavailable",
         "formal/tool-out-of-memory",
+        "formal/tool-undecided",
         "formal/no-translation",
         "formal/isolation",
         "formal/property-refused",

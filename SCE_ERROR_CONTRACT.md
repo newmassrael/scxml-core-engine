@@ -1515,6 +1515,7 @@ references against a real document and drift silently.
 | `formal/schedule-not-a-behaviour` | `formal` | no | ADR 0178 D7 |
 | `formal/seam-harness-incomplete` | `formal` | no | ADR 0170 D5 |
 | `formal/tool-out-of-memory` | `formal` | no | ADR 0146 D1 |
+| `formal/tool-undecided` | `formal` | no | ADR 0217 D3 |
 | `formal/tool-unavailable` | `formal` | no | ADR 0146 D1 |
 | `formal/verdict` | `formal` | no | ADR 0146 D1 |
 
@@ -1555,7 +1556,7 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | `12` | `mesh/codegen-*` |
 | `13` | `mesh/io` |
 | `14` | `mesh/external-*` |
-| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned, or TLC cannot read a model that writes a literal past its integers (`formal/tool-unavailable`; docs/adr/0156, D17), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, Apalache as its heap alone, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5). No verdict about the manifest. |
+| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned, or TLC cannot read a model that writes a literal past its integers (`formal/tool-unavailable`; docs/adr/0156, D17), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, Apalache as its heap alone, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5), or a clock ended it before it decided: the judge's wall-clock guard ended a run of tlapm, or a clock of tlapm's own ended a back end on an obligation no count of work bounds (`formal/tool-undecided`; docs/adr/0217, D3). No verdict about the manifest. |
 | `20` | `cli/*` (CLI-boundary errors), including `cli/usage` — the command line itself did not parse |
 
 ## 7. Determinism guarantees

@@ -99,7 +99,82 @@
     },
     "result": {
       "type": "object",
-      "description": "What the discharger reads back as its result, in its own shape: for TLAPS, the status of each obligation of the module; for Kani, each harness and the covers it satisfied; for Verus, each operation the specification verified."
+      "description": "What the discharger reads back as its result, in its own shape: for TLAPS, the status of each obligation of the module (definitions/tlaps_result); for Kani, each harness and the covers it satisfied; for Verus, each operation the specification verified."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "discharger": {
+            "const": "tlaps"
+          }
+        },
+        "required": [
+          "discharger"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "$ref": "#/definitions/tlaps_result"
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "tlaps_result": {
+      "type": "object",
+      "required": [
+        "obligations"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "obligations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "line",
+              "status"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The obligation's number, as tlapm's toolbox messages give it."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The line the obligation starts on."
+              },
+              "status": {
+                "type": "string",
+                "description": "Its last status: proved or trivial, as a discharge keeps only a module whose every obligation was proved."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why a back end gave up, where tlapm said."
+              },
+              "rlimit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The bound of z3's work on it in z3's resource units, where z3 was run on it (docs/adr/0217, D2)."
+              },
+              "rlimit_count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The work z3 spent on it, its :rlimit-count, where z3 said (docs/adr/0217, D2)."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
