@@ -1404,7 +1404,7 @@ impl<'b> Body<'b, '_> {
              [ValueOf({acc}.at) EXCEPT {bound}]\n            {ran} == \
              {ran_body}\n            IN [at |-> {ran}, going |-> IF IsOk({ran}) THEN \
              ~ValueOf({ran}).done ELSE FALSE]\n    \
-             IN ApaFoldSeqLeft({pass}, [at |-> Ok({state}), going |-> TRUE], \
+             IN FoldSeqLeftStrict({pass}, [at |-> Ok({state}), going |-> TRUE], \
              {state}.vars.{source}).at)"
         ))
     }
@@ -1486,7 +1486,7 @@ impl<'b> Body<'b, '_> {
         format!(
             "(LET {before}\\* @type: ({accumulator}, Int) => {accumulator};\n        \
              {pass}({acc}, {turn}) == IF ~{acc}.going THEN {acc} ELSE {step}\n    \
-             IN Repeat({pass}, {passes}, [at |-> Ok({state}), going |-> TRUE]).at)"
+             IN RepeatStrict({pass}, {passes}, [at |-> Ok({state}), going |-> TRUE]).at)"
         )
     }
 
@@ -1708,16 +1708,9 @@ mod tests {
         }
     }
 
-    /// docs/adr/0209, D2: a static statement stands only in a generic, whose
-    /// instance holds the statements its record makes in its place, so the
-    /// body of an algorithm a document imports holds none. One handed to the
-    /// writer is refused by the words every lane refuses it by, and no term
-    /// is written for it. Turns red if `Body::statement` answers a term for
-    /// one, or refuses it by other words than the lanes'.
-    #[test]
-    fn a_static_statement_is_refused_by_the_words_every_lane_refuses_it_by() {
-        use crate::forge::model::{StaticStmt, NO_LANE_MEETS_A_STATIC_STATEMENT};
-
+    /// `f` of a body that reads nothing: no variable, local, state, type or
+    /// algorithm, answering a boolean.
+    fn with_bare_body<R>(f: impl FnOnce(&mut Body<'_, '_>) -> R) -> R {
         let ctx = TypeCtx::new();
         let variables = BTreeMap::new();
         let unheld = BTreeSet::new();
@@ -1760,14 +1753,55 @@ mod tests {
             texts: BTreeSet::new(),
             joins: false,
         };
+        f(&mut body)
+    }
+
+    /// docs/adr/0209, D2: a static statement stands only in a generic, whose
+    /// instance holds the statements its record makes in its place, so the
+    /// body of an algorithm a document imports holds none. One handed to the
+    /// writer is refused by the words every lane refuses it by, and no term
+    /// is written for it. Turns red if `Body::statement` answers a term for
+    /// one, or refuses it by other words than the lanes'.
+    #[test]
+    fn a_static_statement_is_refused_by_the_words_every_lane_refuses_it_by() {
+        use crate::forge::model::{StaticStmt, NO_LANE_MEETS_A_STATIC_STATEMENT};
+
         let given = AlgorithmStmt::Static(StaticStmt::Give {
             expr: "1".to_string(),
             expr_spelling: None,
         });
-        assert_eq!(
-            body.statement(&given, "DocStart", &Facts::none()),
-            Err(NO_LANE_MEETS_A_STATIC_STATEMENT.to_string())
+        let answered = with_bare_body(|body| body.statement(&given, "DocStart", &Facts::none()));
+        assert_eq!(answered, Err(NO_LANE_MEETS_A_STATIC_STATEMENT.to_string()));
+    }
+
+    /// A fold a body is written with that is no strict one of Values.tla:
+    /// Apalache's `Repeat` or `ApaFoldSeqLeft` called by its own name.
+    fn raw_fold(text: &str) -> Option<String> {
+        regex::Regex::new(r"(?:^|[^A-Za-z0-9_])(Repeat|ApaFoldSeqLeft)\(")
+            .expect("a pattern")
+            .captures(text)
+            .map(|found| found[1].to_string())
+    }
+
+    /// docs/adr/0115, D15, "Labelled by the alias": a bounded loop's fold is
+    /// Values.tla's `RepeatStrict`, which gives each pass the value of the
+    /// passes before it once, so a pass that reads its accumulator several
+    /// times costs no power of the count of passes where TLC keeps no value.
+    /// Turns red if `Body::folded` writes Apalache's `Repeat` again, or
+    /// drops the passes or the start it was given.
+    #[test]
+    fn a_bounded_loop_is_a_strict_fold() {
+        let written = with_bare_body(|body| {
+            let fold = body.fold();
+            let step = format!("[at |-> {}.at, going |-> FALSE]", fold.acc);
+            body.folded(&fold, &step, "", 9, "DocStart")
+        });
+        assert!(written.contains("IN RepeatStrict(DocLoop"), "{written}");
+        assert!(
+            written.contains(", 9, [at |-> Ok(DocStart), going |-> TRUE]).at)"),
+            "{written}"
         );
+        assert_eq!(raw_fold(&written), None, "{written}");
     }
 
     /// docs/adr/0156, D17, over the fixture every lane runs: a record local
@@ -1895,7 +1929,7 @@ mod tests {
             " EXCEPT !.vars.id = DocTurn",
             ".vars.entries).at)",
             ".vars.ids).at)",
-            "IN ApaFoldSeqLeft(DocLoop",
+            "IN FoldSeqLeftStrict(DocLoop",
         ] {
             assert!(
                 written.text.contains(expected),
@@ -1903,7 +1937,8 @@ mod tests {
                 written.text
             );
         }
-        assert!(!written.text.contains("Repeat("), "{}", written.text);
+        assert!(!written.text.contains("RepeatStrict("), "{}", written.text);
+        assert_eq!(raw_fold(&written.text), None, "{}", written.text);
     }
 
     /// docs/adr/0156, D17, SCE_FORGE.md §4.12: a field of the element of a list
