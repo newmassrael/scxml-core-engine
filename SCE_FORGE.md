@@ -2125,24 +2125,30 @@ once, as data (docs/adr/0173 decision 5):
                terminate-on="entry-flag" entry-flag-name="Z"
                entry-id="header" entry-id-except="header.Z"
                unknown-mandatory="refuse" mandatory-flag="header.M">
-  <sce:known id="0x1"/>
-  <sce:known id="0x2" repeat="refuse"/>
+  <sce:known id="0x1" mandatory="false"/>
+  <sce:known id="0x2" mandatory="true" repeat="refuse"/>
 </sce:tlv-chain>
 ```
 
-An entry's identity is its `entry-id` (§4.6.2) with the mandatory flag clear.
 `mandatory-flag="<carrier>.<flag>"` names a one-bit flag of the carrier
 `entry-id` reads, the bit that marks an entry mandatory. Each `<sce:known>`
-names an identity the chain knows (decimal, `0x` or `0b`, at most 64), with
-what a second entry of it does: `repeat="last"` (the default) shows every
-occurrence in chain order, so a hook that keeps by identity holds the last;
-`repeat="refuse"` refuses the frame at the second occurrence. An entry of an
-identity the chain does not know is refused where it is marked mandatory and
-read past where it is not.
+names an identity the chain knows (at most 64): `id`, its `entry-id`
+(§4.6.2) with the mandatory flag clear (decimal, `0x` or `0b`), and
+`mandatory`, required, the mark its entries bear, as an extension's
+declaration states its number and whether it is mandatory. The identity the
+chain knows is the two together, whole, as the wire carries it
+(docs/adr/0199, amendment of 2026-12-10): an entry whose mandatory flag is not
+the one its identity states is an entry of an identity the chain does not
+know. `repeat` says what a second entry of it does: `repeat="last"` (the
+default) shows every occurrence in chain order, so a hook that keeps by
+identity holds the last; `repeat="refuse"` refuses the frame at the second
+occurrence. An entry of an identity the chain does not know is refused where
+it is marked mandatory and read past where it is not.
 
 **One statement.** `unknown-mandatory="refuse"` is the head; it states
 `mandatory-flag` and `entry-id`, and `mandatory-flag` and `<sce:known>` are its
-parts, stated with it or not at all (`codec/chain-admission-incomplete`). An
+parts, stated with it or not at all (`codec/chain-admission-incomplete`). A
+`<sce:known>` without `mandatory` is `validation/missing-attribute`. An
 identity named twice is `codec/chain-known-id-duplicate`. Where the import is
 resolved: a `mandatory-flag` that is no one-bit flag of the identity's carrier
 is `codec/chain-mandatory-flag-not-carrier-bit`, and a known identity with a
