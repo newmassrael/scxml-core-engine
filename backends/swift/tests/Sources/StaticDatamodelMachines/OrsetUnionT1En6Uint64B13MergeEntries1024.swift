@@ -30,7 +30,7 @@ public enum OrsetUnionT1En6Uint64B13MergeEntries1024 {
         var out: [OrsetEntryT1En6Uint64Payload] = []
         out.reserveCapacity(1024)
         for x in a {
-            out.append(x)
+            try Checked.append(&out, 1024, x)
         }
         for y in b {
             var held: Bool = false
@@ -40,7 +40,7 @@ public enum OrsetUnionT1En6Uint64B13MergeEntries1024 {
                 }
             }
             if !held {
-                out.append(y)
+                try Checked.append(&out, 1024, y)
             }
         }
         return out

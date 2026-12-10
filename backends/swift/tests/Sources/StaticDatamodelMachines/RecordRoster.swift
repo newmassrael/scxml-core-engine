@@ -31,12 +31,12 @@ public enum RecordRoster {
         out.reserveCapacity(64)
         for m in roster {
             if m.node != node {
-                out.append(m)
+                try Checked.append(&out, 64, m)
             }
         }
         if role != 0 {
             let made: RecordMemberPayload = RecordMemberPayload(node: node, role: role)
-            out.append(made)
+            try Checked.append(&out, 64, made)
         }
         return out
     }

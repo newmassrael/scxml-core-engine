@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 99c1749a824afa8193ea4551283fe6ebdd08d50c00f7357f0f8154b71b2d0030
+// source-hash: a8386d1ce9cf927c85d8b16ca6857a7c441037457edf4450de5382b4b21d6182
 // source: presence_peer.scxml
 
 
@@ -1357,9 +1357,7 @@ public final class PresencePeerPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(PresencePeerEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

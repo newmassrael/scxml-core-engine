@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0b3a0296e1f6189396aa57226138ce9e15f8964a01679d2cfb59de43ff7fbce9
+// source-hash: a650ec855c31121ba228e3339b0a89bfcc163c2834cf68465be9dafc8fe4f146
 // source: static_schema_pending.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -590,8 +590,6 @@ class StaticSchemaPendingStateMachine(
     private fun transitionContentOfWaitingAt2() {
                 // SCE-MAP: static_schema_pending.scxml:41 :: waiting :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSchemaPendingEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

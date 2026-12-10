@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 14d897c9be408f8e2aa8b8289e8cf3808dd386abf8651c9342038e1ec7901597
+// source-hash: ebf1ffb1f2b57a014fb9f713455bb811955c48693685fe2656ffe1c0309a4c1b
 // source: static_payload_enum_grown.scxml
 
 
@@ -710,9 +710,7 @@ public final class StaticPayloadEnumGrownPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticPayloadEnumGrownEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

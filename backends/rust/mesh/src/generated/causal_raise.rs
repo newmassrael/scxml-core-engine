@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c524f4240313c74a3c9aef6a3effcc8b90cf3b80d6b5a932ece528a4a15e1a8a
+// source-hash: f1de03840c5c71e28e5e564ccf6ba07558a10634c06cd0173ed7f73d0180660a
 // source: causal_raise.scxml
-#![doc = "SCE-MAP: causal_raise.scxml:21 :: _forge_body"]
-// SCE-MAP: causal_raise.scxml:21 :: _forge_body
+#![doc = "SCE-MAP: causal_raise.scxml:23 :: _forge_body"]
+// SCE-MAP: causal_raise.scxml:23 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -12,14 +12,14 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
-use sce_forge_runtime::portable::{BoundedList, CapacityExceeded};
+use sce_forge_runtime::portable::BoundedList;
 
 use super::causal_entry;
 
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0xc524f4240313c74a;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xf1de03840c5c71e2;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
@@ -27,7 +27,7 @@ pub fn causal_raise<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     vector: &[causal_entry::CausalEntryPayload],
     other: &[causal_entry::CausalEntryPayload],
     out: &mut BoundedList<causal_entry::CausalEntryPayload, 64, SceStorage>,
-) -> Result<(), CapacityExceeded> {
+) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
     out.clear();
     out.reserve(64);
     let mut top: u64 = 0;

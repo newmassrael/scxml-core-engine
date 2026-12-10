@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 41b59af5497cf320c165819fb31df74e5a97f821086c9d344ae17ad5397c5405
+// source-hash: 70ba1fcfd0abdc62482c6238342ca9a909600e9d554eaa1ea491ef979cff2bbe
 // source: sce:std/merge/rga_insert.scxml
 // SCE-MAP: rga_insert.scxml:25 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x41b59af5497cf320
+const SceDocumentDigest uint64 = 0x70ba1fcfd0abdc62
 
 func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePayload) (sceValue []sce_rga_node.RgaNodePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -48,7 +48,7 @@ func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePay
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
         for _, same := range nodes {
-            out = append(out, same)
+            out = scealgorithm.Append(&sceFailure, out, 256, same)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -69,7 +69,7 @@ func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePay
         if sceCond2 := phase == 0; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, n)
+            out = scealgorithm.Append(&sceFailure, out, 256, n)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -88,16 +88,16 @@ func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePay
                 if sceCond4 := n.Key > node.Key; sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 } else if sceCond4 {
-                    out = append(out, n)
+                    out = scealgorithm.Append(&sceFailure, out, 256, n)
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
                 } else {
-                    out = append(out, node)
+                    out = scealgorithm.Append(&sceFailure, out, 256, node)
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
-                    out = append(out, n)
+                    out = scealgorithm.Append(&sceFailure, out, 256, n)
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
@@ -107,7 +107,7 @@ func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePay
                     }
                 }
             } else {
-                out = append(out, n)
+                out = scealgorithm.Append(&sceFailure, out, 256, n)
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -117,7 +117,7 @@ func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePay
     if sceCond1 := phase != 2; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        out = append(out, node)
+        out = scealgorithm.Append(&sceFailure, out, 256, node)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

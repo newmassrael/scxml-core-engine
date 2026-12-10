@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b892b99b4c72f0b2661148ec98483e383b01eefdb9a674d3f7f1ab1abfa7e452
+// source-hash: 45ddf33fd34b5535fdc4d5a7aed27336ef3fd314b0bd437a4cfa26b876aec22a
 // source: static_block_ends_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -420,8 +420,6 @@ class StaticBlockEndsListStateMachine(
     private fun transitionContentOfWaitingAt1() {
                 // SCE-MAP: static_block_ends_list.scxml:29 :: waiting :: _transition_1
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUByte()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticBlockEndsListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUByte())
     }
 }

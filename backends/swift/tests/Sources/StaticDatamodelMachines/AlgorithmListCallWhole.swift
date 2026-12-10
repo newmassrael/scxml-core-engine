@@ -34,7 +34,7 @@ public enum AlgorithmListCallWhole {
         kept = (try AlgorithmListBelow.algorithmListBelow(xs, limit))
         out = (try AlgorithmListBelow.algorithmListBelow(kept, 0))
         if (try Checked.and(out.count < 4, { () throws(AlgorithmError) -> Bool in (try AlgorithmListParamSum.algorithmListParamSum(kept)) > 10 })) {
-            out.append(99)
+            try Checked.append(&out, 4, 99)
         }
         return out
     }

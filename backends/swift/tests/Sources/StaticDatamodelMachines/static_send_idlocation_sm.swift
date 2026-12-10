@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5670778a8b98a2216d86439dbe64a6d9926ab2f4afdeabce667f836447f1c2af
+// source-hash: c78d5fc9891ca5911db61ed68b1df6bbdfb443d391088dd5740cb5b5684ab2c9
 // source: static_send_idlocation.scxml
 
 
@@ -712,9 +712,7 @@ public final class StaticSendIdlocationPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendIdlocationEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

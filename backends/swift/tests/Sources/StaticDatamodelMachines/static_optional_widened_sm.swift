@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: eacfe51aafa9f474c701f88324aca3df156debc152b8678c21b84d786f1e9c96
+// source-hash: e5741a20a54e4177f59e45cbfc34b483098227e0da3dd90edd51d5c12863b93d
 // source: static_optional_widened.scxml
 
 
@@ -582,9 +582,7 @@ public final class StaticOptionalWidenedPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticOptionalWidenedEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

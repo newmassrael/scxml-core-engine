@@ -38,7 +38,7 @@ public enum AlgorithmTaskPhaseAdvance {
                     next.phase = EnumTaskPhase.shipped
                 }
             }
-            out.append(next)
+            try Checked.append(&out, 4, next)
         }
         return out
     }

@@ -48,7 +48,7 @@ func OrsetLive(adds []sce_orset_entry.OrsetEntryPayload, tombstones []sce_orset_
         if sceCond2 := !removed; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, x)
+            out = scealgorithm.Append(&sceFailure, out, 1024, x)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

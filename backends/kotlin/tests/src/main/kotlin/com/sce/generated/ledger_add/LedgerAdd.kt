@@ -34,13 +34,13 @@ fun ledgerAdd(entries: List<SchemaEntryPayload>, id: UInt, amount: Int): com.sce
         for (e in entries) {
             if (e.id == id) {
                 seen = true
-                out.add(fresh)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<SchemaEntryPayload>(out.size, 8, fresh))
             } else {
-                out.add(e)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<SchemaEntryPayload>(out.size, 8, e))
             }
         }
         if (!seen) {
-            out.add(fresh)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<SchemaEntryPayload>(out.size, 8, fresh))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

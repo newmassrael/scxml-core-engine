@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9f7500381a5ea9deac7a363ec6b618f5a06d3b6e4d6a2a95281f6d72d6f292cf
+// source-hash: 24e713aa4ecc83cc29b88d69922788108b47f494447533c339a484f4b4e7dcbf
 // source: sce:std/merge/orset_union.scxml
 // SCE-MAP: orset_union.scxml:23 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x9f7500381a5ea9de
+const SceDocumentDigest uint64 = 0x24e713aa4ecc83cc
 
 func OrsetUnion(a []sce_orset_entry.OrsetEntryPayload, b []sce_orset_entry.OrsetEntryPayload) (sceValue []sce_orset_entry.OrsetEntryPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -31,7 +31,7 @@ func OrsetUnion(a []sce_orset_entry.OrsetEntryPayload, b []sce_orset_entry.Orset
         return sceValue, sceFailure.Err()
     }
     for _, x := range a {
-        out = append(out, x)
+        out = scealgorithm.Append(&sceFailure, out, 1024, x)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -54,7 +54,7 @@ func OrsetUnion(a []sce_orset_entry.OrsetEntryPayload, b []sce_orset_entry.Orset
         if sceCond2 := !held; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, y)
+            out = scealgorithm.Append(&sceFailure, out, 1024, y)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 20bf5cdcf0bef845e9ba71e9624dba68249bf0dbaca4e5bc1cdac1ebb0962adb
+// source-hash: f605bf44a5b064773e6abbb9e2e81bff89b94fa0e8351410418561e4c28211cd
 // source: static_list_assign.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/static_datamodel/static_list_assign.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: static_list_assign.scxml:21 :: _machine
+// SCE-MAP: static_list_assign.scxml:20 :: _machine
 @file:OptIn(ExperimentalUnsignedTypes::class)
 
 package com.sce.integration.static_datamodel.static_list_assign
@@ -458,7 +458,7 @@ class StaticListAssignStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: static_list_assign.scxml:21 :: _machine
+    // SCE-MAP: static_list_assign.scxml:20 :: _machine
     override fun onEntry(state: StaticListAssignState, isDefaultEntry: Boolean) {
         when (state) {
             is StaticListAssignState.Showing -> onEntryOfShowing()
@@ -467,11 +467,11 @@ class StaticListAssignStateMachine(
 
 
     private fun onEntryOfShowing() {
-                // SCE-MAP: static_list_assign.scxml:33 :: showing :: _state_body
+                // SCE-MAP: static_list_assign.scxml:32 :: showing :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: static_list_assign.scxml:21 :: _machine
+    // SCE-MAP: static_list_assign.scxml:20 :: _machine
     override fun onExit(state: StaticListAssignState) {
         when (state) {
             is StaticListAssignState.Showing -> onExitOfShowing()
@@ -480,13 +480,13 @@ class StaticListAssignStateMachine(
 
 
     private fun onExitOfShowing() {
-                // SCE-MAP: static_list_assign.scxml:33 :: showing :: _state_body
+                // SCE-MAP: static_list_assign.scxml:32 :: showing :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: static_list_assign.scxml:21 :: _machine
+    // SCE-MAP: static_list_assign.scxml:20 :: _machine
     override fun executeTransitionContent(source: StaticListAssignState, transitionIndex: Int) {
         when (source) {
             is StaticListAssignState.Showing -> transitionContentOfShowing(transitionIndex)
@@ -514,7 +514,7 @@ class StaticListAssignStateMachine(
 
 
     private fun transitionContentOfShowingAt0() {
-                // SCE-MAP: static_list_assign.scxml:34 :: showing :: _transition_0
+                // SCE-MAP: static_list_assign.scxml:33 :: showing :: _transition_0
 
             if (try { vShown = com.sce.forge.runtime.SceChecked.within((com.sce.forge.runtime.SceChecked.take(dayRun(vFirst, 3.toUByte()))).toList(), 8); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='shown'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -524,7 +524,7 @@ class StaticListAssignStateMachine(
     }
 
     private fun transitionContentOfShowingAt1() {
-                // SCE-MAP: static_list_assign.scxml:38 :: showing :: _transition_1
+                // SCE-MAP: static_list_assign.scxml:37 :: showing :: _transition_1
 
             if (try { vShown = com.sce.forge.runtime.SceChecked.within((com.sce.forge.runtime.SceChecked.take(dayRun(vFirst, 8.toUByte()))).toList(), 8); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='shown'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -534,7 +534,7 @@ class StaticListAssignStateMachine(
     }
 
     private fun transitionContentOfShowingAt2() {
-                // SCE-MAP: static_list_assign.scxml:42 :: showing :: _transition_2
+                // SCE-MAP: static_list_assign.scxml:41 :: showing :: _transition_2
 
             if (try { vShown = com.sce.forge.runtime.SceChecked.within((com.sce.forge.runtime.SceChecked.take(dayRun(vFirst, 0.toUByte()))).toList(), 8); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='shown'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -544,7 +544,7 @@ class StaticListAssignStateMachine(
     }
 
     private fun transitionContentOfShowingAt3() {
-                // SCE-MAP: static_list_assign.scxml:46 :: showing :: _transition_3
+                // SCE-MAP: static_list_assign.scxml:45 :: showing :: _transition_3
 
             if (try { vFew = com.sce.forge.runtime.SceChecked.within((com.sce.forge.runtime.SceChecked.take(dayRepeat(vFirst, 3.toUByte()))).toList(), 4); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='few'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -554,7 +554,7 @@ class StaticListAssignStateMachine(
     }
 
     private fun transitionContentOfShowingAt4() {
-                // SCE-MAP: static_list_assign.scxml:50 :: showing :: _transition_4
+                // SCE-MAP: static_list_assign.scxml:49 :: showing :: _transition_4
 
             if (try { vFew = com.sce.forge.runtime.SceChecked.within((com.sce.forge.runtime.SceChecked.take(dayRepeat(vFirst, 5.toUByte()))).toList(), 4); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='few'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -564,16 +564,14 @@ class StaticListAssignStateMachine(
     }
 
     private fun transitionContentOfShowingAt5() {
-                // SCE-MAP: static_list_assign.scxml:54 :: showing :: _transition_5
+                // SCE-MAP: static_list_assign.scxml:53 :: showing :: _transition_5
 
             vFirst = 253.toUByte()
     }
 
     private fun transitionContentOfShowingAt6() {
-                // SCE-MAP: static_list_assign.scxml:57 :: showing :: _transition_6
+                // SCE-MAP: static_list_assign.scxml:56 :: showing :: _transition_6
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListAssignEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

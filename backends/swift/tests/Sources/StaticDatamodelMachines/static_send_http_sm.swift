@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9a655cf479fcb244b1dbab6d12bf0d1a6d5bdf2bddc253982638ed863549ec54
+// source-hash: 1c6dad13563ac10e28824853e58478f08f86ffa1469e7a309ef720e2519a312c
 // source: static_send_http.scxml
 
 
@@ -639,9 +639,7 @@ public final class StaticSendHttpPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendHttpEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

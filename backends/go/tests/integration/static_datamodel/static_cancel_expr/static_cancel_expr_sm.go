@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ca19982e336749fae64074e57db588d1350ecfb2134ef5847d8ed9a1b7851e0a
+// source-hash: 51d19b8639b311cf3f89f23f05114675e4e8a733592b211bef76ff0524c8b101
 // source: static_cancel_expr.scxml
 
 
@@ -1078,9 +1078,7 @@ func (p *StaticCancelExprPolicy) ExecuteTransitionContent(source StaticCancelExp
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticCancelExprEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

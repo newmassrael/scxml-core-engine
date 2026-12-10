@@ -37,7 +37,7 @@ fun orsetLive(adds: List<OrsetEntryPayload>, tombstones: List<OrsetEntryPayload>
                 }
             }
             if (!removed) {
-                out.add(x)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<OrsetEntryPayload>(out.size, 1024, x))
             }
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)

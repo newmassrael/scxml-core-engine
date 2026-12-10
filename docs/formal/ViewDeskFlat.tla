@@ -1,0 +1,862 @@
+---- MODULE ViewDeskFlat ----
+\* The document sce-build/tests/fixtures/formal_properties/view_desk.scxml as the tables of AppendixD.tla and Appendix D
+\* evaluated over them ahead of the checker (docs/adr/0156, D17), written by
+\* `sce-codegen model --flat`: regenerate it, never edit it. Row r of
+\* DocTransitions is the transition the generated code numbers r - 1
+\* (sce-build/src/document_tables.rs): the written transitions by state in
+\* document order, then the initial transition of each compound state, the
+\* default transition of each <history>, and the document's own. A block of
+\* executable content is named by where it is written, and a condition by
+\* its expression. An event is a variant whose tag is its name written as an
+\* identifier. Each operator after the tables is AppendixD.tla's of the same
+\* name with what the tables fix computed (a partial evaluation, Jones,
+\* Gomard and Sestoft 1993): the configuration is the record active of one
+\* flag a state, each history's value is one too (recorded), each queue is a
+\* record of as many slots as its capacity, and a selection picks a row or 0
+\* for each atomic state in document order. The
+\* module ViewDesk instantiates AppendixD.tla over the same tables and checks
+\* that every step of this one is Appendix D's (Refines).
+\* sce-semantics-sha256: cfe8ba6d0754120fe738e198b96a43006780360c05d5709d7dae69375b721493
+EXTENDS DocumentTables, Effects, ViewDeskAssumptions
+
+(*
+  @typeAlias: data = {tasks: Seq(<<Int, {project: Int}>>), projects: Seq(<<Int, {title: Seq(Int)}>>), tuples: Seq({object_id: Int, object_type: Seq(Int), relation: Seq(Int), subject_id: Int, subject_relation: Seq(Int), subject_type: Seq(Int)}), task: {project: Int}, project: {title: Seq(Int)}, first: {object_id: Int, object_type: Seq(Int), relation: Seq(Int), subject_id: Int, subject_relation: Seq(Int), subject_type: Seq(Int)}, second: {object_id: Int, object_type: Seq(Int), relation: Seq(Int), subject_id: Int, subject_relation: Seq(Int), subject_type: Seq(Int)}};
+  @typeAlias: event =
+          Ev_(UNIT)
+        | Ev_done_2estate_2eopen(UNIT)
+        | Ev_setup(UNIT);
+  @typeAlias: call =
+          Str;
+  @typeAlias: services = Str -> Int;
+*)
+DocTypes == TRUE
+
+\* Whether every lane writes the document's variables in the saved form
+\* after each step, which a run trace of it says (docs/adr/0156, D17).
+\* @type: Bool;
+DocDataSaved == TRUE
+
+(*
+  @typeAlias: fconf = {s_open: Bool};
+  @typeAlias: fhist = Str -> $fconf;
+  @typeAlias: fqueue = {len: Int, over: Bool, s1: $event};
+  @typeAlias: fdelayed = {len: Int, over: Bool, s1: $pending};
+  @typeAlias: fmachine = {conf: $fconf, hist: $fhist, data: $data,
+                          intq: $fqueue, extq: $fqueue, delayed: $fdelayed, armed: $fdelayed,
+                          event: $event, phase: Str, calls: Seq($call), cut: Bool,
+                          made: Seq($made), inv: Set(Str)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
+                         kept: Bool, cut: Bool};
+  @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
+  @typeAlias: fresult = {m: $fmachine, told: $ftold};
+  @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
+*)
+FlatTypes == TRUE
+
+CONSTANTS
+    \* the <scxml> element, which is no state
+    \* @type: Str;
+    Root,
+    \* the events that may come from outside
+    \* @type: Set($event);
+    Outside
+
+VARIABLES
+    \* the active states, a flag of each state of FlatStates
+    \* @type: $fconf;
+    active,
+    \* the states each history holds, a record of such flags a history
+    \* @type: $fhist;
+    recorded,
+    \* @type: $data;
+    datamodel,
+    \* @type: $fqueue;
+    internalQueue,
+    \* @type: $fqueue;
+    externalQueue,
+    \* @type: $fdelayed;
+    delayed,
+    \* @type: $event;
+    currentEvent,
+    \* @type: Str;
+    phase,
+    \* @type: $ftold;
+    told,
+    \* @type: Int;
+    arrived,
+    \* @type: Str;
+    outcome,
+    \* the states left to invoke once the macrostep is done
+    \* @type: Set(Str);
+    invoking,
+    \* the state of the seams the document calls
+    \* @type: $services;
+    services
+
+vars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,
+          currentEvent, phase, told, arrived, outcome, invoking, services>>
+
+\* The states a configuration may hold, and the histories.
+\* @type: Set(Str);
+FlatStates == {"open"}
+
+\* @type: Set(Str);
+FlatHistories == {}
+
+\* The configuration no state of which is active.
+\* @type: $fconf;
+Inactive == [s_open |-> FALSE]
+
+\* The history values of no history that has recorded.
+\* @type: $fhist;
+UnrecordedHistories == [h \in FlatHistories |-> Inactive]
+
+\* The set of the states the configuration c holds.
+\* @type: $fconf => Set(Str);
+ConfSet(c) ==
+    (IF c.s_open THEN {"open"} ELSE {})
+
+\* The configuration that holds the states of the set states, as
+\* the document's conditions and blocks read it.
+\* @type: Set(Str) => $fconf;
+ConfRecord(states) == [s_open |-> "open" \in states]
+
+\* The history values h as the function of each history to the set
+\* it holds.
+\* @type: $fhist => (Str -> Set(Str));
+HistSets(h) == [x \in FlatHistories |-> {}]
+
+\* The refinement mapping to AppendixD.tla's variables: the
+\* configuration and the history values as the sets their records
+\* stand for. Each queue is mapped where the document's module
+\* instantiates AppendixD.tla, by the sequence its slots hold.
+\* @type: Set(Str);
+configuration == ConfSet(active)
+
+\* @type: Str -> Set(Str);
+historyValue == HistSets(recorded)
+
+\* AppendixD.tla's NoAnswer.
+\* @type: $services => $fanswer;
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+
+\* AppendixD.tla's AnswerAfter.
+\* @type: ($fanswer, $fanswer) => $fanswer;
+AnswerAfter(a, b) ==
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
+     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
+
+\* @type: Set(Str);
+DocStates == {"open"}
+
+\* @type: Seq(Str);
+DocOrder == <<"open">>
+
+\* @type: Str -> Str;
+DocKind == [s \in DocStates |-> "state"]
+
+\* @type: Str -> Str;
+DocParent == [s \in DocStates |-> Root]
+
+\* @type: Str -> Str;
+DocHistoryType == [h \in {} |-> "shallow"]
+
+\* @type: Seq($row);
+DocTransitions == <<
+    InternalTransition("open", {<<"setup">>}, NoCond, <<>>, "states.open.transitions[0]"),
+    Initial(Root, <<"open">>, NoContent)
+>>
+
+\* @type: Str -> Seq(Str);
+DocOnEntry == [s \in DocStates |-> <<>>]
+
+\* @type: Str -> Seq(Str);
+DocOnExit == [s \in DocStates |-> <<>>]
+
+\* @type: $data;
+DocData0 == [tasks |-> <<>>, projects |-> <<>>, tuples |-> <<>>, task |-> [project |-> 0], project |-> [title |-> <<>>], first |-> [object_type |-> <<>>, object_id |-> 0, relation |-> <<>>, subject_type |-> <<>>, subject_id |-> 0, subject_relation |-> <<>>], second |-> [object_type |-> <<>>, object_id |-> 0, relation |-> <<>>, subject_type |-> <<>>, subject_id |-> 0, subject_relation |-> <<>>]]
+
+\* @type: Str;
+DocBindData == "datamodel"
+
+\* @type: (Bool, $data) => Set($data);
+DocSample(start, d) == {d}
+
+\* @type: $data => Bool;
+DocDataOK(d) == IsMap(d.tasks, 1, LAMBDA held_key0: InWidth("uint8", held_key0), LAMBDA held_value0: (InWidth("uint8", held_value0.project))) /\ IsMap(d.projects, 2, LAMBDA held_key0: InWidth("uint8", held_key0), LAMBDA held_value0: (IsText(held_value0.title, 4))) /\ IsSet(d.tuples, 2, LAMBDA held_key0: (IsText(held_key0.object_type, 8) /\ InWidth("uint8", held_key0.object_id) /\ IsText(held_key0.relation, 8) /\ IsText(held_key0.subject_type, 8) /\ InWidth("uint8", held_key0.subject_id) /\ IsText(held_key0.subject_relation, 8))) /\ (InWidth("uint8", d.task.project)) /\ (IsText(d.project.title, 4)) /\ (IsText(d.first.object_type, 8) /\ InWidth("uint8", d.first.object_id) /\ IsText(d.first.relation, 8) /\ IsText(d.first.subject_type, 8) /\ InWidth("uint8", d.first.subject_id) /\ IsText(d.first.subject_relation, 8)) /\ (IsText(d.second.object_type, 8) /\ InWidth("uint8", d.second.object_id) /\ IsText(d.second.relation, 8) /\ IsText(d.second.subject_type, 8) /\ InWidth("uint8", d.second.subject_id) /\ IsText(d.second.subject_relation, 8))
+
+\* @type: Set(Str);
+DocEventTags == {"Ev_", "Ev_done_2estate_2eopen", "Ev_setup"}
+
+\* @type: Str -> Seq(Str);
+DocEventName == [t \in DocEventTags |->
+    CASE t = "Ev_done_2estate_2eopen" -> <<"done", "state", "open">>
+      [] t = "Ev_setup" -> <<"setup">>
+      [] OTHER -> <<>>]
+
+\* @type: $event;
+DocNoEvent == Variant("Ev_", UNIT)
+
+\* @type: Str -> $event;
+DocDone == [s \in DocStates |->
+    CASE s = "open" -> Variant("Ev_done_2estate_2eopen", UNIT)
+      [] OTHER -> DocNoEvent]
+
+\* @type: $event => Bool;
+DocEventOK(e) == VariantTag(e) \in DocEventTags
+
+\* The document makes no call of the host.
+\* @type: $call => Bool;
+DocCallOK(c) == FALSE
+
+\* No transition of the document has a condition.
+\* @type: (Str, $data, $event, $fconf) => {holds: Bool, raise: Seq($event), cut: Bool};
+DocGuard(cond, data, event, conf) == Holds(FALSE)
+
+\* @type: (Str, $data, $event, $fconf, Seq($pending)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+DocExecute(block, data, event, conf, pending) ==
+    CASE block = "datamodel" -> Then([Then([Then([Unchanged([data EXCEPT !.task = [project |-> 2]]) EXCEPT !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.project = [title |-> <<112>>]])) EXCEPT !.ended = FALSE], LAMBDA DocThen2: Unchanged([DocThen2 EXCEPT !.first = [object_type |-> <<112, 114, 111, 106, 101, 99, 116>>, object_id |-> 1, relation |-> <<118, 105, 101, 119, 101, 114>>, subject_type |-> <<112, 101, 114, 115, 111, 110>>, subject_id |-> 1, subject_relation |-> <<>>]])) EXCEPT !.ended = FALSE], LAMBDA DocThen3: Unchanged([DocThen3 EXCEPT !.second = [object_type |-> <<112, 114, 111, 106, 101, 99, 116>>, object_id |-> 2, relation |-> <<118, 105, 101, 119, 101, 114>>, subject_type |-> <<112, 101, 114, 115, 111, 110>>, subject_id |-> 2, subject_relation |-> <<>>]]))
+      [] block = "states.open.transitions[0]" -> Then(Then(Then(Then((LET DocPut4 == MapPut(data.projects, 1, data.project, 2) IN IF DocPut4.outcome = "full" THEN Failed(data, <<>>) ELSE Unchanged([data EXCEPT !.projects = DocPut4.map])), LAMBDA DocThen5: (LET DocPut6 == MapPut(DocThen5.projects, 2, DocThen5.project, 2) IN IF DocPut6.outcome = "full" THEN Failed(DocThen5, <<>>) ELSE Unchanged([DocThen5 EXCEPT !.projects = DocPut6.map]))), LAMBDA DocThen7: (LET DocPut8 == SetPut(DocThen7.tuples, DocThen7.first, 2) IN IF DocPut8.outcome = "full" THEN Failed(DocThen7, <<>>) ELSE Unchanged([DocThen7 EXCEPT !.tuples = DocPut8.set]))), LAMBDA DocThen9: (LET DocPut10 == SetPut(DocThen9.tuples, DocThen9.second, 2) IN IF DocPut10.outcome = "full" THEN Failed(DocThen9, <<>>) ELSE Unchanged([DocThen9 EXCEPT !.tuples = DocPut10.set]))), LAMBDA DocThen11: (LET DocPut12 == MapPut(DocThen11.tasks, 1, DocThen11.task, 1) IN IF DocPut12.outcome = "full" THEN Failed(DocThen11, <<>>) ELSE Unchanged([DocThen11 EXCEPT !.tasks = DocPut12.map])))
+      [] OTHER -> Unchanged(data)
+
+\* The document calls no seam.
+\* @type: Set(Str);
+DocInvokers == {}
+
+\* @type: Set($services);
+DocServicesStart == {[v \in {} |-> 0]}
+
+\* @type: Set($services);
+DocServices == {[v \in {} |-> 0]}
+
+\* @type: (Str, $data, $event, $fconf, $services) => Set($fanswer);
+DocInvoke(state, data, event, conf, sv) == {}
+
+\* The queue of no event.
+\* @type: $fqueue;
+QueueEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> DocNoEvent]
+
+\* The events of q, then those of s (AppendixD.tla's \o), with over where
+\* they are more than the capacity.
+\* @type: ($fqueue, Seq($event)) => $fqueue;
+QueueCat(q, s) ==
+    [len |-> q.len + Len(s),
+     over |-> q.over \/ q.len + Len(s) > QueueCapacity,
+     s1 |-> IF 1 <= q.len THEN q.s1 ELSE IF 1 - q.len <= Len(s) THEN s[1 - q.len] ELSE DocNoEvent]
+
+\* The events of q but its first (AppendixD.tla's Tail).
+\* @type: $fqueue => $fqueue;
+QueueTail(q) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> DocNoEvent]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fqueue => Seq($event);
+QueueSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > QueueCapacity THEN QueueCapacity ELSE q.len)
+
+\* The queue of no event.
+\* @type: $fdelayed;
+DelayedEmpty ==
+    [len |-> 0,
+     over |-> FALSE,
+     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
+
+\* The sends s in the slots of q, with over where q was or where the most
+\* held at once while they were made, peak, are more than the capacity
+\* (Effects.tla's Timed and TimedPeak).
+\* @type: ($fdelayed, Seq($pending), Int) => $fdelayed;
+DelayedOf(q, s, peak) ==
+    [len |-> Len(s),
+     over |-> q.over \/ peak > DelayedCapacity,
+     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
+
+\* The event at the place i of q.
+\* @type: ($fdelayed, Int) => $pending;
+DelayedAt(q, i) ==
+    CASE i = 1 -> q.s1
+      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]
+
+\* The events of q but the one at the place i.
+\* @type: ($fdelayed, Int) => $fdelayed;
+DelayedRemove(q, i) ==
+    [len |-> q.len - 1,
+     over |-> q.over,
+     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
+
+\* The events q holds, as the sequence AppendixD.tla holds.
+\* @type: $fdelayed => Seq($pending);
+DelayedSeq(q) == SubSeq(<<q.s1>>, 1, IF q.len > DelayedCapacity THEN DelayedCapacity ELSE q.len)
+
+\* No queue was ever given more events than its capacity: past it a queue
+\* is no longer AppendixD.tla's, so a run that reaches it is a violation,
+\* never an event dropped.
+\* @type: Bool;
+NoOverflow == ~internalQueue.over /\ ~externalQueue.over /\ ~delayed.over
+
+\* The rows written in each state, in document order (AppendixD.tla's
+\* TransitionsOf), which a trace names a row by.
+\* @type: Str => Seq(Int);
+TransitionsOf(s) ==
+    CASE s = "open" -> <<1>>
+      [] OTHER -> <<>>
+
+\* Each state and a proper ancestor of it (AppendixD.tla's IsDescendant).
+\* @type: Set(<<Str, Str>>);
+DescendantPairs == {}
+
+\* AppendixD.tla's Machine.
+\* @type: $fmachine;
+Machine == [conf |-> active, hist |-> recorded, data |-> datamodel,
+            intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
+            armed |-> delayed, event |-> currentEvent, phase |-> phase, calls |-> <<>>,
+            cut |-> FALSE, made |-> <<>>, inv |-> invoking]
+
+\* @type: $ftold;
+NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
+
+\* AppendixD.tla's Unstarted.
+\* @type: $fmachine;
+Unstarted == [conf |-> Inactive, hist |-> UnrecordedHistories,
+              data |-> DocData0, intq |-> QueueEmpty, extq |-> QueueEmpty,
+              delayed |-> DelayedEmpty, armed |-> DelayedEmpty,
+              event |-> DocNoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE,
+              made |-> <<>>, inv |-> {}]
+
+\* @type: $fmachine => $fmachine;
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE, !.made = <<>>]
+
+\* AppendixD.tla's RunBlock, of a block the document writes: the block's
+\* timers run on the sends pending as it begins (Effects.tla's Timed), the
+\* most held at once while they ran is held to the capacity, and the sends
+\* they made are told by mark and delay (Effects.tla's TimedMade).
+\* @type: (Str, $fmachine) => $fmachine;
+RunBlock(b, m) ==
+    LET blockPending == DelayedSeq(m.delayed)
+        blockArmed == DelayedSeq(m.armed)
+        blockEffect == DocExecute(b, m.data, m.event, m.conf, blockPending)
+    IN  [m EXCEPT !.data = blockEffect.data, !.intq = QueueCat(@, blockEffect.raise),
+                  !.extq = QueueCat(@, blockEffect.send),
+                  !.delayed = DelayedOf(@, Timed(blockPending, blockEffect.timers, blockArmed),
+                                        TimedPeak(blockPending, blockEffect.timers, blockArmed)),
+                  !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut,
+                  !.made = @ \o TimedMade(blockPending, blockEffect.timers, blockArmed)]
+
+\* AppendixD.tla's SelectEventlessTransitions.
+\* @type: $fmachine => $fselection;
+SelectEventlessTransitions(m) ==
+    [pick |-> <<0>>, raise |-> <<>>, cut |-> FALSE]
+
+\* AppendixD.tla's SelectTransitions.
+\* @type: ($event, $fmachine) => $fselection;
+SelectTransitions(e, m) ==
+    LET ev_f1 == IF m.conf.s_open THEN (IF (VariantTag(e) \in {"Ev_setup"}) THEN 1 ELSE 0) ELSE 0
+    IN  [pick |-> <<(IF (ev_f1 = 1) THEN ev_f1 ELSE 0)>>, raise |-> <<>>, cut |-> FALSE]
+
+\* The selection takes a row.
+\* @type: $fselection => Bool;
+Fires(sel) == sel.pick[1] # 0
+
+\* The rows the selection takes, in the order taken.
+\* @type: $fselection => Seq(Int);
+Fired(sel) == (IF sel.pick[1] # 0 THEN <<sel.pick[1]>> ELSE <<>>)
+
+\* AppendixD.tla's Microstep.
+\* @type: ($fselection, $fmachine) => $fresult;
+Microstep(sel, m) ==
+    LET ms_exited == m
+        \* @type: Seq(Str);
+        ms_exitSeq == <<>>
+        ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.open.transitions[0]", ms_exited) ELSE ms_exited
+        ms_fired == ms_c1
+        ms_entered == ms_fired
+        \* @type: Seq(Str);
+        ms_entrySeq == <<>>
+    IN  [m |-> ms_entered,
+        told |-> [exited |-> ms_exitSeq, fired |-> Fired(sel), entered |-> ms_entrySeq,
+                  called |-> ms_entered.calls]]
+
+\* AppendixD.tla's TakeEvent.
+\* @type: $fmachine => $fresult;
+TakeEvent(m) ==
+    LET tk_sel == SelectTransitions(m.event, m)
+        tk_raised == [m EXCEPT !.intq = QueueCat(@, tk_sel.raise), !.cut = @ \/ tk_sel.cut]
+    IN  IF Fires(tk_sel) THEN Microstep(tk_sel, tk_raised)
+        ELSE [m |-> tk_raised, told |-> NoTold]
+
+\* AppendixD.tla's NextInMacrostep. Its two branches, a microstep on the
+\* eventless selection and TakeEvent of the event taken off the internal
+\* queue, each end in a microstep; the selection that fires and the machine
+\* it runs on are chosen first, so the microstep is written once and a
+\* symbolic run expands it once (docs/adr/0156, D17, decision 7).
+\* @type: $fmachine => $fresult;
+NextInMacrostep(m) ==
+    LET nm_sel == SelectEventlessTransitions(m)
+        nm_raised == [m EXCEPT !.intq = QueueCat(@, nm_sel.raise), !.cut = @ \/ nm_sel.cut]
+        nm_eventless == Fires(nm_sel)
+        nm_taken == [nm_raised EXCEPT !.intq = QueueTail(@), !.event = nm_raised.intq.s1]
+        nm_evsel == SelectTransitions(nm_taken.event, nm_taken)
+        nm_in == IF nm_eventless THEN nm_raised
+                 ELSE [nm_taken EXCEPT !.intq = QueueCat(@, nm_evsel.raise),
+                                       !.cut = @ \/ nm_evsel.cut]
+        nm_fsel == IF nm_eventless THEN nm_sel ELSE nm_evsel
+    IN  IF ~nm_eventless /\ nm_raised.intq.len = 0 THEN [m |-> nm_raised, told |-> NoTold]
+        ELSE IF Fires(nm_fsel) THEN Microstep(nm_fsel, nm_in)
+        ELSE [m |-> nm_in, told |-> NoTold]
+
+\* AppendixD.tla's MacrostepDone.
+\* @type: $fmachine => Bool;
+MacrostepDone(m) ==
+    LET md_sel == SelectEventlessTransitions(m)
+    IN  ~Fires(md_sel) /\ m.intq.len + Len(md_sel.raise) = 0
+
+\* AppendixD.tla's Settled.
+\* @type: Bool;
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ externalQueue.len = 0
+
+\* AppendixD.tla's TurnOpened.
+\* @type: Set($data);
+TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}
+
+\* @type: $fresult => Bool;
+Becomes(r) ==
+    /\ active' = r.m.conf
+    /\ recorded' = r.m.hist
+    /\ datamodel' = r.m.data
+    /\ internalQueue' = r.m.intq
+    /\ externalQueue' = r.m.extq
+    /\ delayed' = r.m.delayed
+    /\ currentEvent' = r.m.event
+    /\ phase' = r.m.phase
+    /\ told' = r.told
+    /\ invoking' = r.m.inv
+    /\ services' = services
+
+\* AppendixD.tla's Init.
+\* @type: Bool;
+Init ==
+    /\ active = Unstarted.conf
+    /\ recorded = Unstarted.hist
+    /\ datamodel \in DocSample(TRUE, Unstarted.data)
+    /\ internalQueue = Unstarted.intq
+    /\ externalQueue = Unstarted.extq
+    /\ delayed = Unstarted.delayed
+    /\ currentEvent = Unstarted.event
+    /\ phase = Unstarted.phase
+    /\ told = NoTold
+    /\ arrived = 0
+    /\ outcome = None
+    /\ invoking = Unstarted.inv
+    /\ services \in DocServicesStart
+
+\* AppendixD.tla's StartFrom.
+\* @type: $fmachine => $fresult;
+StartFrom(m) ==
+    LET st_b == [m EXCEPT !.phase = "loop"]
+        st_bound == RunBlock("datamodel", st_b)
+        st_nd1a == [st_bound EXCEPT !.conf.s_open = TRUE]
+        st_nd1 == st_nd1a
+        st_nr1a == [st_bound EXCEPT !.conf.s_open = TRUE]
+        st_nr1 == st_nr1a
+        st_entered == IF EntryOrder THEN st_nd1 ELSE st_nr1
+        \* @type: Seq(Str);
+        st_entrySeq == <<"open">>
+    IN  [m |-> st_entered,
+        told |-> [NoTold EXCEPT !.fired = <<2>>, !.entered = st_entrySeq,
+                                !.called = st_entered.calls]]
+
+\* @type: Bool;
+CanStart == phase = "start"
+\* @type: $fresult;
+StartResult == StartFrom(Machine)
+
+\* @type: $fselection;
+EventlessSelection == SelectEventlessTransitions(Machine)
+
+\* @type: Bool;
+CanEventless == phase = "loop" /\ Fires(EventlessSelection)
+\* @type: $fresult;
+EventlessResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanInternal ==
+    /\ phase = "loop"
+    /\ ~Fires(EventlessSelection)
+    /\ internalQueue.len + Len(EventlessSelection.raise) # 0
+\* @type: $fresult;
+InternalResult == NextInMacrostep(Machine)
+
+\* @type: Bool;
+CanExternal ==
+    /\ phase = "loop"
+    /\ externalQueue.len # 0
+    /\ RunToCompletion => (MacrostepDone(Machine) /\ invoking = {})
+\* @type: $fresult;
+ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = externalQueue.s1])
+
+\* @type: Bool;
+CanStop == phase = "exit"
+
+\* AppendixD.tla's StopResult.
+\* @type: $fresult;
+StopResult ==
+    LET sp_xr1 == IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_xo1 == IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+        sp_stopped == IF ExitOrder THEN sp_xr1 ELSE sp_xo1
+        \* @type: Seq(Str);
+        sp_seq == IF ExitOrder THEN (IF active.s_open THEN <<"open">> ELSE <<>>) ELSE (IF active.s_open THEN <<"open">> ELSE <<>>)
+    IN  [m |-> [sp_stopped EXCEPT !.conf = Inactive, !.phase = "end", !.inv = {}],
+        told |-> [NoTold EXCEPT !.exited = sp_seq, !.called = sp_stopped.calls]]
+
+\* AppendixD.tla's StopOutcome: the first top-level final state active.
+\* @type: Str;
+StopOutcome == None
+
+\* AppendixD.tla's CanInvoke.
+\* @type: Bool;
+CanInvoke == phase = "loop" /\ invoking # {} /\ MacrostepDone(Machine)
+
+\* AppendixD.tla's InvokeAnswers.
+\* @type: Set($fanswer);
+InvokeAnswers ==
+    {NoAnswer(services)}
+
+\* A computation of the calls is Beyond.
+\* @type: Bool;
+InvokeCut == \E a \in InvokeAnswers : a.cut
+
+\* AppendixD.tla's CutHere.
+\* @type: Bool;
+CutHere ==
+    \/ CanStart /\ StartResult.m.cut
+    \/ phase = "loop" /\ EventlessSelection.cut
+    \/ CanEventless /\ EventlessResult.m.cut
+    \/ CanInternal /\ InternalResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanStop /\ StopResult.m.cut
+    \/ CanInvoke /\ InvokeCut
+
+\* The cut a step of the loop can reach. The start, the loop and the exit
+\* are distinct phases, so CutHere under a step's guard is its own phase's
+\* part; the loop's steps share all of the loop's, since an eventless step
+\* and an external one are both enabled where RunToCompletion is taken out.
+\* Each step carries only its phase's cut, so a symbolic run does not
+\* expand the other phases' results in it (docs/adr/0156, D17, decision 7).
+\* @type: Bool;
+CutInLoop ==
+    \/ EventlessSelection.cut
+    \/ (CanEventless \/ CanInternal) /\ EventlessResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanInvoke /\ InvokeCut
+
+\* @type: Bool;
+Start == CanStart /\ ~StartResult.m.cut /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* AppendixD.tla's Eventless and Internal, which the trace and properties
+\* modules name; Step takes them as Macrostep.
+\* @type: Bool;
+Eventless == CanEventless /\ ~CutInLoop /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+Internal == CanInternal /\ ~CutInLoop /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* Eventless \/ Internal: both results are NextInMacrostep(Machine), so the
+\* step is written with it once.
+\* @type: Bool;
+Macrostep ==
+    /\ CanEventless \/ CanInternal
+    /\ ~CutInLoop
+    /\ Becomes(EventlessResult)
+    /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+External == CanExternal /\ ~CutInLoop /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+
+\* @type: Bool;
+Stop ==
+    CanStop /\ ~StopResult.m.cut /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
+
+\* AppendixD.tla's Call: the queues are records of slots.
+\* @type: Bool;
+Call ==
+    /\ CanInvoke
+    /\ ~CutInLoop
+    /\ \E a \in InvokeAnswers :
+           /\ internalQueue' = QueueCat(internalQueue, a.intq)
+           /\ externalQueue' = QueueCat(externalQueue, a.extq)
+           /\ services' = a.services
+    /\ invoking' = {}
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, datamodel, delayed, currentEvent, phase, arrived,
+                   outcome>>
+
+\* AppendixD.tla's DueReady, of a place i the delayed sends hold: the
+\* machine is running, settled where ArriveSettled holds, and, for a send to
+\* the internal queue, between macrosteps, once the calls the macrostep left
+\* to make are made.
+\* @type: Int => Bool;
+DueReady(i) ==
+    /\ phase = "loop"
+    /\ i <= delayed.len
+    /\ ArriveSettled => Settled
+    /\ DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\ invoking = {})
+
+\* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
+\* the internal queue where the send was made to it, onto the external queue
+\* where it was made to the session itself, and one made out of the session
+\* told as the output it is.
+\* @type: Int => Bool;
+Due(i) ==
+    LET du_send == DelayedAt(delayed, i)
+    IN  /\ DueReady(i)
+        /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
+                            ELSE internalQueue
+        /\ externalQueue' = IF du_send.internal \/ du_send.out # <<>> THEN externalQueue
+                            ELSE QueueCat(externalQueue, <<du_send.event>>)
+        /\ delayed' = DelayedRemove(delayed, i)
+        /\ datamodel' \in IF du_send.out = <<>> THEN TurnOpened ELSE {datamodel}
+        /\ told' = [NoTold EXCEPT !.called = du_send.out]
+        /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
+                       services>>
+
+\* AppendixD.tla's Arrive.
+\* @type: $event => Bool;
+Arrive(e) ==
+    /\ phase = "loop"
+    /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
+    /\ externalQueue' = QueueCat(externalQueue, <<e>>)
+    /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
+    /\ datamodel' \in TurnOpened
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, internalQueue, delayed,
+                   currentEvent, phase, outcome, invoking, services>>
+
+\* The machine's own steps, which LiveSpec's fairness is of.
+\* @type: Bool;
+Step == Start \/ Macrostep \/ External \/ Stop
+
+\* One disjunct a named action, Step's written out beside the environment's,
+\* so each action is an obligation of its own: of an inductive invariant,
+\* that the action keeps it (docs/adr/0156, D4).
+\* @type: Bool;
+Next ==
+    \/ Start
+    \/ Macrostep
+    \/ External
+    \/ Stop
+    \/ Call
+    \/ \E i \in 1..DelayedCapacity : Due(i)
+    \/ \E e \in Outside : Arrive(e)
+
+\* @type: Bool;
+Spec == Init /\ [][Next]_vars
+
+\* AppendixD.tla's Moves.
+\* @type: $fresult => Bool;
+Moves(r) == Kept(r.m) # Machine \/ r.told # told
+
+\* AppendixD.tla's StepEnabled.
+\* @type: Bool;
+StepEnabled ==
+    \/ CanStart /\ Moves(StartResult)
+    \/ CanEventless /\ Moves(EventlessResult)
+    \/ CanInternal /\ Moves(InternalResult)
+    \/ CanExternal /\ Moves(ExternalResult)
+    \/ CanStop /\ (Moves(StopResult) \/ StopOutcome # outcome)
+
+\* AppendixD.tla's LiveSpec.
+\* @type: Bool;
+LiveSpec ==
+    /\ Spec
+    /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
+    /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+
+\* AppendixD.tla's CallsKeepPreconditions.
+\* @type: Bool;
+CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
+
+\* AppendixD.tla's LegalConfiguration, of the configuration active holds.
+\* @type: Bool;
+OneChildOfScxml ==
+    (active.s_open) => (IF active.s_open THEN 1 ELSE 0) = 1
+\* @type: Bool;
+OneChildOfCompound == TRUE
+\* @type: Bool;
+EveryChildOfParallel == TRUE
+\* @type: Bool;
+AncestorsClosed == TRUE
+\* No history is a state active holds.
+\* @type: Bool;
+NoPseudoState == TRUE
+
+\* @type: Bool;
+LegalConfiguration ==
+    /\ OneChildOfScxml
+    /\ OneChildOfCompound
+    /\ EveryChildOfParallel
+    /\ AncestorsClosed
+    /\ NoPseudoState
+
+\* AppendixD.tla's ChildrenExitFirst.
+\* @type: Bool;
+ChildrenExitFirst ==
+    \A i, j \in DOMAIN told.exited :
+        i < j => <<told.exited[j], told.exited[i]>> \notin DescendantPairs
+
+\* AppendixD.tla's ParentsEnterFirst.
+\* @type: Bool;
+ParentsEnterFirst ==
+    \A i, j \in DOMAIN told.entered :
+        i < j => <<told.entered[i], told.entered[j]>> \notin DescendantPairs
+
+\* AppendixD.tla's EnterOnlyInactive.
+\* @type: Bool;
+EnterOnlyInactive ==
+    [][\A i \in DOMAIN told'.entered :
+           told'.entered[i] \in configuration =>
+               \E j \in DOMAIN told'.exited : told'.exited[j] = told'.entered[i]]_vars
+
+\* The type invariant of the flat module (docs/adr/0156, D4): each variable
+\* holds a value of its type, as the tables give the values of each, and
+\* each bounded structure holds no more than its bound.
+\* @type: Set($fconf);
+FlatConfigurations == [s_open: BOOLEAN]
+
+\* @type: Set($fhist);
+FlatHistoryValues == [FlatHistories -> FlatConfigurations]
+
+\* A send pending: an event of the document, the id it was made under or
+\* none, its mark, and the output it tells when due, a call of the
+\* document's, or none.
+\* @type: $pending => Bool;
+PendingTyped(p) ==
+    /\ DocEventOK(p.event)
+    /\ VariantTag(p.id) \in {"Absent", "Present"}
+    /\ p.mark \in Nat
+    /\ \A k \in DOMAIN p.out : DocCallOK(p.out[k])
+
+\* A queue of events: the count it holds, whether it was ever given more
+\* than its capacity, and an event of the document in each slot.
+\* @type: $fqueue => Bool;
+QueueTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ DocEventOK(q.s1)
+
+\* The delayed sends, held as a queue holds its events.
+\* @type: $fdelayed => Bool;
+DelayedTyped(q) ==
+    /\ q.len \in Nat
+    /\ q.over \in BOOLEAN
+    /\ PendingTyped(q.s1)
+
+\* Each variable holds a value of its type: a part a variable, and one a
+\* sequence of what a step tells, each a candidate invariant Houdini may
+\* drop alone (docs/adr/0156, D9).
+\* @type: Bool;
+TypedActive == active \in FlatConfigurations
+
+\* @type: Bool;
+TypedRecorded == recorded \in FlatHistoryValues
+
+\* @type: Bool;
+TypedData == DocDataOK(datamodel)
+
+\* @type: Bool;
+TypedInternalQueue == QueueTyped(internalQueue)
+
+\* @type: Bool;
+TypedExternalQueue == QueueTyped(externalQueue)
+
+\* @type: Bool;
+TypedDelayed == DelayedTyped(delayed)
+
+\* @type: Bool;
+TypedCurrentEvent == DocEventOK(currentEvent)
+
+\* @type: Bool;
+TypedPhase == phase \in {"start", "loop", "exit", "end"}
+
+\* @type: Bool;
+TypedExited == \A i \in DOMAIN told.exited : told.exited[i] \in FlatStates
+
+\* @type: Bool;
+TypedFired == \A i \in DOMAIN told.fired : told.fired[i] \in 1..Len(DocTransitions)
+
+\* @type: Bool;
+TypedEntered == \A i \in DOMAIN told.entered : told.entered[i] \in FlatStates
+
+\* @type: Bool;
+TypedCalled == \A i \in DOMAIN told.called : DocCallOK(told.called[i])
+
+\* @type: Bool;
+TypedArrived == arrived \in 0..MaxOutside
+
+\* @type: Bool;
+TypedOutcome == outcome \in {None}
+
+\* @type: Bool;
+TypedInvoking == invoking \subseteq DocInvokers
+
+\* @type: Bool;
+TypedServices == services \in DocServices
+
+\* Every variable holds a value of its type.
+\* @type: Bool;
+VariablesTyped ==
+    /\ TypedActive
+    /\ TypedRecorded
+    /\ TypedData
+    /\ TypedInternalQueue
+    /\ TypedExternalQueue
+    /\ TypedDelayed
+    /\ TypedCurrentEvent
+    /\ TypedPhase
+    /\ TypedExited
+    /\ TypedFired
+    /\ TypedEntered
+    /\ TypedCalled
+    /\ TypedArrived
+    /\ TypedOutcome
+    /\ TypedInvoking
+    /\ TypedServices
+
+\* No queue of events holds more than its capacity.
+\* @type: Bool;
+QueueBound == internalQueue.len <= QueueCapacity /\ externalQueue.len <= QueueCapacity
+
+\* The delayed sends are no more than their capacity.
+\* @type: Bool;
+DelayedBound == delayed.len <= DelayedCapacity
+
+\* The type invariant: every variable typed, and every bound held.
+\* @type: Bool;
+TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
+
+\* Each variable any value of its type, for Apalache to start a step of
+\* Houdini from (docs/adr/0156, D9), conjoined with the candidates
+\* assumed. It narrows nothing the types do not: Gen gives every value of
+\* a type whose sequences and sets are no longer than 8, the longest
+\* text of the data, of an event's data and of a call's arguments, and the
+\* states that invoke; a value past that is one the type invariant's parts
+\* exclude. A step reads no sequence of told, which it writes anew.
+\* @type: Bool;
+AnyState ==
+    /\ active = Gen(8)
+    /\ recorded = Gen(8)
+    /\ datamodel = Gen(8)
+    /\ internalQueue = Gen(8)
+    /\ externalQueue = Gen(8)
+    /\ delayed = Gen(8)
+    /\ currentEvent = Gen(8)
+    /\ phase = Gen(8)
+    /\ told = Gen(8)
+    /\ arrived = Gen(8)
+    /\ outcome = Gen(8)
+    /\ invoking = Gen(8)
+    /\ services = Gen(8)
+
+====

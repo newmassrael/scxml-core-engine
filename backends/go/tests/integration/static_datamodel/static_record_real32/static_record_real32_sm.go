@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0879378edaa5373c922493214f1f29073e8b6e5a2491f1027460e86f176e7de2
+// source-hash: 393f9733d017ad6ff053861872109e64e1e525e22e3fe8cf9044f8656eec699d
 // source: static_record_real32.scxml
 
 
@@ -1018,9 +1018,7 @@ func (p *StaticRecordReal32Policy) ExecuteTransitionContent(source StaticRecordR
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticRecordReal32EventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

@@ -34,7 +34,7 @@ public enum AlgorithmWeeklyExpand {
             let weekday: Int64 = (try Checked.add(d, 3)) % 7
             let week: Int64 = (try Checked.sub(d, dtstart)) / 7
             if (try Checked.and((try Checked.shr(mask, weekday)) & 1 == 1, { () throws(AlgorithmError) -> Bool in (try Checked.rem(week, interval)) == 0 })) {
-                out.append(d)
+                try Checked.append(&out, 366, d)
             }
             d = d + 1
         }

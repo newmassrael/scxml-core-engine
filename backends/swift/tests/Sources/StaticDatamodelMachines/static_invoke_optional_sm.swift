@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c53a10770fea29345a46edc5abfb12347858cfc7f80db8c6310c88927956ef9d
+// source-hash: 6779468227ac3043706b848e87cd5ced3422e158e177a538cf9ea26722af15db
 // source: static_invoke_optional.scxml
 
 
@@ -1524,9 +1524,7 @@ public final class StaticInvokeOptionalPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticInvokeOptionalEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

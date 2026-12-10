@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e68b847626be9899c73b556942df5983c7859056be0e639dbdb54d3a7f574a77
+// source-hash: 9161b38e743ad7b38b349050030235c4d5ec01e0047bc3fc550c4f91f75d45e5
 // source: static_bytes_wire.scxml
 
 
@@ -690,9 +690,7 @@ public final class StaticBytesWirePolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticBytesWireEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

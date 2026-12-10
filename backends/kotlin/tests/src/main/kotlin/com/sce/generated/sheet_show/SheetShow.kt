@@ -61,7 +61,7 @@ fun sheetShow(cells: List<LwwCellPayload>, trail: LongArray): com.sce.forge.runt
                     u = u + 3
                 }
                 var line = SheetShownPayload(row = bestRow, col = bestCol, value = shownValue, fault = shownFault)
-                out.add(line)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<SheetShownPayload>(out.size, 256, line))
                 started = true
                 lastRow = bestRow
                 lastCol = bestCol

@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 34c5035ff4721200cdf3edd2f5fee12af490f1860cae1f2d5adf8a3936ee3b5b
+// source-hash: 852358e194881561d81ace61378bc6c7127c9cd02c1b52003cb858a223a42d81
 // source: causal_partner.scxml
-// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+// SCE-MAP: causal_partner.scxml:33 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,7 +17,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_CAUSAL_PARTNER 0x34c5035ff4721200ULL
+#define SCE_DOCUMENT_DIGEST_CAUSAL_PARTNER 0x852358e194881561ULL
 
 #include "envelope_id.h"
 #include <cstddef>
@@ -56,10 +56,11 @@ causal_partner(SCE::Forge::Span<const SCE::Generated::EnvelopeId::EnvelopeIdPayl
     if (hasAfter) {
         SCE::Generated::EnvelopeId::EnvelopeIdPayload next{/*hi=*/afterHi, /*lo=*/afterLo};
         out.push_back(next);
-    }
-    if (!hasAfter && hasLeast) {
-        SCE::Generated::EnvelopeId::EnvelopeIdPayload first{/*hi=*/leastHi, /*lo=*/leastLo};
-        out.push_back(first);
+    } else {
+        if (hasLeast) {
+            SCE::Generated::EnvelopeId::EnvelopeIdPayload first{/*hi=*/leastHi, /*lo=*/leastLo};
+            out.push_back(first);
+        }
     }
     return out;
 }

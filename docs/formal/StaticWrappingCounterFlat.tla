@@ -237,7 +237,7 @@ DocExecute(block, data, event, conf, pending) ==
     CASE block = "datamodel" -> Then([Then([Unchanged([data EXCEPT !.ticks = 254]) EXCEPT !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.fuel = 2])) EXCEPT !.ended = FALSE], LAMBDA DocThen2: Unchanged([DocThen2 EXCEPT !.refusals = 0]))
       [] block = "states.counting.transitions[0]" -> Computed(data, WrappingAdd("uint8", data.ticks, 1), LAMBDA DocGot3: Unchanged([data EXCEPT !.ticks = DocGot3]), <<Variant("Ev_error_2eexecution", UNIT)>>)
       [] block = "states.counting.transitions[1]" -> Computed(data, SaturatingSub("uint8", data.fuel, 1), LAMBDA DocGot4: Unchanged([data EXCEPT !.fuel = DocGot4]), <<Variant("Ev_error_2eexecution", UNIT)>>)
-      [] block = "states.counting.transitions[3]" -> Computed(data, Add("uint32", data.refusals, 1), LAMBDA DocGot6: Unchanged([data EXCEPT !.refusals = DocGot6]), <<Variant("Ev_error_2eexecution", UNIT)>>)
+      [] block = "states.counting.transitions[3]" -> Computed(data, SaturatingAdd("uint32", data.refusals, 1), LAMBDA DocGot6: Unchanged([data EXCEPT !.refusals = DocGot6]), <<Variant("Ev_error_2eexecution", UNIT)>>)
       [] OTHER -> Unchanged(data)
 
 \* The document calls no seam.

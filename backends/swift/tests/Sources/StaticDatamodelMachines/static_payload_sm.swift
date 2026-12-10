@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a1708dbd6daf1b1d323a592f3dd27a6cdd40de0ec64a42ea16d656dfd14c75d4
+// source-hash: 692d1c84ca3ae753d75c27de85969b135e7fa0bbd6362b0db7721ea1758acc76
 // source: static_payload.scxml
 
 
@@ -595,9 +595,7 @@ public final class StaticPayloadPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticPayloadEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

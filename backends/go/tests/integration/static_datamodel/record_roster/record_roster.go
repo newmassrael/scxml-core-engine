@@ -34,7 +34,7 @@ func RecordRoster(roster []sce_record_member.RecordMemberPayload, node uint64, r
         if sceCond2 := m.Node != node; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, m)
+            out = scealgorithm.Append(&sceFailure, out, 64, m)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -47,7 +47,7 @@ func RecordRoster(roster []sce_record_member.RecordMemberPayload, node uint64, r
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        out = append(out, made)
+        out = scealgorithm.Append(&sceFailure, out, 64, made)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

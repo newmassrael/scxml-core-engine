@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ed33cd28901bf36d1305aa0cca02498c7b79aea2889b4a9711763ae71e46cc1c
+// source-hash: ef024b978f4168c3944a244d87cac8d404b639d2faa2953de1d20cbc470237f2
 // source: sce:std/shared/record_list.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: record_list.scxml:210 :: _machine
+// SCE-MAP: record_list.scxml:215 :: _machine
 
 import SceRuntime
 import SceForgeRuntime
@@ -34,7 +34,9 @@ import SceForgeRuntime
 /// nothing but its cases: a name the document gives a state can then never meet
 /// a member of ours.
 public enum RecordListState: Int, Hashable, Sendable {
-    case open = 0
+    case copy = 0
+    case open = 1
+    case refused = 2
 }
 
 /// Every state this document declares, in the order the cases are numbered.
@@ -42,7 +44,9 @@ public enum RecordListState: Int, Hashable, Sendable {
 /// Emitted from the same loop as the cases, so a walk over it is a walk over the
 /// document and not over a list somebody maintained beside it.
 public let RecordListAllStates: [RecordListState] = [
+    .copy,
     .open,
+    .refused,
 ]
 
 /// One token of a target list, as the document wrote it (W3C SCXML 3.13): a
@@ -60,17 +64,21 @@ public typealias RecordListTarget = EntryTarget<RecordListState>
 /// §scxml-D-getChildStates per state: its `<state>`, `<parallel>` and `<final>`
 /// children, in document order.
 private let childStatesOfRecordList: [[RecordListState]] = [
+    [.open, .refused],
+    [],
     [],
 ]
 
 /// Each compound state's initial transition target, as written (§scxml-3.3).
 private let initialTargetsOfRecordList: [[RecordListTarget]] = [
+    [.state(.open)],
+    [],
     [],
 ]
 
 /// The target of the document's own initial transition, as written
 /// (§scxml-3.2).
-private let documentInitialTargetsOfRecordList: [RecordListTarget] = [.state(.open)]
+private let documentInitialTargetsOfRecordList: [RecordListTarget] = [.state(.copy)]
 
 // ======================================================================
 // Event type (W3C SCXML 3.12)
@@ -90,28 +98,29 @@ public enum RecordListEvent: Int, Hashable, Sendable {
     case recordListConfirm = 8
     case recordListConfirmed = 9
     case recordListDeliver = 10
-    case recordListEdit = 11
-    case recordListJoin = 12
-    case recordListMade = 13
-    case recordListOffer = 14
-    case recordListPass = 15
-    case recordListPending = 16
-    case recordListRaise = 17
-    case recordListRecall = 18
-    case recordListRefused = 19
-    case recordListRegister = 20
-    case recordListRestore = 21
-    case recordListRetire = 22
-    case recordListRole = 23
-    case recordListRoom = 24
-    case recordListTake = 25
-    case recordListTell = 26
-    case recordListUnwind = 27
-    case recordListValue = 28
-    case recordListVerdict = 29
-    case recordListWithdraw = 30
+    case recordListDrop = 11
+    case recordListEdit = 12
+    case recordListJoin = 13
+    case recordListMade = 14
+    case recordListOffer = 15
+    case recordListPass = 16
+    case recordListPending = 17
+    case recordListRaise = 18
+    case recordListRecall = 19
+    case recordListRefused = 20
+    case recordListRegister = 21
+    case recordListRestore = 22
+    case recordListRetire = 23
+    case recordListRole = 24
+    case recordListRoom = 25
+    case recordListTake = 26
+    case recordListTell = 27
+    case recordListUnwind = 28
+    case recordListValue = 29
+    case recordListVerdict = 30
+    case recordListWithdraw = 31
     /// W3C SCXML 3.13: the sentinel for eventless transition dispatch.
-    case null = 31
+    case null = 32
 }
 
 // ======================================================================
@@ -1525,6 +1534,10 @@ public final class RecordListPolicy: InvocablePolicy {
     /// The parent of `state`; nil at the root (W3C SCXML 3.3).
     public func getParent(_ state: RecordListState) -> RecordListState? {
         switch state {
+        case .open:
+            return .copy
+        case .refused:
+            return .copy
         default:
             return nil
         }
@@ -1572,8 +1585,12 @@ public final class RecordListPolicy: InvocablePolicy {
     /// The document order index (W3C SCXML Appendix D).
     public func getDocumentOrder(_ state: RecordListState) -> Int {
         switch state {
-        case .open:
+        case .copy:
             return 0
+        case .open:
+            return 1
+        case .refused:
+            return 2
         }
     }
 
@@ -1602,6 +1619,8 @@ public final class RecordListPolicy: InvocablePolicy {
             return "record_list.confirmed"
         case .recordListDeliver:
             return "record_list.deliver"
+        case .recordListDrop:
+            return "record_list.drop"
         case .recordListEdit:
             return "record_list.edit"
         case .recordListJoin:
@@ -1672,6 +1691,8 @@ public final class RecordListPolicy: InvocablePolicy {
             return .recordListConfirmed
         case "record_list.deliver":
             return .recordListDeliver
+        case "record_list.drop":
+            return .recordListDrop
         case "record_list.edit":
             return .recordListEdit
         case "record_list.join":
@@ -1720,8 +1741,12 @@ public final class RecordListPolicy: InvocablePolicy {
     /// The string name of a state (W3C SCXML 3.3).
     public func getStateName(_ state: RecordListState) -> String {
         switch state {
+        case .copy:
+            return "copy"
         case .open:
             return "open"
+        case .refused:
+            return "refused"
         }
     }
 
@@ -1732,8 +1757,12 @@ public final class RecordListPolicy: InvocablePolicy {
     /// recorded.
     public func getStateFromName(_ name: String) -> RecordListState? {
         switch name {
+        case "copy":
+            return .copy
         case "open":
             return .open
+        case "refused":
+            return .refused
         default:
             return nil
         }
@@ -1974,6 +2003,167 @@ public final class RecordListPolicy: InvocablePolicy {
     /// state is entered by default.
     public func executeEntryActions(_ state: RecordListState, engine: Engine<RecordListPolicy>, isDefaultEntry: Bool) {
         switch state {
+        case .refused:
+            // W3C SCXML 3.8 + 4.9: onentry block 0; an error ends it.
+            sceBlock: do {
+
+                // SCE Accepted Subset §2.15: <sce:clear target="staged">
+
+                self.vStaged.removeAll()
+
+
+
+                self.vSpoiled = false
+
+
+                if (self.vJournal) {
+
+
+                self.vClosedOps = 0
+
+
+
+                self.vClosedFor = self.vSpoiledFor
+
+
+
+                self.vClosedAt.wallTime = 0
+
+
+
+                self.vClosedAt.counter = 0
+
+
+
+                self.vClosedAt.nodeId = 0
+
+
+                // W3C SCXML 6.2: send id="__send_32"
+                do {
+                    let sendEventData = ""
+                    // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
+                    // and does not change the queue.
+                    var sendMetadata = EventMetadata.internalRaise()
+                    sendMetadata.data = sendEventData
+                    engine.raise(EventWithMetadata(RecordListEvent.recordListConclude, metadata: sendMetadata))
+                }
+                }
+
+
+                if (self.vAnnounce) {
+
+                // W3C SCXML 6.2: send id="__send_33"
+                do {
+                    var sendArgError = ""
+                    // Why the argument failed, a code of sce:std/engine/error_reason
+                    // (docs/adr/0106 #111), set with every sentence below. The
+                    // runtime's type by its module: a module of machines may hold
+                    // the same enum under the same name, generated from the document.
+                    var sendArgReason = SceRuntime.ErrorReason.expressionFailed
+                    _ = sendArgReason
+                    // docs/adr/0005, decision 3: the target is a string computed from the
+                    // machine's fields now, and the send goes only by a route the document
+                    // declared as `sce:targets`. A value in none of them names no route this
+                    // send may take — an address nobody answers at, which is reported as
+                    // error.communication (W3C SCXML 6.2.4) — and an operation that fails
+                    // cannot be evaluated, the argument error.
+                    var sendTarget = ""
+                    var sendTargetKnown = false
+                    if sendArgError.isEmpty {
+                        let sceRoute = "#_parent"
+                        switch sceRoute {
+                        case "#_parent":
+                            sendTarget = sceRoute
+                            sendTargetKnown = true
+                        default:
+                            break
+                        }
+                    }
+                    if !sendArgError.isEmpty {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
+                        sendError.metadata.sendID = "__send_33"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    if sendArgError.isEmpty && (!sendTargetKnown || isUnreachableTarget(sendTarget)) {
+                        // W3C SCXML C.1: a target that evaluates to no route, or to text that
+                        // names nothing (empty or "undefined"), is not reachable —
+                        // error.communication, nothing delivered, and the error ends the block
+                        // as any other would (W3C SCXML 4.9).
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
+                        sendError.metadata.sendID = "__send_33"
+                        engine.raise(sendError)
+
+                        break sceBlock
+                    }
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
+                    var paramFailed = false
+                    var sendParts: [PayloadPair] = []
+                    do {
+                        let sceValue: WireValue = .integer(Int64(self.vNamedId))
+                        sendParts.append(PayloadPair("id", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .integer(Int64(self.vNamedField))
+                        sendParts.append(PayloadPair("field", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .text((self.vNamedKind).declaredName)
+                        sendParts.append(PayloadPair("kind", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .text((self.vSpoiledFor).declaredName)
+                        sendParts.append(PayloadPair("reason", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .unsigned64(self.vClosingCommand)
+                        sendParts.append(PayloadPair("command", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .truth(false)
+                        sendParts.append(PayloadPair("withdrawn", sceValue))
+                    }
+                    let sendEventData = payloadJSON(sendParts)
+                    // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
+                    // the same value written in `target` is, at once or after the delay, by
+                    // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
+                    // too, to the child it names.
+                    let sendRouted = engine.sendToTarget(
+                        event: engine.resolveEventByName("record_list.refused"),
+                        eventName: "record_list.refused",
+                        target: sendTarget,
+                        ownSessionID: self.sessionID,
+                        delay: .zero,
+                        sendID: "__send_33",
+                        eventData: sendEventData,
+                        sender: self.sessionID
+                    )
+                    if sendRouted == .notSupported {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
+                        sendError.metadata.sendID = "__send_33"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    if sendRouted == .notReachable {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
+                        sendError.metadata.sendID = "__send_33"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    // W3C SCXML 4.9: the <param> error ends the block, from however deep a
+                    // <foreach> it came.
+                    if paramFailed {
+                        break sceBlock
+                    }
+                }
+                }
+
+            }
         default:
             break  // No entry actions
         }
@@ -2015,7 +2205,7 @@ public final class RecordListPolicy: InvocablePolicy {
         engine: Engine<RecordListPolicy>
     ) -> EnabledTransition<RecordListState>? {
         switch state {
-        case .open:
+        case .copy:
             if event == .recordListJoin {
                 do {
                     return EnabledTransition(
@@ -2089,7 +2279,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 do {
                     return EnabledTransition(
                         source: state,
-                        targets: [],
+                        targets: [.state(.open)],
                         transitionIndex: 6,
                         hasActions: true,
                         isInternal: true
@@ -2100,7 +2290,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 do {
                     return EnabledTransition(
                         source: state,
-                        targets: [],
+                        targets: [.state(.open)],
                         transitionIndex: 7,
                         hasActions: true,
                         isInternal: true
@@ -2111,7 +2301,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 do {
                     return EnabledTransition(
                         source: state,
-                        targets: [],
+                        targets: [.state(.open)],
                         transitionIndex: 8,
                         hasActions: true,
                         isInternal: true
@@ -2129,12 +2319,23 @@ public final class RecordListPolicy: InvocablePolicy {
                     )
                 }
             }
+            if event == .recordListDrop {
+                do {
+                    return EnabledTransition(
+                        source: state,
+                        targets: [.state(.refused)],
+                        transitionIndex: 10,
+                        hasActions: false,
+                        isInternal: true
+                    )
+                }
+            }
             if event == .recordListOffer {
                 do {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 10,
+                        transitionIndex: 11,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2146,7 +2347,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 11,
+                        transitionIndex: 12,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2157,7 +2358,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 12,
+                        transitionIndex: 13,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2168,7 +2369,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 13,
+                        transitionIndex: 14,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2179,7 +2380,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 14,
+                        transitionIndex: 15,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2190,7 +2391,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 15,
+                        transitionIndex: 16,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2201,7 +2402,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 16,
+                        transitionIndex: 17,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2212,7 +2413,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 17,
+                        transitionIndex: 18,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2223,7 +2424,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 18,
+                        transitionIndex: 19,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2234,7 +2435,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 19,
+                        transitionIndex: 20,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2245,7 +2446,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 20,
+                        transitionIndex: 21,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2256,7 +2457,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 21,
+                        transitionIndex: 22,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2267,7 +2468,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 22,
+                        transitionIndex: 23,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2278,7 +2479,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 23,
+                        transitionIndex: 24,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2290,7 +2491,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 24,
+                        transitionIndex: 25,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2302,7 +2503,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 25,
+                        transitionIndex: 26,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2313,7 +2514,20 @@ public final class RecordListPolicy: InvocablePolicy {
                     return EnabledTransition(
                         source: state,
                         targets: [],
-                        transitionIndex: 26,
+                        transitionIndex: 27,
+                        hasActions: true,
+                        isInternal: true
+                    )
+                }
+            }
+        case .open:
+            if event == .errorExecution {
+                // W3C SCXML 5.9: cond="probing" lowered to Swift at build time
+                if (self.vProbing) {
+                    return EnabledTransition(
+                        source: state,
+                        targets: [],
+                        transitionIndex: 0,
                         hasActions: true,
                         isInternal: true
                     )
@@ -2329,7 +2543,7 @@ public final class RecordListPolicy: InvocablePolicy {
     /// microstep's exits and its entries.
     public func executeTransitionContent(source: RecordListState, transitionIndex: Int, engine: Engine<RecordListPolicy>) {
         switch source {
-        case .open:
+        case .copy:
             switch transitionIndex {
             case 0:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
@@ -3141,37 +3355,6 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vSpoiled) {
 
-                // SCE Accepted Subset §2.15: <sce:clear target="staged">
-
-                self.vStaged.removeAll()
-
-
-
-                self.vSpoiled = false
-
-
-                if (self.vJournal) {
-
-
-                self.vClosedOps = 0
-
-
-
-                self.vClosedFor = self.vSpoiledFor
-
-
-
-                self.vClosedAt.wallTime = 0
-
-
-
-                self.vClosedAt.counter = 0
-
-
-
-                self.vClosedAt.nodeId = 0
-
-
                 // W3C SCXML 6.2: send id="__send_7"
                 do {
                     let sendEventData = ""
@@ -3179,132 +3362,16 @@ public final class RecordListPolicy: InvocablePolicy {
                     // and does not change the queue.
                     var sendMetadata = EventMetadata.internalRaise()
                     sendMetadata.data = sendEventData
-                    engine.raise(EventWithMetadata(RecordListEvent.recordListConclude, metadata: sendMetadata))
-                }
-                }
-
-
-                if (self.vAnnounce) {
-
-                // W3C SCXML 6.2: send id="__send_8"
-                do {
-                    var sendArgError = ""
-                    // Why the argument failed, a code of sce:std/engine/error_reason
-                    // (docs/adr/0106 #111), set with every sentence below. The
-                    // runtime's type by its module: a module of machines may hold
-                    // the same enum under the same name, generated from the document.
-                    var sendArgReason = SceRuntime.ErrorReason.expressionFailed
-                    _ = sendArgReason
-                    // docs/adr/0005, decision 3: the target is a string computed from the
-                    // machine's fields now, and the send goes only by a route the document
-                    // declared as `sce:targets`. A value in none of them names no route this
-                    // send may take — an address nobody answers at, which is reported as
-                    // error.communication (W3C SCXML 6.2.4) — and an operation that fails
-                    // cannot be evaluated, the argument error.
-                    var sendTarget = ""
-                    var sendTargetKnown = false
-                    if sendArgError.isEmpty {
-                        let sceRoute = "#_parent"
-                        switch sceRoute {
-                        case "#_parent":
-                            sendTarget = sceRoute
-                            sendTargetKnown = true
-                        default:
-                            break
-                        }
-                    }
-                    if !sendArgError.isEmpty {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_8"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    if sendArgError.isEmpty && (!sendTargetKnown || isUnreachableTarget(sendTarget)) {
-                        // W3C SCXML C.1: a target that evaluates to no route, or to text that
-                        // names nothing (empty or "undefined"), is not reachable —
-                        // error.communication, nothing delivered, and the error ends the block
-                        // as any other would (W3C SCXML 4.9).
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_8"
-                        engine.raise(sendError)
-
-                        break sceBlock
-                    }
-                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
-                    // and its pair left out, and the message still goes; the error ends the block
-                    // once it has. Read at the end of this element.
-                    var paramFailed = false
-                    var sendParts: [PayloadPair] = []
-                    do {
-                        let sceValue: WireValue = .integer(Int64(self.vNamedId))
-                        sendParts.append(PayloadPair("id", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .integer(Int64(self.vNamedField))
-                        sendParts.append(PayloadPair("field", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .text((self.vNamedKind).declaredName)
-                        sendParts.append(PayloadPair("kind", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .text((self.vSpoiledFor).declaredName)
-                        sendParts.append(PayloadPair("reason", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .unsigned64(self.vClosingCommand)
-                        sendParts.append(PayloadPair("command", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .truth(false)
-                        sendParts.append(PayloadPair("withdrawn", sceValue))
-                    }
-                    let sendEventData = payloadJSON(sendParts)
-                    // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
-                    // the same value written in `target` is, at once or after the delay, by
-                    // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
-                    let sendRouted = engine.sendToTarget(
-                        event: engine.resolveEventByName("record_list.refused"),
-                        eventName: "record_list.refused",
-                        target: sendTarget,
-                        ownSessionID: self.sessionID,
-                        delay: .zero,
-                        sendID: "__send_8",
-                        eventData: sendEventData,
-                        sender: self.sessionID
-                    )
-                    if sendRouted == .notSupported {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_8"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    if sendRouted == .notReachable {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_8"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    // W3C SCXML 4.9: the <param> error ends the block, from however deep a
-                    // <foreach> it came.
-                    if paramFailed {
-                        break sceBlock
-                    }
+                    engine.raise(EventWithMetadata(RecordListEvent.recordListDrop, metadata: sendMetadata))
                 }
                 }
 
                 }
-
-                }
-            case 10:
+            case 11:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
-                // W3C SCXML 6.2: send id="__send_9"
+                // W3C SCXML 6.2: send id="__send_8"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -3339,7 +3406,7 @@ public final class RecordListPolicy: InvocablePolicy {
                             // lower count, so the event is refused whole: one error, nothing
                             // delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .paramUnfit, message: "<send> <param name=ops> holds fewer elements than the 1 its field's type declares, so the event is not sent")
-                        sendError.metadata.sendID = "__send_9"
+                        sendError.metadata.sendID = "__send_8"
                         engine.raise(sendError)
                             break sceBlock
                     }
@@ -3359,7 +3426,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: "#journal",
                         content: "",
                         params: sendForm,
-                        sendID: "__send_9",
+                        sendID: "__send_8",
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
@@ -3372,7 +3439,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                 }
                 }
-            case 11:
+            case 12:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListVerdict {
@@ -3403,8 +3470,8 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
 
-                var ifCondFailed30 = false
-                if ({ () -> Bool in do { return (try Checked.at(self.vOffered, 0)).kind == 0 } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed30 = true; return false } }()) {
+                var ifCondFailed28 = false
+                if ({ () -> Bool in do { return (try Checked.at(self.vOffered, 0)).kind == 0 } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed28 = true; return false } }()) {
 
 
                 self.vStanding.kind = RecordListCommandEnum.edit
@@ -3415,7 +3482,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 self.vStanding.kind = RecordListCommandEnum.clear
 
                 }
-                if ifCondFailed30 {
+                if ifCondFailed28 {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -3452,7 +3519,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 self.vOffered.removeAll()
 
 
-                // W3C SCXML 6.2: send id="__send_10"
+                // W3C SCXML 6.2: send id="__send_9"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -3464,7 +3531,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_11"
+                // W3C SCXML 6.2: send id="__send_10"
                 do {
                     var sendArgError = ""
                     // Why the argument failed, a code of sce:std/engine/error_reason
@@ -3493,7 +3560,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                     if !sendArgError.isEmpty {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_11"
+                        sendError.metadata.sendID = "__send_10"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -3504,7 +3571,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         // error.communication, nothing delivered, and the error ends the block
                         // as any other would (W3C SCXML 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_11"
+                        sendError.metadata.sendID = "__send_10"
                         engine.raise(sendError)
 
                         break sceBlock
@@ -3549,20 +3616,20 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: sendTarget,
                         ownSessionID: self.sessionID,
                         delay: .zero,
-                        sendID: "__send_11",
+                        sendID: "__send_10",
                         eventData: sendEventData,
                         sender: self.sessionID
                     )
                     if sendRouted == .notSupported {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_11"
+                        sendError.metadata.sendID = "__send_10"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                     if sendRouted == .notReachable {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_11"
+                        sendError.metadata.sendID = "__send_10"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -3641,7 +3708,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 for t in self.vTaking {
                     _ = t
 
-                // W3C SCXML 6.2: send id="__send_12"
+                // W3C SCXML 6.2: send id="__send_11"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -3652,7 +3719,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
                 }
 
-                // W3C SCXML 6.2: send id="__send_13"
+                // W3C SCXML 6.2: send id="__send_12"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -3664,7 +3731,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vTentative && self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_14"
+                // W3C SCXML 6.2: send id="__send_13"
                 do {
                     var sendArgError = ""
                     // Why the argument failed, a code of sce:std/engine/error_reason
@@ -3693,7 +3760,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                     if !sendArgError.isEmpty {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_14"
+                        sendError.metadata.sendID = "__send_13"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -3704,7 +3771,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         // error.communication, nothing delivered, and the error ends the block
                         // as any other would (W3C SCXML 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_14"
+                        sendError.metadata.sendID = "__send_13"
                         engine.raise(sendError)
 
                         break sceBlock
@@ -3737,20 +3804,20 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: sendTarget,
                         ownSessionID: self.sessionID,
                         delay: .zero,
-                        sendID: "__send_14",
+                        sendID: "__send_13",
                         eventData: sendEventData,
                         sender: self.sessionID
                     )
                     if sendRouted == .notSupported {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_14"
+                        sendError.metadata.sendID = "__send_13"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                     if sendRouted == .notReachable {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_14"
+                        sendError.metadata.sendID = "__send_13"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -3766,7 +3833,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 12:
+            case 13:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
@@ -3776,11 +3843,11 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 13:
+            case 14:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
-                // W3C SCXML 6.2: send id="__send_15"
+                // W3C SCXML 6.2: send id="__send_14"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -3827,7 +3894,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: "#journal",
                         content: "",
                         params: sendForm,
-                        sendID: "__send_15",
+                        sendID: "__send_14",
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
@@ -3840,7 +3907,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                 }
                 }
-            case 14:
+            case 15:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListChange {
@@ -3912,7 +3979,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 self.vTentative = false
 
 
-                // W3C SCXML 6.2: send id="__send_16"
+                // W3C SCXML 6.2: send id="__send_15"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -3924,7 +3991,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 15:
+            case 16:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListRecall {
@@ -3985,8 +4052,8 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
 
-                var ifCondFailed42 = false
-                if ({ () -> Bool in do { return (try Checked.at(self.vTaking, 0)).kind == 0 } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed42 = true; return false } }()) {
+                var ifCondFailed40 = false
+                if ({ () -> Bool in do { return (try Checked.at(self.vTaking, 0)).kind == 0 } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed40 = true; return false } }()) {
 
 
                 self.vStanding.kind = RecordListCommandEnum.edit
@@ -3997,7 +4064,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 self.vStanding.kind = RecordListCommandEnum.clear
 
                 }
-                if ifCondFailed42 {
+                if ifCondFailed40 {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -4011,7 +4078,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
 
-                // W3C SCXML 6.2: send id="__send_17"
+                // W3C SCXML 6.2: send id="__send_16"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -4021,7 +4088,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     engine.raise(EventWithMetadata(RecordListEvent.recordListDeliver, metadata: sendMetadata))
                 }
                 }
-            case 16:
+            case 17:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
@@ -4029,7 +4096,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 for t in self.vTaking {
                     _ = t
 
-                // W3C SCXML 6.2: send id="__send_18"
+                // W3C SCXML 6.2: send id="__send_17"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -4062,7 +4129,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 17:
+            case 18:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListRestore {
@@ -4089,7 +4156,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 for t in self.vTaking {
                     _ = t
 
-                // W3C SCXML 6.2: send id="__send_19"
+                // W3C SCXML 6.2: send id="__send_18"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -4112,7 +4179,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 18:
+            case 19:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListRaise {
@@ -4131,7 +4198,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 19:
+            case 20:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
@@ -4249,7 +4316,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (!self.vPresent && self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_20"
+                // W3C SCXML 6.2: send id="__send_19"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -4443,7 +4510,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vWasLive && self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_21"
+                // W3C SCXML 6.2: send id="__send_20"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -4475,11 +4542,11 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 20:
+            case 21:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
-                // W3C SCXML 6.2: send id="__send_22"
+                // W3C SCXML 6.2: send id="__send_21"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -4514,7 +4581,7 @@ public final class RecordListPolicy: InvocablePolicy {
                             // lower count, so the event is refused whole: one error, nothing
                             // delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .paramUnfit, message: "<send> <param name=ops> holds fewer elements than the 1 its field's type declares, so the event is not sent")
-                        sendError.metadata.sendID = "__send_22"
+                        sendError.metadata.sendID = "__send_21"
                         engine.raise(sendError)
                             break sceBlock
                     }
@@ -4529,7 +4596,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: "#people",
                         content: "",
                         params: sendForm,
-                        sendID: "__send_22",
+                        sendID: "__send_21",
                         eventData: sendEventData,
                         invokeID: engine.currentEventInvokeID
                     )
@@ -4542,7 +4609,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                 }
                 }
-            case 21:
+            case 22:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListConfirm {
@@ -4660,7 +4727,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_23"
+                // W3C SCXML 6.2: send id="__send_22"
                 do {
                     var sendArgError = ""
                     // Why the argument failed, a code of sce:std/engine/error_reason
@@ -4689,7 +4756,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                     if !sendArgError.isEmpty {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_23"
+                        sendError.metadata.sendID = "__send_22"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -4700,7 +4767,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         // error.communication, nothing delivered, and the error ends the block
                         // as any other would (W3C SCXML 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_23"
+                        sendError.metadata.sendID = "__send_22"
                         engine.raise(sendError)
 
                         break sceBlock
@@ -4733,20 +4800,20 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: sendTarget,
                         ownSessionID: self.sessionID,
                         delay: .zero,
-                        sendID: "__send_23",
+                        sendID: "__send_22",
                         eventData: sendEventData,
                         sender: self.sessionID
                     )
                     if sendRouted == .notSupported {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_23"
+                        sendError.metadata.sendID = "__send_22"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                     if sendRouted == .notReachable {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_23"
+                        sendError.metadata.sendID = "__send_22"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -4762,7 +4829,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 22:
+            case 23:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListWithdraw {
@@ -4808,7 +4875,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (at >= self.vWithdrawFrom) {
 
-                // W3C SCXML 6.2: send id="__send_24"
+                // W3C SCXML 6.2: send id="__send_23"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -4823,7 +4890,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 23:
+            case 24:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
@@ -4904,7 +4971,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
 
-                // W3C SCXML 6.2: send id="__send_25"
+                // W3C SCXML 6.2: send id="__send_24"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -5029,7 +5096,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
 
-                // W3C SCXML 6.2: send id="__send_26"
+                // W3C SCXML 6.2: send id="__send_25"
                 do {
                     // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
                     // and its pair left out, and the message still goes; the error ends the block
@@ -5109,8 +5176,8 @@ public final class RecordListPolicy: InvocablePolicy {
                 for (sceIndex, p) in self.vProvisional.enumerated() {
                     let at = UInt32(truncatingIfNeeded: sceIndex); _ = at; _ = p
 
-                var ifCondFailed72 = false
-                if ({ () -> Bool in do { return (try Checked.add(at, 1)) < UInt32(truncatingIfNeeded: self.vProvisional.count) } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed")); ifCondFailed72 = true; return false } }()) {
+                var ifCondFailed70 = false
+                if ({ () -> Bool in do { return (try Checked.add(at, 1)) < UInt32(truncatingIfNeeded: self.vProvisional.count) } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed")); ifCondFailed70 = true; return false } }()) {
 
                 // SCE Accepted Subset §2.15: <sce:append target="provisionalKept">
 
@@ -5119,7 +5186,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-                if ifCondFailed72 {
+                if ifCondFailed70 {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -5144,7 +5211,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (self.vAnnounce) {
 
-                // W3C SCXML 6.2: send id="__send_27"
+                // W3C SCXML 6.2: send id="__send_26"
                 do {
                     var sendArgError = ""
                     // Why the argument failed, a code of sce:std/engine/error_reason
@@ -5173,7 +5240,7 @@ public final class RecordListPolicy: InvocablePolicy {
                     }
                     if !sendArgError.isEmpty {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_27"
+                        sendError.metadata.sendID = "__send_26"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -5184,7 +5251,7 @@ public final class RecordListPolicy: InvocablePolicy {
                         // error.communication, nothing delivered, and the error ends the block
                         // as any other would (W3C SCXML 4.9).
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_27"
+                        sendError.metadata.sendID = "__send_26"
                         engine.raise(sendError)
 
                         break sceBlock
@@ -5229,20 +5296,20 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: sendTarget,
                         ownSessionID: self.sessionID,
                         delay: .zero,
-                        sendID: "__send_27",
+                        sendID: "__send_26",
                         eventData: sendEventData,
                         sender: self.sessionID
                     )
                     if sendRouted == .notSupported {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_27"
+                        sendError.metadata.sendID = "__send_26"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                     if sendRouted == .notReachable {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_27"
+                        sendError.metadata.sendID = "__send_26"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -5256,7 +5323,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 24:
+            case 25:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
                     if pendingPayloadTag != .recordListAnnounce {
@@ -5292,7 +5359,7 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (UInt32(truncatingIfNeeded: self.vMoved.count) == 0) {
 
-                // W3C SCXML 6.2: send id="__send_28"
+                // W3C SCXML 6.2: send id="__send_27"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
@@ -5315,7 +5382,7 @@ public final class RecordListPolicy: InvocablePolicy {
                 }
 
                 }
-            case 25:
+            case 26:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
@@ -5342,6 +5409,142 @@ public final class RecordListPolicy: InvocablePolicy {
 
 
                 if (UInt32(truncatingIfNeeded: self.vLive.count) == 0) {
+
+                // W3C SCXML 6.2: send id="__send_28"
+                do {
+                    var sendArgError = ""
+                    // Why the argument failed, a code of sce:std/engine/error_reason
+                    // (docs/adr/0106 #111), set with every sentence below. The
+                    // runtime's type by its module: a module of machines may hold
+                    // the same enum under the same name, generated from the document.
+                    var sendArgReason = SceRuntime.ErrorReason.expressionFailed
+                    _ = sendArgReason
+                    // docs/adr/0005, decision 3: the target is a string computed from the
+                    // machine's fields now, and the send goes only by a route the document
+                    // declared as `sce:targets`. A value in none of them names no route this
+                    // send may take — an address nobody answers at, which is reported as
+                    // error.communication (W3C SCXML 6.2.4) — and an operation that fails
+                    // cannot be evaluated, the argument error.
+                    var sendTarget = ""
+                    var sendTargetKnown = false
+                    if sendArgError.isEmpty {
+                        let sceRoute = "#_parent"
+                        switch sceRoute {
+                        case "#_parent":
+                            sendTarget = sceRoute
+                            sendTargetKnown = true
+                        default:
+                            break
+                        }
+                    }
+                    if !sendArgError.isEmpty {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
+                        sendError.metadata.sendID = "__send_28"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    if sendArgError.isEmpty && (!sendTargetKnown || isUnreachableTarget(sendTarget)) {
+                        // W3C SCXML C.1: a target that evaluates to no route, or to text that
+                        // names nothing (empty or "undefined"), is not reachable —
+                        // error.communication, nothing delivered, and the error ends the block
+                        // as any other would (W3C SCXML 4.9).
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
+                        sendError.metadata.sendID = "__send_28"
+                        engine.raise(sendError)
+
+                        break sceBlock
+                    }
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
+                    var paramFailed = false
+                    var sendParts: [PayloadPair] = []
+                    do {
+                        let sceValue: WireValue = .integer(Int64(self.vShareId))
+                        sendParts.append(PayloadPair("id", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .integer(Int64(self.vShareField))
+                        sendParts.append(PayloadPair("field", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .integer(Int64(0))
+                        sendParts.append(PayloadPair("count", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .signed64(self.vEmpty.value)
+                        sendParts.append(PayloadPair("value", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .text(self.vEmpty.text)
+                        sendParts.append(PayloadPair("text", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .signed64(self.vEmpty.wallTime)
+                        sendParts.append(PayloadPair("wallTime", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .integer(Int64(self.vEmpty.counter))
+                        sendParts.append(PayloadPair("counter", sceValue))
+                    }
+                    do {
+                        let sceValue: WireValue = .unsigned64(self.vEmpty.nodeId)
+                        sendParts.append(PayloadPair("nodeId", sceValue))
+                    }
+                    let sendEventData = payloadJSON(sendParts)
+                    // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
+                    // the same value written in `target` is, at once or after the delay, by
+                    // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
+                    // too, to the child it names.
+                    let sendRouted = engine.sendToTarget(
+                        event: engine.resolveEventByName("record_list.register"),
+                        eventName: "record_list.register",
+                        target: sendTarget,
+                        ownSessionID: self.sessionID,
+                        delay: .zero,
+                        sendID: "__send_28",
+                        eventData: sendEventData,
+                        sender: self.sessionID
+                    )
+                    if sendRouted == .notSupported {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
+                        sendError.metadata.sendID = "__send_28"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    if sendRouted == .notReachable {
+                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
+                        sendError.metadata.sendID = "__send_28"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
+                    }
+                    // W3C SCXML 4.9: the <param> error ends the block, from however deep a
+                    // <foreach> it came.
+                    if paramFailed {
+                        break sceBlock
+                    }
+                }
+
+
+                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vAnnounced, 1)); self.vAnnounced = sceValue } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='announced'>: an integer operation overflowed or failed")); return true }; return false }()) {
+                    break sceBlock  // W3C SCXML 4.9: the error ends the block
+                }
+
+                }
+
+
+
+                self.vOrdinal = 0
+
+
+                // W3C SCXML 4.6: <foreach array="live" item="r">, a native loop over a sce-static list
+                for r in self.vLive {
+                    _ = r
+
+                if (self.vOrdinal == 0) {
 
                 // W3C SCXML 6.2: send id="__send_29"
                 do {
@@ -5402,27 +5605,27 @@ public final class RecordListPolicy: InvocablePolicy {
                         sendParts.append(PayloadPair("field", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .integer(Int64(0))
+                        let sceValue: WireValue = .integer(Int64(UInt32(truncatingIfNeeded: self.vLive.count)))
                         sendParts.append(PayloadPair("count", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .signed64(self.vEmpty.value)
+                        let sceValue: WireValue = .signed64(r.value)
                         sendParts.append(PayloadPair("value", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .text(self.vEmpty.text)
+                        let sceValue: WireValue = .text(r.text)
                         sendParts.append(PayloadPair("text", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .signed64(self.vEmpty.wallTime)
+                        let sceValue: WireValue = .signed64(r.wallTime)
                         sendParts.append(PayloadPair("wallTime", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .integer(Int64(self.vEmpty.counter))
+                        let sceValue: WireValue = .integer(Int64(r.counter))
                         sendParts.append(PayloadPair("counter", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .unsigned64(self.vEmpty.nodeId)
+                        let sceValue: WireValue = .unsigned64(r.nodeId)
                         sendParts.append(PayloadPair("nodeId", sceValue))
                     }
                     let sendEventData = payloadJSON(sendParts)
@@ -5460,24 +5663,10 @@ public final class RecordListPolicy: InvocablePolicy {
                         break sceBlock
                     }
                 }
-
-
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vAnnounced, 1)); self.vAnnounced = sceValue } catch { engine.raise(EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='announced'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
-
                 }
 
 
-
-                self.vOrdinal = 0
-
-
-                // W3C SCXML 4.6: <foreach array="live" item="r">, a native loop over a sce-static list
-                for r in self.vLive {
-                    _ = r
-
-                if (self.vOrdinal == 0) {
+                if (self.vOrdinal != 0) {
 
                 // W3C SCXML 6.2: send id="__send_30"
                 do {
@@ -5538,128 +5727,6 @@ public final class RecordListPolicy: InvocablePolicy {
                         sendParts.append(PayloadPair("field", sceValue))
                     }
                     do {
-                        let sceValue: WireValue = .integer(Int64(UInt32(truncatingIfNeeded: self.vLive.count)))
-                        sendParts.append(PayloadPair("count", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .signed64(r.value)
-                        sendParts.append(PayloadPair("value", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .text(r.text)
-                        sendParts.append(PayloadPair("text", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .signed64(r.wallTime)
-                        sendParts.append(PayloadPair("wallTime", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .integer(Int64(r.counter))
-                        sendParts.append(PayloadPair("counter", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .unsigned64(r.nodeId)
-                        sendParts.append(PayloadPair("nodeId", sceValue))
-                    }
-                    let sendEventData = payloadJSON(sendParts)
-                    // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
-                    // the same value written in `target` is, at once or after the delay, by
-                    // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
-                    let sendRouted = engine.sendToTarget(
-                        event: engine.resolveEventByName("record_list.register"),
-                        eventName: "record_list.register",
-                        target: sendTarget,
-                        ownSessionID: self.sessionID,
-                        delay: .zero,
-                        sendID: "__send_30",
-                        eventData: sendEventData,
-                        sender: self.sessionID
-                    )
-                    if sendRouted == .notSupported {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_30"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    if sendRouted == .notReachable {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_30"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    // W3C SCXML 4.9: the <param> error ends the block, from however deep a
-                    // <foreach> it came.
-                    if paramFailed {
-                        break sceBlock
-                    }
-                }
-                }
-
-
-                if (self.vOrdinal != 0) {
-
-                // W3C SCXML 6.2: send id="__send_31"
-                do {
-                    var sendArgError = ""
-                    // Why the argument failed, a code of sce:std/engine/error_reason
-                    // (docs/adr/0106 #111), set with every sentence below. The
-                    // runtime's type by its module: a module of machines may hold
-                    // the same enum under the same name, generated from the document.
-                    var sendArgReason = SceRuntime.ErrorReason.expressionFailed
-                    _ = sendArgReason
-                    // docs/adr/0005, decision 3: the target is a string computed from the
-                    // machine's fields now, and the send goes only by a route the document
-                    // declared as `sce:targets`. A value in none of them names no route this
-                    // send may take — an address nobody answers at, which is reported as
-                    // error.communication (W3C SCXML 6.2.4) — and an operation that fails
-                    // cannot be evaluated, the argument error.
-                    var sendTarget = ""
-                    var sendTargetKnown = false
-                    if sendArgError.isEmpty {
-                        let sceRoute = "#_parent"
-                        switch sceRoute {
-                        case "#_parent":
-                            sendTarget = sceRoute
-                            sendTargetKnown = true
-                        default:
-                            break
-                        }
-                    }
-                    if !sendArgError.isEmpty {
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: sendArgReason, message: sendArgError)
-                        sendError.metadata.sendID = "__send_31"
-                        engine.raise(sendError)
-
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-                    }
-                    if sendArgError.isEmpty && (!sendTargetKnown || isUnreachableTarget(sendTarget)) {
-                        // W3C SCXML C.1: a target that evaluates to no route, or to text that
-                        // names nothing (empty or "undefined"), is not reachable —
-                        // error.communication, nothing delivered, and the error ends the block
-                        // as any other would (W3C SCXML 4.9).
-                        var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-                        sendError.metadata.sendID = "__send_31"
-                        engine.raise(sendError)
-
-                        break sceBlock
-                    }
-                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
-                    // and its pair left out, and the message still goes; the error ends the block
-                    // once it has. Read at the end of this element.
-                    var paramFailed = false
-                    var sendParts: [PayloadPair] = []
-                    do {
-                        let sceValue: WireValue = .integer(Int64(self.vShareId))
-                        sendParts.append(PayloadPair("id", sceValue))
-                    }
-                    do {
-                        let sceValue: WireValue = .integer(Int64(self.vShareField))
-                        sendParts.append(PayloadPair("field", sceValue))
-                    }
-                    do {
                         let sceValue: WireValue = .integer(Int64(self.vOrdinal))
                         sendParts.append(PayloadPair("ordinal", sceValue))
                     }
@@ -5694,20 +5761,20 @@ public final class RecordListPolicy: InvocablePolicy {
                         target: sendTarget,
                         ownSessionID: self.sessionID,
                         delay: .zero,
-                        sendID: "__send_31",
+                        sendID: "__send_30",
                         eventData: sendEventData,
                         sender: self.sessionID
                     )
                     if sendRouted == .notSupported {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> targetexpr produced a value that is not a target")
-                        sendError.metadata.sendID = "__send_31"
+                        sendError.metadata.sendID = "__send_30"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                     if sendRouted == .notReachable {
                         var sendError = EventWithMetadata.platformError(RecordListEvent.errorCommunication, reason: .targetUnreachable, message: "<send> targetexpr names a session this processor cannot reach")
-                        sendError.metadata.sendID = "__send_31"
+                        sendError.metadata.sendID = "__send_30"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
@@ -5740,15 +5807,26 @@ public final class RecordListPolicy: InvocablePolicy {
                 self.vMoved.removeAll()
 
                 }
-            case 26:
+            case 27:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 
 
                 self.vRefusals = Saturating.add(self.vRefusals, 1)
 
+                }
+            default:
+                break
+            }
+        case .open:
+            switch transitionIndex {
+            case 0:
+                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+                sceBlock: do {
 
-                if (self.vProbing) {
+
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
+
 
 
                 self.vProbing = false
@@ -5764,17 +5842,15 @@ public final class RecordListPolicy: InvocablePolicy {
 
                 if (!self.vHolding) {
 
-                // W3C SCXML 6.2: send id="__send_32"
+                // W3C SCXML 6.2: send id="__send_31"
                 do {
                     let sendEventData = ""
                     // W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
                     // and does not change the queue.
                     var sendMetadata = EventMetadata.internalRaise()
                     sendMetadata.data = sendEventData
-                    engine.raise(EventWithMetadata(RecordListEvent.recordListClose, metadata: sendMetadata))
+                    engine.raise(EventWithMetadata(RecordListEvent.recordListDrop, metadata: sendMetadata))
                 }
-                }
-
                 }
 
                 }
@@ -6068,10 +6144,10 @@ extension RecordListPolicy: SavedPolicy {
     /// re-typed or moved something a saved state names refuses it.
     public static var savedShape: SavedShape {
         SavedShape(
-            first: "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
-            revised: "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
-            format2First: "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
-            format2Revised: "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
+            first: "e4ba911a7f11880c5c28169b02ea0d03572d176bd9c7dfde5a8054edcd08e17d",
+            revised: "cb270cc370005373ac2cf9888c95e65b59e8d750652f07459e688868ddb4ffa9",
+            format2First: "bb08ffa1162d8e868c7c122397d26e25ac3ea8ad86d23e8edd8397a8b6dc20ff",
+            format2Revised: "9c67f20f7a7cc01e5fff5e6aa01cfca56fc03f0c37b39ecda37e02efc7310bb5",
             records: [
                 SavedRecordLineage(
                     event: "merge.hlc_timestamp", revision: 1,

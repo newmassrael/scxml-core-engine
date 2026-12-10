@@ -31,7 +31,7 @@ public enum MvValueDrop {
         out.reserveCapacity(512)
         for v in values {
             if v.id != gone.id || v.field != gone.field || v.wallTime != gone.wallTime || v.counter != gone.counter || v.nodeId != gone.nodeId {
-                out.append(v)
+                try Checked.append(&out, 512, v)
             }
         }
         return out

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cf6ae2ec7a9dcf06a600a99253dfa91aa8acb40faaf9c9e00187b10c22c927ba
+// source-hash: 3fec6ddaa853b1a5a5b193c11288895de86163838fb8b30a8ca1b1212085665e
 // source: static_foreach.scxml
 
 
@@ -848,9 +848,7 @@ public final class StaticForeachPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticForeachEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

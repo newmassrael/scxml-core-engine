@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8d1d0253d66eaacc7401bbb05f2fc6f0a031e93c1e2c126eca32f9cee87315b2
+// source-hash: 6ca57506363f896c7b5f5c3024f43191e2ada1c88d7f7acce8d74354e32eada0
 // source: static_overflow.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -443,8 +443,6 @@ class StaticOverflowStateMachine(
     private fun transitionContentOfWaitingAt2() {
                 // SCE-MAP: static_overflow.scxml:26 :: waiting :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticOverflowEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

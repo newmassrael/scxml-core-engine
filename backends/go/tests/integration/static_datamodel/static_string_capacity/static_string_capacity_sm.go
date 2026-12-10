@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c2ecc4c2e7a80cffcafb3ba758a0e5c9bfa3f13173c533b7ef6c8fd057a82a0d
+// source-hash: 2cd371c391f2bbb4beebe65b6731a1f54b693eb68cda3a5561bf866f626f7438
 // source: static_string_capacity.scxml
 
 
@@ -1058,9 +1058,7 @@ func (p *StaticStringCapacityPolicy) ExecuteTransitionContent(source StaticStrin
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticStringCapacityEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

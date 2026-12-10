@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7f5bed14f277c3181be39e3314a85f28e1516688c80a0462edf0fa89d060a5fb
+// source-hash: c4eb5cc8c99639ee8daaf8bb540366d5a7dce5bafc7dd1df4d877b6c1da6b0c2
 // source: sce:std/merge/rga_remove.scxml
 // SCE-MAP: rga_remove.scxml:20 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x7f5bed14f277c318
+const SceDocumentDigest uint64 = 0xc4eb5cc8c99639ee
 
 func RgaRemove(gone []sce_rga_gone.RgaGonePayload, removal sce_rga_gone.RgaGonePayload) (sceValue []sce_rga_gone.RgaGonePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -35,7 +35,7 @@ func RgaRemove(gone []sce_rga_gone.RgaGonePayload, removal sce_rga_gone.RgaGoneP
         return sceValue, sceFailure.Err()
     }
     for _, g := range gone {
-        out = append(out, g)
+        out = scealgorithm.Append(&sceFailure, out, 256, g)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -51,7 +51,7 @@ func RgaRemove(gone []sce_rga_gone.RgaGonePayload, removal sce_rga_gone.RgaGoneP
     if sceCond1 := !held; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        out = append(out, removal)
+        out = scealgorithm.Append(&sceFailure, out, 256, removal)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

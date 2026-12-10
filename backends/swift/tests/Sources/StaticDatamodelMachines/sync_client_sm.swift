@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 29d8230ba8dc79073eb8a8ab3d5a7b10b3060cf2273b75660f184c711f69143a
+// source-hash: e2f4a30da0db4ac60e5e00f29a93b5d063e4dd2ec4fe4a3617f8fcb8deb7cd3a
 // source: sync_client.scxml
 
 
@@ -880,9 +880,7 @@ public final class SyncClientPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(SyncClientEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

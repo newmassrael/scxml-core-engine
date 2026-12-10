@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3706b669a6db808fdb062cc7614171063db1eea88fb009b68558b0007e151e4d
+// source-hash: a1ea85b9e17eb9e32fcdcf65d38b8fcdb468c7f8a1b3a5e9d8bf92d0fae8aba1
 // source: static_lift_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -735,8 +735,6 @@ class StaticLiftListStateMachine(
     private fun transitionContentOfLiftingAt3() {
                 // SCE-MAP: static_lift_list.scxml:59 :: lifting :: _transition_3
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticLiftListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

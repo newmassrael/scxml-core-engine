@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ed33cd28901bf36d1305aa0cca02498c7b79aea2889b4a9711763ae71e46cc1c
+// source-hash: ef024b978f4168c3944a244d87cac8d404b639d2faa2953de1d20cbc470237f2
 // source: sce:std/shared/record_list.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: record_list.scxml:210 :: _machine
+// SCE-MAP: record_list.scxml:215 :: _machine
 
 package record_list
 
@@ -69,13 +69,19 @@ var (
 type RecordListState int
 
 const (
-	RecordListStateOpen RecordListState = 0
+	RecordListStateCopy RecordListState = 0
+	RecordListStateOpen RecordListState = 1
+	RecordListStateRefused RecordListState = 2
 )
 
 func (s RecordListState) String() string {
 	switch s {
+	case RecordListStateCopy:
+		return "copy"
 	case RecordListStateOpen:
 		return "open"
+	case RecordListStateRefused:
+		return "refused"
 	}
 	return "unknown"
 }
@@ -98,8 +104,12 @@ func (s RecordListState) String() string {
 // age together.
 func RecordListStateFromName(name string) (RecordListState, bool) {
 	switch name {
+	case "copy":
+		return RecordListStateCopy, true
 	case "open":
 		return RecordListStateOpen, true
+	case "refused":
+		return RecordListStateRefused, true
 	}
 	var zero RecordListState
 	return zero, false
@@ -112,7 +122,9 @@ func RecordListStateFromName(name string) (RecordListState, bool) {
 // rather than over a list somebody maintained beside it — a test that spells
 // its own list goes on passing when the document grows a state.
 var RecordListAllStates = []RecordListState{
+	RecordListStateCopy,
 	RecordListStateOpen,
+	RecordListStateRefused,
 }
 
 // RecordListTarget is one token of a target list, as the document wrote
@@ -130,22 +142,30 @@ type RecordListTarget = sce.EntryTarget[RecordListState, sce.HistoryID]
 
 // childStatesOfRecordList is §scxml-D-getChildStates per state: its
 // <state>, <parallel> and <final> children, in document order.
-var childStatesOfRecordList = [1][]RecordListState{
+var childStatesOfRecordList = [3][]RecordListState{
+	RecordListStateCopy: {RecordListStateOpen, RecordListStateRefused},
 }
 
 // initialTargetsOfRecordList is each compound state's initial transition
 // target, as written (§scxml-3.3).
-var initialTargetsOfRecordList = [1][]RecordListTarget{
+var initialTargetsOfRecordList = [3][]RecordListTarget{
+	RecordListStateCopy: {sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateOpen)},
 }
 
 // documentInitialTargetsOfRecordList is the target of the document's own
 // initial transition, as written (§scxml-3.2).
-var documentInitialTargetsOfRecordList = []RecordListTarget{sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateOpen)}
+var documentInitialTargetsOfRecordList = []RecordListTarget{sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateCopy)}
 
 // transitionTargetsOfRecordList is each transition's target list, as
 // written (§scxml-3.13), by source state and the transition's index among its
 // source's own transitions. A targetless transition's entry is empty.
-var transitionTargetsOfRecordList = [1][][]RecordListTarget{
+var transitionTargetsOfRecordList = [3][][]RecordListTarget{
+	RecordListStateCopy: {
+		6: {sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateOpen)},
+		7: {sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateOpen)},
+		8: {sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateOpen)},
+		10: {sce.StateTarget[RecordListState, sce.HistoryID](RecordListStateRefused)},
+	},
 }
 
 // ======================================================================
@@ -166,28 +186,29 @@ const (
 	RecordListEventRecordListConfirm RecordListEvent = 8
 	RecordListEventRecordListConfirmed RecordListEvent = 9
 	RecordListEventRecordListDeliver RecordListEvent = 10
-	RecordListEventRecordListEdit RecordListEvent = 11
-	RecordListEventRecordListJoin RecordListEvent = 12
-	RecordListEventRecordListMade RecordListEvent = 13
-	RecordListEventRecordListOffer RecordListEvent = 14
-	RecordListEventRecordListPass RecordListEvent = 15
-	RecordListEventRecordListPending RecordListEvent = 16
-	RecordListEventRecordListRaise RecordListEvent = 17
-	RecordListEventRecordListRecall RecordListEvent = 18
-	RecordListEventRecordListRefused RecordListEvent = 19
-	RecordListEventRecordListRegister RecordListEvent = 20
-	RecordListEventRecordListRestore RecordListEvent = 21
-	RecordListEventRecordListRetire RecordListEvent = 22
-	RecordListEventRecordListRole RecordListEvent = 23
-	RecordListEventRecordListRoom RecordListEvent = 24
-	RecordListEventRecordListTake RecordListEvent = 25
-	RecordListEventRecordListTell RecordListEvent = 26
-	RecordListEventRecordListUnwind RecordListEvent = 27
-	RecordListEventRecordListValue RecordListEvent = 28
-	RecordListEventRecordListVerdict RecordListEvent = 29
-	RecordListEventRecordListWithdraw RecordListEvent = 30
+	RecordListEventRecordListDrop RecordListEvent = 11
+	RecordListEventRecordListEdit RecordListEvent = 12
+	RecordListEventRecordListJoin RecordListEvent = 13
+	RecordListEventRecordListMade RecordListEvent = 14
+	RecordListEventRecordListOffer RecordListEvent = 15
+	RecordListEventRecordListPass RecordListEvent = 16
+	RecordListEventRecordListPending RecordListEvent = 17
+	RecordListEventRecordListRaise RecordListEvent = 18
+	RecordListEventRecordListRecall RecordListEvent = 19
+	RecordListEventRecordListRefused RecordListEvent = 20
+	RecordListEventRecordListRegister RecordListEvent = 21
+	RecordListEventRecordListRestore RecordListEvent = 22
+	RecordListEventRecordListRetire RecordListEvent = 23
+	RecordListEventRecordListRole RecordListEvent = 24
+	RecordListEventRecordListRoom RecordListEvent = 25
+	RecordListEventRecordListTake RecordListEvent = 26
+	RecordListEventRecordListTell RecordListEvent = 27
+	RecordListEventRecordListUnwind RecordListEvent = 28
+	RecordListEventRecordListValue RecordListEvent = 29
+	RecordListEventRecordListVerdict RecordListEvent = 30
+	RecordListEventRecordListWithdraw RecordListEvent = 31
 	// W3C SCXML 3.13: Sentinel for eventless transition dispatch
-	RecordListEventNull RecordListEvent = 31
+	RecordListEventNull RecordListEvent = 32
 )
 
 func (e RecordListEvent) String() string {
@@ -214,6 +235,8 @@ func (e RecordListEvent) String() string {
 		return "record_list.confirmed"
 	case RecordListEventRecordListDeliver:
 		return "record_list.deliver"
+	case RecordListEventRecordListDrop:
+		return "record_list.drop"
 	case RecordListEventRecordListEdit:
 		return "record_list.edit"
 	case RecordListEventRecordListJoin:
@@ -1810,12 +1833,12 @@ const RecordListLimitSharedUndo uint32 = 512
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const RecordListSavedShapeFormat2 = "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409"
+const RecordListSavedShapeFormat2 = "bb08ffa1162d8e868c7c122397d26e25ac3ea8ad86d23e8edd8397a8b6dc20ff"
 
 // RecordListSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const RecordListSavedShapeFormat2Revised = "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197"
+const RecordListSavedShapeFormat2Revised = "9c67f20f7a7cc01e5fff5e6aa01cfca56fc03f0c37b39ecda37e02efc7310bb5"
 
 // RecordListSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -1833,10 +1856,10 @@ var RecordListSavedEnumKeys = [...]string{
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var RecordListSavedShape = sce.SavedShape{
-	First:          "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
-	Revised:        "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
-	Format2First:   "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
-	Format2Revised: "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
+	First:          "e4ba911a7f11880c5c28169b02ea0d03572d176bd9c7dfde5a8054edcd08e17d",
+	Revised:        "cb270cc370005373ac2cf9888c95e65b59e8d750652f07459e688868ddb4ffa9",
+	Format2First:   "bb08ffa1162d8e868c7c122397d26e25ac3ea8ad86d23e8edd8397a8b6dc20ff",
+	Format2Revised: "9c67f20f7a7cc01e5fff5e6aa01cfca56fc03f0c37b39ecda37e02efc7310bb5",
 	Records: []sce.RecordLineage{
 		{
 			Event:     "merge.hlc_timestamp",
@@ -3982,6 +4005,10 @@ func (p *RecordListPolicy) IsFinalState(state RecordListState) bool {
 // GetParent returns the parent of state, or (zero, false) if root (W3C SCXML 3.3).
 func (p *RecordListPolicy) GetParent(state RecordListState) (RecordListState, bool) {
 	switch state {
+	case RecordListStateOpen:
+		return RecordListStateCopy, true
+	case RecordListStateRefused:
+		return RecordListStateCopy, true
 	}
 	return 0, false
 }
@@ -4030,8 +4057,12 @@ func (p *RecordListPolicy) HistoryValue(_ sce.HistoryID) ([]RecordListState, boo
 // GetDocumentOrder returns the document order index (W3C SCXML Appendix D).
 func (p *RecordListPolicy) GetDocumentOrder(state RecordListState) int {
 	switch state {
-	case RecordListStateOpen:
+	case RecordListStateCopy:
 		return 0
+	case RecordListStateOpen:
+		return 1
+	case RecordListStateRefused:
+		return 2
 	}
 	return -1
 }
@@ -4066,6 +4097,8 @@ func (p *RecordListPolicy) GetEventFromName(name string) (RecordListEvent, bool)
 		return RecordListEventRecordListConfirmed, true
 	case "record_list.deliver":
 		return RecordListEventRecordListDeliver, true
+	case "record_list.drop":
+		return RecordListEventRecordListDrop, true
 	case "record_list.edit":
 		return RecordListEventRecordListEdit, true
 	case "record_list.join":
@@ -4661,9 +4694,176 @@ func (p *RecordListPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) ExecuteEntryActions(state RecordListState, engine *sce.Engine[RecordListState, RecordListEvent], isDefaultEntry bool) {
 	switch state {
+	case RecordListStateRefused:
+//line record_list.scxml:1389
+		// W3C SCXML 3.8 + 4.9: onentry block 0, its own function so an
+		// error ends it with `return` from however deep a <foreach> it came.
+		func() {
+
+	// SCE Accepted Subset §2.15: <sce:clear target="staged">
+
+	p.vStaged = p.vStaged[:0]
+
+
+
+	p.vSpoiled = false
+
+
+	if p.vJournal {
+
+
+	p.vClosedOps = 0
+
+
+
+	p.vClosedFor = optional.Some[RecordListRefusalEnum](p.vSpoiledFor)
+
+
+
+	p.vClosedAt.wallTime = 0
+
+
+
+	p.vClosedAt.counter = 0
+
+
+
+	p.vClosedAt.nodeId = 0
+
+
+	// W3C SCXML 6.2: send id="__send_32"
+	{
+	{
+		eventDataStr := ""
+		_ = eventDataStr
+	// W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
+	// and does not change the queue.
+	{
+		meta := sce.NewEventWithMetadata(RecordListEventRecordListConclude)
+		meta.Metadata.Data = eventDataStr
+		engine.Raise(meta)
+	}
+	}
+	}
+	}
+
+
+	if p.vAnnounce {
+
+	// W3C SCXML 6.2: send id="__send_33"
+	{
+	sendArgError := ""
+	// Why the argument failed, a code of sce:std/engine/error_reason
+	// (docs/adr/0106 #111), set with every sentence below.
+	var sendArgReason sce.ErrorReason
+	_ = sendArgReason
+	// docs/adr/0005, decision 3: the target is a string computed from the machine's
+	// fields now, and the send goes only by a route the document declared as
+	// `sce:targets`. A value in none of them names no route this send may take — an
+	// address nobody answers at, which the arm reports as error.communication
+	// (W3C SCXML 6.2.4) — and an operation that fails cannot be evaluated, the
+	// argument error.
+	var sendTargetVal any
+	sendTarget := ""
+	if sendArgError == "" {
+		sceRoute := "#_parent"
+		switch sceRoute {
+		case "#_parent":
+			sendTargetVal = sceRoute
+			sendTarget = sceRoute
+		}
+	}
+	_ = sendTargetVal
+	_ = sendTarget
+	if sendArgError != "" {
+		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
+		errEvt.Metadata.SendID = "__send_33"
+		engine.Raise(errEvt)
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+	if sendArgError == "" && (sendTargetVal == nil || sce.IsUnreachableTarget(sendTarget)) {
+		// W3C SCXML C.1 (test 496, 521): a target that evaluates to no value,
+		// or to text that names nothing (empty or "undefined"), is not
+		// reachable — error.communication, nothing delivered, and the error
+		// ends the block as any other would (W3C SCXML 4.9). A self-sent
+		// event names its origin, so `targetexpr="_event.origin"` (test336)
+		// reads this session's location, never "".
+		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
+		errEvt.Metadata.SendID = "__send_33"
+		engine.Raise(errEvt)
+		return
+	}
+	// W3C SCXML 6.2: Evaluate <param> expressions at send time
+	{
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
+		paramFailed := false
+		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
+		// delivered, so this is an ordered list rather than a map. The typed
+		// value is kept rather than its text — a receiver reading
+		// `_event.data.value === 42` finds the string "42" unequal.
+		parts := make([]sce.EventDataParam, 0)
+		{
+			sceValue := int64(p.vNamedId)
+			parts = append(parts, sce.EventDataParam{Name: "id", Value: sceValue})
+		}
+		{
+			sceValue := int64(p.vNamedField)
+			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
+		}
+		{
+			sceValue := (p.vNamedKind).String()
+			parts = append(parts, sce.EventDataParam{Name: "kind", Value: sceValue})
+		}
+		{
+			sceValue := (p.vSpoiledFor).String()
+			parts = append(parts, sce.EventDataParam{Name: "reason", Value: sceValue})
+		}
+		{
+			sceValue := sce.Uint64PayloadText(uint64(p.vClosingCommand))
+			parts = append(parts, sce.EventDataParam{Name: "command", Value: sceValue})
+		}
+		{
+			sceValue := false
+			parts = append(parts, sce.EventDataParam{Name: "withdrawn", Value: sceValue})
+		}
+		eventDataStr := sce.BuildJSONFromTypedParams(parts)
+		_ = eventDataStr
+	// W3C SCXML 6.2: External send
+	// W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
+	// the same value written in `target` is, at once or after the delay, by
+	// the table sce.ClassifyTarget holds (C++ `SendHelper::classifyTarget`).
+	{
+		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.refused")
+		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.refused", sendTarget, p.SessionID,
+0, "__send_33", eventDataStr, p.SessionID)
+		if routed == sce.TargetNotSupported {
+			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
+			errEvt.Metadata.SendID = "__send_33"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+		if routed == sce.TargetNotReachable {
+			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
+			errEvt.Metadata.SendID = "__send_33"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+	}
+		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
+		// <foreach> it came — the block is its own function.
+		if paramFailed {
+			return
+		}
+	}
+	}
+	}
+
+		}()
 	default:
 		// No entry actions
 	}
@@ -4674,7 +4874,7 @@ func (p *RecordListPolicy) ExecuteEntryActions(state RecordListState, engine *sc
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -4682,7 +4882,7 @@ func (p *RecordListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, e
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) ExecuteExitActions(state RecordListState, engine *sce.Engine[RecordListState, RecordListEvent], configurationBeforeExit []RecordListState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -4699,7 +4899,7 @@ func (p *RecordListPolicy) ExecuteExitActions(state RecordListState, engine *sce
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) BindCurrentEvent(event RecordListEvent, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -4709,10 +4909,10 @@ func (p *RecordListPolicy) BindCurrentEvent(event RecordListEvent, engine *sce.E
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event RecordListEvent, engine *sce.Engine[RecordListState, RecordListEvent]) (sce.EnabledTransition[RecordListState, sce.HistoryID], bool) {
 	switch state {
-	case RecordListStateOpen:
+	case RecordListStateCopy:
 		if event == RecordListEventRecordListJoin {
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
@@ -4786,6 +4986,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
+					Targets:         transitionTargetsOfRecordList[state][6],
 					TransitionIndex: 6,
 					HasActions:      true,
 					IsInternal:      true,
@@ -4796,6 +4997,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
+					Targets:         transitionTargetsOfRecordList[state][7],
 					TransitionIndex: 7,
 					HasActions:      true,
 					IsInternal:      true,
@@ -4806,6 +5008,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
+					Targets:         transitionTargetsOfRecordList[state][8],
 					TransitionIndex: 8,
 					HasActions:      true,
 					IsInternal:      true,
@@ -4822,11 +5025,22 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 				}, true
 			}
 		}
+		if event == RecordListEventRecordListDrop {
+			{
+				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
+					Source:          state,
+					Targets:         transitionTargetsOfRecordList[state][10],
+					TransitionIndex: 10,
+					HasActions:      false,
+					IsInternal:      true,
+				}, true
+			}
+		}
 		if event == RecordListEventRecordListOffer {
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 10,
+					TransitionIndex: 11,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4839,7 +5053,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			if p.pendingPayloadTag == RecordListPayloadTagRecordListVerdict && (uint32(len(p.vOffered)) > 0 && p.pendingRecordListVerdictPayload.outcome != RecordListOutcomeEnumNone && p.pendingRecordListVerdictPayload.wallTime == p.vOfferedAt.wallTime && p.pendingRecordListVerdictPayload.counter == p.vOfferedAt.counter) {
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 11,
+					TransitionIndex: 12,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4849,7 +5063,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 12,
+					TransitionIndex: 13,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4859,7 +5073,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 13,
+					TransitionIndex: 14,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4869,7 +5083,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 14,
+					TransitionIndex: 15,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4879,7 +5093,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 15,
+					TransitionIndex: 16,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4889,7 +5103,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 16,
+					TransitionIndex: 17,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4899,7 +5113,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 17,
+					TransitionIndex: 18,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4909,7 +5123,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 18,
+					TransitionIndex: 19,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4919,7 +5133,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 19,
+					TransitionIndex: 20,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4929,7 +5143,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 20,
+					TransitionIndex: 21,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4939,7 +5153,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 21,
+					TransitionIndex: 22,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4949,7 +5163,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 22,
+					TransitionIndex: 23,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4959,7 +5173,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 23,
+					TransitionIndex: 24,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4972,7 +5186,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			if p.vAnnounce {
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 24,
+					TransitionIndex: 25,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4985,7 +5199,7 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			if p.vAnnounce {
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 25,
+					TransitionIndex: 26,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -4995,7 +5209,21 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 			{
 				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
 					Source:          state,
-					TransitionIndex: 26,
+					TransitionIndex: 27,
+					HasActions:      true,
+					IsInternal:      true,
+				}, true
+			}
+		}
+	case RecordListStateOpen:
+		if event == RecordListEventErrorExecution {
+			// NL→IR Item C1 Path A: native typed `_event.data` guard — cond
+			// "probing" lowered to a tag-checked field comparison on
+			// the lifted `pending<Event>Payload` (no script engine).
+			if p.vProbing {
+				return sce.EnabledTransition[RecordListState, sce.HistoryID]{
+					Source:          state,
+					TransitionIndex: 0,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -5007,13 +5235,13 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line record_list.scxml:210
+//line record_list.scxml:215
 func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, transitionIndex int, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	switch source {
-	case RecordListStateOpen:
+	case RecordListStateCopy:
 		switch transitionIndex {
 		case 0:
-//line record_list.scxml:455
+//line record_list.scxml:466
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListJoin {
@@ -5029,7 +5257,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 1:
-//line record_list.scxml:463
+//line record_list.scxml:474
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRoom {
@@ -5041,7 +5269,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 2:
-//line record_list.scxml:472
+//line record_list.scxml:483
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRole {
@@ -5055,7 +5283,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 3:
-//line record_list.scxml:481
+//line record_list.scxml:492
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5066,7 +5294,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 4:
-//line record_list.scxml:484
+//line record_list.scxml:495
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5077,7 +5305,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 5:
-//line record_list.scxml:487
+//line record_list.scxml:498
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5088,7 +5316,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 6:
-//line record_list.scxml:501
+//line record_list.scxml:512
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListEdit {
@@ -5182,7 +5410,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 7:
-//line record_list.scxml:527
+//line record_list.scxml:538
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListClear {
@@ -5276,7 +5504,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 8:
-//line record_list.scxml:553
+//line record_list.scxml:564
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRetire {
@@ -5370,7 +5598,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 9:
-//line record_list.scxml:603
+//line record_list.scxml:614
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5886,37 +6114,6 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vSpoiled {
 
-	// SCE Accepted Subset §2.15: <sce:clear target="staged">
-
-	p.vStaged = p.vStaged[:0]
-
-
-
-	p.vSpoiled = false
-
-
-	if p.vJournal {
-
-
-	p.vClosedOps = 0
-
-
-
-	p.vClosedFor = optional.Some[RecordListRefusalEnum](p.vSpoiledFor)
-
-
-
-	p.vClosedAt.wallTime = 0
-
-
-
-	p.vClosedAt.counter = 0
-
-
-
-	p.vClosedAt.nodeId = 0
-
-
 	// W3C SCXML 6.2: send id="__send_7"
 	{
 	{
@@ -5925,7 +6122,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	// W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
 	// and does not change the queue.
 	{
-		meta := sce.NewEventWithMetadata(RecordListEventRecordListConclude)
+		meta := sce.NewEventWithMetadata(RecordListEventRecordListDrop)
 		meta.Metadata.Data = eventDataStr
 		engine.Raise(meta)
 	}
@@ -5933,128 +6130,13 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 	}
 
-
-	if p.vAnnounce {
-
-	// W3C SCXML 6.2: send id="__send_8"
-	{
-	sendArgError := ""
-	// Why the argument failed, a code of sce:std/engine/error_reason
-	// (docs/adr/0106 #111), set with every sentence below.
-	var sendArgReason sce.ErrorReason
-	_ = sendArgReason
-	// docs/adr/0005, decision 3: the target is a string computed from the machine's
-	// fields now, and the send goes only by a route the document declared as
-	// `sce:targets`. A value in none of them names no route this send may take — an
-	// address nobody answers at, which the arm reports as error.communication
-	// (W3C SCXML 6.2.4) — and an operation that fails cannot be evaluated, the
-	// argument error.
-	var sendTargetVal any
-	sendTarget := ""
-	if sendArgError == "" {
-		sceRoute := "#_parent"
-		switch sceRoute {
-		case "#_parent":
-			sendTargetVal = sceRoute
-			sendTarget = sceRoute
-		}
-	}
-	_ = sendTargetVal
-	_ = sendTarget
-	if sendArgError != "" {
-		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_8"
-		engine.Raise(errEvt)
-		return  // W3C SCXML 4.9: the error ends the block
-	}
-	if sendArgError == "" && (sendTargetVal == nil || sce.IsUnreachableTarget(sendTarget)) {
-		// W3C SCXML C.1 (test 496, 521): a target that evaluates to no value,
-		// or to text that names nothing (empty or "undefined"), is not
-		// reachable — error.communication, nothing delivered, and the error
-		// ends the block as any other would (W3C SCXML 4.9). A self-sent
-		// event names its origin, so `targetexpr="_event.origin"` (test336)
-		// reads this session's location, never "".
-		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_8"
-		engine.Raise(errEvt)
-		return
-	}
-	// W3C SCXML 6.2: Evaluate <param> expressions at send time
-	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
-		// reported and its pair left out, and the message still goes; the
-		// error ends the block once it has. Read at the end of this element.
-		paramFailed := false
-		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
-		// delivered, so this is an ordered list rather than a map. The typed
-		// value is kept rather than its text — a receiver reading
-		// `_event.data.value === 42` finds the string "42" unequal.
-		parts := make([]sce.EventDataParam, 0)
-		{
-			sceValue := int64(p.vNamedId)
-			parts = append(parts, sce.EventDataParam{Name: "id", Value: sceValue})
-		}
-		{
-			sceValue := int64(p.vNamedField)
-			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
-		}
-		{
-			sceValue := (p.vNamedKind).String()
-			parts = append(parts, sce.EventDataParam{Name: "kind", Value: sceValue})
-		}
-		{
-			sceValue := (p.vSpoiledFor).String()
-			parts = append(parts, sce.EventDataParam{Name: "reason", Value: sceValue})
-		}
-		{
-			sceValue := sce.Uint64PayloadText(uint64(p.vClosingCommand))
-			parts = append(parts, sce.EventDataParam{Name: "command", Value: sceValue})
-		}
-		{
-			sceValue := false
-			parts = append(parts, sce.EventDataParam{Name: "withdrawn", Value: sceValue})
-		}
-		eventDataStr := sce.BuildJSONFromTypedParams(parts)
-		_ = eventDataStr
-	// W3C SCXML 6.2: External send
-	// W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
-	// the same value written in `target` is, at once or after the delay, by
-	// the table sce.ClassifyTarget holds (C++ `SendHelper::classifyTarget`).
-	{
-		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.refused")
-		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.refused", sendTarget, p.SessionID,
-0, "__send_8", eventDataStr, p.SessionID)
-		if routed == sce.TargetNotSupported {
-			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_8"
-			engine.Raise(errEvt)
-			return // W3C SCXML 4.9: the error ends the block
-		}
-		if routed == sce.TargetNotReachable {
-			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_8"
-			engine.Raise(errEvt)
-			return // W3C SCXML 4.9: the error ends the block
-		}
-	}
-		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
-		// <foreach> it came — the block is its own function.
-		if paramFailed {
-			return
-		}
-	}
-	}
-	}
-
-	}
-
 			}()
-		case 10:
-//line record_list.scxml:771
+		case 11:
+//line record_list.scxml:763
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
-	// W3C SCXML 6.2: send id="__send_9"
+	// W3C SCXML 6.2: send id="__send_8"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -6086,7 +6168,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 				// docs/adr/0086, section 15.6: the list is short of its field's
 				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent")
-				errEvt.Metadata.SendID = "__send_9"
+				errEvt.Metadata.SendID = "__send_8"
 				engine.Raise(errEvt)
 				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
@@ -6111,7 +6193,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 			Target:        "#journal",
 			Content:       "",
 			Params:        hostParams,
-			SendID:        "__send_9",
+			SendID:        "__send_8",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -6127,7 +6209,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("sce:mesh") {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='sce:mesh'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_9"
+			errEvt.Metadata.SendID = "__send_8"
 			engine.Raise(errEvt)
 		}
 	}
@@ -6139,8 +6221,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 	}
 			}()
-		case 11:
-//line record_list.scxml:798
+		case 12:
+//line record_list.scxml:790
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListVerdict {
@@ -6172,8 +6254,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 
 	{
-	var ifCondFailed30 bool
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.At(&sceFailure, p.vOffered[:], int64(0)).kind == 0; if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed30 = true; return false }; return sceValue }() {
+	var ifCondFailed28 bool
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.At(&sceFailure, p.vOffered[:], int64(0)).kind == 0; if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed28 = true; return false }; return sceValue }() {
 
 
 	p.vStanding.kind = RecordListCommandEnumEdit
@@ -6184,7 +6266,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	p.vStanding.kind = RecordListCommandEnumClear
 
 	}
-	if ifCondFailed30 {
+	if ifCondFailed28 {
 		return // W3C SCXML 4.9: the error ends the block
 	}
 	}
@@ -6222,7 +6304,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	p.vOffered = p.vOffered[:0]
 
 
-	// W3C SCXML 6.2: send id="__send_10"
+	// W3C SCXML 6.2: send id="__send_9"
 	{
 	{
 		eventDataStr := ""
@@ -6239,7 +6321,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_11"
+	// W3C SCXML 6.2: send id="__send_10"
 	{
 	sendArgError := ""
 	// Why the argument failed, a code of sce:std/engine/error_reason
@@ -6266,7 +6348,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	_ = sendTarget
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_11"
+		errEvt.Metadata.SendID = "__send_10"
 		engine.Raise(errEvt)
 		return  // W3C SCXML 4.9: the error ends the block
 	}
@@ -6278,7 +6360,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// event names its origin, so `targetexpr="_event.origin"` (test336)
 		// reads this session's location, never "".
 		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_11"
+		errEvt.Metadata.SendID = "__send_10"
 		engine.Raise(errEvt)
 		return
 	}
@@ -6326,16 +6408,16 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.refused")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.refused", sendTarget, p.SessionID,
-0, "__send_11", eventDataStr, p.SessionID)
+0, "__send_10", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_11"
+			errEvt.Metadata.SendID = "__send_10"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
 		if routed == sce.TargetNotReachable {
 			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_11"
+			errEvt.Metadata.SendID = "__send_10"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
@@ -6416,7 +6498,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	for _, t := range append(p.vTaking[:0:0], p.vTaking...) {
 		_ = t
 
-	// W3C SCXML 6.2: send id="__send_12"
+	// W3C SCXML 6.2: send id="__send_11"
 	{
 	{
 		eventDataStr := ""
@@ -6433,7 +6515,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 
-	// W3C SCXML 6.2: send id="__send_13"
+	// W3C SCXML 6.2: send id="__send_12"
 	{
 	{
 		eventDataStr := ""
@@ -6450,7 +6532,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vTentative && p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_14"
+	// W3C SCXML 6.2: send id="__send_13"
 	{
 	sendArgError := ""
 	// Why the argument failed, a code of sce:std/engine/error_reason
@@ -6477,7 +6559,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	_ = sendTarget
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_14"
+		errEvt.Metadata.SendID = "__send_13"
 		engine.Raise(errEvt)
 		return  // W3C SCXML 4.9: the error ends the block
 	}
@@ -6489,7 +6571,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// event names its origin, so `targetexpr="_event.origin"` (test336)
 		// reads this session's location, never "".
 		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_14"
+		errEvt.Metadata.SendID = "__send_13"
 		engine.Raise(errEvt)
 		return
 	}
@@ -6525,16 +6607,16 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.pending")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.pending", sendTarget, p.SessionID,
-0, "__send_14", eventDataStr, p.SessionID)
+0, "__send_13", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_14"
+			errEvt.Metadata.SendID = "__send_13"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
 		if routed == sce.TargetNotReachable {
 			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_14"
+			errEvt.Metadata.SendID = "__send_13"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
@@ -6551,8 +6633,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 12:
-//line record_list.scxml:862
+		case 13:
+//line record_list.scxml:854
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6562,12 +6644,12 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 13:
-//line record_list.scxml:869
+		case 14:
+//line record_list.scxml:861
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
-	// W3C SCXML 6.2: send id="__send_15"
+	// W3C SCXML 6.2: send id="__send_14"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -6615,7 +6697,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 			Target:        "#journal",
 			Content:       "",
 			Params:        hostParams,
-			SendID:        "__send_15",
+			SendID:        "__send_14",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -6631,7 +6713,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("sce:mesh") {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='sce:mesh'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_15"
+			errEvt.Metadata.SendID = "__send_14"
 			engine.Raise(errEvt)
 		}
 	}
@@ -6643,8 +6725,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 	}
 			}()
-		case 14:
-//line record_list.scxml:884
+		case 15:
+//line record_list.scxml:876
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListChange {
@@ -6717,7 +6799,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	p.vTentative = false
 
 
-	// W3C SCXML 6.2: send id="__send_16"
+	// W3C SCXML 6.2: send id="__send_15"
 	{
 	{
 		eventDataStr := ""
@@ -6734,8 +6816,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 15:
-//line record_list.scxml:919
+		case 16:
+//line record_list.scxml:911
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRecall {
@@ -6797,8 +6879,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 
 	{
-	var ifCondFailed42 bool
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.At(&sceFailure, p.vTaking[:], int64(0)).kind == 0; if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed42 = true; return false }; return sceValue }() {
+	var ifCondFailed40 bool
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.At(&sceFailure, p.vTaking[:], int64(0)).kind == 0; if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed")); ifCondFailed40 = true; return false }; return sceValue }() {
 
 
 	p.vStanding.kind = RecordListCommandEnumEdit
@@ -6809,7 +6891,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	p.vStanding.kind = RecordListCommandEnumClear
 
 	}
-	if ifCondFailed42 {
+	if ifCondFailed40 {
 		return // W3C SCXML 4.9: the error ends the block
 	}
 	}
@@ -6824,7 +6906,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 
-	// W3C SCXML 6.2: send id="__send_17"
+	// W3C SCXML 6.2: send id="__send_16"
 	{
 	{
 		eventDataStr := ""
@@ -6839,8 +6921,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 	}
 			}()
-		case 16:
-//line record_list.scxml:951
+		case 17:
+//line record_list.scxml:943
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6848,7 +6930,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	for _, t := range append(p.vTaking[:0:0], p.vTaking...) {
 		_ = t
 
-	// W3C SCXML 6.2: send id="__send_18"
+	// W3C SCXML 6.2: send id="__send_17"
 	{
 	{
 		eventDataStr := ""
@@ -6887,8 +6969,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 17:
-//line record_list.scxml:971
+		case 18:
+//line record_list.scxml:963
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRestore {
@@ -6915,7 +6997,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	for _, t := range append(p.vTaking[:0:0], p.vTaking...) {
 		_ = t
 
-	// W3C SCXML 6.2: send id="__send_19"
+	// W3C SCXML 6.2: send id="__send_18"
 	{
 	{
 		eventDataStr := ""
@@ -6944,8 +7026,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 18:
-//line record_list.scxml:989
+		case 19:
+//line record_list.scxml:981
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRaise {
@@ -6964,8 +7046,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 19:
-//line record_list.scxml:1006
+		case 20:
+//line record_list.scxml:998
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7083,7 +7165,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if !p.vPresent && p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_20"
+	// W3C SCXML 6.2: send id="__send_19"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -7290,7 +7372,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vWasLive && p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_21"
+	// W3C SCXML 6.2: send id="__send_20"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -7332,12 +7414,12 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 20:
-//line record_list.scxml:1108
+		case 21:
+//line record_list.scxml:1100
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
-	// W3C SCXML 6.2: send id="__send_22"
+	// W3C SCXML 6.2: send id="__send_21"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -7369,7 +7451,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 				// docs/adr/0086, section 15.6: the list is short of its field's
 				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent")
-				errEvt.Metadata.SendID = "__send_22"
+				errEvt.Metadata.SendID = "__send_21"
 				engine.Raise(errEvt)
 				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
@@ -7390,7 +7472,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 			Target:        "#people",
 			Content:       "",
 			Params:        hostParams,
-			SendID:        "__send_22",
+			SendID:        "__send_21",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -7406,7 +7488,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("sce:mesh") {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='sce:mesh'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_22"
+			errEvt.Metadata.SendID = "__send_21"
 			engine.Raise(errEvt)
 		}
 	}
@@ -7418,8 +7500,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 	}
 			}()
-		case 21:
-//line record_list.scxml:1122
+		case 22:
+//line record_list.scxml:1114
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListConfirm {
@@ -7542,7 +7624,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_23"
+	// W3C SCXML 6.2: send id="__send_22"
 	{
 	sendArgError := ""
 	// Why the argument failed, a code of sce:std/engine/error_reason
@@ -7569,7 +7651,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	_ = sendTarget
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_23"
+		errEvt.Metadata.SendID = "__send_22"
 		engine.Raise(errEvt)
 		return  // W3C SCXML 4.9: the error ends the block
 	}
@@ -7581,7 +7663,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// event names its origin, so `targetexpr="_event.origin"` (test336)
 		// reads this session's location, never "".
 		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_23"
+		errEvt.Metadata.SendID = "__send_22"
 		engine.Raise(errEvt)
 		return
 	}
@@ -7617,16 +7699,16 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.confirmed")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.confirmed", sendTarget, p.SessionID,
-0, "__send_23", eventDataStr, p.SessionID)
+0, "__send_22", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_23"
+			errEvt.Metadata.SendID = "__send_22"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
 		if routed == sce.TargetNotReachable {
 			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_23"
+			errEvt.Metadata.SendID = "__send_22"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
@@ -7643,8 +7725,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 22:
-//line record_list.scxml:1170
+		case 23:
+//line record_list.scxml:1162
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListWithdraw {
@@ -7691,7 +7773,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if at >= p.vWithdrawFrom {
 
-	// W3C SCXML 6.2: send id="__send_24"
+	// W3C SCXML 6.2: send id="__send_23"
 	{
 	{
 		eventDataStr := ""
@@ -7712,8 +7794,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 23:
-//line record_list.scxml:1199
+		case 24:
+//line record_list.scxml:1191
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7795,7 +7877,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 
-	// W3C SCXML 6.2: send id="__send_25"
+	// W3C SCXML 6.2: send id="__send_24"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -7931,7 +8013,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 
-	// W3C SCXML 6.2: send id="__send_26"
+	// W3C SCXML 6.2: send id="__send_25"
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
@@ -8025,8 +8107,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		at := uint32(sceIndex); _ = at; _ = p_
 
 	{
-	var ifCondFailed72 bool
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, at, 1) < uint32(len(p.vProvisional)); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed")); ifCondFailed72 = true; return false }; return sceValue }() {
+	var ifCondFailed70 bool
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, at, 1) < uint32(len(p.vProvisional)); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed")); ifCondFailed70 = true; return false }; return sceValue }() {
 
 	// SCE Accepted Subset §2.15: <sce:append target="provisionalKept">
 
@@ -8035,7 +8117,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 	}
-	if ifCondFailed72 {
+	if ifCondFailed70 {
 		return // W3C SCXML 4.9: the error ends the block
 	}
 	}
@@ -8063,7 +8145,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if p.vAnnounce {
 
-	// W3C SCXML 6.2: send id="__send_27"
+	// W3C SCXML 6.2: send id="__send_26"
 	{
 	sendArgError := ""
 	// Why the argument failed, a code of sce:std/engine/error_reason
@@ -8090,7 +8172,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	_ = sendTarget
 	if sendArgError != "" {
 		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_27"
+		errEvt.Metadata.SendID = "__send_26"
 		engine.Raise(errEvt)
 		return  // W3C SCXML 4.9: the error ends the block
 	}
@@ -8102,7 +8184,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		// event names its origin, so `targetexpr="_event.origin"` (test336)
 		// reads this session's location, never "".
 		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_27"
+		errEvt.Metadata.SendID = "__send_26"
 		engine.Raise(errEvt)
 		return
 	}
@@ -8150,16 +8232,16 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.refused")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.refused", sendTarget, p.SessionID,
-0, "__send_27", eventDataStr, p.SessionID)
+0, "__send_26", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_27"
+			errEvt.Metadata.SendID = "__send_26"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
 		if routed == sce.TargetNotReachable {
 			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_27"
+			errEvt.Metadata.SendID = "__send_26"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
@@ -8174,8 +8256,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 24:
-//line record_list.scxml:1289
+		case 25:
+//line record_list.scxml:1281
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListAnnounce {
@@ -8212,7 +8294,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if uint32(len(p.vMoved)) == 0 {
 
-	// W3C SCXML 6.2: send id="__send_28"
+	// W3C SCXML 6.2: send id="__send_27"
 	{
 	{
 		eventDataStr := ""
@@ -8240,8 +8322,8 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 			}()
-		case 25:
-//line record_list.scxml:1312
+		case 26:
+//line record_list.scxml:1304
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -8268,6 +8350,141 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 
 	if uint32(len(p.vLive)) == 0 {
+
+	// W3C SCXML 6.2: send id="__send_28"
+	{
+	sendArgError := ""
+	// Why the argument failed, a code of sce:std/engine/error_reason
+	// (docs/adr/0106 #111), set with every sentence below.
+	var sendArgReason sce.ErrorReason
+	_ = sendArgReason
+	// docs/adr/0005, decision 3: the target is a string computed from the machine's
+	// fields now, and the send goes only by a route the document declared as
+	// `sce:targets`. A value in none of them names no route this send may take — an
+	// address nobody answers at, which the arm reports as error.communication
+	// (W3C SCXML 6.2.4) — and an operation that fails cannot be evaluated, the
+	// argument error.
+	var sendTargetVal any
+	sendTarget := ""
+	if sendArgError == "" {
+		sceRoute := "#_parent"
+		switch sceRoute {
+		case "#_parent":
+			sendTargetVal = sceRoute
+			sendTarget = sceRoute
+		}
+	}
+	_ = sendTargetVal
+	_ = sendTarget
+	if sendArgError != "" {
+		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
+		errEvt.Metadata.SendID = "__send_28"
+		engine.Raise(errEvt)
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+	if sendArgError == "" && (sendTargetVal == nil || sce.IsUnreachableTarget(sendTarget)) {
+		// W3C SCXML C.1 (test 496, 521): a target that evaluates to no value,
+		// or to text that names nothing (empty or "undefined"), is not
+		// reachable — error.communication, nothing delivered, and the error
+		// ends the block as any other would (W3C SCXML 4.9). A self-sent
+		// event names its origin, so `targetexpr="_event.origin"` (test336)
+		// reads this session's location, never "".
+		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
+		errEvt.Metadata.SendID = "__send_28"
+		engine.Raise(errEvt)
+		return
+	}
+	// W3C SCXML 6.2: Evaluate <param> expressions at send time
+	{
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
+		paramFailed := false
+		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
+		// delivered, so this is an ordered list rather than a map. The typed
+		// value is kept rather than its text — a receiver reading
+		// `_event.data.value === 42` finds the string "42" unequal.
+		parts := make([]sce.EventDataParam, 0)
+		{
+			sceValue := int64(p.vShareId)
+			parts = append(parts, sce.EventDataParam{Name: "id", Value: sceValue})
+		}
+		{
+			sceValue := int64(p.vShareField)
+			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
+		}
+		{
+			sceValue := int64(0)
+			parts = append(parts, sce.EventDataParam{Name: "count", Value: sceValue})
+		}
+		{
+			sceValue := sce.Int64PayloadText(int64(p.vEmpty.value))
+			parts = append(parts, sce.EventDataParam{Name: "value", Value: sceValue})
+		}
+		{
+			sceValue := p.vEmpty.text
+			parts = append(parts, sce.EventDataParam{Name: "text", Value: sceValue})
+		}
+		{
+			sceValue := sce.Int64PayloadText(int64(p.vEmpty.wallTime))
+			parts = append(parts, sce.EventDataParam{Name: "wallTime", Value: sceValue})
+		}
+		{
+			sceValue := int64(p.vEmpty.counter)
+			parts = append(parts, sce.EventDataParam{Name: "counter", Value: sceValue})
+		}
+		{
+			sceValue := sce.Uint64PayloadText(uint64(p.vEmpty.nodeId))
+			parts = append(parts, sce.EventDataParam{Name: "nodeId", Value: sceValue})
+		}
+		eventDataStr := sce.BuildJSONFromTypedParams(parts)
+		_ = eventDataStr
+	// W3C SCXML 6.2: External send
+	// W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
+	// the same value written in `target` is, at once or after the delay, by
+	// the table sce.ClassifyTarget holds (C++ `SendHelper::classifyTarget`).
+	{
+		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.register")
+		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.register", sendTarget, p.SessionID,
+0, "__send_28", eventDataStr, p.SessionID)
+		if routed == sce.TargetNotSupported {
+			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
+			errEvt.Metadata.SendID = "__send_28"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+		if routed == sce.TargetNotReachable {
+			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
+			errEvt.Metadata.SendID = "__send_28"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+	}
+		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
+		// <foreach> it came — the block is its own function.
+		if paramFailed {
+			return
+		}
+	}
+	}
+
+
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vAnnounced, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='announced'>: an integer operation overflowed or failed")); return true }; p.vAnnounced = sceValue; return false }() {
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+
+	}
+
+
+
+	p.vOrdinal = 0
+
+
+	// W3C SCXML 4.6: <foreach array="live" item="r">, a native loop over a sce-static list
+	for _, r := range append(p.vLive[:0:0], p.vLive...) {
+		_ = r
+
+	if p.vOrdinal == 0 {
 
 	// W3C SCXML 6.2: send id="__send_29"
 	{
@@ -8332,27 +8549,27 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
 		}
 		{
-			sceValue := int64(0)
+			sceValue := int64(uint32(len(p.vLive)))
 			parts = append(parts, sce.EventDataParam{Name: "count", Value: sceValue})
 		}
 		{
-			sceValue := sce.Int64PayloadText(int64(p.vEmpty.value))
+			sceValue := sce.Int64PayloadText(int64(r.value))
 			parts = append(parts, sce.EventDataParam{Name: "value", Value: sceValue})
 		}
 		{
-			sceValue := p.vEmpty.text
+			sceValue := r.text
 			parts = append(parts, sce.EventDataParam{Name: "text", Value: sceValue})
 		}
 		{
-			sceValue := sce.Int64PayloadText(int64(p.vEmpty.wallTime))
+			sceValue := sce.Int64PayloadText(int64(r.wallTime))
 			parts = append(parts, sce.EventDataParam{Name: "wallTime", Value: sceValue})
 		}
 		{
-			sceValue := int64(p.vEmpty.counter)
+			sceValue := int64(r.counter)
 			parts = append(parts, sce.EventDataParam{Name: "counter", Value: sceValue})
 		}
 		{
-			sceValue := sce.Uint64PayloadText(uint64(p.vEmpty.nodeId))
+			sceValue := sce.Uint64PayloadText(uint64(r.nodeId))
 			parts = append(parts, sce.EventDataParam{Name: "nodeId", Value: sceValue})
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
@@ -8385,24 +8602,10 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 		}
 	}
 	}
-
-
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vAnnounced, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='announced'>: an integer operation overflowed or failed")); return true }; p.vAnnounced = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
-
 	}
 
 
-
-	p.vOrdinal = 0
-
-
-	// W3C SCXML 4.6: <foreach array="live" item="r">, a native loop over a sce-static list
-	for _, r := range append(p.vLive[:0:0], p.vLive...) {
-		_ = r
-
-	if p.vOrdinal == 0 {
+	if p.vOrdinal != 0 {
 
 	// W3C SCXML 6.2: send id="__send_30"
 	{
@@ -8467,127 +8670,6 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
 		}
 		{
-			sceValue := int64(uint32(len(p.vLive)))
-			parts = append(parts, sce.EventDataParam{Name: "count", Value: sceValue})
-		}
-		{
-			sceValue := sce.Int64PayloadText(int64(r.value))
-			parts = append(parts, sce.EventDataParam{Name: "value", Value: sceValue})
-		}
-		{
-			sceValue := r.text
-			parts = append(parts, sce.EventDataParam{Name: "text", Value: sceValue})
-		}
-		{
-			sceValue := sce.Int64PayloadText(int64(r.wallTime))
-			parts = append(parts, sce.EventDataParam{Name: "wallTime", Value: sceValue})
-		}
-		{
-			sceValue := int64(r.counter)
-			parts = append(parts, sce.EventDataParam{Name: "counter", Value: sceValue})
-		}
-		{
-			sceValue := sce.Uint64PayloadText(uint64(r.nodeId))
-			parts = append(parts, sce.EventDataParam{Name: "nodeId", Value: sceValue})
-		}
-		eventDataStr := sce.BuildJSONFromTypedParams(parts)
-		_ = eventDataStr
-	// W3C SCXML 6.2: External send
-	// W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
-	// the same value written in `target` is, at once or after the delay, by
-	// the table sce.ClassifyTarget holds (C++ `SendHelper::classifyTarget`).
-	{
-		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.register")
-		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.register", sendTarget, p.SessionID,
-0, "__send_30", eventDataStr, p.SessionID)
-		if routed == sce.TargetNotSupported {
-			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_30"
-			engine.Raise(errEvt)
-			return // W3C SCXML 4.9: the error ends the block
-		}
-		if routed == sce.TargetNotReachable {
-			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_30"
-			engine.Raise(errEvt)
-			return // W3C SCXML 4.9: the error ends the block
-		}
-	}
-		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
-		// <foreach> it came — the block is its own function.
-		if paramFailed {
-			return
-		}
-	}
-	}
-	}
-
-
-	if p.vOrdinal != 0 {
-
-	// W3C SCXML 6.2: send id="__send_31"
-	{
-	sendArgError := ""
-	// Why the argument failed, a code of sce:std/engine/error_reason
-	// (docs/adr/0106 #111), set with every sentence below.
-	var sendArgReason sce.ErrorReason
-	_ = sendArgReason
-	// docs/adr/0005, decision 3: the target is a string computed from the machine's
-	// fields now, and the send goes only by a route the document declared as
-	// `sce:targets`. A value in none of them names no route this send may take — an
-	// address nobody answers at, which the arm reports as error.communication
-	// (W3C SCXML 6.2.4) — and an operation that fails cannot be evaluated, the
-	// argument error.
-	var sendTargetVal any
-	sendTarget := ""
-	if sendArgError == "" {
-		sceRoute := "#_parent"
-		switch sceRoute {
-		case "#_parent":
-			sendTargetVal = sceRoute
-			sendTarget = sceRoute
-		}
-	}
-	_ = sendTargetVal
-	_ = sendTarget
-	if sendArgError != "" {
-		errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sendArgReason, sendArgError)
-		errEvt.Metadata.SendID = "__send_31"
-		engine.Raise(errEvt)
-		return  // W3C SCXML 4.9: the error ends the block
-	}
-	if sendArgError == "" && (sendTargetVal == nil || sce.IsUnreachableTarget(sendTarget)) {
-		// W3C SCXML C.1 (test 496, 521): a target that evaluates to no value,
-		// or to text that names nothing (empty or "undefined"), is not
-		// reachable — error.communication, nothing delivered, and the error
-		// ends the block as any other would (W3C SCXML 4.9). A self-sent
-		// event names its origin, so `targetexpr="_event.origin"` (test336)
-		// reads this session's location, never "".
-		errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach")
-		errEvt.Metadata.SendID = "__send_31"
-		engine.Raise(errEvt)
-		return
-	}
-	// W3C SCXML 6.2: Evaluate <param> expressions at send time
-	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
-		// reported and its pair left out, and the message still goes; the
-		// error ends the block once it has. Read at the end of this element.
-		paramFailed := false
-		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
-		// delivered, so this is an ordered list rather than a map. The typed
-		// value is kept rather than its text — a receiver reading
-		// `_event.data.value === 42` finds the string "42" unequal.
-		parts := make([]sce.EventDataParam, 0)
-		{
-			sceValue := int64(p.vShareId)
-			parts = append(parts, sce.EventDataParam{Name: "id", Value: sceValue})
-		}
-		{
-			sceValue := int64(p.vShareField)
-			parts = append(parts, sce.EventDataParam{Name: "field", Value: sceValue})
-		}
-		{
 			sceValue := int64(p.vOrdinal)
 			parts = append(parts, sce.EventDataParam{Name: "ordinal", Value: sceValue})
 		}
@@ -8620,16 +8702,16 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	{
 		sendEvt, sendHasEvt := engine.ResolveEventByName("record_list.value")
 		routed := engine.SendToTarget(sendEvt, sendHasEvt, "record_list.value", sendTarget, p.SessionID,
-0, "__send_31", eventDataStr, p.SessionID)
+0, "__send_30", eventDataStr, p.SessionID)
 		if routed == sce.TargetNotSupported {
 			errEvt := sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> targetexpr produced a value that is not a target")
-			errEvt.Metadata.SendID = "__send_31"
+			errEvt.Metadata.SendID = "__send_30"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
 		if routed == sce.TargetNotReachable {
 			errEvt := sce.NewPlatformError(RecordListEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> targetexpr names a session this processor cannot reach")
-			errEvt.Metadata.SendID = "__send_31"
+			errEvt.Metadata.SendID = "__send_30"
 			engine.Raise(errEvt)
 			return // W3C SCXML 4.9: the error ends the block
 		}
@@ -8665,16 +8747,26 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	p.vMoved = p.vMoved[:0]
 
 			}()
-		case 26:
-//line record_list.scxml:1371
+		case 27:
+//line record_list.scxml:1361
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
 	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
+			}()
+		}
+	case RecordListStateOpen:
+		switch transitionIndex {
+		case 0:
+//line record_list.scxml:1372
+			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
+			func() {
 
-	if p.vProbing {
+
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
+
 
 
 	p.vProbing = false
@@ -8690,7 +8782,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if !p.vHolding {
 
-	// W3C SCXML 6.2: send id="__send_32"
+	// W3C SCXML 6.2: send id="__send_31"
 	{
 	{
 		eventDataStr := ""
@@ -8698,14 +8790,12 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	// W3C SCXML 6.2: Internal send (target="#_internal"). A delay postpones it
 	// and does not change the queue.
 	{
-		meta := sce.NewEventWithMetadata(RecordListEventRecordListClose)
+		meta := sce.NewEventWithMetadata(RecordListEventRecordListDrop)
 		meta.Metadata.Data = eventDataStr
 		engine.Raise(meta)
 	}
 	}
 	}
-	}
-
 	}
 
 			}()

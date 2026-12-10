@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 34c5035ff4721200cdf3edd2f5fee12af490f1860cae1f2d5adf8a3936ee3b5b
+// source-hash: 852358e194881561d81ace61378bc6c7127c9cd02c1b52003cb858a223a42d81
 // source: causal_partner.scxml
-// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+// SCE-MAP: causal_partner.scxml:33 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -20,9 +20,9 @@ package com.sce.generated.causal_partner
 import com.sce.generated.envelope_id.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x34c5035ff4721200uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x852358e194881561uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_34c5035ff4721200: ULong = 0x34c5035ff4721200uL
+const val SCE_DOCUMENT_DIGEST_852358e194881561: ULong = 0x852358e194881561uL
 
 fun causalPartner(members: List<EnvelopeIdPayload>, own: EnvelopeIdPayload, last: EnvelopeIdPayload): List<EnvelopeIdPayload> {
     var hasAfter: Boolean = false
@@ -49,10 +49,11 @@ fun causalPartner(members: List<EnvelopeIdPayload>, own: EnvelopeIdPayload, last
     if (hasAfter) {
         var next = EnvelopeIdPayload(hi = afterHi, lo = afterLo)
         out.add(next)
-    }
-    if (!hasAfter && hasLeast) {
-        var first = EnvelopeIdPayload(hi = leastHi, lo = leastLo)
-        out.add(first)
+    } else {
+        if (hasLeast) {
+            var first = EnvelopeIdPayload(hi = leastHi, lo = leastLo)
+            out.add(first)
+        }
     }
     return out
 }

@@ -76,7 +76,7 @@ public enum AclGranted {
                 }
             }
             if granted {
-                out.append(p.id)
+                try Checked.append(&out, 32, p.id)
             }
             n = (try Checked.add(n, 1))
         }

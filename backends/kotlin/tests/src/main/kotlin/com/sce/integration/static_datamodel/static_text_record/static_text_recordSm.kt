@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c6cb3732def576fed71d119346a0c2890f5cd217eaa70a7427969e28f1dcf468
+// source-hash: fef02b296ce19e0573bb28766dc299d61f3f5661781bec37dc75429ddf111b83
 // source: static_text_record.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -596,8 +596,6 @@ class StaticTextRecordStateMachine(
     private fun transitionContentOfOpenAt2() {
                 // SCE-MAP: static_text_record.scxml:59 :: open :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticTextRecordEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

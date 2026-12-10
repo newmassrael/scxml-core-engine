@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cf6ae2ec7a9dcf06a600a99253dfa91aa8acb40faaf9c9e00187b10c22c927ba
+// source-hash: 3fec6ddaa853b1a5a5b193c11288895de86163838fb8b30a8ca1b1212085665e
 // source: static_foreach.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -729,8 +729,6 @@ class StaticForeachStateMachine(
     private fun transitionContentOfWorkingAt10() {
                 // SCE-MAP: static_foreach.scxml:80 :: working :: _transition_10
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticForeachEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

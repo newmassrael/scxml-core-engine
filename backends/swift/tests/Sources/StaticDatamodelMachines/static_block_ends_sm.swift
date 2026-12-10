@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f8061f8020af742a77660f8b213abe5ba946852a6ea139139fd4718a440ba855
+// source-hash: bf386da400a1ff8573fa976b938b4a709173742d351d1727ede4dea557b03bdd
 // source: static_block_ends.scxml
 
 
@@ -683,9 +683,7 @@ public final class StaticBlockEndsPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt8 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticBlockEndsEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

@@ -34,7 +34,7 @@ func MvValueDrop(values []sce_mv_value.MvValuePayload, gone sce_mv_value.MvValue
         if sceCond2 := v.Id != gone.Id || v.Field != gone.Field || v.WallTime != gone.WallTime || v.Counter != gone.Counter || v.NodeId != gone.NodeId; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, v)
+            out = scealgorithm.Append(&sceFailure, out, 512, v)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

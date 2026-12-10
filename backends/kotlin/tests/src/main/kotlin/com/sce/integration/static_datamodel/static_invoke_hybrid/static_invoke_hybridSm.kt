@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6c37fd58a7e9efa2b097dacf37220526b900cada7d93e201a46cba95f2cd890c
+// source-hash: c2a18e2d20617be29f43e51e513fea8d039b31eb6a80fa613d7af3b60f7502a7
 // source: static_invoke_hybrid.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -1100,9 +1100,7 @@ class StaticInvokeHybridStateMachine(
     private fun transitionContentOfMissingAt1() {
                 // SCE-MAP: static_invoke_hybrid.scxml:96 :: missing :: _transition_1
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticInvokeHybridEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 
     // The content of `run`'s own transitions, by the index the
@@ -1121,9 +1119,7 @@ class StaticInvokeHybridStateMachine(
     private fun transitionContentOfRunAt0() {
                 // SCE-MAP: static_invoke_hybrid.scxml:43 :: run :: _transition_0
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticInvokeHybridEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 
     // The content of `second`'s own transitions, by the index the

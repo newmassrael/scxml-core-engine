@@ -46,12 +46,12 @@ func LedgerAdd(entries []sce_schema_entry.SchemaEntryPayload, id uint32, amount 
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
-            out = append(out, fresh)
+            out = scealgorithm.Append(&sceFailure, out, 8, fresh)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
         } else {
-            out = append(out, e)
+            out = scealgorithm.Append(&sceFailure, out, 8, e)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -60,7 +60,7 @@ func LedgerAdd(entries []sce_schema_entry.SchemaEntryPayload, id uint32, amount 
     if sceCond1 := !seen; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        out = append(out, fresh)
+        out = scealgorithm.Append(&sceFailure, out, 8, fresh)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

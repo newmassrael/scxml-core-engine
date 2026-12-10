@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5505aa7b3c2e4e1016a3e5e2cf55904397f2b502d2a2fee614b2c80c86d4f72d
+// source-hash: 0ff7a6d7d6787d51d703ceb014acc772c7f1411b275c24381696ead5fba3b3b7
 // source: static_wrapping_counter.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -473,8 +473,6 @@ class StaticWrappingCounterStateMachine(
     private fun transitionContentOfCountingAt3() {
                 // SCE-MAP: static_wrapping_counter.scxml:32 :: counting :: _transition_3
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticWrappingCounterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

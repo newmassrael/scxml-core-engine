@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 59eb4e5f00c36054dea015ed0e049cb2693622ae18f04d44b1ed8996241fc85b
+// source-hash: 56079fb1714972c97ab3c16e085dbb91768c6d493c58047beda878db774b8281
 // source: static_forge_calls.scxml
 
 
@@ -908,9 +908,7 @@ public final class StaticForgeCallsPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vMisses, 1)); self.vMisses = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticForgeCallsEvent.errorExecution, reason: .expressionFailed, message: "<assign location='misses'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vMisses = Saturating.add(self.vMisses, 1)
 
                 }
             default:

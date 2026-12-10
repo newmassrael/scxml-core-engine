@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 352864a4c39c778283c5c2d21ccea9374d94c18f74d8157bd491e6060cfe25b4
+// source-hash: f72cfac568ae4d780c16570ab7a87087e85db85b06d80c2a8b5d3d75a1fb1212
 // source: statechart_static_host_params.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -1045,8 +1045,6 @@ class StatechartStaticHostParamsStateMachine(
     private fun transitionContentOfWorkingAt0() {
                 // SCE-MAP: statechart_static_host_params.scxml:152 :: working :: _transition_0
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

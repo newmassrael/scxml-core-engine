@@ -48,7 +48,7 @@ public enum UndoSetReadds {
                 i = i + 1
             }
             if !held && !listed {
-                out.append(t.element)
+                try Checked.append(&out, 256, t.element)
             }
         }
         return out

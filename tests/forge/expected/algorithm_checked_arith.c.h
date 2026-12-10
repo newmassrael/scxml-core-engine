@@ -15,8 +15,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/c/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
-static inline bool algorithm_checked_arith(int32_t a, int32_t b, uint8_t op, int32_t *sce_out_, sce_forge_algorithm_failure_t *sce_caller_failure_) {
-#include "sce/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
 #include "sce/portability.h"  /* SCE_RESTRICT, the place the function writes, docs/adr/0175 D11 */
 /* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.
  * The function writes that place part by part while it still reads its

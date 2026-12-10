@@ -8243,11 +8243,11 @@
                       ],
                       [
                         "Signature-Input",
-                        "sce=(\"@status\" \"content-digest\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+                        "sce=(\"@status\" \"content-digest\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
                       ],
                       [
                         "Signature",
-                        "sce=:PPrLnah5eleOeVp26SHhjmtv5ooA8K3r5ABwINaWtl45S/0x8nT3h+6PPf7auS3iYB9X206ngWS2KmFqOcUcBQ==:"
+                        "sce=:dawjCKucCVlzl+NoVPwMNpvxyQk0uQIFyrVpf1AaWdeLWGqOZaKWhdi8WiGNQyz7O4nOC/4uF2aujJGAqHbQCA==:"
                       ]
                     ],
                     "status": 401

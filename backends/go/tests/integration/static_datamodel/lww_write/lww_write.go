@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1236bd6e70ebe857f5732c2388a38cd3b054ce609c2a9d1eb582863cbc1993d8
+// source-hash: 6c4473e3fb08095d17bb38e5e8e814c6099b38fb0b0daceef01d1bb70966e6c3
 // source: sce:std/merge/lww_write.scxml
-// SCE-MAP: lww_write.scxml:24 :: _forge_body
+// SCE-MAP: lww_write.scxml:23 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -22,7 +22,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x1236bd6e70ebe857
+const SceDocumentDigest uint64 = 0x6c4473e3fb08095d
 
 func LwwWrite(cells []sce_lww_cell.LwwCellPayload, write sce_lww_cell.LwwCellPayload) (sceValue []sce_lww_cell.LwwCellPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -55,18 +55,18 @@ func LwwWrite(cells []sce_lww_cell.LwwCellPayload, write sce_lww_cell.LwwCellPay
             if sceCond3 := sce_hlc_compare.HlcCompare(incoming, stored) > 0; sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
-                out = append(out, write)
+                out = scealgorithm.Append(&sceFailure, out, 256, write)
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
             } else {
-                out = append(out, c)
+                out = scealgorithm.Append(&sceFailure, out, 256, c)
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
             }
         } else {
-            out = append(out, c)
+            out = scealgorithm.Append(&sceFailure, out, 256, c)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -75,7 +75,7 @@ func LwwWrite(cells []sce_lww_cell.LwwCellPayload, write sce_lww_cell.LwwCellPay
     if sceCond1 := !held; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        out = append(out, write)
+        out = scealgorithm.Append(&sceFailure, out, 256, write)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

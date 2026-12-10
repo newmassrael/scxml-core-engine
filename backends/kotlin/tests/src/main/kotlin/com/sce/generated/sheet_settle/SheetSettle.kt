@@ -64,9 +64,9 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                     qgone = true
                 }
             }
-            rowAt.add(qr)
-            colAt.add(qc)
-            hidden.add(qgone)
+            rowAt.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(rowAt.size, 256, qr))
+            colAt.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(colAt.size, 256, qc))
+            hidden.add(com.sce.forge.runtime.SceChecked.roomFor<Boolean>(hidden.size, 256, qgone))
         }
         val opOf = SceListBuf(256)
         val litA = SceListBuf(256)
@@ -178,16 +178,16 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                     }
                 }
             }
-            opOf.add(c.op)
-            litA.add(if (c.op == 0.toUByte()) c.value else c.aVal)
-            litB.add(c.bVal)
-            readA.add(holdA)
-            readB.add(holdB)
-            fixed.add(fault)
-            need0.add(w0)
-            need1.add(w1)
-            need2.add(w2)
-            need3.add(w3)
+            opOf.add(com.sce.forge.runtime.SceChecked.roomFor<UByte>(opOf.size, 256, c.op))
+            litA.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(litA.size, 256, if (c.op == 0.toUByte()) c.value else c.aVal))
+            litB.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(litB.size, 256, c.bVal))
+            readA.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(readA.size, 256, holdA))
+            readB.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(readB.size, 256, holdB))
+            fixed.add(com.sce.forge.runtime.SceChecked.roomFor<UByte>(fixed.size, 256, fault))
+            need0.add(com.sce.forge.runtime.SceChecked.roomFor<ULong>(need0.size, 256, w0))
+            need1.add(com.sce.forge.runtime.SceChecked.roomFor<ULong>(need1.size, 256, w1))
+            need2.add(com.sce.forge.runtime.SceChecked.roomFor<ULong>(need2.size, 256, w2))
+            need3.add(com.sce.forge.runtime.SceChecked.roomFor<ULong>(need3.size, 256, w3))
         }
         var done0: ULong = 0.toULong()
         var done1: ULong = 0.toULong()
@@ -205,7 +205,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                 var own: ULong = com.sce.forge.runtime.SceChecked.shl(1uL, at % 64)
                 var mine: ULong = if (at < 64) done0 else if (at < 128) done1 else if (at < 192) done2 else done3
                 if (mine and own == 0.toULong() && n0 and done0 == n0 && need1.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need1.size)) and done1 == need1.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need1.size)) && need2.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need2.size)) and done2 == need2.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need2.size)) && need3.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need3.size)) and done3 == need3.getULong(com.sce.forge.runtime.SceChecked.index(at.toLong(), need3.size))) {
-                    order.add(at)
+                    order.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(order.size, 256, at))
                     if (at < 64) {
                         done0 = done0 or own
                     } else {
@@ -319,9 +319,9 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                     }
                 }
             }
-            trail.add(k)
-            trail.add(v)
-            trail.add(f)
+            trail.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(trail.size, 768, k))
+            trail.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(trail.size, 768, v))
+            trail.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(trail.size, 768, f))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(trail.toLongArray())
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

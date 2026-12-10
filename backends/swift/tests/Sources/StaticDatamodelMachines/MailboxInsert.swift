@@ -42,11 +42,11 @@ public enum MailboxInsert {
             if s.hi == hi && s.lo == lo {
                 held = true
             }
-            out.append(s)
+            try Checked.append(&out, 256, s)
         }
         if !held {
             let fresh: MailboxSlotPayload = MailboxSlotPayload(id: counter + 1, hi: hi, lo: lo)
-            out.append(fresh)
+            try Checked.append(&out, 256, fresh)
         }
         return out
     }

@@ -1,10 +1,10 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1cf3d573ab92fc9e08a050068ca6365172535ffdd5e49890cb5b8c8db56b4fdb
+// source-hash: 46ca250549481c17f047a4f5fc2c2ac615a0cf604a8558000b6a517e70e3cf57
 // source: causal_cut.scxml
-// SCE-MAP: causal_cut.scxml:51 :: _forge_body
+// SCE-MAP: causal_cut.scxml:54 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
-// Runtime: none
+// Runtime: sce_forge_runtime
 // Do not edit — regenerate from the source SCXML file.
 //
 // RFC §synth-5-A: pure synchronous function with bounded loops, no instance
@@ -13,18 +13,20 @@
 // (`CausalCut.causalCut(…)`), which a member of the calling type
 // cannot hide as it would hide a free function of the same name.
 
+import SceForgeRuntime
+
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalCut_1cf3d573ab92fc9e {}
+public enum SceDocumentDigest_CausalCut_46ca250549481c17 {}
 
 public enum CausalCut {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x1cf3d573ab92fc9e
+    public static let sceDocumentDigest: UInt64 = 0x46ca250549481c17
 
-    public static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) -> [CausalEntryPayload] {
+    public static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) throws(AlgorithmError) -> [CausalEntryPayload] {
         var holders: [EnvelopeIdPayload] = []
         holders.reserveCapacity(64)
         var bitOf: [UInt64] = []
@@ -53,12 +55,12 @@ public enum CausalCut {
                 bit = probe
                 everyone = everyone | bit
                 let member: EnvelopeIdPayload = EnvelopeIdPayload(hi: whoHi, lo: whoLo)
-                holders.append(member)
+                try Checked.append(&holders, 64, member)
             }
-            bitOf.append(bit)
+            try Checked.append(&bitOf, 4096, bit)
             if whoHi == firstHi && whoLo == firstLo {
                 let column: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.hi, lo: mark.lo)
-                named.append(column)
+                try Checked.append(&named, 64, column)
             }
         }
         var out: [CausalEntryPayload] = []
@@ -95,8 +97,8 @@ public enum CausalCut {
                 }
                 if naming == everyone && low > 0 {
                     let judged: CausalEntryPayload = CausalEntryPayload(hi: aHi, lo: aLo, seq: low)
-                    stable.append(judged)
-                    firstAt.append(first)
+                    try Checked.append(&stable, 64, judged)
+                    try Checked.append(&firstAt, 64, first)
                 }
             }
             var after: UInt32 = 0
@@ -124,7 +126,7 @@ public enum CausalCut {
                 }
                 if chosen {
                     let taken: CausalEntryPayload = CausalEntryPayload(hi: bestHi, lo: bestLo, seq: bestSeq)
-                    out.append(taken)
+                    try Checked.append(&out, 64, taken)
                     after = best
                     started = true
                 }

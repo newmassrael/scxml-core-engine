@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1fb9e32fa8cab0b6ac45b8d9981d47653a1c255df15e13ec3efca052500d5a29
+// source-hash: e3fef74ec35284f87432393a7dcee5bcd8ea5e27f852bea40d161f6335b15711
 // source: static_payload_relay.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -621,8 +621,6 @@ class StaticPayloadRelayStateMachine(
     private fun transitionContentOfRelayingAt2() {
                 // SCE-MAP: static_payload_relay.scxml:38 :: relaying :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticPayloadRelayEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

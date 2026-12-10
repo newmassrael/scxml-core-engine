@@ -44,7 +44,7 @@ public enum AclMembership {
                         k = k + 1
                     }
                     if !seen {
-                        found.append(e.group)
+                        try Checked.append(&found, 256, e.group)
                     }
                 }
             }

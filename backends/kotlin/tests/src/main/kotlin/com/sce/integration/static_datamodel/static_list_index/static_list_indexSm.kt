@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2e80ee60f7c005f7e4113f5d92169632bb36f733c9551cc346f7df23b27a5552
+// source-hash: fe3214807419d3b650fec21786cb01cb85a4bc27ffb0f97f63b252b3824ecd2e
 // source: static_list_index.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -757,8 +757,6 @@ class StaticListIndexStateMachine(
     private fun transitionContentOfReadingAt10() {
                 // SCE-MAP: static_list_index.scxml:74 :: reading :: _transition_10
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticListIndexEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e97ec3e6d1c367a0c663d1c7c71f59481bfb85916d89e138dc5082e8de2f7298
+// source-hash: 6baddec88124a240b86832f55fea2b1b8e1d6afe81dfb0a0e11e128d715caca1
 // source: static_record_bytes.scxml
 
 
@@ -994,9 +994,7 @@ public final class StaticRecordBytesPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticRecordBytesEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

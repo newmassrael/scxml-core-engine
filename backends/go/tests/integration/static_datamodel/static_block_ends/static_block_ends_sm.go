@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f8061f8020af742a77660f8b213abe5ba946852a6ea139139fd4718a440ba855
+// source-hash: bf386da400a1ff8573fa976b938b4a709173742d351d1727ede4dea557b03bdd
 // source: static_block_ends.scxml
 
 
@@ -1188,9 +1188,7 @@ func (p *StaticBlockEndsPolicy) ExecuteTransitionContent(source StaticBlockEndsS
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint8(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticBlockEndsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint8(p.vErrors, 1)
 
 			}()
 		}

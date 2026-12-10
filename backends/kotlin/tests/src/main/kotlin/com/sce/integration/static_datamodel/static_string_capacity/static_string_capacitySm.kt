@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c2ecc4c2e7a80cffcafb3ba758a0e5c9bfa3f13173c533b7ef6c8fd057a82a0d
+// source-hash: 2cd371c391f2bbb4beebe65b6731a1f54b693eb68cda3a5561bf866f626f7438
 // source: static_string_capacity.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -565,8 +565,6 @@ class StaticStringCapacityStateMachine(
     private fun transitionContentOfIdleAt7() {
                 // SCE-MAP: static_string_capacity.scxml:56 :: idle :: _transition_7
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticStringCapacityEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

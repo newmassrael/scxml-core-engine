@@ -117,7 +117,7 @@ func RegisterValues(values []sce_mv_value.MvValuePayload, id uint64, field uint6
                 if sceCond4 := w.Id == id && w.Field == field && w.WallTime == bestWall && w.Counter == bestCounter && w.NodeId == bestNode; sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 } else if sceCond4 {
-                    out = append(out, w)
+                    out = scealgorithm.Append(&sceFailure, out, 512, w)
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }

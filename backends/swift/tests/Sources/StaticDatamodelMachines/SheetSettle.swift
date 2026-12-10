@@ -61,9 +61,9 @@ public enum SheetSettle {
                     qgone = true
                 }
             }
-            rowAt.append(qr)
-            colAt.append(qc)
-            hidden.append(qgone)
+            try Checked.append(&rowAt, 256, qr)
+            try Checked.append(&colAt, 256, qc)
+            try Checked.append(&hidden, 256, qgone)
         }
         var opOf: [UInt8] = []
         opOf.reserveCapacity(256)
@@ -184,16 +184,16 @@ public enum SheetSettle {
                     }
                 }
             }
-            opOf.append(c.op)
-            litA.append(c.op == 0 ? c.value : c.aVal)
-            litB.append(c.bVal)
-            readA.append(holdA)
-            readB.append(holdB)
-            fixed.append(fault)
-            need0.append(w0)
-            need1.append(w1)
-            need2.append(w2)
-            need3.append(w3)
+            try Checked.append(&opOf, 256, c.op)
+            try Checked.append(&litA, 256, c.op == 0 ? c.value : c.aVal)
+            try Checked.append(&litB, 256, c.bVal)
+            try Checked.append(&readA, 256, holdA)
+            try Checked.append(&readB, 256, holdB)
+            try Checked.append(&fixed, 256, fault)
+            try Checked.append(&need0, 256, w0)
+            try Checked.append(&need1, 256, w1)
+            try Checked.append(&need2, 256, w2)
+            try Checked.append(&need3, 256, w3)
         }
         var done0: UInt64 = 0
         var done1: UInt64 = 0
@@ -211,7 +211,7 @@ public enum SheetSettle {
                 let own: UInt64 = (try Checked.shl(UInt64(1), at % 64))
                 let mine: UInt64 = at < 64 ? done0 : at < 128 ? done1 : at < 192 ? done2 : done3
                 if (try Checked.and(try Checked.and(try Checked.and(mine & own == 0 && n0 & done0 == n0, { () throws(AlgorithmError) -> Bool in (try Checked.at(need1, at)) & done1 == (try Checked.at(need1, at)) }), { () throws(AlgorithmError) -> Bool in (try Checked.at(need2, at)) & done2 == (try Checked.at(need2, at)) }), { () throws(AlgorithmError) -> Bool in (try Checked.at(need3, at)) & done3 == (try Checked.at(need3, at)) })) {
-                    order.append(at)
+                    try Checked.append(&order, 256, at)
                     if at < 64 {
                         done0 = done0 | own
                     } else {
@@ -325,9 +325,9 @@ public enum SheetSettle {
                     }
                 }
             }
-            trail.append(k)
-            trail.append(v)
-            trail.append(f)
+            try Checked.append(&trail, 768, k)
+            try Checked.append(&trail, 768, v)
+            try Checked.append(&trail, 768, f)
         }
         return trail
     }

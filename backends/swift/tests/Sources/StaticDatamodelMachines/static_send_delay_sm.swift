@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4db84c21297b46de12134931489a21968711415a3ed37c33d320857fd9c46a9e
+// source-hash: 269b1d455280c242c837f96db7f2da778b5c2fbbcd27c9c3a1116df548ed23c3
 // source: static_send_delay.scxml
 
 
@@ -683,9 +683,7 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendDelayEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

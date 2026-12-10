@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: de3cafd3e88bf0ba5a02844e2bf1ba2264c77c201553dce586fe0f79972dccb7
+// source-hash: 0678d9fe490e4fababa4a791adda4648d528c6e75c6ea5b5e2b70f44b237e1cb
 // source: static_composed_relay.scxml
 
 
@@ -758,9 +758,7 @@ public final class StaticComposedRelayPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticComposedRelayEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

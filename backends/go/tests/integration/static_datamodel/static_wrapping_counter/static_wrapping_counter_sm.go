@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5505aa7b3c2e4e1016a3e5e2cf55904397f2b502d2a2fee614b2c80c86d4f72d
+// source-hash: 0ff7a6d7d6787d51d703ceb014acc772c7f1411b275c24381696ead5fba3b3b7
 // source: static_wrapping_counter.scxml
 
 
@@ -896,9 +896,7 @@ func (p *StaticWrappingCounterPolicy) ExecuteTransitionContent(source StaticWrap
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticWrappingCounterEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

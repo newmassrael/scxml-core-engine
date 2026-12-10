@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ce082c269b8049640e5be7a31ef9d1c6fc1a304b5b113bf97ad84ec958b895e1
+// source-hash: 4a281cbcaa1f9bfa09731956da0bfacee19a37e2ef009591388279b1f3be6e5f
 // source: static_composed_content.scxml
 
 
@@ -1707,9 +1707,7 @@ func (p *StaticComposedContentPolicy) ExecuteTransitionContent(source StaticComp
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticComposedContentEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

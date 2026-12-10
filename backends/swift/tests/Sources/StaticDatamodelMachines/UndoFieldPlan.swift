@@ -43,7 +43,7 @@ public enum UndoFieldPlan {
         writes.reserveCapacity(256)
         for b in versions {
             if b.batchId == batch {
-                writes.append(b)
+                try Checked.append(&writes, 256, b)
             }
         }
         var out: [UndoStepPayload] = []
@@ -117,7 +117,7 @@ public enum UndoFieldPlan {
                     }
                 }
                 let step: UndoStepPayload = UndoStepPayload(entityId: v.entityId, fieldId: v.fieldId, verdict: code, restoreWallTime: restoreWall, restoreCounter: restoreCount, restoreNodeId: restoreNode, winnerWallTime: code == 1 ? winner.wallTime : 0, winnerCounter: code == 1 ? winner.counter : 0, winnerNodeId: code == 1 ? winner.nodeId : 0)
-                out.append(step)
+                try Checked.append(&out, 256, step)
             }
         }
         return out

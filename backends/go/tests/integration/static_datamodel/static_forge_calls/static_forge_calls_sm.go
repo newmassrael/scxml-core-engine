@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 59eb4e5f00c36054dea015ed0e049cb2693622ae18f04d44b1ed8996241fc85b
+// source-hash: 56079fb1714972c97ab3c16e085dbb91768c6d493c58047beda878db774b8281
 // source: static_forge_calls.scxml
 
 
@@ -1544,9 +1544,7 @@ func (p *StaticForgeCallsPolicy) ExecuteTransitionContent(source StaticForgeCall
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vMisses, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticForgeCallsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='misses'>: an integer operation overflowed or failed")); return true }; p.vMisses = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vMisses = scealgorithm.SaturatingAddUint32(p.vMisses, 1)
 
 			}()
 		}

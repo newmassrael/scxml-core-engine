@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b883d1570e41c8486c2da9ec27c6f1f303f703308339d2290f7848764517561a
+// source-hash: b191f96d9cd8ec745718e5c92b3f33d3ea68f5e56155030151a630d5ddafbd79
 // source: static_render.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -606,8 +606,6 @@ class StaticRenderStateMachine(
     private fun transitionContentOfIdleAt6() {
                 // SCE-MAP: static_render.scxml:64 :: idle :: _transition_6
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticRenderEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

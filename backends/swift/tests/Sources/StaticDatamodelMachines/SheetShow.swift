@@ -60,7 +60,7 @@ public enum SheetShow {
                     u = u + 3
                 }
                 let line: SheetShownPayload = SheetShownPayload(row: bestRow, col: bestCol, value: shownValue, fault: shownFault)
-                out.append(line)
+                try Checked.append(&out, 256, line)
                 started = true
                 lastRow = bestRow
                 lastCol = bestCol

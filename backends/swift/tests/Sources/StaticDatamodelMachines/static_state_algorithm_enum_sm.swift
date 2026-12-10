@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 090e7cb74f9c593efdd443854a245b58eb615d97dba317908f2385a50bf15329
+// source-hash: 96b24762a7b4d936ce7446fbdcdfad383b8eea7b148b94031269a9e1e95a4b3f
 // source: static_state_algorithm_enum.scxml
 
 
@@ -808,9 +808,7 @@ public final class StaticStateAlgorithmEnumPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticStateAlgorithmEnumEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

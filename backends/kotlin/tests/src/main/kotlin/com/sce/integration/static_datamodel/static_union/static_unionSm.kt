@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9cb1dd9b226e75d286390c5e3973b68951686976499b7b00a959cbd7d6192449
+// source-hash: 13571503dd7103b792e8bc1248d2fa90058a87be5dbf6f0677386b88394dc7d4
 // source: static_union.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -1553,8 +1553,6 @@ class StaticUnionStateMachine(
     private fun transitionContentOfIdleAt8() {
                 // SCE-MAP: static_union.scxml:203 :: idle :: _transition_8
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticUnionEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: cf6ae2ec7a9dcf06a600a99253dfa91aa8acb40faaf9c9e00187b10c22c927ba
+// source-hash: 3fec6ddaa853b1a5a5b193c11288895de86163838fb8b30a8ca1b1212085665e
 // source: static_foreach.scxml
 
 
@@ -1325,9 +1325,7 @@ func (p *StaticForeachPolicy) ExecuteTransitionContent(source StaticForeachState
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticForeachEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

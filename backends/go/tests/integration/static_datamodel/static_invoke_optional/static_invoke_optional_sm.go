@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c53a10770fea29345a46edc5abfb12347858cfc7f80db8c6310c88927956ef9d
+// source-hash: 6779468227ac3043706b848e87cd5ced3422e158e177a538cf9ea26722af15db
 // source: static_invoke_optional.scxml
 
 
@@ -2933,9 +2933,7 @@ func (p *StaticInvokeOptionalPolicy) ExecuteTransitionContent(source StaticInvok
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticInvokeOptionalEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

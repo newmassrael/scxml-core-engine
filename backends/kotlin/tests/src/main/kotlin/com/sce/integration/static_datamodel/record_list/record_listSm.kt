@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ed33cd28901bf36d1305aa0cca02498c7b79aea2889b4a9711763ae71e46cc1c
+// source-hash: ef024b978f4168c3944a244d87cac8d404b639d2faa2953de1d20cbc470237f2
 // source: sce:std/shared/record_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce:std/shared/record_list.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: record_list.scxml:210 :: _machine
+// SCE-MAP: record_list.scxml:215 :: _machine
 
 package com.sce.integration.static_datamodel.record_list
 
@@ -28,7 +28,9 @@ import com.sce.generated.register_values.*
 // --- States (W3C SCXML 3.2) ---
 
 sealed interface RecordListState : State {
+    data object Copy : RecordListState
     data object Open : RecordListState
+    data object Refused : RecordListState
 }
 
 // --- Events (W3C SCXML 3.12.1) ---
@@ -48,6 +50,7 @@ sealed interface RecordListEvent : Event {
         data object Confirm : RecordList
         data object Confirmed : RecordList
         data object Deliver : RecordList
+        data object Drop : RecordList
         data object Edit : RecordList
         data object Join : RecordList
         data object Made : RecordList
@@ -776,10 +779,10 @@ class RecordListStateMachine(
      * later revision added at its default.
      */
     val savedShape: SavedShape = SavedShape(
-        first = "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
-        revised = "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
-        format2First = "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
-        format2Revised = "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
+        first = "e4ba911a7f11880c5c28169b02ea0d03572d176bd9c7dfde5a8054edcd08e17d",
+        revised = "cb270cc370005373ac2cf9888c95e65b59e8d750652f07459e688868ddb4ffa9",
+        format2First = "bb08ffa1162d8e868c7c122397d26e25ac3ea8ad86d23e8edd8397a8b6dc20ff",
+        format2Revised = "9c67f20f7a7cc01e5fff5e6aa01cfca56fc03f0c37b39ecda37e02efc7310bb5",
         records = listOf(
             RecordLineage(
                 event = "merge.hlc_timestamp",
@@ -1556,17 +1559,312 @@ class RecordListStateMachine(
     // object below, because the structure is a fact about the document and
     // not about a run.
 
+    // W3C SCXML 3.3: State hierarchy parent mapping
+    override fun parentOf(state: RecordListState): RecordListState? = when (state) {
+        is RecordListState.Open -> RecordListState.Copy
+        is RecordListState.Refused -> RecordListState.Copy
+        else -> null
+    }
+
+
+    // W3C SCXML 3.3: a <state> with child states — exactly the states that
+    // have an initial transition. A <parallel> is not compound.
+    override fun isCompoundState(state: RecordListState): Boolean = when (state) {
+        is RecordListState.Copy -> true
+        else -> false
+    }
+
+
+    // §scxml-D-getChildStates: a state's <state>, <parallel> and <final>
+    // children, in document order — for a <parallel>, its regions.
+    override fun childStatesOf(state: RecordListState): List<RecordListState> =
+        childStates[state] ?: emptyList()
+
+    // W3C SCXML 3.3: a compound state's initial transition target, as written.
+    override fun initialTargetsOf(state: RecordListState): List<EntryTarget<RecordListState, HistoryId>> =
+        initialTargets[state] ?: emptyList()
+
     // W3C SCXML 3.2: the target of the document's own initial transition, as
     // written.
     override val documentInitialTargets: List<EntryTarget<RecordListState, HistoryId>>
         get() = documentInitialTargetList
 
     private companion object {
+        val childStates: Map<RecordListState, List<RecordListState>> = LinkedHashMap<RecordListState, List<RecordListState>>().also {
+            childStatesPart0(it)
+        }
+
+        private fun childStatesPart0(table: MutableMap<RecordListState, List<RecordListState>>) {
+            table[RecordListState.Copy] = listOf(RecordListState.Open, RecordListState.Refused)
+        }
+
+
+        val initialTargets: Map<RecordListState, List<EntryTarget<RecordListState, HistoryId>>> = LinkedHashMap<RecordListState, List<EntryTarget<RecordListState, HistoryId>>>().also {
+            initialTargetsPart0(it)
+        }
+
+        private fun initialTargetsPart0(table: MutableMap<RecordListState, List<EntryTarget<RecordListState, HistoryId>>>) {
+            table[RecordListState.Copy] = listOf(StateTarget(RecordListState.Open))
+        }
+
+
         val documentInitialTargetList: List<EntryTarget<RecordListState, HistoryId>> =
-            listOf(StateTarget(RecordListState.Open))
+            listOf(StateTarget(RecordListState.Copy))
     }
 
     private object TransitionsPart0 {
+
+        // W3C SCXML 3.13: copy's transition 0, as the microstep reads it.
+        val transitionCopyAt0 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            0,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 1, as the microstep reads it.
+        val transitionCopyAt1 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            1,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 2, as the microstep reads it.
+        val transitionCopyAt2 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            2,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 3, as the microstep reads it.
+        val transitionCopyAt3 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            3,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 4, as the microstep reads it.
+        val transitionCopyAt4 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            4,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 5, as the microstep reads it.
+        val transitionCopyAt5 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            5,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 6, as the microstep reads it.
+        val transitionCopyAt6 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            listOf(StateTarget(RecordListState.Open)),
+            6,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 7, as the microstep reads it.
+        val transitionCopyAt7 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            listOf(StateTarget(RecordListState.Open)),
+            7,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 8, as the microstep reads it.
+        val transitionCopyAt8 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            listOf(StateTarget(RecordListState.Open)),
+            8,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 9, as the microstep reads it.
+        val transitionCopyAt9 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            9,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 10, as the microstep reads it.
+        val transitionCopyAt10 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            listOf(StateTarget(RecordListState.Refused)),
+            10,
+            hasActions = false,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 11, as the microstep reads it.
+        val transitionCopyAt11 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            11,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 12, as the microstep reads it.
+        val transitionCopyAt12 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            12,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 13, as the microstep reads it.
+        val transitionCopyAt13 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            13,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 14, as the microstep reads it.
+        val transitionCopyAt14 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            14,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 15, as the microstep reads it.
+        val transitionCopyAt15 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            15,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 16, as the microstep reads it.
+        val transitionCopyAt16 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            16,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 17, as the microstep reads it.
+        val transitionCopyAt17 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            17,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 18, as the microstep reads it.
+        val transitionCopyAt18 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            18,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 19, as the microstep reads it.
+        val transitionCopyAt19 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            19,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 20, as the microstep reads it.
+        val transitionCopyAt20 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            20,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 21, as the microstep reads it.
+        val transitionCopyAt21 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            21,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 22, as the microstep reads it.
+        val transitionCopyAt22 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            22,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 23, as the microstep reads it.
+        val transitionCopyAt23 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            23,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 24, as the microstep reads it.
+        val transitionCopyAt24 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            24,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 25, as the microstep reads it.
+        val transitionCopyAt25 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            25,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 26, as the microstep reads it.
+        val transitionCopyAt26 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            26,
+            hasActions = true,
+            isInternal = true,
+        )
+
+        // W3C SCXML 3.13: copy's transition 27, as the microstep reads it.
+        val transitionCopyAt27 = EnabledTransition<RecordListState, HistoryId>(
+            RecordListState.Copy,
+            emptyList(),
+            27,
+            hasActions = true,
+            isInternal = true,
+        )
 
         // W3C SCXML 3.13: open's transition 0, as the microstep reads it.
         val transitionOpenAt0 = EnabledTransition<RecordListState, HistoryId>(
@@ -1576,259 +1874,31 @@ class RecordListStateMachine(
             hasActions = true,
             isInternal = true,
         )
-
-        // W3C SCXML 3.13: open's transition 1, as the microstep reads it.
-        val transitionOpenAt1 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            1,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 2, as the microstep reads it.
-        val transitionOpenAt2 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            2,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 3, as the microstep reads it.
-        val transitionOpenAt3 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            3,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 4, as the microstep reads it.
-        val transitionOpenAt4 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            4,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 5, as the microstep reads it.
-        val transitionOpenAt5 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            5,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 6, as the microstep reads it.
-        val transitionOpenAt6 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            6,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 7, as the microstep reads it.
-        val transitionOpenAt7 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            7,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 8, as the microstep reads it.
-        val transitionOpenAt8 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            8,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 9, as the microstep reads it.
-        val transitionOpenAt9 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            9,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 10, as the microstep reads it.
-        val transitionOpenAt10 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            10,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 11, as the microstep reads it.
-        val transitionOpenAt11 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            11,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 12, as the microstep reads it.
-        val transitionOpenAt12 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            12,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 13, as the microstep reads it.
-        val transitionOpenAt13 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            13,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 14, as the microstep reads it.
-        val transitionOpenAt14 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            14,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 15, as the microstep reads it.
-        val transitionOpenAt15 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            15,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 16, as the microstep reads it.
-        val transitionOpenAt16 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            16,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 17, as the microstep reads it.
-        val transitionOpenAt17 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            17,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 18, as the microstep reads it.
-        val transitionOpenAt18 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            18,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 19, as the microstep reads it.
-        val transitionOpenAt19 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            19,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 20, as the microstep reads it.
-        val transitionOpenAt20 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            20,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 21, as the microstep reads it.
-        val transitionOpenAt21 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            21,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 22, as the microstep reads it.
-        val transitionOpenAt22 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            22,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 23, as the microstep reads it.
-        val transitionOpenAt23 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            23,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 24, as the microstep reads it.
-        val transitionOpenAt24 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            24,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 25, as the microstep reads it.
-        val transitionOpenAt25 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            25,
-            hasActions = true,
-            isInternal = true,
-        )
-
-        // W3C SCXML 3.13: open's transition 26, as the microstep reads it.
-        val transitionOpenAt26 = EnabledTransition<RecordListState, HistoryId>(
-            RecordListState.Open,
-            emptyList(),
-            26,
-            hasActions = true,
-            isInternal = true,
-        )
     }
 
 
     // W3C SCXML: Resolve state ID string to State object
     override fun resolveState(stateId: String): RecordListState? = when (stateId) {
+        "copy" -> RecordListState.Copy
         "open" -> RecordListState.Open
+        "refused" -> RecordListState.Refused
         else -> null
     }
 
 
     // W3C SCXML: Get state ID string from State object
     override fun stateIdOf(state: RecordListState): String = when (state) {
+        is RecordListState.Copy -> "copy"
         is RecordListState.Open -> "open"
+        is RecordListState.Refused -> "refused"
     }
 
 
     // W3C SCXML 3.13: Document order — entry order, and in reverse exit order
     override fun documentOrderOf(state: RecordListState): Int = when (state) {
-        is RecordListState.Open -> 0
+        is RecordListState.Copy -> 0
+        is RecordListState.Open -> 1
+        is RecordListState.Refused -> 2
     }
 
 
@@ -1845,6 +1915,7 @@ class RecordListStateMachine(
         "record_list.confirm" -> RecordListEvent.RecordList.Confirm
         "record_list.confirmed" -> RecordListEvent.RecordList.Confirmed
         "record_list.deliver" -> RecordListEvent.RecordList.Deliver
+        "record_list.drop" -> RecordListEvent.RecordList.Drop
         "record_list.edit" -> RecordListEvent.RecordList.Edit
         "record_list.join" -> RecordListEvent.RecordList.Join
         "record_list.made" -> RecordListEvent.RecordList.Made
@@ -1882,6 +1953,7 @@ class RecordListStateMachine(
         is RecordListEvent.RecordList.Confirm -> "record_list.confirm"
         is RecordListEvent.RecordList.Confirmed -> "record_list.confirmed"
         is RecordListEvent.RecordList.Deliver -> "record_list.deliver"
+        is RecordListEvent.RecordList.Drop -> "record_list.drop"
         is RecordListEvent.RecordList.Edit -> "record_list.edit"
         is RecordListEvent.RecordList.Join -> "record_list.join"
         is RecordListEvent.RecordList.Made -> "record_list.made"
@@ -1915,39 +1987,49 @@ class RecordListStateMachine(
     // transition whose guard holds. The runtime walks the atomic states and
     // their ancestors and keeps the ordered set.
     override fun firstEnabledTransition(state: RecordListState, event: RecordListEvent?): EnabledTransition<RecordListState, HistoryId>? = when (state) {
+        is RecordListState.Copy -> firstEnabledTransitionOfCopy(state, event)
         is RecordListState.Open -> firstEnabledTransitionOfOpen(state, event)
+        else -> null
+    }
+
+
+    // copy's own transitions, in document order.
+    @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfCopy(state: RecordListState, event: RecordListEvent?): EnabledTransition<RecordListState, HistoryId>? = when {
+        event is RecordListEvent.RecordList.Join -> TransitionsPart0.transitionCopyAt0
+        event is RecordListEvent.RecordList.Room -> TransitionsPart0.transitionCopyAt1
+        event is RecordListEvent.RecordList.Role -> TransitionsPart0.transitionCopyAt2
+        event is RecordListEvent.RecordList.Edit && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionCopyAt3
+        event is RecordListEvent.RecordList.Clear && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionCopyAt4
+        event is RecordListEvent.RecordList.Retire && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionCopyAt5
+        event is RecordListEvent.RecordList.Edit -> TransitionsPart0.transitionCopyAt6
+        event is RecordListEvent.RecordList.Clear -> TransitionsPart0.transitionCopyAt7
+        event is RecordListEvent.RecordList.Retire -> TransitionsPart0.transitionCopyAt8
+        event is RecordListEvent.RecordList.Close -> TransitionsPart0.transitionCopyAt9
+        event is RecordListEvent.RecordList.Drop -> TransitionsPart0.transitionCopyAt10
+        event is RecordListEvent.RecordList.Offer -> TransitionsPart0.transitionCopyAt11
+        event is RecordListEvent.RecordList.Verdict && pendingRecordListVerdictPayload != null && (vOffered.size.toUInt() > 0.toUInt() && pendingRecordListVerdictPayload!!.outcome != RecordListOutcomeEnum.NONE && pendingRecordListVerdictPayload!!.wallTime == vOfferedAt.wallTime && pendingRecordListVerdictPayload!!.counter == vOfferedAt.counter) -> TransitionsPart0.transitionCopyAt12
+        event is RecordListEvent.RecordList.Verdict -> TransitionsPart0.transitionCopyAt13
+        event is RecordListEvent.RecordList.Conclude -> TransitionsPart0.transitionCopyAt14
+        event is RecordListEvent.RecordList.Change -> TransitionsPart0.transitionCopyAt15
+        event is RecordListEvent.RecordList.Recall -> TransitionsPart0.transitionCopyAt16
+        event is RecordListEvent.RecordList.Deliver -> TransitionsPart0.transitionCopyAt17
+        event is RecordListEvent.RecordList.Restore -> TransitionsPart0.transitionCopyAt18
+        event is RecordListEvent.RecordList.Raise -> TransitionsPart0.transitionCopyAt19
+        event is RecordListEvent.RecordList.Take -> TransitionsPart0.transitionCopyAt20
+        event is RecordListEvent.RecordList.Pass -> TransitionsPart0.transitionCopyAt21
+        event is RecordListEvent.RecordList.Confirm -> TransitionsPart0.transitionCopyAt22
+        event is RecordListEvent.RecordList.Withdraw -> TransitionsPart0.transitionCopyAt23
+        event is RecordListEvent.RecordList.Unwind -> TransitionsPart0.transitionCopyAt24
+        event is RecordListEvent.RecordList.Announce && vAnnounce -> TransitionsPart0.transitionCopyAt25
+        event is RecordListEvent.RecordList.Tell && vAnnounce -> TransitionsPart0.transitionCopyAt26
+        event is RecordListEvent.Error.Execution -> TransitionsPart0.transitionCopyAt27
+        else -> null
     }
 
 
     // open's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfOpen(state: RecordListState, event: RecordListEvent?): EnabledTransition<RecordListState, HistoryId>? = when {
-        event is RecordListEvent.RecordList.Join -> TransitionsPart0.transitionOpenAt0
-        event is RecordListEvent.RecordList.Room -> TransitionsPart0.transitionOpenAt1
-        event is RecordListEvent.RecordList.Role -> TransitionsPart0.transitionOpenAt2
-        event is RecordListEvent.RecordList.Edit && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionOpenAt3
-        event is RecordListEvent.RecordList.Clear && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionOpenAt4
-        event is RecordListEvent.RecordList.Retire && vOffered.size.toUInt() > 0.toUInt() -> TransitionsPart0.transitionOpenAt5
-        event is RecordListEvent.RecordList.Edit -> TransitionsPart0.transitionOpenAt6
-        event is RecordListEvent.RecordList.Clear -> TransitionsPart0.transitionOpenAt7
-        event is RecordListEvent.RecordList.Retire -> TransitionsPart0.transitionOpenAt8
-        event is RecordListEvent.RecordList.Close -> TransitionsPart0.transitionOpenAt9
-        event is RecordListEvent.RecordList.Offer -> TransitionsPart0.transitionOpenAt10
-        event is RecordListEvent.RecordList.Verdict && pendingRecordListVerdictPayload != null && (vOffered.size.toUInt() > 0.toUInt() && pendingRecordListVerdictPayload!!.outcome != RecordListOutcomeEnum.NONE && pendingRecordListVerdictPayload!!.wallTime == vOfferedAt.wallTime && pendingRecordListVerdictPayload!!.counter == vOfferedAt.counter) -> TransitionsPart0.transitionOpenAt11
-        event is RecordListEvent.RecordList.Verdict -> TransitionsPart0.transitionOpenAt12
-        event is RecordListEvent.RecordList.Conclude -> TransitionsPart0.transitionOpenAt13
-        event is RecordListEvent.RecordList.Change -> TransitionsPart0.transitionOpenAt14
-        event is RecordListEvent.RecordList.Recall -> TransitionsPart0.transitionOpenAt15
-        event is RecordListEvent.RecordList.Deliver -> TransitionsPart0.transitionOpenAt16
-        event is RecordListEvent.RecordList.Restore -> TransitionsPart0.transitionOpenAt17
-        event is RecordListEvent.RecordList.Raise -> TransitionsPart0.transitionOpenAt18
-        event is RecordListEvent.RecordList.Take -> TransitionsPart0.transitionOpenAt19
-        event is RecordListEvent.RecordList.Pass -> TransitionsPart0.transitionOpenAt20
-        event is RecordListEvent.RecordList.Confirm -> TransitionsPart0.transitionOpenAt21
-        event is RecordListEvent.RecordList.Withdraw -> TransitionsPart0.transitionOpenAt22
-        event is RecordListEvent.RecordList.Unwind -> TransitionsPart0.transitionOpenAt23
-        event is RecordListEvent.RecordList.Announce && vAnnounce -> TransitionsPart0.transitionOpenAt24
-        event is RecordListEvent.RecordList.Tell && vAnnounce -> TransitionsPart0.transitionOpenAt25
-        event is RecordListEvent.Error.Execution -> TransitionsPart0.transitionOpenAt26
+        event is RecordListEvent.Error.Execution && vProbing -> TransitionsPart0.transitionOpenAt0
         else -> null
     }
 
@@ -1956,83 +2038,204 @@ class RecordListStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: record_list.scxml:210 :: _machine
+    // SCE-MAP: record_list.scxml:215 :: _machine
     override fun onEntry(state: RecordListState, isDefaultEntry: Boolean) {
         when (state) {
+            is RecordListState.Copy -> onEntryOfCopy()
             is RecordListState.Open -> onEntryOfOpen()
+            is RecordListState.Refused -> onEntryOfRefused()
         }
     }
 
 
+    private fun onEntryOfCopy() {
+                // SCE-MAP: record_list.scxml:465 :: copy :: _state_body
+    }
+
     private fun onEntryOfOpen() {
-                // SCE-MAP: record_list.scxml:454 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:1366 :: open :: _state_body
+    }
+
+    private fun onEntryOfRefused() {
+                // SCE-MAP: record_list.scxml:1389 :: refused :: _state_body
+                // W3C SCXML 3.8: Onentry block 1/1
+                run {
+
+            vStaged = emptyList()
+
+            vSpoiled = false
+
+
+            if (vJournal) {
+
+            vClosedOps = 0.toUInt()
+
+            vClosedFor = vSpoiledFor
+
+            vClosedAt = vClosedAt.copy(wallTime = 0)
+
+            vClosedAt = vClosedAt.copy(counter = 0.toUInt())
+
+            vClosedAt = vClosedAt.copy(nodeId = 0.toULong())
+
+
+            if (run send@{
+            val sendData = ""
+            // W3C SCXML 5.10: an internal send carries `_event.data` just as an
+            // external one does.
+            raiseInternal(RecordListEvent.RecordList.Conclude, EventMetadata.internal(sendData))
+            false
+            }) {
+                // W3C SCXML 4.9: an error raised while this element was
+                // processed ends the block.
+                return@run
+            } // end of run send@ (W3C SCXML 6.2: a discarded message)
+            }
+
+
+            if (vAnnounce) {
+
+
+            if (run send@{
+            // docs/adr/0005, decision 3: the target is a string computed from the
+            // machine's fields now, and the send goes only by a route the document
+            // declared as `sce:targets`. A value in none of them names no route this
+            // send may take — an address nobody answers at, which is reported below as
+            // error.communication (W3C SCXML C.1) — and an operation that fails cannot
+            // be evaluated, the argument error.
+            val _computed: String = "#_parent"
+            val _rt: String = if (_computed == "#_parent") _computed else ""
+            if (com.sce.runtime.SendHelper.isUnreachableTarget(_rt)) {
+                // W3C SCXML C.1 (test496): a target that names nothing is not
+                // reachable — error.communication, nothing delivered, and the
+                // error ends the block as any other would (W3C SCXML 4.9).
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_33")
+                return@send true
+            }
+            val sendPayload = mutableMapOf<String, Any?>()
+            putParam(sendPayload, "id", (vNamedId).toLong())
+
+            putParam(sendPayload, "field", (vNamedField).toLong())
+
+            putParam(sendPayload, "kind", (vNamedKind).declaredName)
+
+            putParam(sendPayload, "reason", (vSpoiledFor).declaredName)
+
+            putParam(sendPayload, "command", (vClosingCommand).toString())
+
+            putParam(sendPayload, "withdrawn", false)
+
+            val sendData = buildJsonFromParams(sendPayload)
+            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
+            // routed as the same value written in `target` is, at once or after
+            // the delay, by the table SendHelper.classifyTarget holds (C++
+            // `SendHelper::classifyTarget`).
+            when (sendToTarget(
+                _rt,
+RecordListEvent.RecordList.Refused,
+"record_list.refused",
+                sendData,
+0L,
+                "__send_33",
+                RecordListEvent.Error.Communication,
+            )) {
+                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_33")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_33")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.SENT -> {}
+            }
+            false
+            }) {
+                // W3C SCXML 4.9: an error raised while this element was
+                // processed ends the block.
+                return@run
+            } // end of run send@ (W3C SCXML 6.2: a discarded message)
+            }
+                }
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: record_list.scxml:210 :: _machine
+    // SCE-MAP: record_list.scxml:215 :: _machine
     override fun onExit(state: RecordListState) {
         when (state) {
+            is RecordListState.Copy -> onExitOfCopy()
             is RecordListState.Open -> onExitOfOpen()
+            is RecordListState.Refused -> onExitOfRefused()
         }
     }
 
 
+    private fun onExitOfCopy() {
+                // SCE-MAP: record_list.scxml:465 :: copy :: _state_body
+    }
+
     private fun onExitOfOpen() {
-                // SCE-MAP: record_list.scxml:454 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:1366 :: open :: _state_body
+    }
+
+    private fun onExitOfRefused() {
+                // SCE-MAP: record_list.scxml:1389 :: refused :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: record_list.scxml:210 :: _machine
+    // SCE-MAP: record_list.scxml:215 :: _machine
     override fun executeTransitionContent(source: RecordListState, transitionIndex: Int) {
         when (source) {
+            is RecordListState.Copy -> transitionContentOfCopy(transitionIndex)
             is RecordListState.Open -> transitionContentOfOpen(transitionIndex)
-        }
-    }
-
-
-    // The content of `open`'s own transitions, by the index the
-    // selection answered with. A transition without content is never
-    // dispatched here — the microstep asks only for transitions that carry
-    // some — so the remaining indices are unreachable, which is what an empty
-    // `else` says.
-    private fun transitionContentOfOpen(transitionIndex: Int) {
-        when (transitionIndex) {
-            0 -> transitionContentOfOpenAt0()
-            1 -> transitionContentOfOpenAt1()
-            2 -> transitionContentOfOpenAt2()
-            3 -> transitionContentOfOpenAt3()
-            4 -> transitionContentOfOpenAt4()
-            5 -> transitionContentOfOpenAt5()
-            6 -> transitionContentOfOpenAt6()
-            7 -> transitionContentOfOpenAt7()
-            8 -> transitionContentOfOpenAt8()
-            9 -> transitionContentOfOpenAt9()
-            10 -> transitionContentOfOpenAt10()
-            11 -> transitionContentOfOpenAt11()
-            12 -> transitionContentOfOpenAt12()
-            13 -> transitionContentOfOpenAt13()
-            14 -> transitionContentOfOpenAt14()
-            15 -> transitionContentOfOpenAt15()
-            16 -> transitionContentOfOpenAt16()
-            17 -> transitionContentOfOpenAt17()
-            18 -> transitionContentOfOpenAt18()
-            19 -> transitionContentOfOpenAt19()
-            20 -> transitionContentOfOpenAt20()
-            21 -> transitionContentOfOpenAt21()
-            22 -> transitionContentOfOpenAt22()
-            23 -> transitionContentOfOpenAt23()
-            24 -> transitionContentOfOpenAt24()
-            25 -> transitionContentOfOpenAt25()
-            26 -> transitionContentOfOpenAt26()
             else -> {}
         }
     }
 
 
-    private fun transitionContentOfOpenAt0() {
-                // SCE-MAP: record_list.scxml:455 :: open :: _transition_0
+    // The content of `copy`'s own transitions, by the index the
+    // selection answered with. A transition without content is never
+    // dispatched here — the microstep asks only for transitions that carry
+    // some — so the remaining indices are unreachable, which is what an empty
+    // `else` says.
+    private fun transitionContentOfCopy(transitionIndex: Int) {
+        when (transitionIndex) {
+            0 -> transitionContentOfCopyAt0()
+            1 -> transitionContentOfCopyAt1()
+            2 -> transitionContentOfCopyAt2()
+            3 -> transitionContentOfCopyAt3()
+            4 -> transitionContentOfCopyAt4()
+            5 -> transitionContentOfCopyAt5()
+            6 -> transitionContentOfCopyAt6()
+            7 -> transitionContentOfCopyAt7()
+            8 -> transitionContentOfCopyAt8()
+            9 -> transitionContentOfCopyAt9()
+            11 -> transitionContentOfCopyAt11()
+            12 -> transitionContentOfCopyAt12()
+            13 -> transitionContentOfCopyAt13()
+            14 -> transitionContentOfCopyAt14()
+            15 -> transitionContentOfCopyAt15()
+            16 -> transitionContentOfCopyAt16()
+            17 -> transitionContentOfCopyAt17()
+            18 -> transitionContentOfCopyAt18()
+            19 -> transitionContentOfCopyAt19()
+            20 -> transitionContentOfCopyAt20()
+            21 -> transitionContentOfCopyAt21()
+            22 -> transitionContentOfCopyAt22()
+            23 -> transitionContentOfCopyAt23()
+            24 -> transitionContentOfCopyAt24()
+            25 -> transitionContentOfCopyAt25()
+            26 -> transitionContentOfCopyAt26()
+            27 -> transitionContentOfCopyAt27()
+            else -> {}
+        }
+    }
+
+
+    private fun transitionContentOfCopyAt0() {
+                // SCE-MAP: record_list.scxml:466 :: copy :: _transition_0
                 if (pendingRecordListJoinPayload == null) {
                     return
                 }
@@ -2042,8 +2245,8 @@ class RecordListStateMachine(
             vJournal = pendingRecordListJoinPayload!!.journal
     }
 
-    private fun transitionContentOfOpenAt1() {
-                // SCE-MAP: record_list.scxml:463 :: open :: _transition_1
+    private fun transitionContentOfCopyAt1() {
+                // SCE-MAP: record_list.scxml:474 :: copy :: _transition_1
                 if (pendingRecordListRoomPayload == null) {
                     return
                 }
@@ -2051,8 +2254,8 @@ class RecordListStateMachine(
             vRoomValues = pendingRecordListRoomPayload!!.values
     }
 
-    private fun transitionContentOfOpenAt2() {
-                // SCE-MAP: record_list.scxml:472 :: open :: _transition_2
+    private fun transitionContentOfCopyAt2() {
+                // SCE-MAP: record_list.scxml:483 :: copy :: _transition_2
                 if (pendingRecordListRolePayload == null) {
                     return
                 }
@@ -2062,32 +2265,32 @@ class RecordListStateMachine(
             }
     }
 
-    private fun transitionContentOfOpenAt3() {
-                // SCE-MAP: record_list.scxml:481 :: open :: _transition_3
+    private fun transitionContentOfCopyAt3() {
+                // SCE-MAP: record_list.scxml:492 :: copy :: _transition_3
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
             }
     }
 
-    private fun transitionContentOfOpenAt4() {
-                // SCE-MAP: record_list.scxml:484 :: open :: _transition_4
+    private fun transitionContentOfCopyAt4() {
+                // SCE-MAP: record_list.scxml:495 :: copy :: _transition_4
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
             }
     }
 
-    private fun transitionContentOfOpenAt5() {
-                // SCE-MAP: record_list.scxml:487 :: open :: _transition_5
+    private fun transitionContentOfCopyAt5() {
+                // SCE-MAP: record_list.scxml:498 :: copy :: _transition_5
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
             }
     }
 
-    private fun transitionContentOfOpenAt6() {
-                // SCE-MAP: record_list.scxml:501 :: open :: _transition_6
+    private fun transitionContentOfCopyAt6() {
+                // SCE-MAP: record_list.scxml:512 :: copy :: _transition_6
                 if (pendingRecordListEditPayload == null) {
                     return
                 }
@@ -2146,8 +2349,8 @@ class RecordListStateMachine(
             }
     }
 
-    private fun transitionContentOfOpenAt7() {
-                // SCE-MAP: record_list.scxml:527 :: open :: _transition_7
+    private fun transitionContentOfCopyAt7() {
+                // SCE-MAP: record_list.scxml:538 :: copy :: _transition_7
                 if (pendingRecordListClearPayload == null) {
                     return
                 }
@@ -2206,8 +2409,8 @@ class RecordListStateMachine(
             }
     }
 
-    private fun transitionContentOfOpenAt8() {
-                // SCE-MAP: record_list.scxml:553 :: open :: _transition_8
+    private fun transitionContentOfCopyAt8() {
+                // SCE-MAP: record_list.scxml:564 :: copy :: _transition_8
                 if (pendingRecordListRetirePayload == null) {
                     return
                 }
@@ -2266,8 +2469,8 @@ class RecordListStateMachine(
             }
     }
 
-    private fun transitionContentOfOpenAt9() {
-                // SCE-MAP: record_list.scxml:603 :: open :: _transition_9
+    private fun transitionContentOfCopyAt9() {
+                // SCE-MAP: record_list.scxml:614 :: copy :: _transition_9
 
 
             if (!vSpoiled && vRoster.size.toUInt() > 0.toUInt()) {
@@ -2613,106 +2816,23 @@ class RecordListStateMachine(
 
             if (vSpoiled) {
 
-            vStaged = emptyList()
-
-            vSpoiled = false
-
-
-            if (vJournal) {
-
-            vClosedOps = 0.toUInt()
-
-            vClosedFor = vSpoiledFor
-
-            vClosedAt = vClosedAt.copy(wallTime = 0)
-
-            vClosedAt = vClosedAt.copy(counter = 0.toUInt())
-
-            vClosedAt = vClosedAt.copy(nodeId = 0.toULong())
-
 
             if (run send@{
             val sendData = ""
             // W3C SCXML 5.10: an internal send carries `_event.data` just as an
             // external one does.
-            raiseInternal(RecordListEvent.RecordList.Conclude, EventMetadata.internal(sendData))
+            raiseInternal(RecordListEvent.RecordList.Drop, EventMetadata.internal(sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
                 return
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
-            }
-
-
-            if (vAnnounce) {
-
-
-            if (run send@{
-            // docs/adr/0005, decision 3: the target is a string computed from the
-            // machine's fields now, and the send goes only by a route the document
-            // declared as `sce:targets`. A value in none of them names no route this
-            // send may take — an address nobody answers at, which is reported below as
-            // error.communication (W3C SCXML C.1) — and an operation that fails cannot
-            // be evaluated, the argument error.
-            val _computed: String = "#_parent"
-            val _rt: String = if (_computed == "#_parent") _computed else ""
-            if (com.sce.runtime.SendHelper.isUnreachableTarget(_rt)) {
-                // W3C SCXML C.1 (test496): a target that names nothing is not
-                // reachable — error.communication, nothing delivered, and the
-                // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_8")
-                return@send true
-            }
-            val sendPayload = mutableMapOf<String, Any?>()
-            putParam(sendPayload, "id", (vNamedId).toLong())
-
-            putParam(sendPayload, "field", (vNamedField).toLong())
-
-            putParam(sendPayload, "kind", (vNamedKind).declaredName)
-
-            putParam(sendPayload, "reason", (vSpoiledFor).declaredName)
-
-            putParam(sendPayload, "command", (vClosingCommand).toString())
-
-            putParam(sendPayload, "withdrawn", false)
-
-            val sendData = buildJsonFromParams(sendPayload)
-            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
-            // routed as the same value written in `target` is, at once or after
-            // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
-            when (sendToTarget(
-                _rt,
-RecordListEvent.RecordList.Refused,
-"record_list.refused",
-                sendData,
-0L,
-                "__send_8",
-                RecordListEvent.Error.Communication,
-            )) {
-                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_8")
-                    return@send true
-                }
-                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_8")
-                    return@send true
-                }
-                com.sce.runtime.TargetSendOutcome.SENT -> {}
-            }
-            false
-            }) {
-                // W3C SCXML 4.9: an error raised while this element was
-                // processed ends the block.
-                return
-            } // end of run send@ (W3C SCXML 6.2: a discarded message)
-            }
             }
     }
 
-    private fun transitionContentOfOpenAt10() {
-                // SCE-MAP: record_list.scxml:771 :: open :: _transition_10
+    private fun transitionContentOfCopyAt11() {
+                // SCE-MAP: record_list.scxml:763 :: copy :: _transition_11
 
 
             if (run send@{
@@ -2729,7 +2849,7 @@ RecordListEvent.RecordList.Refused,
                 // docs/adr/0086, section 15.6: the list is short of its field's lower
                 // count, so the event is refused whole: one error, nothing delivered,
                 // and the error ends the block (W3C SCXML 6.2.3, 4.9).
-                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PARAM_UNFIT, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent", "__send_9")
+                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PARAM_UNFIT, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent", "__send_8")
                 return@send true
             }
 
@@ -2752,7 +2872,7 @@ RecordListEvent.RecordList.Refused,
                 target = "#journal",
                 content = "",
                 params = sendWireParams,
-                sendId = "__send_9",
+                sendId = "__send_8",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -2766,7 +2886,7 @@ RecordListEvent.RecordList.Refused,
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("sce:mesh")) {
-                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_9")
+                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_8")
             }
             false
             }) {
@@ -2776,8 +2896,8 @@ RecordListEvent.RecordList.Refused,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
     }
 
-    private fun transitionContentOfOpenAt11() {
-                // SCE-MAP: record_list.scxml:798 :: open :: _transition_11
+    private fun transitionContentOfCopyAt12() {
+                // SCE-MAP: record_list.scxml:790 :: copy :: _transition_12
                 if (pendingRecordListVerdictPayload == null) {
                     return
                 }
@@ -2797,15 +2917,15 @@ RecordListEvent.RecordList.Refused,
             }
 
 
-            var ifCondFailed30 = false
-            if ((try { com.sce.forge.runtime.SceChecked.at(vOffered, 0.toLong()).kind == 0.toUByte() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed"); ifCondFailed30 = true; false })) {
+            var ifCondFailed28 = false
+            if ((try { com.sce.forge.runtime.SceChecked.at(vOffered, 0.toLong()).kind == 0.toUByte() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='offered[0].kind === 0'>: an integer operation overflowed or failed"); ifCondFailed28 = true; false })) {
 
             vStanding = vStanding.copy(kind = RecordListCommandEnum.EDIT)
             } else {
 
             vStanding = vStanding.copy(kind = RecordListCommandEnum.CLEAR)
             }
-            if (ifCondFailed30) {
+            if (ifCondFailed28) {
                 return
             }
 
@@ -2859,7 +2979,7 @@ RecordListEvent.RecordList.Refused,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_11")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_10")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -2886,15 +3006,15 @@ RecordListEvent.RecordList.Refused,
 "record_list.refused",
                 sendData,
 0L,
-                "__send_11",
+                "__send_10",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_11")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_10")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_11")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_10")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -2990,7 +3110,7 @@ RecordListEvent.RecordList.Refused,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_14")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_13")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -3011,15 +3131,15 @@ RecordListEvent.RecordList.Pending,
 "record_list.pending",
                 sendData,
 0L,
-                "__send_14",
+                "__send_13",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_14")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_13")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_14")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_13")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -3034,16 +3154,16 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt12() {
-                // SCE-MAP: record_list.scxml:862 :: open :: _transition_12
+    private fun transitionContentOfCopyAt13() {
+                // SCE-MAP: record_list.scxml:854 :: copy :: _transition_13
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
             }
     }
 
-    private fun transitionContentOfOpenAt13() {
-                // SCE-MAP: record_list.scxml:869 :: open :: _transition_13
+    private fun transitionContentOfCopyAt14() {
+                // SCE-MAP: record_list.scxml:861 :: copy :: _transition_14
 
 
             if (run send@{
@@ -3075,7 +3195,7 @@ RecordListEvent.RecordList.Pending,
                 target = "#journal",
                 content = "",
                 params = sendWireParams,
-                sendId = "__send_15",
+                sendId = "__send_14",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -3089,7 +3209,7 @@ RecordListEvent.RecordList.Pending,
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("sce:mesh")) {
-                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_15")
+                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_14")
             }
             false
             }) {
@@ -3099,8 +3219,8 @@ RecordListEvent.RecordList.Pending,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
     }
 
-    private fun transitionContentOfOpenAt14() {
-                // SCE-MAP: record_list.scxml:884 :: open :: _transition_14
+    private fun transitionContentOfCopyAt15() {
+                // SCE-MAP: record_list.scxml:876 :: copy :: _transition_15
                 if (pendingRecordListChangePayload == null) {
                     return
                 }
@@ -3163,8 +3283,8 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt15() {
-                // SCE-MAP: record_list.scxml:919 :: open :: _transition_15
+    private fun transitionContentOfCopyAt16() {
+                // SCE-MAP: record_list.scxml:911 :: copy :: _transition_16
                 if (pendingRecordListRecallPayload == null) {
                     return
                 }
@@ -3201,15 +3321,15 @@ RecordListEvent.RecordList.Pending,
             }
 
 
-            var ifCondFailed42 = false
-            if ((try { com.sce.forge.runtime.SceChecked.at(vTaking, 0.toLong()).kind == 0.toUByte() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed"); ifCondFailed42 = true; false })) {
+            var ifCondFailed40 = false
+            if ((try { com.sce.forge.runtime.SceChecked.at(vTaking, 0.toLong()).kind == 0.toUByte() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='taking[0].kind === 0'>: an integer operation overflowed or failed"); ifCondFailed40 = true; false })) {
 
             vStanding = vStanding.copy(kind = RecordListCommandEnum.EDIT)
             } else {
 
             vStanding = vStanding.copy(kind = RecordListCommandEnum.CLEAR)
             }
-            if (ifCondFailed42) {
+            if (ifCondFailed40) {
                 return
             }
 
@@ -3232,8 +3352,8 @@ RecordListEvent.RecordList.Pending,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
     }
 
-    private fun transitionContentOfOpenAt16() {
-                // SCE-MAP: record_list.scxml:951 :: open :: _transition_16
+    private fun transitionContentOfCopyAt17() {
+                // SCE-MAP: record_list.scxml:943 :: copy :: _transition_17
 
 
             for (t in vTaking) {
@@ -3269,8 +3389,8 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt17() {
-                // SCE-MAP: record_list.scxml:971 :: open :: _transition_17
+    private fun transitionContentOfCopyAt18() {
+                // SCE-MAP: record_list.scxml:963 :: copy :: _transition_18
                 if (pendingRecordListRestorePayload == null) {
                     return
                 }
@@ -3309,8 +3429,8 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt18() {
-                // SCE-MAP: record_list.scxml:989 :: open :: _transition_18
+    private fun transitionContentOfCopyAt19() {
+                // SCE-MAP: record_list.scxml:981 :: copy :: _transition_19
                 if (pendingRecordListRaisePayload == null) {
                     return
                 }
@@ -3324,8 +3444,8 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt19() {
-                // SCE-MAP: record_list.scxml:1006 :: open :: _transition_19
+    private fun transitionContentOfCopyAt20() {
+                // SCE-MAP: record_list.scxml:998 :: copy :: _transition_20
 
             if (try { vOp = com.sce.forge.runtime.SceChecked.at(vTaking, (vTook).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='op'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3538,8 +3658,8 @@ RecordListEvent.RecordList.Pending,
             }
     }
 
-    private fun transitionContentOfOpenAt20() {
-                // SCE-MAP: record_list.scxml:1108 :: open :: _transition_20
+    private fun transitionContentOfCopyAt21() {
+                // SCE-MAP: record_list.scxml:1100 :: copy :: _transition_21
 
 
             if (run send@{
@@ -3556,7 +3676,7 @@ RecordListEvent.RecordList.Pending,
                 // docs/adr/0086, section 15.6: the list is short of its field's lower
                 // count, so the event is refused whole: one error, nothing delivered,
                 // and the error ends the block (W3C SCXML 6.2.3, 4.9).
-                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PARAM_UNFIT, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent", "__send_22")
+                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PARAM_UNFIT, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent", "__send_21")
                 return@send true
             }
 
@@ -3577,7 +3697,7 @@ RecordListEvent.RecordList.Pending,
                 target = "#people",
                 content = "",
                 params = sendWireParams,
-                sendId = "__send_22",
+                sendId = "__send_21",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -3591,7 +3711,7 @@ RecordListEvent.RecordList.Pending,
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("sce:mesh")) {
-                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_22")
+                raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='sce:mesh'> names a processor the host declared but never registered", "__send_21")
             }
             false
             }) {
@@ -3601,8 +3721,8 @@ RecordListEvent.RecordList.Pending,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
     }
 
-    private fun transitionContentOfOpenAt21() {
-                // SCE-MAP: record_list.scxml:1122 :: open :: _transition_21
+    private fun transitionContentOfCopyAt22() {
+                // SCE-MAP: record_list.scxml:1114 :: copy :: _transition_22
                 if (pendingRecordListConfirmPayload == null) {
                     return
                 }
@@ -3697,7 +3817,7 @@ RecordListEvent.RecordList.Pending,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_23")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_22")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -3718,15 +3838,15 @@ RecordListEvent.RecordList.Confirmed,
 "record_list.confirmed",
                 sendData,
 0L,
-                "__send_23",
+                "__send_22",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_23")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_22")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_23")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_22")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -3741,8 +3861,8 @@ RecordListEvent.RecordList.Confirmed,
             }
     }
 
-    private fun transitionContentOfOpenAt22() {
-                // SCE-MAP: record_list.scxml:1170 :: open :: _transition_22
+    private fun transitionContentOfCopyAt23() {
+                // SCE-MAP: record_list.scxml:1162 :: copy :: _transition_23
                 if (pendingRecordListWithdrawPayload == null) {
                     return
                 }
@@ -3797,8 +3917,8 @@ RecordListEvent.RecordList.Confirmed,
             }
     }
 
-    private fun transitionContentOfOpenAt23() {
-                // SCE-MAP: record_list.scxml:1199 :: open :: _transition_23
+    private fun transitionContentOfCopyAt24() {
+                // SCE-MAP: record_list.scxml:1191 :: copy :: _transition_24
 
             if (try { vStanding = com.sce.forge.runtime.SceChecked.at(vProvisional, (com.sce.forge.runtime.SceChecked.sub(vProvisional.size.toUInt(), 1.toUInt())).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='standing'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3979,14 +4099,14 @@ RecordListEvent.RecordList.Confirmed,
                 @Suppress("UNUSED_VARIABLE") val at = sce_position_of_at.toUInt()
 
 
-            var ifCondFailed72 = false
-            if ((try { com.sce.forge.runtime.SceChecked.add(at, 1.toUInt()) < vProvisional.size.toUInt() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed"); ifCondFailed72 = true; false })) {
+            var ifCondFailed70 = false
+            if ((try { com.sce.forge.runtime.SceChecked.add(at, 1.toUInt()) < vProvisional.size.toUInt() } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<if cond='at + 1 < len(provisional)'>: an integer operation overflowed or failed"); ifCondFailed70 = true; false })) {
 
             if (if (vProvisionalKept.size < 8) { vProvisionalKept = vProvisionalKept + (p); false } else { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='provisionalKept'>: the list already holds its capacity of 8"); true }) {
                 return
             }
             }
-            if (ifCondFailed72) {
+            if (ifCondFailed70) {
                 return
             }
             }
@@ -4018,7 +4138,7 @@ RecordListEvent.RecordList.Confirmed,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_27")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_26")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -4045,15 +4165,15 @@ RecordListEvent.RecordList.Refused,
 "record_list.refused",
                 sendData,
 0L,
-                "__send_27",
+                "__send_26",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_27")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_26")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_27")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_26")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -4067,8 +4187,8 @@ RecordListEvent.RecordList.Refused,
             }
     }
 
-    private fun transitionContentOfOpenAt24() {
-                // SCE-MAP: record_list.scxml:1289 :: open :: _transition_24
+    private fun transitionContentOfCopyAt25() {
+                // SCE-MAP: record_list.scxml:1281 :: copy :: _transition_25
                 if (pendingRecordListAnnouncePayload == null) {
                     return
                 }
@@ -4117,8 +4237,8 @@ RecordListEvent.RecordList.Refused,
             }
     }
 
-    private fun transitionContentOfOpenAt25() {
-                // SCE-MAP: record_list.scxml:1312 :: open :: _transition_25
+    private fun transitionContentOfCopyAt26() {
+                // SCE-MAP: record_list.scxml:1304 :: copy :: _transition_26
 
 
             for (named in vMoved) {
@@ -4152,7 +4272,7 @@ RecordListEvent.RecordList.Refused,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_29")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_28")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -4183,15 +4303,15 @@ RecordListEvent.RecordList.Register,
 "record_list.register",
                 sendData,
 0L,
-                "__send_29",
+                "__send_28",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_29")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_28")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_29")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_28")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -4230,7 +4350,7 @@ RecordListEvent.RecordList.Register,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_30")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_29")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -4261,15 +4381,15 @@ RecordListEvent.RecordList.Register,
 "record_list.register",
                 sendData,
 0L,
-                "__send_30",
+                "__send_29",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_30")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_29")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_30")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_29")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -4299,7 +4419,7 @@ RecordListEvent.RecordList.Register,
                 // W3C SCXML C.1 (test496): a target that names nothing is not
                 // reachable — error.communication, nothing delivered, and the
                 // error ends the block as any other would (W3C SCXML 4.9).
-                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_31")
+                raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr evaluated to nothing, or to a route the send does not declare, so there is no target to reach", "__send_30")
                 return@send true
             }
             val sendPayload = mutableMapOf<String, Any?>()
@@ -4330,15 +4450,15 @@ RecordListEvent.RecordList.Value,
 "record_list.value",
                 sendData,
 0L,
-                "__send_31",
+                "__send_30",
                 RecordListEvent.Error.Communication,
             )) {
                 com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
-                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_31")
+                    raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", "__send_30")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
-                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_31")
+                    raisePlatformError(RecordListEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", "__send_30")
                     return@send true
                 }
                 com.sce.runtime.TargetSendOutcome.SENT -> {}
@@ -4364,13 +4484,29 @@ RecordListEvent.RecordList.Value,
             vMoved = emptyList()
     }
 
-    private fun transitionContentOfOpenAt26() {
-                // SCE-MAP: record_list.scxml:1371 :: open :: _transition_26
+    private fun transitionContentOfCopyAt27() {
+                // SCE-MAP: record_list.scxml:1361 :: copy :: _transition_27
 
             vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
+    }
+
+    // The content of `open`'s own transitions, by the index the
+    // selection answered with. A transition without content is never
+    // dispatched here — the microstep asks only for transitions that carry
+    // some — so the remaining indices are unreachable, which is what an empty
+    // `else` says.
+    private fun transitionContentOfOpen(transitionIndex: Int) {
+        when (transitionIndex) {
+            0 -> transitionContentOfOpenAt0()
+            else -> {}
+        }
+    }
 
 
-            if (vProbing) {
+    private fun transitionContentOfOpenAt0() {
+                // SCE-MAP: record_list.scxml:1372 :: open :: _transition_0
+
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
 
             vProbing = false
 
@@ -4386,14 +4522,13 @@ RecordListEvent.RecordList.Value,
             val sendData = ""
             // W3C SCXML 5.10: an internal send carries `_event.data` just as an
             // external one does.
-            raiseInternal(RecordListEvent.RecordList.Close, EventMetadata.internal(sendData))
+            raiseInternal(RecordListEvent.RecordList.Drop, EventMetadata.internal(sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
                 return
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
-            }
             }
     }
 }

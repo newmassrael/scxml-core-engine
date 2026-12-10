@@ -42,12 +42,12 @@ public enum MerklePrune {
             prevDepth = Int32(entry.depth)
             prevPrefix = entry.prefix
             while UInt8(truncatingIfNeeded: startOf.count) <= entry.depth {
-                startOf.append(count)
+                try Checked.append(&startOf, 32, count)
             }
             count = (try Checked.add(count, 1))
         }
         while startOf.count < 32 {
-            startOf.append(count)
+            try Checked.append(&startOf, 32, count)
         }
         var out: [MerkleNodePayload] = []
         out.reserveCapacity(2048)
@@ -95,7 +95,7 @@ public enum MerklePrune {
                 d = d - 1
             }
             if kept {
-                out.append(x)
+                try Checked.append(&out, 2048, x)
             }
             i = (try Checked.add(i, 1))
         }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8762d99a2bb66454d9d619dce944364196dd89914c6c54238fa29c0d1f63d484
+// source-hash: 5d2020fd5b9413f0a09b4d2ad0f06c5c223ea441cf509d1f9f5df050090f78fd
 // source: static_send_type.scxml
 
 
@@ -959,9 +959,7 @@ func (p *StaticSendTypePolicy) ExecuteTransitionContent(source StaticSendTypeSta
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefused, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticSendTypeEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refused'>: an integer operation overflowed or failed")); return true }; p.vRefused = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefused = scealgorithm.SaturatingAddUint32(p.vRefused, 1)
 
 			}()
 		}

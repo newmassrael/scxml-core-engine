@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 56e0de7fd43a931762031bc369322990213e47d62882faf425644d41622e8483
+// source-hash: 44644163e9f90a2fdfb003f81d0520d82f0ad64105bc406e1818b21ecc617349
 // source: static_composed_payload.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -684,10 +684,8 @@ class StaticComposedPayloadStateMachine(
     }
 
     private fun transitionContentOfIdleAt1() {
-                // SCE-MAP: static_composed_payload.scxml:77 :: idle :: _transition_1
+                // SCE-MAP: static_composed_payload.scxml:79 :: idle :: _transition_1
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticComposedPayloadEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

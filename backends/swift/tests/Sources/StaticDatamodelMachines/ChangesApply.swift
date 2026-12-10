@@ -63,13 +63,13 @@ public enum ChangesApply {
             }
             for s in state {
                 if (!started || s.item > last) && (!found || s.item < best) {
-                    out.append(s)
+                    try Checked.append(&out, 256, s)
                 }
             }
             if found {
                 if present {
                     let held: ItemVersionPayload = ItemVersionPayload(item: best, token: bestToken)
-                    out.append(held)
+                    try Checked.append(&out, 256, held)
                 }
                 last = best
                 started = true
