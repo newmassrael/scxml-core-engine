@@ -414,7 +414,9 @@ Recorded as built, before its measurement; it states no verdict.
   an eventless transition into a `<final>` below a state among them.
 - **The documents.** `tests/integration/static_class/{done_in_order,done_chain,done_nested_data,done_top_data}` are
   driven in both forms, and `done_data_fails` is held to be printed over its tables. `raise_unproven` now raises an
-  event that leads back to itself: the raise that led nowhere further is proven by the widened bound.
+  event that leads back to itself: the raise that led nowhere further is proven by the widened bound. (Since ADR 0169's
+  D2 item 4 refuses a chain that leads back with no condition, its re-entry passes one, which ends the chain and which
+  the bound does not read; ADR 0169's amendment of 2026-12-09 on a machine's unbounded state records it.)
 
 ##### Step 5, invokes, as built (2026-12-02)
 

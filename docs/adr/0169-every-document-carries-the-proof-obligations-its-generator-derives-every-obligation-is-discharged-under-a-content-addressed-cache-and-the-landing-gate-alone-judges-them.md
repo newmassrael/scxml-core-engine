@@ -1387,7 +1387,12 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
    were put together (`static_deployed_ledger.scxml` and C11's `static_seeded_list_call.scxml`), and count alike.
    A site is read as raising only its own error: one that fails to compute raises `error.execution`, a `<send>`
    either error of a send, so a handler of `error.communication` that counts by `+ 1` raises `error.execution` and
-   no loop.
+   no loop. The same putting together found a loop of the other kind in
+   `tests/integration/static_class/raise_unproven.scxml`, written to stay outside ADR 0168's compiled class by a raise
+   whose depth is not proven: `announced` re-entered itself on the `announce` its entry raises, with no condition,
+   so the macrostep after `go` never ended. Its point is a depth not proven, not a machine that never ends, so its
+   re-entry now passes a condition on a count of rounds, which ends the chain and which the bound does not read
+   (`guarded-internal-cycle`); the same chain with no condition is refused.
 3. **Not judged, and named.** A construct the bound does not count leaves the state not judged: the machine is not
    refused for it, and `sce-codegen formal obligations` writes each statechart's `state_bound` (`proven` with its
    depth, `unbounded`, or `not-judged` with its cause), its listing a line `not judged: bounded (ADR 0169 D2.4)`
@@ -1418,7 +1423,9 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
    refused on every lane, the same by `saturatingAdd` generated); the tests of `internal_queue_bound.rs` (each loop
    refused, a chain through a condition, an eventless cycle and an `<invoke>` not judged, a loop beside an
    `<invoke>` refused, a sce-static handler read as every lane reads it, a site raising its own error alone), and
-   no statechart of the static data model's fixtures holding a loop; the state bound of the tests of
+   no statechart the repository tracks holding a loop, each corpus a build script or a regeneration generates a
+   lane's tree from among them, and the announcing machine refused on every lane without its condition and not
+   judged with it; the state bound of the tests of
    `sce-build/src/formal/obligations.rs`, the schema's causes held to the bound's; and
    `a_budget_over_a_macrostep_of_no_length_is_refused`, whose machine with no budget is now refused by its loop.
 

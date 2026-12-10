@@ -5,10 +5,14 @@
   Events a machine raises for itself whose internal queue has no proven depth,
   so it stays outside the compiled class (docs/adr/0168, stage 2) and its
   machine is Engine over its tables. `go` raises `next`, which `armed`
-  takes into `announced`, whose entry raises `announce`, which `announced`
-  takes by entering itself again: what a raised event's microstep raises
-  leads back to an event before it, so no chain of them is bounded and the
-  analysis proves no depth (docs/adr/0076).
+  takes into `announced`, whose entry counts a round and raises `announce`,
+  which `announced` takes by entering itself again while fewer than three
+  rounds were counted: what a raised event's microstep raises leads back to
+  it through a transition with a condition, which ends the chain, and which
+  the analysis does not read, so it proves no depth (docs/adr/0076) and does
+  not judge the queue (docs/adr/0169, D2 item 4, `guarded-internal-cycle`).
+  The same chain with no condition would re-enter `announced` without end,
+  and is refused (`obligation/state-unbounded`).
 
   Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
   which holds its form to the tables, and by
@@ -20,6 +24,9 @@
        name="raise_unproven"
        initial="idle"
        datamodel="sce-static">
+  <datamodel>
+    <data id="rounds" sce:type="uint8" expr="0"/>
+  </datamodel>
   <state id="idle">
     <transition event="go" target="armed">
       <raise event="next"/>
@@ -30,9 +37,12 @@
   </state>
   <state id="announced">
     <onentry>
+      <assign location="rounds" expr="saturatingAdd(rounds, 1)"/>
       <raise event="announce"/>
     </onentry>
-    <transition event="announce" target="announced"/>
-    <transition event="reset" target="idle"/>
+    <transition event="announce" cond="rounds &lt; 3" target="announced"/>
+    <transition event="reset" target="idle">
+      <assign location="rounds" expr="0"/>
+    </transition>
   </state>
 </scxml>
