@@ -216,13 +216,7 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
     );
 {% elif c.kind == "concat" %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(true) }}
-{% for p in c.pieces %}
-{% if p.below is not none %}
-        if {{ part(c.along) }} < {{ p.below }} { {{ at(p.input) }} } else
-{% else %}
-        { {{ at(p.input) }} }
-{% endif %}
-{% endfor %}
+        {% for p in c.pieces %}{% if p.below is not none %}if {{ part(c.along) }} < {{ p.below }} { {{ at(p.input) }} } else {% else %}{ {{ at(p.input) }} }{% endif %}{% endfor %}
     );
 {% elif c.kind == "gather" %}
 {# A gather: the element of the row the index `sce_k` gives. #}
