@@ -724,7 +724,9 @@ fn judge_written(
             |part, stronger| -> Result<bool, FormalError> {
                 Ok(match property.judged {
                     Judged::Invariant | Judged::Possible => states[checks.stronger[part]].holds(),
-                    Judged::Temporal | Judged::Refinement => runner
+                    // A statement of two runs is decided on the self-composition,
+                    // as its own run decides it (docs/adr/0151, D7 and D10).
+                    Judged::Temporal | Judged::Refinement | Judged::Noninterference => runner
                         .alone(property.judged, &stronger.operator, holding, false)?
                         .0
                         .holds(),
