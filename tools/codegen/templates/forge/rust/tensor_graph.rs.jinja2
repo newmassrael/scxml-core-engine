@@ -44,7 +44,9 @@
    which no operation leaves 64 bits; each result fits the type it is
    written to, but where the operation keeps its low bits, which `wrap`
    takes as the two's complement of the type. #}
-{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
+{% macro mask(held) %}{{ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] }}{% endmacro %}
+{% macro half(held) %}{{ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held] }}{% endmacro %}
+{% macro wrap(held, v) %}((({{ v }}) & {{ mask(held) }}) ^ {{ half(held) }}) - {{ half(held) }}{% endmacro %}
 {% macro elementwise(o, held) %}{% set n = o.name %}
 {%- if n == "sub" %}sce_a - sce_b
 {%- elif n == "maximum" %}sce_a.max(sce_b)
@@ -60,8 +62,8 @@
 {%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
 {%- elif n == "mul" %}sce_a * sce_b
 {%- elif n == "arithmetic-right-shift" %}{% if o.round %}(sce_a >> sce_b) + if sce_b > 0 { (sce_a >> (sce_b - 1)) & 1 } else { 0 }{% else %}sce_a >> sce_b{% endif %}
-{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") << sce_b") }}
-{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") >> sce_b") }}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ mask(held) ~ ") << sce_b") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ mask(held) ~ ") >> sce_b") }}
 {%- elif n == "equal" %}sce_a == sce_b
 {%- elif n == "greater" %}sce_a > sce_b
 {%- elif n == "greater-equal" %}sce_a >= sce_b
