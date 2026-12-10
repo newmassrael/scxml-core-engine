@@ -449,6 +449,22 @@ fn rust_of(mut m: SCXMLModel) -> String {
     .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"))
 }
 
+/// The definition in `rust` of the struct `name`, to the line that closes
+/// it. The machine holds its own variables in the storage it keeps in place,
+/// `<data id="tag" sce:type="bytes[4]">` among them, so what a record holds is
+/// read off the record and not off the whole machine.
+fn rust_struct<'r>(rust: &'r str, name: &str) -> &'r str {
+    let head = format!("pub struct {name} {{\n");
+    let start = rust
+        .find(&head)
+        .unwrap_or_else(|| panic!("the Rust machine writes {head}:\n{rust}"));
+    let end = start
+        + rust[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("{name} ends"));
+    &rust[start..=end]
+}
+
 /// The statechart `m`, as the C11 lane writes it from the tree of every lane's
 /// templates: its header and its source, one after the other.
 fn c11_of(mut m: SCXMLModel) -> String {
@@ -1483,7 +1499,8 @@ fn a_rust_post_holds_no_slot_for_a_row_that_views_nothing_or_a_pool_that_is_not_
 /// Red if a copied record holds a member in the storage the machine keeps in
 /// place (`SceStorage`): every event of the machine would be the size of its
 /// largest row, on every stack that holds one. Red, too, if a record that
-/// views its frame is given a copy.
+/// views its frame is given a copy. The variable the machine keeps the tag in
+/// is the machine's own and held in place, so the record is read alone.
 #[test]
 fn a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap() {
     const COPIED: [&str; 2] = [
@@ -1499,19 +1516,28 @@ fn a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap() {
         "  <sce:sharing>shared</sce:sharing>\n",
         "",
     )]);
-    for (what, rust) in [
-        ("no receive pool", rust_of(notes())),
-        ("an owner's pool", rust_of(owner)),
+    for (what, rust, record) in [
+        (
+            "no receive pool",
+            rust_of(notes()),
+            "LinkEventsNotesNotedNotePayload",
+        ),
+        (
+            "an owner's pool",
+            rust_of(owner),
+            "LinkEventsKeeperKeptNotePayload",
+        ),
     ] {
+        let held = rust_struct(&rust, record);
         for written in COPIED {
             assert!(
-                rust.contains(written),
+                held.contains(written),
                 "a post over {what} copies onto the heap: {written}\n{rust}"
             );
         }
         for unwritten in IN_PLACE {
             assert!(
-                !rust.contains(unwritten),
+                !held.contains(unwritten),
                 "a post over {what} holds no array of the bound: {unwritten}\n{rust}"
             );
         }
@@ -1543,7 +1569,8 @@ fn a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap() {
 ///
 /// Red if the record holds a member in the storage the machine keeps in place
 /// (`SceStorage`), or if the lift reads one into it: either is an array of
-/// the row's bound in every frame that makes or holds the event.
+/// the row's bound in every frame that makes or holds the event. The machine's
+/// own variable of the tag is held in place, so the record is read alone.
 #[test]
 fn a_rust_machine_that_reads_text_lifts_a_row_s_text_and_byte_string_onto_the_heap() {
     const HELD: [&str; 2] = [
@@ -1554,25 +1581,40 @@ fn a_rust_machine_that_reads_text_lifts_a_row_s_text_and_byte_string_onto_the_he
         "name: fields.field(\"name\").and_then(|v| v.text::<8, ::sce_rust_runtime::portable::Heap>())?,",
         "tag: fields.field(\"tag\").and_then(|v| v.bytes::<4, ::sce_rust_runtime::portable::Heap>())?,",
     ];
-    const IN_PLACE: [&str; 4] = [
+    const IN_PLACE: [&str; 2] = [
         "pub name: ::sce_rust_runtime::portable::SceString<8, SceStorage>,",
         "pub tag: ::sce_rust_runtime::portable::SceBytes<4, SceStorage>,",
+    ];
+    const LIFTED_IN_PLACE: [&str; 2] = [
         "name: fields.field(\"name\").and_then(|v| v.text::<8, SceStorage>())?,",
         "tag: fields.field(\"tag\").and_then(|v| v.bytes::<4, SceStorage>())?,",
     ];
     let mut m = notes();
     m.needs_script_engine = true;
     let rust = rust_of(m);
-    for written in HELD.into_iter().chain(LIFTED) {
+    let record = rust_struct(&rust, "LinkEventsNotesNotedNotePayload");
+    for written in HELD {
+        assert!(
+            record.contains(written),
+            "the row is held on the heap: {written}\n{rust}"
+        );
+    }
+    for written in LIFTED {
         assert!(
             rust.contains(written),
-            "the row is held and lifted onto the heap: {written}\n{rust}"
+            "the row is lifted onto the heap: {written}\n{rust}"
         );
     }
     for unwritten in IN_PLACE {
         assert!(
+            !record.contains(unwritten),
+            "no array of the bound is held: {unwritten}\n{rust}"
+        );
+    }
+    for unwritten in LIFTED_IN_PLACE {
+        assert!(
             !rust.contains(unwritten),
-            "no array of the bound is held or lifted: {unwritten}\n{rust}"
+            "no array of the bound is lifted: {unwritten}\n{rust}"
         );
     }
 }
