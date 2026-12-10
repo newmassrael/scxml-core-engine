@@ -513,7 +513,9 @@ impl Client {
                 match &event {
                     LinkEvent::Ready(_) => self.ready = true,
                     LinkEvent::Lost(..) | LinkEvent::Interrupted(..) => self.ready = false,
-                    // An answer that carried envelopes leaves the link as ready as it was.
+                    // An answer that carried envelopes leaves the link as ready as it was, as
+                    // does what it told of the values the machine subscribed to: a value
+                    // changed, a subscription ended, or what the machine holds of them.
                     LinkEvent::Received(..)
                     | LinkEvent::Addressed(..)
                     | LinkEvent::Unsent(..)
@@ -521,7 +523,10 @@ impl Client {
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
                     | LinkEvent::Carried(..)
-                    | LinkEvent::Fenced(..) => {}
+                    | LinkEvent::Fenced(..)
+                    | LinkEvent::Notified(..)
+                    | LinkEvent::Unsubscribed(..)
+                    | LinkEvent::ValuesHeld(..) => {}
                 }
                 self.hand_on(event);
             }
