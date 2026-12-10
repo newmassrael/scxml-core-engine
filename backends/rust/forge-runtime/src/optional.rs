@@ -11,7 +11,9 @@
 //! - [`proven`]: the value of an optional the build has proven present
 //!   (`x.value` under a `x !== null` test). The build refuses every read it
 //!   has not proven, so the absent arm is one no run reaches, written once
-//!   here rather than at every read.
+//!   here rather than at every read. It stops the program through the
+//!   runtime's one stop, which panics only where debug assertions are on
+//!   (docs/adr/0219, D2).
 //! - [`proven_ref`] and [`proven_mut`]: the same read of a record held in an
 //!   optional (`x.value.f`, docs/adr/0055, step 9), borrowed and not moved out:
 //!   a record that owns text is not `Copy`, and the optional stays where it is
@@ -30,15 +32,16 @@ use core::fmt;
 /// A document reads `x.value` only where a test (`x !== null`) proves `x`
 /// present, and the build refuses every other read
 /// (`expression/optional-read-unproven`), so no run reaches the absent arm:
-/// it is unreachable by construction, not by a check made at run time.
+/// it is unreachable by construction, not by a check made at run time, and a
+/// broken proof stops the program (docs/adr/0219, D2).
 #[inline]
 #[track_caller]
 pub fn proven<T>(value: Option<T>) -> T {
     match value {
         Some(present) => present,
-        None => unreachable!(
+        None => crate::stop::broken(
             "an optional value read where the build proved it present was absent \
-             (docs/adr/0055, section 3)"
+             (docs/adr/0055, section 3)",
         ),
     }
 }
@@ -55,9 +58,9 @@ pub fn proven<T>(value: Option<T>) -> T {
 pub fn proven_ref<T>(value: &Option<T>) -> &T {
     match value {
         Some(present) => present,
-        None => unreachable!(
+        None => crate::stop::broken(
             "an optional record read where the build proved it present was absent \
-             (docs/adr/0055, section 3)"
+             (docs/adr/0055, section 3)",
         ),
     }
 }
@@ -72,9 +75,9 @@ pub fn proven_ref<T>(value: &Option<T>) -> &T {
 pub fn proven_mut<T>(value: &mut Option<T>) -> &mut T {
     match value {
         Some(present) => present,
-        None => unreachable!(
+        None => crate::stop::broken(
             "an optional record written where the build proved it present was absent \
-             (docs/adr/0055, section 3)"
+             (docs/adr/0055, section 3)",
         ),
     }
 }
@@ -111,6 +114,7 @@ mod tests {
         assert_eq!(proven(Some("soon")), "soon");
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved it present was absent")]
     fn a_proven_read_of_an_absent_value_is_unreachable() {
@@ -154,12 +158,14 @@ mod tests {
         );
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "read where the build proved it present was absent")]
     fn a_proven_read_of_an_absent_record_is_unreachable() {
         proven_ref::<Item>(&None);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "written where the build proved it present was absent")]
     fn a_proven_write_of_an_absent_record_is_unreachable() {

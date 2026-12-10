@@ -85,7 +85,14 @@ Every runtime stop of a fact that no type of the runtime states goes through it:
 - a walked run's write that hands other bytes than its length;
 - a measured write whose window or source changed;
 - a lawful list whose default entries break its law;
-- a list that refuses the entry it has just given room for.
+- a list that refuses the entry it has just given room for;
+- a decode door of a chain whose `held` does not find the arm its `install` made, and a placed chain whose list's
+  default holds entries;
+- the proven read of an optional value and of a union's case (`optional::proven`, `union_case::proven`).
+
+A check that a frame's bytes can fail is a codec error, and only one that no input can fail is a stop. A decode
+door's `install` and `held` are one generated pair, run on the value the door has just set, so no frame makes them
+disagree, and their disagreement is a stop and not `CodecError`.
 
 The proven division and remainder change most. `a / b` panics on a zero divisor, and on `MIN / -1`, even with
 overflow checks off. They now compute `checked_div` and stop on `None`, which costs the test `/` already made.
