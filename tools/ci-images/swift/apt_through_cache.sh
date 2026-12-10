@@ -19,7 +19,12 @@
 #   - It reads the image's package sources as written, with https:// turned
 #     into http:// in a copy under /run/sce-apt, so the cache can hold what it
 #     fetches; the cache fetches the origin over https (its Remap of the
-#     origin). The sources the image keeps are not touched.
+#     origin). A source that is a list of mirrors in /etc/apt/mirrors
+#     (`mirror+file:`, apt-transport-mirror(1)) is read the same way: the
+#     list is copied with https:// turned into http:// under
+#     /run/sce-apt/mirrors, readable by the user apt fetches as, and the
+#     copied source names that copy. The sources and the lists the image
+#     keeps are not touched.
 #   - Acquire::http::Proxy-Auto-Detect names the cache while it accepts a
 #     connection and DIRECT when it does not, as squid-deb-proxy-client does,
 #     so a cache that is down makes a fetch slower and no build fail; DIRECT
@@ -38,9 +43,17 @@
 # or the plain http between it and apt, can delay a fetch and cannot change
 # what it delivers.
 
+# SCE_APT_RUN, SCE_APT_ETC and SCE_APT_LOG name /run/sce-apt, /etc/apt and
+# /var/log/apt elsewhere, for the registry's self-test, which runs this as a
+# user over directories of its own
+# (`the-cache-reads-the-sources-and-the-mirror-lists-as-written`).
 sce_apt_through_cache() {
-    local secret=/run/sce-apt/cache parts=/run/sce-apt/sources.list.d url host port source
-    mkdir -p /var/log/apt
+    local run="${SCE_APT_RUN:-/run/sce-apt}" etc="${SCE_APT_ETC:-/etc/apt}"
+    local secret parts mirrors url host port source list
+    secret="$run/cache"
+    parts="$run/sources.list.d"
+    mirrors="$run/mirrors"
+    mkdir -p "${SCE_APT_LOG:-/var/log/apt}"
     [[ -s "$secret" ]] || return 0
     url="$(tr -d '[:space:]' <"$secret")"
     if [[ ! "$url" =~ ^http://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})/?$ ]]; then
@@ -49,26 +62,33 @@ sce_apt_through_cache() {
     fi
     host="${BASH_REMATCH[1]}"
     port="${BASH_REMATCH[2]}"
-    mkdir -p "$parts"
-    : >/run/sce-apt/sources.list
-    for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
-            /etc/apt/sources.list.d/*.sources; do
+    mkdir -p "$parts" "$mirrors"
+    # The mirror method reads a list as the user apt fetches as (_apt).
+    chmod go+rx "$run" "$mirrors"
+    : >"$run/sources.list"
+    for list in "$etc"/mirrors/*.list; do
+        [[ -f "$list" ]] || continue
+        sed 's#https://#http://#g' "$list" >"$mirrors/$(basename "$list")"
+    done
+    for source in "$etc/sources.list" "$etc"/sources.list.d/*.list \
+            "$etc"/sources.list.d/*.sources; do
         [[ -f "$source" ]] || continue
-        sed 's#https://#http://#g' "$source" >"$parts/$(basename "$source")"
+        sed -e 's#https://#http://#g' -e "s#mirror+file:$etc/mirrors/#mirror+file:$mirrors/#g" \
+            "$source" >"$parts/$(basename "$source")"
     done
     printf '%s\n' '#!/bin/bash' \
         "if timeout 3 bash -c 'exec 3<>/dev/tcp/$host/$port' 2>/dev/null; then" \
         "    echo 'http://$host:$port/'" \
         'else' \
         '    echo DIRECT' \
-        'fi' >/run/sce-apt/detect
-    chmod 0755 /run/sce-apt/detect
+        'fi' >"$run/detect"
+    chmod 0755 "$run/detect"
     printf '%s\n' \
-        'Dir::Etc::SourceList "/run/sce-apt/sources.list";' \
+        "Dir::Etc::SourceList \"$run/sources.list\";" \
         "Dir::Etc::SourceParts \"$parts\";" \
-        'Acquire::http::Proxy-Auto-Detect "/run/sce-apt/detect";' \
-        >/run/sce-apt/apt.conf
-    export APT_CONFIG=/run/sce-apt/apt.conf
+        "Acquire::http::Proxy-Auto-Detect \"$run/detect\";" \
+        >"$run/apt.conf"
+    export APT_CONFIG="$run/apt.conf"
 }
 
 # ── A watch over every apt-get ─────────────────────────────────────────

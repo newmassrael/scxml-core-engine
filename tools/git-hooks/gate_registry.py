@@ -1307,21 +1307,27 @@ GATE_IMAGE_ACTION = "./.github/actions/gate-image"
 GATE_IMAGE_PERMISSION = "packages: write"
 
 # What `a-gate-image-is-pinned` reads: a `FROM` that names its base by digest,
-# and the package sources an image that installs packages writes, each a dated
-# snapshot of an archive: the URL with the `ARG` that dates it, which the file
-# declares with a date. The image removes the sources its base came with before
-# its first fetch, so those are the only ones apt reads.
+# and the package sources an image that installs packages writes, each a list
+# of mirrors (`URIs: mirror+file:/etc/apt/mirrors/<list>`,
+# apt-transport-mirror(1)) that the instruction installs from the file of the
+# same name in its build context. In each list every index comes from one
+# dated snapshot of an archive alone (`type:index`), which serves the packages
+# too, asked last; every other mirror serves packages alone (`type:deb`), which
+# apt holds to the SHA-256 the snapshot's signed index gives. The image removes
+# the sources its base came with before its first fetch, so those are the only
+# ones apt reads.
 IMAGE_BASE_BY_DIGEST = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$", re.I)
 IMAGE_INSTALLS_PACKAGES = re.compile(r"\b(?:apt-get|sce_apt)\b.*\binstall\b|\bapt\s+install\b")
-IMAGE_SNAPSHOT_SOURCES = {
-    "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}": "UBUNTU_SNAPSHOT",
-    "https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}": "DEBIAN_SNAPSHOT",
-    "https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}": "DEBIAN_SNAPSHOT",
-}
-IMAGE_SNAPSHOT_DATE = re.compile(r"^\d{8}T\d{6}Z$")
+IMAGE_MIRROR_SOURCE = re.compile(r"^mirror\+file:/etc/apt/mirrors/(mirrors-[a-z0-9-]+\.list)$")
+IMAGE_MIRROR_INSTALL = "install -D -m 0644 /run/sce-apt/{name} /etc/apt/mirrors/{name}"
+IMAGE_SNAPSHOT_ARCHIVE = re.compile(
+    r"^https://(?:snapshot\.ubuntu\.com/ubuntu"
+    r"|snapshot\.debian\.org/archive/(?:debian|debian-security))/\d{8}T\d{6}Z/$")
+IMAGE_MIRROR_URI = re.compile(r"^https?://[A-Za-z0-9.-]+(?::\d+)?/\S*/$")
+IMAGE_MIRROR_TYPES = frozenset({"index", "deb"})
 IMAGE_SOURCE_URI = re.compile(
     r"\bURIs:\s*([^\s'\"]+)"
-    r"|(?<![\w-])deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?([A-Za-z][A-Za-z0-9+.-]*://[^\s'\"]+)")
+    r"|(?<![\w-])deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?([A-Za-z][A-Za-z0-9+.-]*:/?/?[^\s'\"]+)")
 IMAGE_BASE_SOURCES_REMOVED = ("rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources "
                               "/etc/apt/sources.list.d/*.list")
 
@@ -1365,12 +1371,70 @@ def image_runs(text: str) -> list[str]:
     return runs
 
 
-def image_pin_failures(path: str, text: str) -> list[str]:
+def image_mirror_list_failures(text: str) -> list[str]:
+    """What `a-gate-image-is-pinned` refuses in a list of mirrors an image's
+    package source names (apt-transport-mirror(1): a URI, a tab, its metadata):
+    a line that is not that, metadata other than one `priority:` and the
+    `type:` values `index` and `deb`, a line of no type (served every
+    file), an index from anything but one dated snapshot, a snapshot that does
+    not serve the packages too, or one asked before a mirror, and a mirror of
+    no URL of its own."""
+    failures: list[str] = []
+    entries = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        uri, tab, metadata = line.partition("\t")
+        if not tab or not uri or uri != uri.strip():
+            failures.append(f"line {number} is not a URI, a tab and its metadata: {line!r}")
+            continue
+        priorities, types, other = [], set(), []
+        for tag in metadata.split():
+            key, _, value = tag.partition(":")
+            if key == "priority" and value.isdigit():
+                priorities.append(int(value))
+            elif key == "type" and value in IMAGE_MIRROR_TYPES:
+                types.add(value)
+            else:
+                other.append(tag)
+        if other or len(priorities) != 1 or not types:
+            failures.append(f"line {number} ({uri}) has the metadata {metadata!r}, not one "
+                            f"priority:<n> and type:index or type:deb alone")
+            continue
+        entries.append((number, uri, priorities[0], types))
+    index = [entry for entry in entries if "index" in entry[3]]
+    if len(index) != 1:
+        failures.append(f"{len(index)} mirrors serve the indexes, not the one dated "
+                        f"snapshot every index comes from")
+    for number, uri, priority, types in index:
+        if not IMAGE_SNAPSHOT_ARCHIVE.match(uri):
+            failures.append(f"line {number}: the indexes come from {uri}, which is not a "
+                            f"dated snapshot (https://snapshot.ubuntu.com/ubuntu/<date>/, "
+                            f"https://snapshot.debian.org/archive/<archive>/<date>/), so a "
+                            f"rebuild resolves to whatever the archive holds that day")
+        if "deb" not in types:
+            failures.append(f"line {number}: the snapshot does not serve the packages, so "
+                            f"one its mirrors no longer hold is not fetched at all")
+        later = [n for n, _, p, t in entries if "index" not in t and p >= priority]
+        if later:
+            failures.append(f"line {number}: the snapshot is asked for a package before or "
+                            f"with the mirror(s) of line(s) {later}, which it is the "
+                            f"fallback of")
+    for number, uri, _, types in entries:
+        if "index" not in types and not IMAGE_MIRROR_URI.match(uri):
+            failures.append(f"line {number}: {uri} is no http(s) URL of a mirror's root")
+    return failures
+
+
+def image_pin_failures(path: str, text: str,
+                       context: dict[str, str] | None = None) -> list[str]:
     """What `a-gate-image-is-pinned` refuses in the Containerfile `text` at
-    `path`: a base not named by digest, and in an image that installs
-    packages, a package source that is not a dated snapshot or one whose date
-    the file does not declare, no source of its own, and the base image's
-    sources left in place for its first fetch to read."""
+    `path`, whose build context holds the files `context` (name to text): a
+    base not named by digest, and in an image that installs packages, a
+    package source that is not a list of mirrors the instruction installs
+    from that context, a list `image_mirror_list_failures` refuses, no
+    source of its own, and the base image's sources left in place for its
+    first fetch to read."""
     failures: list[str] = []
     code = [line.strip() for line in text.splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -1391,21 +1455,33 @@ def image_pin_failures(path: str, text: str) -> list[str]:
     runs = image_runs(text)
     if not any(IMAGE_INSTALLS_PACKAGES.search(run) for run in runs):
         return failures
-    args = image_args(text)
+    context = context or {}
     sources = [found.group(1) or found.group(2)
                for run in runs for found in IMAGE_SOURCE_URI.finditer(run)]
     if not sources:
         failures.append(f"{path} installs packages and writes no package source of "
                         f"its own, so apt reads the base image's, which no date fixes")
     for source in sources:
-        dated_by = IMAGE_SNAPSHOT_SOURCES.get(source)
-        if dated_by is None:
-            failures.append(f"{path} reads packages from {source}, which is not a dated "
-                            f"snapshot ({sorted(IMAGE_SNAPSHOT_SOURCES)}), so a rebuild "
-                            f"reads whatever the archive holds that day")
-        elif not IMAGE_SNAPSHOT_DATE.match(args.get(dated_by, "")):
-            failures.append(f"{path} reads {source} and declares no ARG {dated_by} "
-                            f"with a date (YYYYMMDDTHHMMSSZ)")
+        mirror_list = IMAGE_MIRROR_SOURCE.match(source)
+        if mirror_list is None:
+            failures.append(f"{path} reads packages from {source}, which is not a list of "
+                            f"mirrors whose indexes come from a dated snapshot "
+                            f"(mirror+file:/etc/apt/mirrors/mirrors-<archive>.list), so a "
+                            f"rebuild reads whatever the archive holds that day")
+            continue
+        name = mirror_list.group(1)
+        installed = IMAGE_MIRROR_INSTALL.format(name=name)
+        if not any(installed in run and source in run
+                   and f"--mount=type=bind,source={name},target=/run/sce-apt/{name}" in run
+                   for run in runs):
+            failures.append(f"{path} reads {source} and no instruction that writes that "
+                            f"source installs it from the file of its build context "
+                            f"({installed!r}, its bind mount beside)")
+        if name not in context:
+            failures.append(f"{path} reads {source}, and its build context holds no {name}")
+            continue
+        failures.extend(f"{path}: {name}: {f}"
+                        for f in image_mirror_list_failures(context[name]))
     first = next(run for run in runs if re.search(r"\b(?:apt-get|sce_apt)\b", run))
     fetch = re.search(r"\b(?:apt-get|sce_apt)\b", first)
     removed = first.find(IMAGE_BASE_SOURCES_REMOVED)
@@ -1647,6 +1723,10 @@ APT_RUN_MOUNTS = (
     "--mount=type=tmpfs,target=/run/sce-apt",
     f"--mount=type=bind,source={APT_CACHE_HELPER},target=/run/sce-apt/{APT_CACHE_HELPER}",
     "--mount=type=secret,id=apt-cache,target=/run/sce-apt/cache")
+# Beside them, the instruction that writes the package sources binds the lists
+# of mirrors they name (`a-gate-image-is-pinned`), and no other file.
+APT_MIRROR_MOUNT = re.compile(
+    r"^--mount=type=bind,source=(mirrors-[a-z0-9-]+\.list),target=/run/sce-apt/\1$")
 APT_CACHE_SOURCE = f"source /run/sce-apt/{APT_CACHE_HELPER}"
 APT_CACHE_CALL = "sce_apt_through_cache"
 APT_RETRIES = 'Acquire::Retries "10";'
@@ -1702,9 +1782,10 @@ def apt_fetch_failures(text: str) -> list[str]:
             if not word.startswith("--mount="):
                 break
             mounts.append(word)
-        if sorted(mounts) != sorted(APT_RUN_MOUNTS):
+        if sorted(m for m in mounts if not APT_MIRROR_MOUNT.match(m)) != sorted(APT_RUN_MOUNTS):
             failures.append(f"{instruction[:70]!r} runs apt with the mounts {mounts}, "
-                            f"not {list(APT_RUN_MOUNTS)}")
+                            f"not {list(APT_RUN_MOUNTS)} and the lists of mirrors its "
+                            f"sources name")
         if re.search(r"\bapt-get\b", instruction):
             failures.append(f"{instruction[:70]!r} runs apt-get outside the watch "
                             f"sce_apt, so a fetch that stops (LP#2003851) stops the "
@@ -6891,39 +6972,83 @@ def self_test(repo_root: Path) -> int:
                 "that is not the pinned release's")
 
     # a-gate-image-is-pinned. Every image a gate runs in names its base by
-    # digest and reads its packages from dated snapshots alone, its base's own
-    # sources removed first, so a rebuild of one context yields the same
-    # packages (docs/adr/0145, D3); what else it reads is held by
+    # digest and reads its package indexes from dated snapshots alone, its
+    # packages from a mirror first and the snapshot after it, each held to the
+    # snapshot's signed index, its base's own sources removed first, so a
+    # rebuild of one context yields the same packages (docs/adr/0145, D3;
+    # docs/adr/0215, D6); what else it reads is held by
     # `a-gate-image-fetches-only-what-it-names-by-digest`. An image in
     # IMAGES_NOT_YET_PINNED is read the other way: once it is pinned, the
     # entry is stale. The fixture holds the reader to each refusal.
     cases += 1
     digest = "a" * 64
-    ubuntu_source = "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}"
+    gi_list_name = "mirrors-ubuntu.list"
+    ubuntu_source = f"mirror+file:/etc/apt/mirrors/{gi_list_name}"
+    gi_snapshot = "https://snapshot.ubuntu.com/ubuntu/20261126T000000Z/"
+    gi_mirror = "http://mirror.example.org/ubuntu/"
+    gi_mirror_line = f"{gi_mirror}\tpriority:1 type:deb"
+    gi_snapshot_line = f"{gi_snapshot}\tpriority:2 type:index type:deb"
+    pinned_list = f"# a comment\n\n{gi_mirror_line}\n{gi_snapshot_line}\n"
+    gi_list_mount = f"--mount=type=bind,source={gi_list_name},target=/run/sce-apt/{gi_list_name}"
+    gi_list_install = IMAGE_MIRROR_INSTALL.format(name=gi_list_name)
     pinned_fixture = "\n".join([
         f"FROM ubuntu:24.04@sha256:{digest} AS base",
-        "ARG UBUNTU_SNAPSHOT=20261126T000000Z",
-        "ARG DEBIAN_SNAPSHOT=20261209T000000Z",
-        f"RUN {IMAGE_BASE_SOURCES_REMOVED} \\",
-        f"    && printf '%s\\n' 'Types: deb' \"URIs: {ubuntu_source}\" \\",
-        "        'Types: deb' \"URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}\" \\",
-        "        >/etc/apt/sources.list.d/snapshot.sources \\",
+        f"RUN {gi_list_mount} \\",
+        f"    {IMAGE_BASE_SOURCES_REMOVED} \\",
+        f"    && {gi_list_install} \\",
+        f"    && printf '%s\\n' 'Types: deb' 'URIs: {ubuntu_source}' \\",
+        "        >/etc/apt/sources.list.d/archive.sources \\",
         "    && sce_apt update && sce_apt install -y git",
         "FROM base"])
-    for label, text, want in (
-            ("pinned", pinned_fixture, 0),
-            ("a base by tag", pinned_fixture.replace(f"@sha256:{digest}", ""), 1),
-            ("a live archive", pinned_fixture.replace(ubuntu_source, "http://archive.ubuntu.com/ubuntu"), 1),
+    pinned_context = {gi_list_name: pinned_list}
+
+    def gi_listed(*lines):
+        return {gi_list_name: "\n".join(lines) + "\n"}
+
+    for label, text, context, want in (
+            ("pinned", pinned_fixture, pinned_context, 0),
+            ("a base by tag", pinned_fixture.replace(f"@sha256:{digest}", ""), pinned_context, 1),
+            ("a live archive", pinned_fixture.replace(
+                ubuntu_source, "http://archive.ubuntu.com/ubuntu"), pinned_context, 1),
             ("a one-line live archive", pinned_fixture.replace(
-                "'Types: deb' \"URIs:", "'deb http://deb.debian.org/debian trixie main' \"URIs:", 1), 1),
-            ("a snapshot of no date", pinned_fixture.replace("ARG DEBIAN_SNAPSHOT=20261209T000000Z",
-                                                             "ARG DEBIAN_SNAPSHOT=latest"), 1),
+                "'Types: deb' 'URIs:", "'deb http://deb.debian.org/debian trixie main' 'URIs:", 1),
+             pinned_context, 1),
             ("no source of its own", "\n".join(
-                line for line in pinned_fixture.splitlines() if "URIs:" not in line), 1),
-            ("the base's sources kept", pinned_fixture.replace(IMAGE_BASE_SOURCES_REMOVED, "true"), 1),
+                line for line in pinned_fixture.splitlines() if "URIs:" not in line),
+             pinned_context, 1),
+            ("the base's sources kept", pinned_fixture.replace(IMAGE_BASE_SOURCES_REMOVED, "true"),
+             pinned_context, 1),
             ("an install through apt-get", pinned_fixture.replace(
-                ubuntu_source, "http://archive.ubuntu.com/ubuntu").replace("sce_apt", "apt-get"), 1)):
-        got = image_pin_failures("x/Containerfile", text)
+                ubuntu_source, "http://archive.ubuntu.com/ubuntu").replace("sce_apt", "apt-get"),
+             pinned_context, 1),
+            ("a list not installed", pinned_fixture.replace(gi_list_install, "true"),
+             pinned_context, 1),
+            ("a list not bound", pinned_fixture.replace(gi_list_mount, "--network=default"),
+             pinned_context, 1),
+            ("a list the context does not hold", pinned_fixture, {}, 1),
+            ("an index from the mirror too", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("type:deb", "type:index type:deb"), gi_snapshot_line), 2),
+            ("a snapshot of no date", pinned_fixture, gi_listed(
+                gi_mirror_line, gi_snapshot_line.replace("20261126T000000Z", "latest")), 1),
+            ("a live archive for the indexes", pinned_fixture, gi_listed(
+                gi_mirror_line, gi_snapshot_line.replace(gi_snapshot,
+                                                         "https://archive.ubuntu.com/ubuntu/")), 1),
+            ("a snapshot that serves no package", pinned_fixture, gi_listed(
+                gi_mirror_line, gi_snapshot_line.replace(" type:deb", "")), 1),
+            ("a snapshot asked first", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("priority:1", "priority:3"), gi_snapshot_line), 1),
+            ("a line of no type", pinned_fixture, gi_listed(
+                gi_mirror_line.replace(" type:deb", ""), gi_snapshot_line), 1),
+            ("a line of no priority", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("priority:1 ", ""), gi_snapshot_line), 1),
+            ("a line of another type", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("type:deb", "type:dsc"), gi_snapshot_line), 1),
+            ("a line with no tab", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("\t", " "), gi_snapshot_line), 1),
+            ("a mirror over ftp", pinned_fixture, gi_listed(
+                gi_mirror_line.replace("http://", "ftp://"), gi_snapshot_line), 1),
+            ("no index at all", pinned_fixture, gi_listed(gi_mirror_line), 1)):
+        got = image_pin_failures("x/Containerfile", text, context)
         if len(got) != want:
             failures.append(f"image-pinned: the fixture {label} gave {len(got)} "
                             f"refusal(s), not {want}: {got!r}")
@@ -6933,7 +7058,10 @@ def self_test(repo_root: Path) -> int:
         path = repo_root / containerfile
         if not path.is_file():
             continue
-        found = image_pin_failures(containerfile, path.read_text(encoding="utf-8"))
+        found = image_pin_failures(
+            containerfile, path.read_text(encoding="utf-8"),
+            {entry.name: entry.read_text(encoding="utf-8", errors="replace")
+             for entry in path.parent.iterdir() if entry.is_file()})
         if containerfile in IMAGES_NOT_YET_PINNED:
             if not found:
                 failures.append(f"image-pinned: {containerfile} names its base by digest "
@@ -7393,9 +7521,10 @@ def self_test(repo_root: Path) -> int:
         failures.append("image-apt: scripts/gate hands a cache or a proxy as a build "
                         "argument, which the image's history keeps")
     gi_mounts = " \\\n    ".join(APT_RUN_MOUNTS)
+    gi_listed = "--mount=type=bind,source=mirrors-x.list,target=/run/sce-apt/mirrors-x.list"
     gi_apt = (f"FROM ubuntu@sha256:{'0' * 64}\n"
               f"ARG BUILD_JOBS=\n"
-              f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
+              f"RUN {gi_mounts} \\\n    {gi_listed} \\\n    {APT_CACHE_SOURCE} \\\n"
               f"    && rm -f {APT_DOCKER_CLEAN} \\\n"
               f"    && printf '%s\\n' '{APT_RETRIES}' '{APT_NO_DELAY}' \\\n"
               f"        >/etc/apt/apt.conf.d/80-retries \\\n"
@@ -7414,6 +7543,8 @@ def self_test(repo_root: Path) -> int:
                 f"    && {APT_CACHE_CALL} \\\n    && sce_apt install",
                 f"RUN {APT_CACHE_SOURCE} && {APT_CACHE_CALL} && sce_apt install")),
             ("one cache mounted", gi_apt.replace(APT_RUN_MOUNTS[1], "")),
+            ("another file bound", gi_apt.replace(gi_listed, gi_listed.replace(
+                "mirrors-x.list,", "other.txt,").replace("/mirrors-x.list", "/other.txt"))),
             ("the logs left in the layer", gi_apt.replace(APT_RUN_MOUNTS[2], "")),
             ("no secret mounted", gi_apt.replace(APT_RUN_MOUNTS[5], "")),
             ("apt before the cache is read", gi_apt.replace(
@@ -7497,6 +7628,82 @@ def self_test(repo_root: Path) -> int:
             if (got_status, got_calls) != (status, calls):
                 failures.append(f"image-watch: {label} ({command}) ended {got_status} "
                                 f"having run {got_calls}, not {status} having run {calls}")
+
+    # the-cache-reads-the-sources-and-the-mirror-lists-as-written. Given the
+    # secret, `sce_apt_through_cache` (`APT_CACHE_HELPER`) hands apt a copy of
+    # the package sources and of the lists of mirrors they name, each with
+    # https:// turned into http:// so the cache can hold what it fetches, the
+    # copied sources naming the copied lists, readable by the user apt fetches
+    # as; the image's own are left as they are. Without the secret, or with
+    # one that is no address, apt reads them as written. Run here over the
+    # helper as an image holds it, over directories of its own.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_root = Path(scratch)
+        gi_etc = gi_root / "etc"
+        (gi_etc / "sources.list.d").mkdir(parents=True)
+        (gi_etc / "mirrors").mkdir()
+        gi_sources = ("Types: deb\n"
+                      f"URIs: mirror+file:{gi_etc}/mirrors/mirrors-x.list\n"
+                      "Suites: noble\n\n"
+                      "Types: deb\nURIs: https://example.org/plain\nSuites: noble\n")
+        gi_list = ("# a comment\n"
+                   "http://mirror.example.org/ubuntu/\tpriority:1 type:deb\n"
+                   "https://snapshot.example.org/ubuntu/20261126T000000Z/"
+                   "\tpriority:2 type:index type:deb\n")
+        (gi_etc / "sources.list.d" / "archive.sources").write_text(gi_sources, encoding="utf-8")
+        (gi_etc / "mirrors" / "mirrors-x.list").write_text(gi_list, encoding="utf-8")
+
+        def gi_through(secret):
+            run = gi_root / "run"
+            shutil.rmtree(run, ignore_errors=True)
+            run.mkdir(mode=0o700)
+            if secret is not None:
+                (run / "cache").write_text(secret, encoding="utf-8")
+            env = {key: value for key, value in os.environ.items() if key != "APT_CONFIG"}
+            env.update(SCE_APT_RUN=str(run), SCE_APT_ETC=str(gi_etc),
+                       SCE_APT_LOG=str(gi_root / "log"))
+            done = subprocess.run(
+                ["bash", "-c", 'set -euo pipefail; source "$1"; sce_apt_through_cache; '
+                 'printf %s "${APT_CONFIG:-}"', "bash", str(gi_helper_path)],
+                env=env, capture_output=True, text=True, timeout=60, check=False)
+            copies = {str(p.relative_to(run)): p.read_text(encoding="utf-8")
+                      for p in sorted(run.rglob("*")) if p.is_file() and p.name != "cache"}
+            return done, run, copies
+
+        done, run, copies = gi_through("http://127.0.0.1:3142/\n")
+        gi_want = {
+            "sources.list": "",
+            "sources.list.d/archive.sources": gi_sources.replace("https://", "http://").replace(
+                f"mirror+file:{gi_etc}/mirrors/", f"mirror+file:{run}/mirrors/"),
+            "mirrors/mirrors-x.list": gi_list.replace("https://", "http://"),
+        }
+        gi_conf = (f'Dir::Etc::SourceList "{run}/sources.list";\n'
+                   f'Dir::Etc::SourceParts "{run}/sources.list.d";\n'
+                   f'Acquire::http::Proxy-Auto-Detect "{run}/detect";\n')
+        gi_got = {key: copies.get(key) for key in gi_want}
+        if done.returncode != 0 or done.stdout != f"{run}/apt.conf":
+            failures.append(f"image-through-cache: with the secret it ended {done.returncode} "
+                            f"naming {done.stdout!r}, not 0 naming {run}/apt.conf: "
+                            f"{done.stderr[-300:]!r}")
+        if gi_got != gi_want or copies.get("apt.conf") != gi_conf:
+            failures.append(f"image-through-cache: with the secret apt was handed "
+                            f"{gi_got!r} and {copies.get('apt.conf')!r}, not {gi_want!r} "
+                            f"and {gi_conf!r}")
+        if any((path.stat().st_mode & 0o055) != 0o055 for path in (run, run / "mirrors")):
+            failures.append("image-through-cache: the copied lists of mirrors are not "
+                            "readable by the user apt fetches as")
+        if ((gi_etc / "sources.list.d" / "archive.sources").read_text(encoding="utf-8")
+                != gi_sources
+                or (gi_etc / "mirrors" / "mirrors-x.list").read_text(encoding="utf-8") != gi_list):
+            failures.append("image-through-cache: the sources or the lists the image keeps "
+                            "were changed")
+        for label, secret in (("no secret", None), ("a secret that is no address", "x\n")):
+            done, run, copies = gi_through(secret)
+            if done.returncode != 0 or done.stdout or copies or not (gi_root / "log").is_dir():
+                failures.append(f"image-through-cache: with {label} it ended "
+                                f"{done.returncode} naming {done.stdout!r} and wrote "
+                                f"{sorted(copies)}, not 0, nothing and the log directory")
 
     # a-gate-image-fetches-only-what-it-names-by-digest. Every input of an
     # image beside its packages is named by the SHA-256 of its bytes and
