@@ -14430,16 +14430,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (743 codes)
-## Appendix — `DiagnosticCode` index (738 codes)
-## Appendix — `DiagnosticCode` index (739 codes)
-## Appendix — `DiagnosticCode` index (740 codes)
-## Appendix — `DiagnosticCode` index (742 codes)
-
-## Appendix — `DiagnosticCode` index (745 codes)
-## Appendix — `DiagnosticCode` index (747 codes)
-## Appendix — `DiagnosticCode` index (748 codes)
-## Appendix — `DiagnosticCode` index (749 codes)
+## Appendix — `DiagnosticCode` index (755 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
