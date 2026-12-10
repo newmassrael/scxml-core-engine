@@ -714,12 +714,23 @@ gate_image() {
     # keep: the instructions that run apt-get read it from a mount and fetch
     # through it (`apt_through_cache.sh` beside each Containerfile), and the
     # image's bytes are the same with it and without it (docs/adr/0215).
-    local -a apt_cache=()
+    #
+    # BX_ARTIFACT_CACHE: the address of a cache of fetched artifacts that bx
+    # gives a unit the same way (http(s)://<host>[:<port>][/<path>]). It is
+    # handed to the build as the secret `artifact-cache`: the instructions
+    # that fetch anything but a package ask it for each input by the digest
+    # the Containerfile names before they ask the origin, and keep only those
+    # bytes (`fetch_by_digest.sh` beside each Containerfile, docs/adr/0215 D6).
+    local -a apt_cache=() artifact_cache=()
     if [[ -n "${BX_APT_CACHE:-}" ]]; then
         apt_cache=(--secret "id=apt-cache,env=BX_APT_CACHE")
     fi
+    if [[ -n "${BX_ARTIFACT_CACHE:-}" ]]; then
+        artifact_cache=(--secret "id=artifact-cache,env=BX_ARTIFACT_CACHE")
+    fi
     docker build --tag "$local_tag" --file "$REPO_ROOT/$containerfile" \
-            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "${apt_cache[@]}" "$context" >&2 \
+            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "${apt_cache[@]}" "${artifact_cache[@]}" \
+            "$context" >&2 \
         || { printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2; return 3; }
     if [[ "${SCE_GATE_IMAGE_PUSH:-}" == 1 ]] && ! gate_image_push "$local_tag" "$remote"; then
         printf '\nWARNING gate: %s was built and not pushed; the next run builds it again\n' "$remote" >&2
