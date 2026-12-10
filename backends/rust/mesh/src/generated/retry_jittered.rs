@@ -19,7 +19,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x3797620416941e87;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn retry_jittered(
     base_ms: i64,
     jitter_pct: i64,

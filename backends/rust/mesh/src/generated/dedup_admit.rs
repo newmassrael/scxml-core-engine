@@ -23,7 +23,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xf333d10440fa091c;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn dedup_admit<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     window: &[envelope_id::EnvelopeIdPayload],
     id: envelope_id::EnvelopeIdPayload,

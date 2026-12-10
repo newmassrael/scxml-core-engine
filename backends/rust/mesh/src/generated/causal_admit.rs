@@ -22,7 +22,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x99d53753314d063b;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn causal_admit(
     delivered: &[causal_entry::CausalEntryPayload],
     dot: causal_entry::CausalEntryPayload,

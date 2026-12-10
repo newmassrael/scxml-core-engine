@@ -21,7 +21,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x7bc823c79f1f4fe4;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn ordering_drain(
     pending: &[ordering_slot::OrderingSlotPayload],
     start: u64,

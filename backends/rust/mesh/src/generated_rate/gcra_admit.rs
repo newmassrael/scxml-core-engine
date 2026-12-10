@@ -21,7 +21,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xc32a835d00dee285;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn gcra_admit(
     tat: i64,
     now: i64,

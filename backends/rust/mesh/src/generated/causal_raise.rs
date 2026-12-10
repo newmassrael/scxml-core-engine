@@ -23,7 +23,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xc524f4240313c74a;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn causal_raise<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     vector: &[causal_entry::CausalEntryPayload],
     other: &[causal_entry::CausalEntryPayload],
