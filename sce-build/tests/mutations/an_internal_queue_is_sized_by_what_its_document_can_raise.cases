@@ -325,8 +325,21 @@ PY
 # `error.execution` is not refused.
 mutation_case "a raised error is not held" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            .filter(|name| self.may_raise_error && model.events.contains(**name))''',
+     r'''            .filter(|name| self.may_raise.contains(**name) && model.events.contains(**name))''',
      r'''            .filter(|name| false && model.events.contains(**name))''')
+PY
+
+# A statement that fails to compute is read as raising every error event the
+# document names, so a handler of `error.communication` that can fail only to
+# compute is refused as a loop that raises its own event.
+mutation_case "a failing statement raises every error event" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        if self.raises_execution {
+            self.may_raise.insert(EXECUTION);
+            1''',
+     r'''        if self.raises_execution {
+            self.may_raise.extend(ERROR_EVENTS);
+            1''')
 PY
 
 # A `<foreach>` whose body raises over a list whose bound the model does not
