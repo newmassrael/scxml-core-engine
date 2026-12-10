@@ -46,9 +46,8 @@ const CODEC_ROOTS: &[&str] = &[
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
 /// docs/adr/0185, D8). Of Rust's own conformance fixtures, four hold what Rust alone prints and
 /// every other backend refuses by name: a chain's known entry kept in a field of the view
-/// (docs/adr/0180, D6) or read by a codec of its own (docs/adr/0199, D4), a chain whose parts
-/// place its entries by identity (docs/adr/0199, D7), and a gated arm whose fields name a build
-/// feature (docs/adr/0201).
+/// (docs/adr/0180, D6), a chain whose parts place its entries by identity (docs/adr/0199, D7),
+/// and a gated arm whose fields name a build feature (docs/adr/0201).
 const REFUSED: &[(&str, &str)] = &[
     (
         "../backends/rust/forge-conformance/fixtures/codec_admission_push.scxml",
@@ -57,9 +56,8 @@ const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "../backends/rust/forge-conformance/fixtures/codec_admission_request.scxml",
-        "the <sce:known id='0x24' body='codec_admission_target'> of the <sce:tlv-chain \
-         id='extensions'>, which reads the entry's body by a codec of its own, has no Swift \
-         lowering yet",
+        "the <sce:known id='0x24' keep='target'> of the <sce:tlv-chain id='extensions'>, which \
+         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
     ),
     (
         "../backends/rust/forge-conformance/fixtures/codec_chain_placed.scxml",

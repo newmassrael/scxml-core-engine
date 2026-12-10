@@ -253,6 +253,12 @@ pub struct ArmDocument {
     pub value: Option<u64>,
     /// The name of the document of the arm's body codec.
     pub document_name: String,
+    /// Whether the arm's body codec presents nothing, no field and no variant
+    /// of its own (as [`EmptyArm`] says of an arm with a tag): an entry the
+    /// arm reads frames no byte after its tag's carrier, which the encoding of
+    /// a chain's known identity is judged by (docs/adr/0199, amendment of
+    /// 2026-12-10).
+    pub presents_nothing: bool,
 }
 
 /// A list field of an imported codec and the codec of its entries
@@ -18042,7 +18048,11 @@ fn render_codec(
                                 Ok(plan) => {
                                     obj.insert(
                                         "view_chain_scan".into(),
-                                        plan.context(&scan_table, (m.name.as_str(), f.id.as_str())),
+                                        plan.context(
+                                            &scan_table,
+                                            (m.name.as_str(), f.id.as_str()),
+                                            &m.admission_sets,
+                                        ),
                                     );
                                 }
                                 Err(why) => {
@@ -20876,11 +20886,14 @@ fn render_codec(
             }
         }
         // docs/adr/0199, D1: each admission set the document names is a
-        // `static` of the module, which a hook hands a read.
-        if !m.admission_sets.is_empty() {
+        // `static` of the module, which a hook hands a read, printed where the
+        // codec is written with its views, the one read a set judges: a body
+        // the set reads by a codec of its own is read by that codec's view
+        // (amendment of 2026-12-10), as one the document names is.
+        if emit_views && !m.admission_sets.is_empty() {
             ctx.insert(
                 "admission_set_items".into(),
-                rust_view::admission_set_items(m).into(),
+                rust_view::admission_set_items(m, every_import).into(),
             );
         }
         if emit_views {
@@ -21956,7 +21969,9 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
         // every identity the chain knows is one an entry can have.
         if let Some(admission) = admission {
             match resolve_chain_admission(identifier, admission, &entry_codec.codec_fields) {
-                Ok(_) => validate_chain_bodies(parent, chain, admission, imports)?,
+                Ok(spans) => {
+                    validate_chain_bodies(parent, chain, admission, &spans, entry_codec, imports)?
+                }
                 Err(AdmissionRefusal::Attribute {
                     known,
                     attr,
@@ -22017,18 +22032,23 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
             }
         }
     }
-    Ok(())
+    // The bodies the document's admission sets read by codecs of their own,
+    // once every chain's admission is judged.
+    validate_admission_set_bodies(parent, imports)
 }
 
 /// Each body a known identity of the chain `chain` of `parent` names
 /// (`<sce:known body="alias">`, docs/adr/0199, D4) is read by a codec `parent`
-/// imports whose decode takes no input: no `<sce:flag-input>` and no variant
-/// whose tag its caller supplies, since the body is read as a frame of its own
-/// that the chain hands nothing.
+/// imports whose decode takes no input ([`body_codec`]), and whose encoding
+/// agrees with the identity's ([`body_encoding_refusal`], amendment of
+/// 2026-12-10), the chain's admission being `spans` and its entry codec
+/// `entry_codec`.
 fn validate_chain_bodies(
     parent: &CodecModel,
     chain: &CodecField,
     admission: &TlvAdmission,
+    spans: &AdmissionSpans,
+    entry_codec: &ImportContext,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
     use crate::forge::error::ValidationError;
@@ -22036,30 +22056,21 @@ fn validate_chain_bodies(
         let Some(alias) = known.body.as_deref() else {
             continue;
         };
-        let why = match imports.iter().find(|i| i.alias == alias) {
-            None => Some("names no <sce:import> of the codec".to_string()),
-            Some(import) if import.kind != "codec" => Some(format!(
-                "names an import of kind '{}', and a body is read by a codec",
-                import.kind
+        let rule = match body_codec(imports, alias) {
+            Err(why) => Some(format!(
+                "the body of an entry of the chain '{}' of '{}' is read by a codec the \
+                 document imports whose decode takes no input; '{alias}' {why}",
+                chain.id, parent.name
             )),
-            Some(import) if !import.codec_flag_inputs.is_empty() => Some(format!(
-                "names the codec '{}', whose decode takes flag inputs the chain does not hand it",
-                import.document_name
-            )),
-            Some(import)
-                if import
-                    .codec_variant
-                    .as_ref()
-                    .is_some_and(|variant| variant.tag_field.is_none()) =>
-            {
-                Some(format!(
-                    "names the codec '{}', whose variant's tag its caller supplies",
-                    import.document_name
-                ))
-            }
-            Some(_) => None,
+            Ok(body) => body_encoding_refusal(
+                spans,
+                entry_codec,
+                spans.whole(known.id, known.mandatory),
+                body,
+            )
+            .map(|why| body_encoding_rule(chain, parent, entry_codec, alias, &why)),
         };
-        if let Some(why) = why {
+        if let Some(rule) = rule {
             return Err(
                 ForgeError::Validation(Box::new(ValidationError::AttributeRuleViolated {
                     element: format!(
@@ -22071,11 +22082,7 @@ fn validate_chain_bodies(
                     ),
                     attr: "body".into(),
                     value: alias.to_string(),
-                    rule: format!(
-                        "the body of an entry of the chain '{}' of '{}' is read by a codec the \
-                         document imports whose decode takes no input; '{alias}' {why}",
-                        chain.id, parent.name
-                    ),
+                    rule,
                 }))
                 .at_line(known.line),
             );
@@ -22084,20 +22091,298 @@ fn validate_chain_bodies(
     Ok(())
 }
 
+/// The codec import `alias` names among `imports` that the body of a known
+/// identity is read by (docs/adr/0199, D4, and amendment of 2026-12-10), or why
+/// it is no such codec: a body is read by a codec whose decode takes no input,
+/// no `<sce:flag-input>` and no variant whose tag its caller supplies, since
+/// it is read as a frame of its own that the chain hands nothing.
+fn body_codec<'i>(imports: &'i [ImportContext], alias: &str) -> Result<&'i ImportContext, String> {
+    match imports.iter().find(|i| i.alias == alias) {
+        None => Err("names no <sce:import> of the codec".to_string()),
+        Some(import) if import.kind != "codec" => Err(format!(
+            "names an import of kind '{}', and a body is read by a codec",
+            import.kind
+        )),
+        Some(import) if !import.codec_flag_inputs.is_empty() => Err(format!(
+            "names the codec '{}', whose decode takes flag inputs the chain does not hand it",
+            import.document_name
+        )),
+        Some(import)
+            if import
+                .codec_variant
+                .as_ref()
+                .is_some_and(|variant| variant.tag_field.is_none()) =>
+        {
+            Err(format!(
+                "names the codec '{}', whose variant's tag its caller supplies",
+                import.document_name
+            ))
+        }
+        Some(import) => Ok(import),
+    }
+}
+
+/// The rule a body whose codec `alias` disagrees with the encoding of its
+/// identity (`why`, [`body_encoding_refusal`]) breaks, of the chain `chain` of
+/// `parent` whose entry codec is `entry_codec`.
+fn body_encoding_rule(
+    chain: &CodecField,
+    parent: &CodecModel,
+    entry_codec: &ImportContext,
+    alias: &str,
+    why: &str,
+) -> String {
+    format!(
+        "the body of an entry of the chain '{}' of '{}' is read by a codec whose encoding \
+         agrees with the identity's, the arm of the variant of its entry codec '{}' the \
+         identity's bits select; '{alias}' {why}",
+        chain.id, parent.name, entry_codec.document_name
+    )
+}
+
+/// Why the codec `body` disagrees with the encoding of the known identity
+/// `identity`, whole, of a chain whose admission is `spans` and whose entry
+/// codec is `entry` (docs/adr/0199, amendment of 2026-12-10); `None` where it
+/// agrees, or where the identity states no encoding.
+///
+/// The identity states its encoding where the entry codec's variant dispatches
+/// on bits of the identifier carrier that are all bits of the identity, whole:
+/// the arm those bits select reads the bytes after the carrier, which are the
+/// body. A body codec agrees where it is that arm's codec, and disagrees where
+/// it is another arm's. A codec that is no arm's agrees where it and the arm
+/// both present nothing, or both present something: an arm that presents
+/// nothing frames no byte after the carrier, and one that presents something
+/// frames the bytes a body reads. Which framing a codec that presents
+/// something reads, a number or a length and its bytes, is no fact the
+/// document states apart from the codec itself, so it is not judged. An
+/// identity whose bits select no arm has no encoding a body can agree with.
+fn body_encoding_refusal(
+    spans: &AdmissionSpans,
+    entry: &ImportContext,
+    identity: u64,
+    body: &ImportContext,
+) -> Option<String> {
+    let variant = entry.codec_variant.as_ref()?;
+    if variant.peek_byte.is_some()
+        || !variant.tag_except.is_empty()
+        || variant.tag_field.as_deref() != Some(spans.carrier.as_str())
+    {
+        return None;
+    }
+    let carrier = entry.codec_fields.iter().find(|f| f.id == spans.carrier)?;
+    let (bit, width) = match &variant.tag_flag {
+        Some(name) => carrier
+            .flags
+            .iter()
+            .find(|flag| &flag.name == name)
+            .map(|flag| (flag.bit, flag.width))?,
+        None => (0, carrier.sce_type.int_bit_width().unwrap_or(64)),
+    };
+    let tag_bits = crate::forge::codec_constraints::flag_bits(bit, width);
+    let whole = spans.id_mask.checked_shl(spans.id_shift).unwrap_or(0);
+    if tag_bits & !whole != 0 {
+        return None;
+    }
+    let tag = (identity.checked_shl(spans.id_shift).unwrap_or(0) & tag_bits)
+        .checked_shr(bit)
+        .unwrap_or(0);
+    let arm_of = |value: Option<u64>| {
+        value.map_or_else(
+            || "<sce:default>".to_string(),
+            |value| format!("{value:#x}"),
+        )
+    };
+    let selected = if variant.arms.iter().any(|arm| arm.value == tag) {
+        Some(tag)
+    } else if variant.default_arm.is_some() {
+        None
+    } else {
+        return Some(format!(
+            "is named for an identity whose bits select the tag {tag:#x}, which no arm of the \
+             variant of '{}' reads",
+            entry.document_name
+        ));
+    };
+    // An arm whose body codec cannot be read is refused where it is imported.
+    let selected = entry
+        .codec_arm_documents
+        .iter()
+        .find(|arm| arm.value == selected)?;
+    if selected.document_name == body.document_name {
+        return None;
+    }
+    if let Some(other) = entry
+        .codec_arm_documents
+        .iter()
+        .find(|arm| arm.document_name == body.document_name)
+    {
+        return Some(format!(
+            "is the codec '{}' of the arm {}, and the identity's bits select the arm {}, \
+             whose codec is '{}'",
+            body.document_name,
+            arm_of(other.value),
+            arm_of(selected.value),
+            selected.document_name
+        ));
+    }
+    let presents_nothing = body.codec_fields.is_empty() && body.codec_variant.is_none();
+    match (selected.presents_nothing, presents_nothing) {
+        (true, false) => Some(format!(
+            "presents fields, and the arm {} the identity's bits select, '{}', presents \
+             nothing: an entry of the identity holds no byte after its carrier",
+            arm_of(selected.value),
+            selected.document_name
+        )),
+        (false, true) => Some(format!(
+            "presents nothing, and the arm {} the identity's bits select, '{}', frames bytes \
+             after the carrier, which are the body",
+            arm_of(selected.value),
+            selected.document_name
+        )),
+        _ => None,
+    }
+}
+
+/// Each body an admission set of `parent` reads by a codec of its own
+/// (`<sce:body chain id codec>`, docs/adr/0199, amendment of 2026-12-10)
+/// names a chain of `parent` that states which entries it admits, an identity
+/// that chain knows as its `<sce:known id>` states it, and a codec import a
+/// body is read by ([`body_codec`]) whose encoding agrees with the identity's
+/// ([`body_encoding_refusal`]), the chain's entry its identifier carrier and
+/// then its body, as a body its document names is. Judged after each chain's
+/// admission is (`validate_cross_codec_chain_entry_id`), so a chain whose
+/// entry codec cannot be read is left to its own refusal.
+fn validate_admission_set_bodies(
+    parent: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::error::ValidationError;
+    for set in &parent.admission_sets {
+        for body in &set.bodies {
+            let refuse = |attr: &str, value: &str, rule: String| {
+                ForgeError::Validation(Box::new(ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:body> of <sce:admission-set name='{}'>", set.name),
+                    attr: attr.into(),
+                    value: value.to_string(),
+                    rule,
+                }))
+                .at_line(body.line)
+            };
+            let id_written =
+                crate::source_literal::as_written(&body.id_text, format!("{:#x}", body.id));
+            let admitting = parent
+                .fields
+                .iter()
+                .find(|f| f.id == body.chain)
+                .and_then(|chain| match &chain.bit_size {
+                    BitSize::TlvChain {
+                        admission: Some(admission),
+                        entry_id: Some(identifier),
+                        ..
+                    } => Some((chain, admission, identifier)),
+                    _ => None,
+                });
+            let Some((chain, admission, identifier)) = admitting else {
+                return Err(refuse(
+                    "chain",
+                    &body.chain,
+                    format!(
+                        "a set reads the body of an identity a chain of '{}' knows: the id of a \
+                         <sce:tlv-chain> that states which entries it admits \
+                         (unknown-mandatory)",
+                        parent.name
+                    ),
+                ));
+            };
+            let Some(known) = admission.known.iter().find(|known| known.id == body.id) else {
+                let knows: Vec<String> = admission
+                    .known
+                    .iter()
+                    .map(|known| {
+                        crate::source_literal::as_written(
+                            &known.id_text,
+                            format!("{:#x}", known.id),
+                        )
+                    })
+                    .collect();
+                return Err(refuse(
+                    "id",
+                    &id_written,
+                    format!(
+                        "a set reads the body of an identity the chain '{}' knows, as its \
+                         <sce:known id> states it, and it knows {}",
+                        chain.id,
+                        crate::forge::error::joined_or_none(&knows)
+                    ),
+                ));
+            };
+            let entry_codec = chain
+                .tlv_chain_body_alias
+                .as_deref()
+                .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+                .filter(|entry_codec| !entry_codec.codec_fields.is_empty());
+            let Some(entry_codec) = entry_codec else {
+                continue;
+            };
+            let Ok(spans) =
+                resolve_chain_admission(identifier, admission, &entry_codec.codec_fields)
+            else {
+                continue;
+            };
+            if spans.body_at.is_none() {
+                return Err(refuse(
+                    "id",
+                    &id_written,
+                    format!(
+                        "a body is the bytes of an entry after its identifier carrier, which is \
+                         then the entry codec's first field, at byte 0, of a whole number of \
+                         bytes; '{}' of the chain '{}' is not",
+                        spans.carrier, chain.id
+                    ),
+                ));
+            }
+            let rule = match body_codec(imports, &body.codec) {
+                Err(why) => Some(format!(
+                    "the body of an entry of the chain '{}' of '{}' is read by a codec the \
+                     document imports whose decode takes no input; '{}' {why}",
+                    chain.id, parent.name, body.codec
+                )),
+                Ok(codec) => body_encoding_refusal(
+                    &spans,
+                    entry_codec,
+                    spans.whole(known.id, known.mandatory),
+                    codec,
+                )
+                .map(|why| body_encoding_rule(chain, parent, entry_codec, &body.codec, &why)),
+            };
+            if let Some(rule) = rule {
+                return Err(refuse("codec", &body.codec, rule));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Where a chain's admission reads an entry (docs/adr/0173 decision 5), once
 /// the entry codec it reads is known: the carrier its `entry-id` reads, the
-/// bits of it that are an entry's identity with the mandatory flag cleared,
-/// and that flag's bit. The one reading the validator judges the admission by
-/// and the Rust generator prints the chain's `ChainAdmit` from
+/// bits of it that are an entry's identity, whole, the bits `entry-id` reads
+/// and the mandatory flag among them (docs/adr/0199, amendment of
+/// 2026-12-10), and that flag's bit. The one reading the validator judges the
+/// admission by and the Rust generator prints the chain's `ChainAdmit` from
 /// ([`resolve_chain_admission`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AdmissionSpans {
     /// The entry codec's field the identity and the mark are read from.
     pub(crate) carrier: String,
-    /// The lowest bit of the identity in the carrier.
+    /// The lowest bit of the identity, whole, in the carrier.
     pub(crate) id_shift: u32,
-    /// The identity's bits once shifted down, the mandatory flag cleared.
+    /// The identity's bits once shifted down, whole: the bits `entry-id`
+    /// reads and the mandatory flag.
     pub(crate) id_mask: u64,
+    /// The bit the identities a `<sce:known id>` states are read down from:
+    /// the lowest bit `entry-id` reads, of which the mandatory flag is no
+    /// part ([`Self::whole`]).
+    pub(crate) stated_shift: u32,
     /// The bit of the carrier that marks an entry mandatory.
     pub(crate) mandatory: u32,
     /// The identities the chain knows, ascending.
@@ -22112,10 +22397,29 @@ pub(crate) struct AdmissionSpans {
     pub(crate) body_at: Option<u32>,
 }
 
+impl AdmissionSpans {
+    /// The whole identity of the `<sce:known>` that states the identity
+    /// `stated`, read down from [`Self::stated_shift`] with the mandatory flag
+    /// clear, and the mark `mandatory` (docs/adr/0199, amendment of
+    /// 2026-12-10): the bits of the carrier an entry of it holds, read down
+    /// from [`Self::id_shift`], the value the runtime's `ChainAdmit::identity`
+    /// reads off such an entry.
+    pub(crate) fn whole(&self, stated: u64, mandatory: bool) -> u64 {
+        let mark = if mandatory {
+            1u64.checked_shl(self.mandatory).unwrap_or(0)
+        } else {
+            0
+        };
+        (stated.checked_shl(self.stated_shift).unwrap_or(0) | mark)
+            .checked_shr(self.id_shift)
+            .unwrap_or(0)
+    }
+}
+
 /// One identity a chain's admission knows ([`AdmissionSpans::known`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KnownSpan {
-    /// The identity, the mandatory flag clear.
+    /// The identity, whole ([`AdmissionSpans::whole`]).
     pub(crate) id: u64,
     /// Whether a second entry of it refuses the frame.
     pub(crate) refuse: bool,
@@ -22170,12 +22474,15 @@ pub(crate) enum AdmissionRefusal {
 /// whose admission is `admission`, its entry codec's fields being
 /// `entry_fields`, or why it reads no entry of them.
 ///
-/// The identity is the identifier `entry-id` names: a multi-bit flag of a
-/// flags carrier (`<carrier>.<flag>`), read shifted down from the flag's bit,
-/// or a whole field with the flags `entry-id-except` leaves out cleared. The
-/// mark is a one-bit flag of that same carrier; where it lies inside the
-/// identity it is cleared from it, so an identity is the value with the mark
-/// clear. Read after `entry-id` is resolved
+/// The identity is whole (docs/adr/0199, amendment of 2026-12-10): the bits of
+/// the identifier `entry-id` names, a multi-bit flag of a flags carrier
+/// (`<carrier>.<flag>`) or a whole field with the flags `entry-id-except`
+/// leaves out cleared, and the mark, a one-bit flag of that same carrier,
+/// read down from the lowest of them. A `<sce:known>` states the identity
+/// `entry-id` reads with the mark clear, read down from its own lowest bit,
+/// and the mark apart (`mandatory`), as an extension's declaration states its
+/// number and whether it is mandatory; the identity it knows is the two
+/// together ([`AdmissionSpans::whole`]). Read after `entry-id` is resolved
 /// (`validate_cross_codec_chain_entry_id`), which refuses an identifier its
 /// entry codec does not hold; one that does not resolve reads no bits here.
 pub(crate) fn resolve_chain_admission(
@@ -22227,12 +22534,18 @@ pub(crate) fn resolve_chain_admission(
         }
     };
     let mark = crate::forge::codec_constraints::flag_bits(mandatory.bit, 1);
+    // The bits a `<sce:known id>` states, read down from `shift`: those
+    // `entry-id` reads, the mark apart.
     let id_mask = (in_carrier & !mark).checked_shr(shift).unwrap_or(0);
     let mark_in_id = if in_carrier & mark != 0 {
         mark.checked_shr(shift).unwrap_or(0)
     } else {
         0
     };
+    // The identity, whole: those bits and the mark, read down from the lowest.
+    let whole_in_carrier = in_carrier | mark;
+    let whole_shift = whole_in_carrier.trailing_zeros().min(63);
+    let whole_mask = whole_in_carrier.checked_shr(whole_shift).unwrap_or(0);
     let reserved = admission
         .reserved
         .as_ref()
@@ -22247,7 +22560,6 @@ pub(crate) fn resolve_chain_admission(
             span.value.checked_shl(span.bit).unwrap_or(0),
         )
     });
-    let identity_in_carrier = id_mask.checked_shl(shift).unwrap_or(0);
     // The body of an entry is the bytes after its carrier, where the carrier
     // is the entry's first field and of a whole number of bytes.
     let body_at = (entry_fields
@@ -22257,8 +22569,19 @@ pub(crate) fn resolve_chain_admission(
         && carrier.bit_offset.unwrap_or(0) == 0
         && width % 8 == 0)
         .then_some(width / 8);
-    let mut known: Vec<KnownSpan> = Vec::new();
+    let mut spans = AdmissionSpans {
+        carrier: carrier.id.clone(),
+        id_shift: whole_shift,
+        id_mask: whole_mask,
+        stated_shift: shift,
+        mandatory: mandatory.bit,
+        known: Vec::new(),
+        reserved,
+        body_at,
+    };
     for entry in &admission.known {
+        let identity = spans.whole(entry.id, entry.mandatory);
+        let identity_in_carrier = identity.checked_shl(whole_shift).unwrap_or(0);
         let why = if entry.id & mark_in_id != 0 {
             Some(format!(
                 "sets the mandatory flag '{}.{}'",
@@ -22267,10 +22590,11 @@ pub(crate) fn resolve_chain_admission(
         } else if entry.id & !id_mask != 0 {
             Some("sets a bit outside the identity the chain's entry-id reads".to_string())
         } else {
+            // The whole identity holds the reserved value where every bit of
+            // the range is one of its bits, the mark among them.
             match (reserved_in_carrier, &admission.reserved) {
                 (Some((range, bits)), Some(stated))
-                    if range & !identity_in_carrier == 0
-                        && entry.id.checked_shl(shift).unwrap_or(0) & range == bits =>
+                    if range & !whole_in_carrier == 0 && identity_in_carrier & range == bits =>
                 {
                     Some(format!(
                         "holds the value {} the chain reserves of '{}.{}'",
@@ -22305,23 +22629,15 @@ pub(crate) fn resolve_chain_admission(
                 line: entry.line,
             });
         }
-        known.push(KnownSpan {
-            id: entry.id,
+        spans.known.push(KnownSpan {
+            id: identity,
             refuse: entry.repeat == TlvRepeat::Refuse,
             feature: entry.feature.clone(),
             body: entry.body.clone(),
         });
     }
-    known.sort_unstable_by_key(|known| known.id);
-    Ok(AdmissionSpans {
-        carrier: carrier.id.clone(),
-        id_shift: shift,
-        id_mask,
-        mandatory: mandatory.bit,
-        known,
-        reserved,
-        body_at,
-    })
+    spans.known.sort_unstable_by_key(|known| known.id);
+    Ok(spans)
 }
 
 /// The [`ReservedSpan`] of the value `reserved` a chain whose entries'
@@ -32954,8 +33270,10 @@ pub(crate) fn codec_construct_refusal(
 /// its carrier (D2) by that value. A chain whose parts are placed by identity
 /// (D7) is refused by its place before any of those. A codec whose chains
 /// state no admission and that names an admission set (D1) is refused by the
-/// first set. No other backend has a view that keeps an entry, a read that
-/// judges by a set or parts that place a chain's entries.
+/// first set; a set that reads a body by a codec of its own names a known
+/// identity of a chain that states its admission, which refuses the codec
+/// first. No other backend has a view that keeps an entry, a read that judges
+/// by a set or parts that place a chain's entries.
 fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
     let chain = m.fields.iter().find_map(|f| match &f.bit_size {
         // docs/adr/0199, D7: a chain whose parts are placed by identity is

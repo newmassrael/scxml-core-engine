@@ -387,9 +387,11 @@ fn the_committed_machine_that_hands_algorithms_an_enum_parses_from_its_file() {
         .unwrap_or_else(|err| panic!("the machine must parse with its imports: {err}"));
 }
 
-/// `<sce:admission-set>`, `reserved-flag` and `reserved-value` on a chain,
-/// and `feature` and `body` on a `<sce:known>` (docs/adr/0199): a codec that
-/// states them all reaches the parser through the grammar.
+/// `<sce:admission-set>` with the bodies it reads by codecs of their own,
+/// `reserved-flag` and `reserved-value` on a chain, and `feature`, `body`
+/// and the required `mandatory` on a `<sce:known>` (docs/adr/0199 and its
+/// amendment of 2026-12-10): a codec that states them all reaches the parser
+/// through the grammar.
 #[test]
 fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accepts() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -398,7 +400,9 @@ fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accept
        sce:kind="codec" sce:default-endian="big" name="push_message">
   <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
   <sce:import src="codec_zenoh_ext_zint.scxml" kind="codec" as="zint_body"/>
-  <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse" unread-body="refuse"/>
+  <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse" unread-body="refuse">
+    <sce:body chain="exts" id="0x2" codec="zint_body"/>
+  </sce:admission-set>
   <sce:admission-set name="read-past" unknown-mandatory="read-past" reserved="read" unread-body="read-past"/>
   <datamodel>
     <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
@@ -407,8 +411,8 @@ fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accept
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    reserved-flag="header.ext_id" reserved-value="0b1111">
-      <sce:known id="0x1" body="zint_body"/>
-      <sce:known id="0x2" repeat="refuse" keep="second" feature="transport-shm"/>
+      <sce:known id="0x1" body="zint_body" mandatory="true"/>
+      <sce:known id="0x2" repeat="refuse" keep="second" feature="transport-shm" mandatory="false"/>
     </sce:tlv-chain>
   </datamodel>
 </scxml>"#;
@@ -420,6 +424,20 @@ fn an_admission_set_and_the_rules_a_chain_adds_are_a_document_the_grammar_accept
         other => panic!("expected a codec, got {:?}", other.kind()),
     };
     assert_eq!(m.admission_sets.len(), 2);
+    assert_eq!(m.admission_sets[0].bodies.len(), 1);
+    let marks: Vec<bool> = m
+        .fields
+        .iter()
+        .filter_map(|f| match &f.bit_size {
+            sce_build::forge::model::BitSize::TlvChain {
+                admission: Some(admission),
+                ..
+            } => Some(admission.known.iter().map(|k| k.mandatory)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(marks, vec![true, false]);
 }
 
 /// `place="by-identity"` on a gated chain that states its admission
@@ -442,8 +460,8 @@ fn a_chain_placed_by_identity_is_a_document_the_grammar_accepts() {
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    place="by-identity">
-      <sce:known id="0x2" keep="second"/>
-      <sce:known id="0x1" keep="first"/>
+      <sce:known id="0x2" mandatory="false" keep="second"/>
+      <sce:known id="0x1" mandatory="false" keep="first"/>
     </sce:tlv-chain>
   </datamodel>
 </scxml>"#;

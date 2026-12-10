@@ -81,7 +81,7 @@ fn validation(xml: &str) -> ValidationError {
 fn a_chain_reads_its_admission_as_its_document_states_it() {
     let xml = chain(
         &format!("{IDENTITY} {ADMITS}"),
-        r#"<sce:known id="0x1"/><sce:known id="0x2" repeat="refuse"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
     );
     let model =
         match sce_build::forge::parser::parse_forge(&xml, DocumentLabel::symmetric("push_message"))
@@ -131,7 +131,7 @@ fn a_part_of_an_admission_without_its_head_or_the_head_without_a_part_is_refused
         ),
         (
             IDENTITY.to_string(),
-            r#"<sce:known id="0x1"/>"#,
+            r#"<sce:known id="0x1" mandatory="false"/>"#,
             "<sce:known>",
             r#"unknown-mandatory="refuse""#,
         ),
@@ -159,7 +159,7 @@ fn a_part_of_an_admission_without_its_head_or_the_head_without_a_part_is_refused
 fn an_identity_known_twice_is_refused() {
     let xml = chain(
         &format!("{IDENTITY} {ADMITS}"),
-        r#"<sce:known id="0x2"/><sce:known id="2" repeat="refuse"/>"#,
+        r#"<sce:known id="0x2" mandatory="false"/><sce:known id="2" mandatory="false" repeat="refuse"/>"#,
     );
     match validation(&xml) {
         ValidationError::CodecChainKnownIdDuplicate { chain, id, .. } => {
@@ -173,7 +173,7 @@ fn an_identity_known_twice_is_refused() {
 fn a_mark_that_is_no_one_bit_flag_of_the_identitys_carrier_is_refused() {
     let xml = chain(
         &format!(r#"{IDENTITY} unknown-mandatory="refuse" mandatory-flag="header.ext_id""#),
-        r#"<sce:known id="0x1"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/>"#,
     );
     match validation(&xml) {
         ValidationError::CodecChainMandatoryFlagNotCarrierBit {
@@ -206,7 +206,9 @@ fn an_identity_no_entry_has_is_refused() {
     ] {
         let xml = chain(
             &format!("{IDENTITY} {ADMITS}"),
-            &format!(r#"<sce:known id="0x1"/><sce:known id="{id}"/>"#),
+            &format!(
+                r#"<sce:known id="0x1" mandatory="false"/><sce:known id="{id}" mandatory="false"/>"#
+            ),
         );
         match validation(&xml) {
             ValidationError::CodecChainKnownIdOutsideIdentity {
@@ -256,7 +258,7 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
         format!(
             "static CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT: {runtime}ChainAdmit = \
              {runtime}ChainAdmit::new( &[(0x1, {runtime}Repeat::Last), \
-             (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x6f }}, \
+             (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x7f }}, \
              {runtime}Span::range(4, 1), );"
         ),
         // The scan table's admission is its type, so the scan of a chain that
@@ -303,7 +305,7 @@ fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
 fn a_known_identity_reads_the_field_its_entry_is_kept_in() {
     let xml = chain(
         &format!("{IDENTITY} {ADMITS}"),
-        r#"<sce:known id="0x1" keep="first_ext"/><sce:known id="0x2" repeat="refuse"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" keep="first_ext"/><sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
     );
     let model =
         match sce_build::forge::parser::parse_forge(&xml, DocumentLabel::symmetric("push_message"))
@@ -336,17 +338,17 @@ fn a_known_identity_reads_the_field_its_entry_is_kept_in() {
 fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
     for (children, value, clash) in [
         (
-            r#"<sce:known id="0x1" keep="kind"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" keep="kind"/>"#,
             "kind",
             "a field of the codec has this name",
         ),
         (
-            r#"<sce:known id="0x1" keep="body"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" keep="body"/>"#,
             "body",
             "a field of the codec has this name",
         ),
         (
-            r#"<sce:known id="0x1" keep="ext"/><sce:known id="0x2" keep="ext"/>"#,
+            r#"<sce:known id="0x1" mandatory="false" keep="ext"/><sce:known id="0x2" mandatory="false" keep="ext"/>"#,
             "ext",
             "another identity is kept in a field of this name",
         ),
@@ -402,7 +404,7 @@ fn every_backend_but_rust_refuses_an_admission_by_name() {
     // for that before its admission is read.
     let xml = chain(
         &format!(r#"{IDENTITY} {ADMITS} max-depth="4""#),
-        r#"<sce:known id="0x1"/><sce:known id="0x2" repeat="refuse"/>"#,
+        r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
     );
     for (lang, options) in non_rust() {
         let refused = sce_build::compile_forge_with_imports(

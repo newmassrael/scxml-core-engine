@@ -12,10 +12,16 @@
 //! that reserves the value 0b11 of each entry's `enc`, knows the shared
 //! memory entry 0x02 only under this crate's `gated-known` feature, and reads
 //! the bodies of the timestamp 0x41 and the source info 0x43 by their codecs.
-//! Its document names the sets `lenient` and `strict`, each a `static` of the
-//! codec's module. `fixtures/codec_admission_request.scxml` carries that
+//! Its document names the sets `lenient`, `strict` and `audit`, each a
+//! `static` of the codec's module; `audit` reads the body of the source info
+//! by a codec of its own. `fixtures/codec_admission_request.scxml` carries that
 //! message after a chain of its own, whose target entry 0x24 reads its body by
-//! a codec of a closed set.
+//! a codec of a closed set. Every identity is whole, the mandatory mark its
+//! entries bear one of its bits, as zenoh declares each extension
+//! (docs/adr/0199, amendment of 2026-12-10): the shared memory entry is
+//! 0x12, the request's QoS entry 0x21 and its target entry 0x34, so an entry
+//! whose mandatory flag says otherwise is one the chain does not know, and
+//! the identity a refusal names is the whole one.
 //!
 //! Each document vector below is a frame, built entry by entry, and what each
 //! set does with it: the document's own set (`AdmissionSet::DOCUMENT`, the set
@@ -53,6 +59,12 @@ mod codecs {
     }
     pub mod codec_admission_source_info {
         include!(concat!(env!("OUT_DIR"), "/codec_admission_source_info.rs"));
+    }
+    pub mod codec_admission_source_info_zid {
+        include!(concat!(
+            env!("OUT_DIR"),
+            "/codec_admission_source_info_zid.rs"
+        ));
     }
     pub mod codec_admission_push {
         include!(concat!(env!("OUT_DIR"), "/codec_admission_push.rs"));
@@ -94,8 +106,13 @@ const SOURCE_INFO: &[u8] = &[0x43, 0x02, 0xab, 0x07];
 /// reads.
 const SOURCE_INFO_UNREAD: &[u8] = &[0x43, 0x03, 0xab, 0x07, 0x00];
 
-/// The shared memory entry (0x02, a Unit), marked mandatory.
+/// The shared memory entry (0x02, a Unit), marked mandatory, as its identity
+/// states.
 const SHM_MANDATORY: &[u8] = &[0x02 | MANDATORY];
+
+/// A shared memory entry not marked mandatory, where its identity states it
+/// is: an entry of an identity the chain does not know.
+const SHM_UNMARKED: &[u8] = &[0x02];
 
 /// An entry of the identity 0x05, which no chain knows, not marked mandatory.
 const UNKNOWN: &[u8] = &[0x05];
@@ -106,11 +123,25 @@ const UNKNOWN_MANDATORY: &[u8] = &[0x05 | MANDATORY];
 /// An entry whose `enc` holds the reserved value 0b11 (the identity 0x61).
 const RESERVED: &[u8] = &[0x61];
 
-/// A target entry (0x24, a ZInt) of the target 1, a value of the set.
-const TARGET: &[u8] = &[0x24, 0x01];
+/// A target entry (0x24, a ZInt, marked mandatory as its identity states) of
+/// the target 1, a value of the set.
+const TARGET: &[u8] = &[0x24 | MANDATORY, 0x01];
 
 /// A target entry of the byte 3, which the target's closed set does not hold.
-const TARGET_OUTSIDE: &[u8] = &[0x24, 0x03];
+const TARGET_OUTSIDE: &[u8] = &[0x24 | MANDATORY, 0x03];
+
+/// A target entry not marked mandatory, where its identity states it is, of
+/// the byte 3: an entry of an identity the chain does not know, so its body,
+/// which its codec would refuse, is not read.
+const TARGET_UNMARKED: &[u8] = &[0x24, 0x03];
+
+/// A QoS entry (0x21, a ZInt) of the value 5, not marked mandatory, as its
+/// identity states.
+const QOS: &[u8] = &[0x21, 0x05];
+
+/// A QoS entry marked mandatory, where its identity states it is not: an
+/// unknown mandatory entry.
+const QOS_MANDATORY: &[u8] = &[0x21 | MANDATORY, 0x05];
 
 /// The entries laid one after the other, the flag that another follows set on
 /// each but the last.
@@ -250,9 +281,9 @@ fn vectors() -> Vec<Vector> {
         Vector {
             note: "an unknown entry marked mandatory",
             entries: &[TIMESTAMP, UNKNOWN_MANDATORY],
-            document: refused(0x05, true, Refusal::UnknownMandatory),
+            document: refused(0x15, true, Refusal::UnknownMandatory),
             lenient: read(&[0x41]),
-            strict: refused(0x05, true, Refusal::UnknownMandatory),
+            strict: refused(0x15, true, Refusal::UnknownMandatory),
         },
         Vector {
             note: "an unknown entry not marked mandatory",
@@ -264,7 +295,7 @@ fn vectors() -> Vec<Vector> {
         Vector {
             note: "the reserved value, then an unknown mandatory entry: the first offender",
             entries: &[RESERVED, UNKNOWN_MANDATORY],
-            document: refused(0x05, true, Refusal::UnknownMandatory),
+            document: refused(0x15, true, Refusal::UnknownMandatory),
             lenient: read(&[]),
             strict: refused(0x61, false, Refusal::Reserved),
         },
@@ -305,6 +336,7 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
             refuse_unknown_mandatory: false,
             refuse_reserved: false,
             refuse_unread_body: false,
+            bodies: &[],
         }
     );
     assert_eq!(
@@ -313,7 +345,16 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
             refuse_unknown_mandatory: true,
             refuse_reserved: true,
             refuse_unread_body: true,
+            bodies: &[],
         }
+    );
+    assert_eq!(
+        (
+            push::ADMISSION_AUDIT.refuse_unknown_mandatory,
+            push::ADMISSION_AUDIT.refuse_reserved,
+            push::ADMISSION_AUDIT.refuse_unread_body,
+        ),
+        (true, false, true)
     );
     assert_eq!(request::ADMISSION_STRICT, push::ADMISSION_STRICT);
     assert_eq!(
@@ -356,19 +397,34 @@ fn a_body_its_codec_refuses_is_the_entrys_refusal_under_every_set() {
     }
 }
 
-/// With the feature on, the chain knows 0x02: its entry is shown and kept,
-/// marked mandatory or not, under every set.
+/// With the feature on, the chain knows 0x12, the shared memory entry marked
+/// mandatory as its identity states: its entry is shown and kept under every
+/// set. One not marked is an entry of an identity the chain does not know, not
+/// marked mandatory: read past, shown to no hook and kept nowhere.
 #[cfg(feature = "gated-known")]
 #[test]
 fn where_the_feature_is_on_its_identity_is_known_and_kept() {
     let read = |headers: &[u8]| Verdict::Read(headers.to_vec());
-    hold(&[Vector {
-        note: "the shared memory entry, marked mandatory",
-        entries: &[SHM_MANDATORY, TIMESTAMP],
-        document: read(&[0x02 | MANDATORY, 0x41]),
-        lenient: read(&[0x02 | MANDATORY, 0x41]),
-        strict: read(&[0x02 | MANDATORY, 0x41]),
-    }]);
+    hold(&[
+        Vector {
+            note: "the shared memory entry, marked mandatory",
+            entries: &[SHM_MANDATORY, TIMESTAMP],
+            document: read(&[0x02 | MANDATORY, 0x41]),
+            lenient: read(&[0x02 | MANDATORY, 0x41]),
+            strict: read(&[0x02 | MANDATORY, 0x41]),
+        },
+        Vector {
+            note: "the shared memory entry, not marked",
+            entries: &[SHM_UNMARKED, TIMESTAMP],
+            document: read(&[0x41]),
+            lenient: read(&[0x41]),
+            strict: read(&[0x41]),
+        },
+    ]);
+    let frame = push_frame(&[SHM_UNMARKED, TIMESTAMP]);
+    let mut cursor = SceCursor::new(&frame);
+    let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
+    assert!(view.shm.as_option().is_none(), "an unknown entry is kept");
     let frame = push_frame(&[SHM_MANDATORY, TIMESTAMP]);
     let mut cursor = SceCursor::new(&frame);
     let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
@@ -389,9 +445,9 @@ fn where_the_feature_is_off_its_identity_is_unknown() {
     hold(&[Vector {
         note: "the shared memory entry, marked mandatory",
         entries: &[SHM_MANDATORY, TIMESTAMP],
-        document: refused(0x02, true, Refusal::UnknownMandatory),
+        document: refused(0x12, true, Refusal::UnknownMandatory),
         lenient: read(&[0x41]),
-        strict: refused(0x02, true, Refusal::UnknownMandatory),
+        strict: refused(0x12, true, Refusal::UnknownMandatory),
     }]);
     let frame = push_frame(&[SHM_MANDATORY, TIMESTAMP]);
     let mut hook = Admitting::new(&push::ADMISSION_LENIENT, ());
@@ -507,7 +563,7 @@ fn each_chain_is_judged_by_the_set_its_hook_chooses_for_it() {
         vec![(
             REQUEST,
             RefusedEntry {
-                identity: 0x05,
+                identity: 0x15,
                 mandatory: true,
                 why: Refusal::UnknownMandatory,
             }
@@ -531,7 +587,7 @@ fn the_first_offender_of_the_frame_is_its_refusal() {
         Some((
             REQUEST,
             RefusedEntry {
-                identity: 0x05,
+                identity: 0x15,
                 mandatory: true,
                 why: Refusal::UnknownMandatory,
             }
@@ -552,8 +608,8 @@ fn a_target_outside_its_set_is_refused_and_one_inside_it_read() {
             Some((
                 site,
                 RefusedEntry {
-                    identity: 0x24,
-                    mandatory: false,
+                    identity: 0x34,
+                    mandatory: true,
                     why: Refusal::MalformedBody(_),
                 },
             )) => assert_eq!(site, REQUEST),
@@ -563,5 +619,156 @@ fn a_target_outside_its_set_is_refused_and_one_inside_it_read() {
         let frame = request_frame(&[TARGET], &[TIMESTAMP]);
         assert_eq!(read_request(&frame, &mut hook), Ok(()));
         assert_eq!(hook.refusal(), None);
+    }
+}
+
+/// Read `frame` as `codec_admission_request`'s view, every chain judged by
+/// `set`: what the set does with it, and the header of the target entry the
+/// view keeps, if it keeps one.
+fn read_request_by(frame: &[u8], set: &'static AdmissionSet) -> (Verdict, Option<u8>) {
+    let mut hook = Admitting::new(set, Shown::default());
+    let mut view = CodecAdmissionRequestView::default();
+    let mut cursor = SceCursor::new(frame);
+    let read = CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, &mut hook);
+    let kept = view.target.as_option().map(|entry| entry.header);
+    (verdict(read, &hook, REQUEST), kept)
+}
+
+/// One document vector of the request's chain: its entries, what the
+/// document's set, `lenient` and `strict` do with the frame they make, the
+/// message carrying a timestamp, and the header of the target entry the view
+/// keeps where a set reads the frame.
+struct MarkedVector {
+    note: &'static str,
+    entries: &'static [&'static [u8]],
+    document: Verdict,
+    lenient: Verdict,
+    strict: Verdict,
+    kept: Option<u8>,
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: a known identity is whole, the
+/// mandatory mark its entries bear one of its bits, so it is known only where
+/// its entry bears that mark. An entry that bears the other is an entry of an
+/// identity the chain does not know: refused where it is marked mandatory and
+/// the set refuses such an entry, read past otherwise, shown to no hook, kept
+/// in no field, and its body not read.
+///
+/// Turns red where `resolve_chain_admission` of `generator.rs` leaves the
+/// mark out of the identity's span or `AdmissionSpans::whole` out of the
+/// identity, where `ChainAdmit::identity` of the runtime's `chain.rs` clears
+/// it, or where `kept_fields` of `rust_view.rs` keeps an entry by the
+/// identity as `<sce:known id>` states it rather than whole.
+#[test]
+fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
+    let read = |headers: &[u8]| Verdict::Read(headers.to_vec());
+    let vectors = [
+        MarkedVector {
+            note: "the QoS and the target entries, each marked as its identity states",
+            entries: &[QOS, TARGET],
+            document: read(&[0x21, 0x34, 0x41]),
+            lenient: read(&[0x21, 0x34, 0x41]),
+            strict: read(&[0x21, 0x34, 0x41]),
+            kept: Some(0x24 | MANDATORY),
+        },
+        MarkedVector {
+            note: "a target entry not marked, its body outside the set: read past unread",
+            entries: &[TARGET_UNMARKED],
+            document: read(&[0x41]),
+            lenient: read(&[0x41]),
+            strict: read(&[0x41]),
+            kept: None,
+        },
+        MarkedVector {
+            note: "a QoS entry marked mandatory: an unknown mandatory entry",
+            entries: &[QOS_MANDATORY, TARGET],
+            document: refused(0x21, true, Refusal::UnknownMandatory),
+            lenient: read(&[0x34, 0x41]),
+            strict: refused(0x21, true, Refusal::UnknownMandatory),
+            kept: Some(0x24 | MANDATORY),
+        },
+        MarkedVector {
+            note: "a target entry not marked before one that is: no repeat, the marked one kept",
+            entries: &[TARGET_UNMARKED, TARGET],
+            document: read(&[0x34, 0x41]),
+            lenient: read(&[0x34, 0x41]),
+            strict: read(&[0x34, 0x41]),
+            kept: Some(0x24 | MANDATORY),
+        },
+    ];
+    for vector in &vectors {
+        let frame = request_frame(vector.entries, &[TIMESTAMP]);
+        for (set, name, expected) in [
+            (&AdmissionSet::DOCUMENT, "document", &vector.document),
+            (&request::ADMISSION_LENIENT, "lenient", &vector.lenient),
+            (&request::ADMISSION_STRICT, "strict", &vector.strict),
+        ] {
+            let (said, kept) = read_request_by(&frame, set);
+            assert_eq!(&said, expected, "{}: the {name} set", vector.note);
+            if matches!(said, Verdict::Read(_)) {
+                assert_eq!(kept, vector.kept, "{}: the {name} set keeps", vector.note);
+            }
+        }
+    }
+    // An observer's eager decode reads every entry whatever its mark.
+    let frame = request_frame(&[QOS_MANDATORY, TARGET_UNMARKED], &[TIMESTAMP]);
+    let mut cursor = SceCursor::new(&frame);
+    CodecAdmissionRequest::decode(&mut cursor)
+        .unwrap_or_else(|e| panic!("the eager decode refused the request: {e:?}"));
+    assert_eq!(cursor.remaining(), 0);
+}
+
+/// docs/adr/0199, amendment of 2026-12-10: the set `audit` reads the body of
+/// the source info 0x43 by `codec_admission_source_info_zid`, which reads its
+/// length and zid and leaves its sn unread, in place of the document's
+/// `codec_admission_source_info`, which reads it whole; it reads every other
+/// body by the document's codec, and judges every other entry by its rules.
+///
+/// Turns red where `ChainRules::read_body` of the runtime's `chain.rs` reads
+/// by the document's codec before the set's, where `admission_set_items` of
+/// `rust_view.rs` prints the set without its bodies or names another site or
+/// identity, or where `ChainScanPlan::context` does not rule a chain a set
+/// reads a body of.
+#[test]
+fn a_set_reads_a_known_identitys_body_by_the_codec_it_names() {
+    assert_eq!(
+        push::ADMISSION_AUDIT
+            .bodies
+            .iter()
+            .map(|body| (body.site, body.id, body.codec))
+            .collect::<Vec<_>>(),
+        vec![(PUSH, 0x43, "codec_admission_source_info_zid")]
+    );
+    let read = |headers: &[u8]| Verdict::Read(headers.to_vec());
+    let cases: [(&[&[u8]], Verdict, Verdict); 4] = [
+        (
+            &[SOURCE_INFO],
+            read(&[0x43]),
+            refused(0x43, false, Refusal::UnreadBody),
+        ),
+        (&[TIMESTAMP], read(&[0x41]), read(&[0x41])),
+        (
+            &[TIMESTAMP, UNKNOWN_MANDATORY],
+            refused(0x15, true, Refusal::UnknownMandatory),
+            refused(0x15, true, Refusal::UnknownMandatory),
+        ),
+        (
+            &[RESERVED, TIMESTAMP],
+            refused(0x61, false, Refusal::Reserved),
+            read(&[0x41]),
+        ),
+    ];
+    for (entries, strict, audit) in &cases {
+        let frame = push_frame(entries);
+        assert_eq!(
+            &read_push(&frame, &push::ADMISSION_STRICT),
+            strict,
+            "{entries:02x?}: the strict set"
+        );
+        assert_eq!(
+            &read_push(&frame, &push::ADMISSION_AUDIT),
+            audit,
+            "{entries:02x?}: the audit set"
+        );
     }
 }

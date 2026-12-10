@@ -128,9 +128,10 @@ pub(crate) fn codec_names_in_every_build(m: &CodecModel) -> BTreeSet<String> {
 }
 
 /// The aliases a codec names only as the codec a known identity's body is
-/// read by (`<sce:known body>`, docs/adr/0199, D4): no type of the codec holds
-/// such an import, since the body is read by a function the chain's rules name
-/// by its path, so a backend renders the codec without it.
+/// read by (`<sce:known body>`, docs/adr/0199, D4, or `<sce:body>` of an
+/// admission set, amendment of 2026-12-10): no type of the codec holds such an
+/// import, since the body is read by a function the chain's rules or the set
+/// name by its path, so a backend renders the codec without it.
 pub(crate) fn codec_body_only_aliases(m: &CodecModel) -> BTreeSet<String> {
     let mut all = Names(BTreeSet::new(), None);
     all.codec(m, Arms::All);
@@ -315,6 +316,15 @@ impl Names<'_> {
                         self.opt_name(known.body.as_deref());
                     }
                 }
+            }
+        }
+        // The codec each body an admission set reads by a codec of its own is
+        // read by (docs/adr/0199, amendment of 2026-12-10): named in every
+        // build, as the set is, and held by no type, as a known identity's
+        // body is not.
+        if arms != Arms::Held {
+            for body in m.admission_sets.iter().flat_map(|set| &set.bodies) {
+                self.name(&body.codec);
             }
         }
         if let Some(variant) = &m.variant {
@@ -1003,20 +1013,26 @@ mod tests {
     }
 
     /// docs/adr/0199, D4: a codec names the codec a known identity's body is
-    /// read by, and an import it names only so is held by none of its types.
+    /// read by, and an import it names only so is held by none of its types;
+    /// so is the codec an admission set reads a body by (amendment of
+    /// 2026-12-10).
     #[test]
     fn a_codec_names_the_body_a_known_identity_reads_and_holds_none_of_it() {
         let parsed = parse(&format!(
             r#"{HEAD} sce:kind="codec" name="c" sce:default-endian="big">
                  <sce:import src="e.scxml" kind="codec" as="entry"/>
                  <sce:import src="b.scxml" kind="codec" as="stamp"/>
+                 <sce:import src="a.scxml" kind="codec" as="audit"/>
+                 <sce:admission-set name="audit">
+                   <sce:body chain="exts" id="0x1" codec="audit"/>
+                 </sce:admission-set>
                  <datamodel>
                    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
                    <sce:tlv-chain id="exts" type="entry" sce:byte="1"
                                   terminate-on="entry-flag" entry-flag-name="Z"
                                   entry-id="header" entry-id-except="header.Z"
                                   unknown-mandatory="refuse" mandatory-flag="header.M">
-                     <sce:known id="0x1" body="stamp"/>
+                     <sce:known id="0x1" mandatory="false" body="stamp"/>
                    </sce:tlv-chain>
                  </datamodel></scxml>"#
         ));
@@ -1024,14 +1040,16 @@ mod tests {
             .expect("every expression reads")
             .into_iter()
             .collect();
-        assert_eq!(named, ["entry", "stamp"]);
+        assert_eq!(named, ["audit", "entry", "stamp"]);
         let ForgeDocument::Codec(m) = &parsed.document else {
             panic!("the document is a codec");
         };
         assert_eq!(
             codec_body_only_aliases(m).into_iter().collect::<Vec<_>>(),
-            ["stamp"]
+            ["audit", "stamp"]
         );
+        // Named in every build, as the set that names it is.
+        assert!(codec_names_in_every_build(m).contains("audit"));
     }
 
     #[test]

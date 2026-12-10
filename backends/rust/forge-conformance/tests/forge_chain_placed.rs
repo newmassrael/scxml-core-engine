@@ -48,9 +48,10 @@ fn message(extensions: CodecChainPlacedExtensionsPlaced<'_>) -> CodecChainPlaced
 }
 
 /// The identity and the value of the entry the view keeps in `place`, the
-/// flags Z and M of its header left out as the chain's admission reads it.
+/// flag Z of its header left out and the mark M among its bits, as the
+/// chain's admission reads it (docs/adr/0199, amendment of 2026-12-10).
 fn kept(place: &Maybe<CodecChainAdmitEntryView>) -> Option<(u8, u8)> {
-    place.as_option().map(|e| (e.header & 0x6f, e.value))
+    place.as_option().map(|e| (e.header & 0x7f, e.value))
 }
 
 /// The bytes the parts `parts` encode to.
@@ -140,7 +141,7 @@ fn the_frame_written_from_the_places_reads_back_to_them() {
         .as_option()
         .expect("the chain is there")
         .iter()
-        .map(|e| e.header & 0x6f)
+        .map(|e| e.header & 0x7f)
         .collect();
     assert_eq!(read, [0x03, 0x02, 0x05]);
     assert_eq!(kept(&view.ext_three), Some((0x03, 3)));

@@ -325,7 +325,7 @@ pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListVi
 pub use crate::reader::SceReader;
 pub use crate::records::{
     show_entry, AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
-    RecordReadWith, Records, Refusal, RefusedEntry,
+    RecordReadWith, Records, Refusal, RefusedEntry, SetBody,
 };
 // The one read of a chain into its list and the one scan of a chain a view
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0199, amendment of 2026-12-10): a codec
+     an admission set reads the body of a source-info entry by in place of the
+     document's codec_admission_source_info. It reads the length the entry's
+     ZBuf arm states and the zid after it, and leaves the sn unread, so a set
+     that refuses a body's unread bytes refuses a body the document's codec
+     reads whole.
+
+     Wire shape:
+       byte 0+ : ext_size (VLE)
+       then    : zid      (uint8)
+
+     Wire oracle:
+       ext_size 2, zid 0xab = 0x02 0xab (read whole)
+       a source-info body 0x02 0xab 0x07 leaves 0x07 unread -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_admission_source_info_zid">
+  <datamodel>
+    <sce:field id="ext_size" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="zid" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

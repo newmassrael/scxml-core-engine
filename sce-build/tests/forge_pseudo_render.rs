@@ -24,10 +24,10 @@ use sce_build::forge::model::{
     LinkRowInput, LinkTransmit, LookupEntry, LookupModel, MissPolicy, ObserverModel, OutOfBounds,
     OverflowPolicy, PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
     ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
-    ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, TestVector,
-    TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission, TlvEntryFlagBind,
-    TlvEntryId, TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy, TransformModel,
-    ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
+    ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, SetBodyDecl,
+    TestVector, TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission,
+    TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy,
+    TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::unpseudo;
@@ -1329,11 +1329,13 @@ max-count lines_max=4 separator , max-values values_max=8
 /// author listed them. The other shape of identifier — a single flag — is the
 /// whole-output case above, and carries no such line. The chain's admission
 /// (docs/adr/0173 decision 5) follows the identifier it reads: its head on one
-/// line, then one line per identity it knows, each as the author wrote it,
-/// with the field its view keeps the entry in, its build feature and the codec
-/// its body is read by where it names them, after the value the chain reserves
-/// and the place its parts hold its entries by (docs/adr/0199); the
-/// document's admission sets come first in the codec.
+/// line, then one line per identity it knows, each whole, as the author wrote
+/// it with the mandatory mark its entries bear, then its repeat, the field its
+/// view keeps the entry in, its build feature and the codec its body is read
+/// by where it names them, after the value the chain reserves and the place
+/// its parts hold its entries by (docs/adr/0199); the document's admission
+/// sets come first in the codec, each body a set reads by a codec of its own
+/// under it.
 #[test]
 fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_each() {
     let chain = CodecField {
@@ -1364,6 +1366,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                         keep: None,
                         feature: None,
                         body: None,
+                        mandatory: false,
                         line: None,
                     },
                     TlvKnown {
@@ -1373,6 +1376,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                         keep: Some("session".to_string()),
                         feature: Some("transport-shm".to_string()),
                         body: Some("shm_body".to_string()),
+                        mandatory: true,
                         line: None,
                     },
                 ],
@@ -1424,6 +1428,13 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
             refuse_unknown_mandatory: true,
             refuse_reserved: true,
             refuse_unread_body: true,
+            bodies: vec![SetBodyDecl {
+                chain: "ext".to_string(),
+                id: 34,
+                id_text: "0x22".to_string(),
+                codec: "strict_shm_body".to_string(),
+                line: None,
+            }],
             line: None,
         }],
         grammar: None,
@@ -1434,6 +1445,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         "\
 codec env endian big
   admission-set strict unknown-mandatory refuse reserved refuse unread-body refuse
+    body ext 0x22 codec strict_shm_body
   field ext: bytes at byte 1 size tlv-chain max-depth 4 \
 terminate entry-flag Z
     tlv-body entry
@@ -1443,8 +1455,8 @@ terminate entry-flag Z
     admit unknown-mandatory refuse mandatory-flag header.M
     admit-reserved header.enc value 0b11
     admit-place by-identity
-    known 0x1 repeat last
-    known 34 repeat refuse keep session feature transport-shm body shm_body
+    known 0x1 mandatory false repeat last
+    known 34 mandatory true repeat refuse keep session feature transport-shm body shm_body
 "
     );
 }

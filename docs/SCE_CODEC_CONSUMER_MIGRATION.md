@@ -5676,6 +5676,14 @@ none of what follows reads as it read.
   `Maybe` of the chain. `placed_entries`, `PlacedEntries`, `BoundedIter::present` and
   `Bounded::<FrameSlice<_>, _>::empty` are new in the runtime. A codec with a placed chain is written printed under
   every build of cold codecs. Only a document that states `place` changes.
+- **A known identity may state its mandatory mark** (`<sce:known mandatory="true|false">`, ADR 0199 amendment
+  SR11). An entry of it whose mandatory flag says otherwise is judged as an entry of an identity the chain does not
+  know: refused as `Refusal::UnknownMandatory` where it is marked mandatory and the set refuses such an entry, read
+  past otherwise, shown to no participant's hook, kept in no `keep` field and its body not read. A reader that judged
+  such an entry by hand, as the upstream readers match an extension's identity with its mandatory flag, states the
+  mark instead. `ChainRules::marking`, `KnownMark` and `ChainAdmit::marked_as_known` are new in the runtime; a
+  `ChainRules` built by hand with `new`, `reserving` and `reading` states no mark and judges as it did. Only a
+  document that states `mandatory` changes.
 
 ## A Rust codec's size is found without writing it: `{Codec}Wire::size_of` (ADR 0200)
 

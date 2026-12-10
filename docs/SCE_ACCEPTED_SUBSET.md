@@ -13773,6 +13773,12 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   carrier is then the entry codec's first field, at byte 0, of whole bytes. A
   body that codec refuses is the entry's refusal, and the bytes it leaves unread
   are refused where the set refuses them.
+- `<sce:known mandatory="true|false">` states the mandatory mark the identity's
+  entries bear (ADR 0199, amendment SR11): an entry of it whose mandatory flag
+  says otherwise is judged as an entry of an identity the chain does not know,
+  refused where it is marked mandatory and the set refuses such an entry and
+  read past otherwise, shown to no hook, kept in no field, its body not read.
+  Where it is not stated, an entry is known whatever its flag says.
 - `place="by-identity"` on the chain (`list`, the default, holds its list)
   holds it in the codec's parts as `{Codec}{Chain}Placed`: a `Maybe` of the
   entry for each `<sce:known>`, named by its `keep`, in the order the document
@@ -13791,10 +13797,9 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   writes the places.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
-  first chain placed by identity, else the `keep`,
-  `feature` or `body` of the first `<sce:known>` that names one, else the
-  chain's reserved value, else its admission, else the first
-  `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
+  first chain placed by identity, else the `keep`, `feature`, `body` or
+  `mandatory` of the first `<sce:known>` that names one, else the chain's
+  reserved value, else its admission, else the first `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of
   another carrier than its identity) is refused the same way, and so is a chain
   placed by identity that a gate group holds or whose entries say an input by a
@@ -13813,7 +13818,8 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   `reserved-value` past its flag, a `body` that names no codec import, one
   whose decode takes an input, or one of an entry whose carrier is not its
   first whole-byte field, an admission set's name given twice, a `place` that
-  is no word it takes, a `keep` of a placed chain named `forwarded`, and a
+  is no word it takes, a `mandatory` that is not `true` or `false`, a `keep`
+  of a placed chain named `forwarded`, and a
   placed chain ended by an entry flag and not gated by `sce:present-if`, or
   knowing more identities than its `max-depth`.
 

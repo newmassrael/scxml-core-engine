@@ -4,15 +4,23 @@
 
      Each entry is a codec_zenoh_ext_entry: its header holds ext_id (bits 0..3),
      M (bit 4), enc (bits 5..6) and Z (bit 7), and its identity is the header
-     without M and Z. The chain reserves the value 0b11 of enc. It knows:
-       0x02 : shared memory, a Unit entry, known only in a build with the
-              feature gated-known, kept in shm;
-       0x41 : the timestamp, a ZBuf entry whose body codec_zenoh_timestamp_ext
-              reads, kept in timestamp;
-       0x43 : the source info, a ZBuf entry whose body codec_admission_source_info
-              reads, refused where it repeats.
-     The document names two sets: lenient reads an unknown mandatory entry
-     past; strict refuses it, the reserved value and a body's unread bytes.
+     without Z, whole: the id and encoding each <sce:known> states and the
+     mandatory mark it states apart (docs/adr/0199, amendment of 2026-12-10),
+     each as zenoh declares the extension. The chain reserves the value 0b11
+     of enc. It knows:
+       0x02 : shared memory, a Unit entry, mandatory (zenoh's
+              zextunit!(0x2, true)), 0x12 on the wire, known only in a build
+              with the feature gated-known, kept in shm;
+       0x41 : the timestamp, a ZBuf entry not mandatory, whose body
+              codec_zenoh_timestamp_ext reads, kept in timestamp;
+       0x43 : the source info, a ZBuf entry not mandatory (zenoh's
+              zextzbuf!(0x1, false) in its own numbering), whose body
+              codec_admission_source_info reads, refused where it repeats.
+     The document names three sets: lenient reads an unknown mandatory entry
+     past; strict refuses it, the reserved value and a body's unread bytes;
+     audit refuses an unknown mandatory entry and a body's unread bytes, and
+     reads the body of the source info by codec_admission_source_info_zid,
+     which reads its length and zid and leaves its sn unread.
 
      Wire shape:
        byte 0  : kind    (uint8)
@@ -30,9 +38,14 @@
               kind="codec" as="codec_zenoh_timestamp_ext"/>
   <sce:import src="codec_admission_source_info.scxml" kind="codec"
               as="codec_admission_source_info"/>
+  <sce:import src="codec_admission_source_info_zid.scxml" kind="codec"
+              as="codec_admission_source_info_zid"/>
   <sce:admission-set name="lenient" unknown-mandatory="read-past"/>
   <sce:admission-set name="strict" unknown-mandatory="refuse" reserved="refuse"
                      unread-body="refuse"/>
+  <sce:admission-set name="audit" unknown-mandatory="refuse" unread-body="refuse">
+    <sce:body chain="extensions" id="0x43" codec="codec_admission_source_info_zid"/>
+  </sce:admission-set>
   <datamodel>
     <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
     <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="1"
@@ -40,9 +53,9 @@
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    reserved-flag="header.enc" reserved-value="0b11">
-      <sce:known id="0x02" feature="gated-known" keep="shm"/>
-      <sce:known id="0x41" body="codec_zenoh_timestamp_ext" keep="timestamp"/>
-      <sce:known id="0x43" repeat="refuse" body="codec_admission_source_info"/>
+      <sce:known id="0x02" mandatory="true" feature="gated-known" keep="shm"/>
+      <sce:known id="0x41" mandatory="false" body="codec_zenoh_timestamp_ext" keep="timestamp"/>
+      <sce:known id="0x43" mandatory="false" repeat="refuse" body="codec_admission_source_info"/>
     </sce:tlv-chain>
     <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
   </datamodel>

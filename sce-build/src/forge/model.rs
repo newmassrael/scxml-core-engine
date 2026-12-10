@@ -2779,7 +2779,9 @@ pub struct TlvAdmission {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TlvKnown {
-    /// The identity: the value of the chain's `entry-id` with the mandatory flag clear.
+    /// The identity the chain's `entry-id` reads, with the mandatory flag clear: the identity the
+    /// chain knows is it and [`Self::mandatory`] together, whole, as the wire carries it
+    /// (docs/adr/0199, amendment of 2026-12-10).
     pub id: u64,
     /// How the author spelled [`Self::id`] — see [`crate::source_literal`]. Empty when no source
     /// document is where it came from.
@@ -2802,6 +2804,10 @@ pub struct TlvKnown {
     /// refusal by that codec is the entry's. `None` where no codec reads it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub body: Option<String>,
+    /// The mandatory mark the identity's entries bear (`mandatory="true|false"`, required,
+    /// docs/adr/0199, amendment of 2026-12-10), a bit of the identity the chain knows: an entry
+    /// whose mandatory flag says otherwise is an entry of an identity the chain does not know.
+    pub mandatory: bool,
     /// 1-based row of the `<sce:known>` element. Skipped from serialization, as every `line` on
     /// this model is.
     #[serde(skip)]
@@ -2844,8 +2850,37 @@ pub struct AdmissionSetDecl {
     /// Whether the bytes a known identity's body leaves unread refuse the frame
     /// (`unread-body="refuse"`) or are read past (`"read-past"`, the default).
     pub refuse_unread_body: bool,
+    /// The known identities whose body the set reads by a codec of its own (`<sce:body>`,
+    /// docs/adr/0199, amendment of 2026-12-10), in the order the set names them. Empty for a set
+    /// that reads every body by the document's codec, and then left out of the serialized model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<SetBodyDecl>,
     /// 1-based row of the `<sce:admission-set>` element. Skipped from serialization, as every
     /// `line` on this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// A known identity whose body an admission set reads by a codec of its own (`<sce:body
+/// chain="..." id="..." codec="..."/>` in an `<sce:admission-set>`, docs/adr/0199, amendment of
+/// 2026-12-10): the chain of the document that knows it, the identity as that chain's
+/// `<sce:known id>` states it, and the import alias of the codec the body is read by in place of
+/// the document's.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SetBodyDecl {
+    /// The id of the document's `<sce:tlv-chain>` that knows the identity.
+    pub chain: String,
+    /// The identity, as the chain's `<sce:known id>` states it.
+    pub id: u64,
+    /// How the author spelled [`Self::id`], see [`crate::source_literal`]. Empty when no source
+    /// document is where it came from.
+    #[serde(skip, default)]
+    pub id_text: String,
+    /// The import alias of the codec the body is read by.
+    pub codec: String,
+    /// 1-based row of the `<sce:body>` element. Skipped from serialization, as every `line` on
+    /// this model is.
     #[serde(skip)]
     pub line: Option<u32>,
 }

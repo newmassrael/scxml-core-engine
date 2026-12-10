@@ -3,9 +3,17 @@
      chain of the message it carries are each judged by the set its reader
      chooses for that chain, the request's chain first, as the frame is read.
 
-     The request's chain of codec_zenoh_ext_entry knows the QoS entry 0x21 and
-     the target entry 0x24, a ZInt entry whose body codec_admission_target
-     reads; it reserves the value 0b11 of enc, as the message's chain does.
+     The request's chain of codec_zenoh_ext_entry knows the QoS entry 0x21,
+     which states that its entries are not marked mandatory (zenoh's
+     zextz64!(0x1, false)), and the target entry 0x24, a ZInt entry whose body
+     codec_admission_target reads, which states that they are (zenoh's
+     zextz64!(0x4, true), 0x34 on the wire), and is kept in target; it
+     reserves the value 0b11 of enc, as the message's chain does. The identity
+     a chain knows is whole, its mark one of its bits (docs/adr/0199,
+     amendment of 2026-12-10), so an entry whose mandatory flag is not the one
+     its identity states is an entry of an identity the chain does not know: a
+     QoS entry marked mandatory is an unknown mandatory one, and a target entry
+     not marked is read past, its body unread and kept nowhere.
 
      Wire shape:
        byte 0  : id         (uint8)
@@ -30,8 +38,8 @@
                    entry-id="header" entry-id-except="header.Z"
                    unknown-mandatory="refuse" mandatory-flag="header.M"
                    reserved-flag="header.enc" reserved-value="0b11">
-      <sce:known id="0x21"/>
-      <sce:known id="0x24" body="codec_admission_target"/>
+      <sce:known id="0x21" mandatory="false"/>
+      <sce:known id="0x24" keep="target" body="codec_admission_target" mandatory="true"/>
     </sce:tlv-chain>
     <sce:embed id="push" type="codec_admission_push" sce:byte="2"/>
   </datamodel>
