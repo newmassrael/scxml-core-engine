@@ -568,9 +568,9 @@ ENV CARGO_HOME=/tmp/sce-rust/cargo \
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     --mount=type=bind,source=mesh-cargo-config.toml,target=/run/sce-mesh/config.toml \
     mkdir -p /tmp/sce-rust/archives /tmp/mesh/vendor /tmp/mesh/zenoh "$CARGO_HOME" \
-    && tar -xJf /fetched/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
-    && tar -xJf /fetched/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
-    && tar -xJf /fetched/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
     && for component in rustc cargo rust-std; do \
         "/tmp/sce-rust/archives/$component-${ZENOH_C_RUST}-x86_64-unknown-linux-gnu/install.sh" \
             --prefix=/tmp/sce-rust/toolchain --disable-ldconfig >/dev/null || exit 1; \
@@ -580,11 +580,11 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
     && [[ "$(cargo --version)" == "cargo ${ZENOH_C_RUST} "* ]] \
     && for crate in /fetched/mesh/crates/*.crate; do \
         name="$(basename "$crate" .crate)"; \
-        tar -xzf "$crate" -C /tmp/mesh/vendor || exit 1; \
+        tar --no-same-owner -xzf "$crate" -C /tmp/mesh/vendor || exit 1; \
         sum="$(sha256sum "$crate" | cut -d ' ' -f 1)" || exit 1; \
         printf '{"files":{},"package":"%s"}\n' "$sum" >"/tmp/mesh/vendor/$name/.cargo-checksum.json" || exit 1; \
     done \
-    && tar -xzf /fetched/mesh/zenoh.tar.gz -C /tmp/mesh/zenoh --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/mesh/zenoh.tar.gz -C /tmp/mesh/zenoh --strip-components=1 \
     && cp /run/sce-mesh/config.toml "$CARGO_HOME/config.toml"
 
 # How many compiles a build step runs at once. `nproc` counts the machine's
@@ -597,7 +597,7 @@ ARG MESH_TRANSPORTS_REV
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     prefix=/opt/sce-mesh-transports \
     && unpack() { mkdir -p "/tmp/mesh/$1" \
-        && tar -xzf "/fetched/mesh/$1.tar.gz" -C "/tmp/mesh/$1" --strip-components=1; } \
+        && tar --no-same-owner -xzf "/fetched/mesh/$1.tar.gz" -C "/tmp/mesh/$1" --strip-components=1; } \
     && build() { local src="/tmp/mesh/$1"; shift; \
         cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" "$@" \
         && cmake --build "$src/build" --parallel "${BUILD_JOBS:-$(nproc)}" \
@@ -642,9 +642,9 @@ ENV CARGO_HOME=/tmp/sce-rust/cargo \
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     --mount=type=bind,source=zenohd-cargo-config.toml,target=/run/sce-zenohd/config.toml \
     mkdir -p /tmp/sce-rust/archives /tmp/zenohd/vendor /tmp/zenohd/src "$CARGO_HOME" \
-    && tar -xJf /fetched/zenohd/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
-    && tar -xJf /fetched/zenohd/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
-    && tar -xJf /fetched/zenohd/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/zenohd/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/zenohd/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
+    && tar --no-same-owner -xJf /fetched/zenohd/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
     && for component in rustc cargo rust-std; do \
         "/tmp/sce-rust/archives/$component-${ZENOHD_RUST}-x86_64-unknown-linux-gnu/install.sh" \
             --prefix=/tmp/sce-rust/toolchain --disable-ldconfig >/dev/null || exit 1; \
@@ -654,12 +654,12 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
     && [[ "$(cargo --version)" == "cargo ${ZENOHD_RUST} "* ]] \
     && for crate in /fetched/zenohd/crates/*.crate; do \
         name="$(basename "$crate" .crate)"; \
-        tar -xzf "$crate" -C /tmp/zenohd/vendor || exit 1; \
+        tar --no-same-owner -xzf "$crate" -C /tmp/zenohd/vendor || exit 1; \
         sum="$(sha256sum "$crate" | cut -d ' ' -f 1)" || exit 1; \
         printf '{"files":{},"package":"%s"}\n' "$sum" >"/tmp/zenohd/vendor/$name/.cargo-checksum.json" || exit 1; \
     done \
     && cp /run/sce-zenohd/config.toml "$CARGO_HOME/config.toml" \
-    && tar -xzf /fetched/zenohd/zenohd.crate -C /tmp/zenohd/src --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/zenohd/zenohd.crate -C /tmp/zenohd/src --strip-components=1 \
     && cargo build --release --locked --offline --manifest-path /tmp/zenohd/src/Cargo.toml \
         --bin zenohd --jobs "${BUILD_JOBS:-$(nproc)}" \
     && mkdir -p /opt/zenohd/bin \
@@ -686,7 +686,7 @@ ARG SWIFT_RELEASE
 # GOTOOLCHAIN=local below: a module asking for another release fails here
 # rather than fetching one at run time.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
-    tar -xzf /fetched/go.tar.gz -C /usr/local \
+    tar --no-same-owner -xzf /fetched/go.tar.gz -C /usr/local \
     && [[ "$(GOTOOLCHAIN=local /usr/local/go/bin/go version)" == "go version go${GO_RELEASE} "* ]]
 
 # The JDK the Kotlin lanes run Gradle on: Eclipse Temurin 17, the distribution
@@ -697,7 +697,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # scripts/gates/lib.sh takes JAVA_HOME below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/jdk-17 \
-    && tar -xzf /fetched/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
     && /opt/jdk-17/bin/javac -version \
     && /opt/jdk-17/bin/java -version
 
@@ -707,7 +707,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # suites' BasicHTTP fixtures post to the echo server it runs.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/node \
-    && tar -xJf /fetched/node.tar.xz -C /opt/node --strip-components=1 \
+    && tar --no-same-owner -xJf /fetched/node.tar.xz -C /opt/node --strip-components=1 \
     && [[ "$(/opt/node/bin/node --version)" == "v${NODE_RELEASE}" ]]
 
 # The Arm cross compiler c11-mcu builds its images with: Arm's own build of
@@ -716,7 +716,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # (docs/adr/0110, D4). The gate refuses a compiler that is not Arm's build.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/arm-gnu-toolchain \
-    && tar -xJf /fetched/arm-gnu-toolchain.tar.xz -C /opt/arm-gnu-toolchain --strip-components=1 \
+    && tar --no-same-owner -xJf /fetched/arm-gnu-toolchain.tar.xz -C /opt/arm-gnu-toolchain --strip-components=1 \
     && /opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | grep -F "Arm GNU Toolchain ${ARM_GNU_TOOLCHAIN_REV}" >/dev/null
 
 # The Emscripten SDK at the release scripts/install_emsdk.sh pins, from the
@@ -731,7 +731,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # write (`sce_gate_writable_em_cache`).
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/emsdk/downloads \
-    && tar -xzf /fetched/emsdk/emsdk.tar.gz -C /opt/emsdk --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/emsdk/emsdk.tar.gz -C /opt/emsdk --strip-components=1 \
     && cp /fetched/emsdk/downloads/* /opt/emsdk/downloads/ \
     && EMSDK_KEEP_DOWNLOADS=1 /opt/emsdk/emsdk install 6.0.13 \
     && /opt/emsdk/emsdk activate 6.0.13 \
@@ -747,7 +747,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # that script builds it (g++-14, LLVM 19) and installed at GENMC_ROOT below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /tmp/genmc \
-    && tar -xzf /fetched/genmc.tar.gz -C /tmp/genmc --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/genmc.tar.gz -C /tmp/genmc --strip-components=1 \
     && cmake -S /tmp/genmc -B /tmp/genmc/build -G Ninja \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DCMAKE_CXX_COMPILER=g++-14 \
@@ -774,7 +774,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # groups 8 and 9 above.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/firefox \
-    && tar -xJf /fetched/firefox.tar.xz -C /opt/firefox \
+    && tar --no-same-owner -xJf /fetched/firefox.tar.xz -C /opt/firefox \
     && /opt/firefox/firefox/firefox --version | grep -F " ${FIREFOX_REV}" >/dev/null
 
 # TypeScript, the compiler wasm32-scenarios holds the page surface's
@@ -784,7 +784,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # that script unpacks it. It runs on the Node above.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/typescript \
-    && tar -xzf /fetched/typescript.tgz -C /opt/typescript \
+    && tar --no-same-owner -xzf /fetched/typescript.tgz -C /opt/typescript \
     && chmod 0755 /opt/typescript/package/bin/tsc \
     && [[ "$(/opt/node/bin/node /opt/typescript/package/bin/tsc --version)" == "Version ${TYPESCRIPT_REV}" ]]
 
@@ -796,7 +796,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # WASM_BINDGEN_ROOT below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/wasm-bindgen/bin \
-    && tar -xzf /fetched/wasm-bindgen.tar.gz -C /opt/wasm-bindgen/bin --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/wasm-bindgen.tar.gz -C /opt/wasm-bindgen/bin --strip-components=1 \
     && [[ "$(/opt/wasm-bindgen/bin/wasm-bindgen --version)" == "wasm-bindgen ${WASM_BINDGEN_REV}" ]]
 
 # wasm-pack, which visualizer-wasm builds the codegen WASM with, at the release
@@ -804,7 +804,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # its release publishes for the x86_64 build.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /tmp/wasm-pack \
-    && tar -xzf /fetched/wasm-pack.tar.gz -C /tmp/wasm-pack --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/wasm-pack.tar.gz -C /tmp/wasm-pack --strip-components=1 \
     && install -m 0755 /tmp/wasm-pack/wasm-pack /usr/local/bin/wasm-pack \
     && rm -rf /tmp/wasm-pack \
     && wasm-pack --version
@@ -842,7 +842,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # swift and swiftc, and none of them may stand in for the image's.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/swift \
-    && tar -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
     && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null \
     && /opt/swift/usr/bin/swiftc --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null
 
