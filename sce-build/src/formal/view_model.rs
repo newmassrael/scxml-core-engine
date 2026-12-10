@@ -973,7 +973,9 @@ fn convert(held: &Held, x: &str, depth: usize) -> Result<String, String> {
     Ok(match held {
         Held::Integer(_) => format!("VwInt({x})"),
         Held::Boolean => format!("VwBool({x})"),
-        Held::Enum { alias, variants } => {
+        Held::Enum {
+            alias, variants, ..
+        } => {
             if variants.is_empty() {
                 return Err(format!("the enum {alias} declares no variant"));
             }
