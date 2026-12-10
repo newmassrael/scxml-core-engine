@@ -30,9 +30,7 @@ use alloc::vec::Vec;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use sce_rust_session_store::{
-    Failure, Named, Owed, Owing, Published, Subscribing, SubscriptionStore, ValueRow, ValueStore,
-};
+use sce_rust_session_store::{Failure, Named, Owed, Owing, Published, Subscribing, ValueRow};
 
 use crate::frame::{self, LinkVersion};
 use crate::peers::{instance_of, KeyFrom, Machine, Subscribable};

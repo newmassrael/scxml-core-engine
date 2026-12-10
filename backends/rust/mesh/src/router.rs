@@ -5940,6 +5940,7 @@ mod tests {
             router: lobby.seal(1, CLOCKS).unwrap(),
             retries: Vec::new(),
             calls: Vec::new(),
+            values: Vec::new(),
         };
         let appends = section.take_appends(|machine| lobby.binds_over_store(machine));
         assert_eq!(
