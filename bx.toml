@@ -3636,12 +3636,15 @@ outputs = [
 # seen from outside (docs/adr/0190, D9), the models of the three charts whose steps enter no
 # active state (docs/adr/0191, D5), and the models of the `sce-static` fixtures whose lanes' runs
 # are judged with their data (docs/adr/0156, D17), the model and the timed module of the document
-# that reads the turn's instant, each written with its exploration (docs/adr/0172, D6), and the
+# that reads the turn's instant, each written with its exploration (docs/adr/0172, D6), the
+# models of the two fixtures that hold a view with a viewer and the self-composition of each
+# (docs/adr/0151, D7 and D10), and the
 # contract module of the seam `link_tx` and the configuration of its run (docs/adr/0170, D4),
 # read from stdlib/**: its outputs name the
 # files, and its inputs the generator's block, whose sce-build/** holds the chart and its seam
 # (sce-build/tests/fixtures/formal_seam_call) and the fixtures
-# (sce-build/tests/fixtures/static_datamodel), the documents' directories of resources/ and
+# (sce-build/tests/fixtures/static_datamodel, sce-build/tests/fixtures/formal_properties), the
+# documents' directories of resources/ and
 # docs/formal/documents. Each module the step writes names in its head the digest of the modules
 # of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
 # written by hand and compiled into the generator, are in the generator's block of every action.
@@ -3790,6 +3793,14 @@ outputs = [
     "docs/formal/StaticHostCall.tla",
     "docs/formal/StaticHostCallFlat.tla",
     "docs/formal/StaticHostCallAssumptions.tla",
+    "docs/formal/ViewDesk.tla",
+    "docs/formal/ViewDeskFlat.tla",
+    "docs/formal/ViewDeskAssumptions.tla",
+    "docs/formal/ViewDeskSelfComposed.tla",
+    "docs/formal/ViewLeak.tla",
+    "docs/formal/ViewLeakFlat.tla",
+    "docs/formal/ViewLeakAssumptions.tla",
+    "docs/formal/ViewLeakSelfComposed.tla",
     "docs/formal/LinkTx.tla",
     "docs/formal/LinkTx.cfg",
 ]
