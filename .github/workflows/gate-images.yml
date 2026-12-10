@@ -204,28 +204,34 @@ jobs:
         ACTOR: ${{ github.actor }}
       run: docker login ghcr.io --username "$ACTOR" --password-stdin <<<"$TOKEN"
 
-    # Written once: an address the registry holds is not pushed again, signed
-    # again or attested again. Only an answer that the registry holds nothing
-    # there lets the build go on; any other failure to ask stops the run.
-    - name: Ask whether the registry holds the address
-      id: held
-      run: |
-        if out="$(docker buildx imagetools inspect --raw "$ADDRESS" 2>&1)"; then
-          echo "::notice title=gate-images::the registry holds $ADDRESS already; it is not written again"
-          echo "held=true" >>"$GITHUB_OUTPUT"
-        elif [[ "$out" == *"not found"* || "$out" == *"manifest unknown"* ]]; then
-          echo "held=false" >>"$GITHUB_OUTPUT"
-        else
-          echo "::error title=gate-images::could not ask the registry for $ADDRESS: $out"
-          exit 1
-        fi
-
     - name: Install cosign
-      if: steps.held.outputs.held == 'false'
       run: |
         builder/scripts/install_cosign.sh
         cosign="$(cd builder && python3 -I tools/git-hooks/gate_image.py cosign)"
         echo "COSIGN=$cosign" >>"$GITHUB_ENV"
+
+    # Written once: an address the registry holds is not pushed again. A run
+    # that stopped after its push leaves the address held and unfinished
+    # (run 48520164873 pushed and signed, and failed to attest); the next run
+    # signs and attests what it holds, by its digest, and builds nothing. Only
+    # this workflow writes the repository, so what it holds is this
+    # workflow's. Any failure to ask stops the run.
+    - name: Ask what the registry holds at the address
+      id: held
+      working-directory: source
+      run: |
+        python3 -I ../builder/tools/git-hooks/gate_image.py held "$CONTAINERFILE" "$COSIGN" \
+          >"$RUNNER_TEMP/held"
+        cat "$RUNNER_TEMP/held" >>"$GITHUB_OUTPUT"
+        image="$(sed -n 's/^image=//p' "$RUNNER_TEMP/held")"
+        if [[ -n "$image" ]]; then
+          echo "::notice title=gate-images::the registry holds $ADDRESS already ($image); it is not built again"
+          echo "repository=${image%@*}" >>"$GITHUB_OUTPUT"
+          echo "digest=${image#*@}" >>"$GITHUB_OUTPUT"
+        fi
+
+    - name: Read the commit's time
+      run: echo "SOURCE_DATE_EPOCH=$(git -C source log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
 
     - name: Start the pinned BuildKit
       if: steps.held.outputs.held == 'false'
@@ -240,9 +246,6 @@ jobs:
       id: build
       if: steps.held.outputs.held == 'false'
       run: |
-        SOURCE_DATE_EPOCH="$(git -C source log -1 --format=%ct HEAD)"
-        export SOURCE_DATE_EPOCH
-        echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >>"$GITHUB_ENV"
         context="source/$(dirname "$CONTAINERFILE")"
         docker buildx build --builder gate-images \
           --file "source/$CONTAINERFILE" \
@@ -263,30 +266,32 @@ jobs:
         echo "built ${ADDRESS%:*}@$digest at $ADDRESS"
 
     - name: Sign the image
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.signed != 'true'
       env:
-        IMAGE: ${{ steps.build.outputs.image }}
+        IMAGE: ${{ steps.build.outputs.image || steps.held.outputs.image }}
       run: '"$COSIGN" sign --yes "$IMAGE"'
 
+    # Run in the commit's tree, where the Containerfile it names is.
     - name: Attest the provenance a reader checks
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.attested != 'true'
+      working-directory: source
       env:
-        IMAGE: ${{ steps.build.outputs.image }}
+        IMAGE: ${{ steps.build.outputs.image || steps.held.outputs.image }}
         BUILDER: https://github.com/${{ github.workflow_ref }}
         INVOCATION: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
       run: |
-        python3 -I builder/tools/git-hooks/gate_image.py predicate "$CONTAINERFILE" \
+        python3 -I ../builder/tools/git-hooks/gate_image.py predicate "$CONTAINERFILE" \
           "$ADDRESS" "$COMMIT" "$SOURCE_DATE_EPOCH" "$BUILDER" "$INVOCATION" \
           >"$RUNNER_TEMP/predicate.json"
         "$COSIGN" attest --yes --type slsaprovenance1 \
           --predicate "$RUNNER_TEMP/predicate.json" "$IMAGE"
 
     - name: Attest GitHub's build provenance
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.attested != 'true'
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
-        subject-name: ${{ steps.build.outputs.repository }}
-        subject-digest: ${{ steps.build.outputs.digest }}
+        subject-name: ${{ steps.build.outputs.repository || steps.held.outputs.repository }}
+        subject-digest: ${{ steps.build.outputs.digest || steps.held.outputs.digest }}
         push-to-registry: true
 
   check:

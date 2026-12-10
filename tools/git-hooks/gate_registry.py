@@ -5530,6 +5530,39 @@ def self_test(repo_root: Path) -> int:
                         or gate_image.BUILDER_ISSUER not in argv:
                     failures.append(f"image-verify: {label} asked cosign {argv}, not of "
                                     f"{gi_image} by the builder's identity")
+        # an-address-a-run-left-unfinished-is-finished-not-rebuilt. `held`
+        # tells the builder what an address holds: nothing (build it), or an
+        # image by its digest and whether the builder's signature and
+        # provenance are on it, so a run that stopped after its push is
+        # finished by the next over the digest held, and never built again.
+        cases += 1
+        gi_pin.write_text("COSIGN_VERSION=9.9.9\n", encoding="utf-8")
+        for label, answers, run, want in (
+                ("an address held nothing at", [(404, b"")],
+                 gi_cosign(gi_signed, gi_attests), (0, {"held": False})),
+                ("a finished address", [(200, gi_body)], gi_cosign(gi_signed, gi_attests),
+                 (0, {"held": True, "image": gi_image, "signed": True, "attested": True})),
+                ("an address pushed and signed, not attested", [(200, gi_body)],
+                 gi_cosign(gi_signed, (1, "", "Error: no matching attestations")),
+                 (0, {"held": True, "image": gi_image, "signed": True, "attested": False})),
+                ("an address pushed alone", [(200, gi_body)],
+                 gi_cosign((1, "", "Error: no signatures found"),
+                           (1, "", "Error: no matching attestations")),
+                 (0, {"held": True, "image": gi_image, "signed": False, "attested": False})),
+                ("a transparency log that does not answer", [(200, gi_body)],
+                 gi_cosign((1, "", "Error: dial tcp: i/o timeout"), gi_attests), 3),
+                ("a registry that does not answer", [(503, b"")] * gate_image.TRIES,
+                 gi_cosign(gi_signed, gi_attests), 3)):
+            gi_calls.clear()
+            got = gate_image.held(gi_root, gi_file, "/builder/cosign", gi_registry(answers),
+                                  run, gi_no_wait)
+            if (got[0] if want == 3 else got) != want:
+                failures.append(f"image-held: {label} was answered {got}, not {want}")
+            for argv in gi_calls:
+                if argv[0] != "/builder/cosign" or argv[-1] != gi_image \
+                        or gate_image.BUILDER_IDENTITY not in argv:
+                    failures.append(f"image-held: {label} asked cosign {argv}, not the "
+                                    f"builder's of {gi_image} by its identity")
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
                         f"not the release {gate_image.COSIGN_INSTALL} pins where it "

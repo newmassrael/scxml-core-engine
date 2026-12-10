@@ -75,6 +75,12 @@
 #                                           NAME=value: the image by its
 #                                           digest and what its provenance
 #                                           says it was built with
+#   gate_image.py held <containerfile> <cosign>
+#                                           what the builder wrote at the
+#                                           address, asked with its cosign:
+#                                           held=false, or held=true and the
+#                                           image by its digest, signed= and
+#                                           attested= (true or false)
 #   gate_image.py platform-manifest <repository>@sha256:<digest>
 #                                           the digest of the linux/amd64
 #                                           image the index at that digest
@@ -557,19 +563,55 @@ def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
     return 0, {"image": image, "address": image_address, **parameters}
 
 
+def held(root: Path, containerfile: str, cosign: str, fetch=http_fetch,
+         run=run_command, sleep=time.sleep) -> tuple[int, dict | str]:
+    """What the builder has written at the address of `containerfile` in the
+    tree at `root`, asked with the builder's own `cosign`: `(0, {"held":
+    False})` when the registry holds nothing there, `(0, {"held": True,
+    "image": ..., "signed": ..., "attested": ...})` when it holds an image, and
+    `(3, why)` when it could not be asked.
+
+    An address is written once, but a write is four steps (push, sign, attest
+    twice) and a run can stop between them: run 48520164873 (2026-12-10)
+    pushed and signed three images and failed to attest them. Only the
+    builder writes a gate image's repository, so what an address holds is the
+    builder's, and the next run finishes it over the digest it holds instead
+    of leaving it held and unreadable for good. A signature or an attestation
+    is taken only by the builder's identity on main, as a reader takes it."""
+    image_address = address(root, containerfile)
+    try:
+        image = resolve(image_address, fetch, sleep)
+    except Absent:
+        return 0, {"held": False}
+    except Unreachable as error:
+        return 3, f"the registry could not be asked for {image_address}: {error}"
+    identity = ["--certificate-identity", BUILDER_IDENTITY,
+                "--certificate-oidc-issuer", BUILDER_ISSUER]
+    marks: dict[str, bool] = {}
+    for mark, argv in (
+            ("signed", [cosign, "verify", *identity, image]),
+            ("attested", [cosign, "verify-attestation", "--type", PROVENANCE_COSIGN_TYPE,
+                          *identity, image])):
+        status, _, why = _cosign(run, sleep, argv)
+        if status == 3:
+            return 3, f"whether {image} ({image_address}) is {mark} could not be asked: {why}"
+        marks[mark] = status == 0
+    return 0, {"held": True, "image": image, **marks}
+
+
 def main(argv: list[str]) -> int:
     """The questions in the header."""
     shapes = {"address": 1, "images": 0, "build-parameters": 0, "predicate": 6,
-              "verified": 1, "platform-manifest": 1, "cosign": 0}
+              "verified": 1, "held": 2, "platform-manifest": 1, "cosign": 0}
     if not argv or argv[0] not in shapes or len(argv) - 1 != shapes[argv[0]]:
         print("usage: gate_image.py address <containerfile> | images | build-parameters"
               " | predicate <containerfile> <address> <commit> <epoch> <builder-id>"
-              " <invocation> | verified <containerfile>"
+              " <invocation> | verified <containerfile> | held <containerfile> <cosign>"
               " | platform-manifest <repository>@sha256:<digest> | cosign", file=sys.stderr)
         return 2
     question, args = argv[0], argv[1:]
     root = Path.cwd()
-    if question in ("address", "verified", "predicate") \
+    if question in ("address", "verified", "held", "predicate") \
             and not (root / args[0]).is_file():
         print(f"gate_image: there is no {args[0]} under {root}", file=sys.stderr)
         return 2
@@ -581,6 +623,13 @@ def main(argv: list[str]) -> int:
                 print(f"{name} {containerfile} {address(root, containerfile)}")
         elif question == "build-parameters":
             print("\n".join(build_parameters()))
+        elif question == "held":
+            status, answer = held(root, args[0], args[1])
+            if status:
+                print(f"gate_image: {answer}", file=sys.stderr)
+                return status
+            for key, value in answer.items():
+                print(f"{key}={str(value).lower() if isinstance(value, bool) else value}")
         elif question == "predicate":
             print(json.dumps(predicate(*args), indent=2, sort_keys=True))
         elif question == "platform-manifest":
