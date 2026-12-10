@@ -370,3 +370,10 @@ taken.
 ## Questions left open
 
 The two of §6, each with the number that settles it. Nothing else.
+
+## Amendment of 2026-12-10: the stop is no panic in a release build (ADR 0219)
+
+Section 3's law stands: a source that says otherwise the second time is stopped, and the window is never written
+outside. Only what the stop is changes (ADR 0219, D2). `Measured::write_into` stops through the runtime's one stop,
+which panics with its message only where debug assertions are on. A release build aborts the process with `std` and
+halts in place without it. "Panics" in sections 2, 3 and 5 reads as that stop.

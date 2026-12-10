@@ -764,3 +764,11 @@ The mutation round for step 1 kills five mutants:
   (`some_arms_say_parent`, left by R4e). The flag would join the arms that say nothing, which are the held codec's
   arms, not the parent's; the parent would hold a sum over another codec's arms. Open until a document in a consumer
   needs it.
+
+## Amendment of 2026-12-10: the stop is no panic in a release build (ADR 0219)
+
+The stops this ADR names (a walk whose entries disagree with their count, R2; a walk whose entries break their law,
+R8; a default list that breaks its law) stay where they are and stop what they stopped. What a stop is changes
+(ADR 0219, D2). Each goes through the runtime's one stop, which panics with its message only where debug assertions
+are on. A release build aborts the process with `std` and halts in place without it. "Panics" in this ADR reads as
+that stop. A total encode still returns its sink's error and nothing else (ADR 0219, D3).

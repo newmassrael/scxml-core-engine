@@ -240,6 +240,14 @@ walked one by one. A walk built from a slice never instantiates it, and the runt
 The byte run's own stop of section 4 (`run_changed`) is unchanged by this amendment: a walked run's length is still the
 sender's answer, read apart from the bytes its walk hands.
 
+## Amendment of 2026-12-10: the stop is no panic in a release build (ADR 0219)
+
+Section 4's stop and the amendment's `CountedEntries` stop stay where they are and stop what they stopped. What a
+stop is changes (ADR 0219, D2). Each goes through the runtime's one stop, which panics with its message only where debug
+assertions are on. A release build aborts the process with `std` and halts in place without it. So an image built for
+release reaches no panic from a walk that disagrees with its count, and the `nostd-mcu` probe refuses one that does
+(ADR 0219, D5). The reasons this ADR gives against an error and against a silent end are unchanged.
+
 ## Measured
 
 Nothing yet. The consumer reads the codec job of its images at the landing SHA and records it here.
