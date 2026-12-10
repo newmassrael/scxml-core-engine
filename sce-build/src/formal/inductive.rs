@@ -332,20 +332,23 @@ pub fn declared(model: &Model, formal: &Path) -> Vec<String> {
 }
 
 /// Check `run` of `inductive`, a declared invariant of `model`, with Apalache
-/// as `tools` says, given `memory`: each obligation it checks in turn,
-/// stopping at the first answer that is not as declared. None where every
-/// answer is; otherwise what is wrong and what Apalache printed for it.
+/// as `tools` says, given `memory`, the modules in `formal` and those the
+/// manifest imports, `imported`, by file name and text (docs/adr/0220): each
+/// obligation it checks in turn, stopping at the first answer that is not as
+/// declared. None where every answer is; otherwise what is wrong and what
+/// Apalache printed for it.
 pub fn check_run(
     tools: apalache::Tools<'_>,
     memory: tlc::Memory,
-    formal: &Path,
+    (formal, imported): (&Path, &[(String, String)]),
     model: &Model,
     inductive: &Inductive,
     run: &InductiveRun,
 ) -> Result<Option<(String, String)>, FormalError> {
     let constants = models::constants_config(&models::read(&formal.join(&run.config)));
     let (module, text) = start_module(&model.module, inductive);
-    let extra = [(format!("{module}.tla"), text)];
+    let mut extra = vec![(format!("{module}.tla"), text)];
+    extra.extend_from_slice(imported);
     for obligation in obligations(run) {
         let (init, invariants, length) = asked(obligation, inductive);
         let answer = apalache::run(&apalache::Run {

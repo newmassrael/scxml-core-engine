@@ -78,6 +78,7 @@ use serde_json::Value;
 use super::apalache;
 use super::document_model::SEMANTICS_MODULES;
 use super::houdini;
+use super::imports::{self, Imported};
 use super::inductive::{self, Inductive};
 use super::shards;
 use super::symbolic;
@@ -139,6 +140,10 @@ pub struct Manifest {
     pub v: Option<Value>,
     #[serde(default)]
     pub models: Vec<Model>,
+    /// The modules this manifest takes from others, each judged by the
+    /// manifest it is taken from (docs/adr/0220; [`imports`]).
+    #[serde(default)]
+    pub imports: Vec<imports::Import>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -942,17 +947,25 @@ pub(crate) fn listed(names: &BTreeSet<String>) -> String {
 
 /// The models `model` refines, nearest first: the one it names, the one that
 /// one names, and so on, to a model that refines nothing or names a module the
-/// manifest does not declare (docs/adr/0211, D14). It stops before a model it
-/// has passed, `model` among them, so a circle of refinements ends; the last
-/// model of a circle through `model` is the one that names it.
-fn refined_by<'a>(manifest: &'a Manifest, model: &'a Model) -> Vec<&'a Model> {
+/// manifest neither declares nor imports (docs/adr/0211, D14). A module
+/// imported is its declaration by the manifest it is taken from
+/// (docs/adr/0220, D2). It stops before a model it has passed, `model` among
+/// them, so a circle of refinements ends; the last model of a circle through
+/// `model` is the one that names it.
+fn refined_by<'a>(
+    manifest: &'a Manifest,
+    imported: &'a Imported,
+    model: &'a Model,
+) -> Vec<&'a Model> {
     let mut chain: Vec<&Model> = Vec::new();
     let mut at = model;
-    while let Some(next) = at
-        .refines
-        .as_deref()
-        .and_then(|refines| manifest.models.iter().find(|m| m.module == refines))
-    {
+    while let Some(next) = at.refines.as_deref().and_then(|refines| {
+        manifest
+            .models
+            .iter()
+            .find(|m| m.module == refines)
+            .or_else(|| imported.declaration(refines))
+    }) {
         if next.module == model.module || chain.iter().any(|m| m.module == next.module) {
             break;
         }
@@ -962,8 +975,10 @@ fn refined_by<'a>(manifest: &'a Manifest, model: &'a Model) -> Vec<&'a Model> {
     chain
 }
 
-/// What is wrong with the declaration itself, each as one line.
-pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
+/// What is wrong with the declaration itself, each as one line: that of the
+/// manifest beside the modules in `formal`, which imports `imported`, as
+/// [`imports::resolve`] resolved them (nothing where it imports nothing).
+pub fn declared(manifest: &Manifest, formal: &Path, imported: &Imported) -> Vec<String> {
     let mut problems = Vec::new();
     if manifest.v != Some(Value::from(1)) {
         let given = manifest
@@ -1051,13 +1066,16 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             ));
         }
         // docs/adr/0211, D14: what a model refines is a module the manifest
-        // declares, abstract or with runs of its own, and never the model
-        // itself, in one step or through others.
-        let refined = refined_by(manifest, model);
+        // declares, abstract or with runs of its own, or one it imports
+        // (docs/adr/0220, D2), and never the model itself, in one step or
+        // through others.
+        let refined = refined_by(manifest, imported, model);
         if let Some(refines) = &model.refines {
-            if !manifest.models.iter().any(|m| &m.module == refines) {
+            if !manifest.models.iter().any(|m| &m.module == refines)
+                && imported.declaration(refines).is_none()
+            {
                 problems.push(format!(
-                    "{name}: refines {refines}, which the manifest does not declare"
+                    "{name}: refines {refines}, which the manifest does not declare or import"
                 ));
             }
             let last = refined.last().copied().unwrap_or(model);
@@ -1362,6 +1380,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         .iter()
         .flat_map(|module| tla_lex::closure(module, &on_disk_texts))
         .collect();
+    problems.extend(imports::declared(manifest, imported, &on_disk_texts));
     for stem in &on_disk_stems {
         if !declared_modules.contains(stem.as_str())
             && !read_by_declared.contains(stem)
@@ -2072,21 +2091,28 @@ pub(crate) fn read_roots(
 
 /// Read every module a run over `formal` reads with SANY alone ([`tlc::parse`]),
 /// and make no run: the modules of `formal` and the semantics the judge
-/// carries, staged as every run stages them ([`stage_modules`]), each in a
-/// process of its own, as many at once as the judge was given workers, each
-/// given an equal share of its memory. Each module's line goes to `report`; a
-/// module SANY refuses is a failure of the judgement of `manifest`.
+/// carries, staged as every run stages them ([`stage_modules`]) with the
+/// modules the manifest imports, `imported`, each in a process of its own, as
+/// many at once as the judge was given workers, each given an equal share of
+/// its memory. A module imported is read by the judgement of the manifest it
+/// is taken from (docs/adr/0220, D2), and here only as a module of this one
+/// reads it. Each module's line goes to `report`; a module SANY refuses is a
+/// failure of the judgement of `manifest`.
 fn parse_modules(
-    formal: &Path,
+    (formal, imported): (&Path, &[(String, String)]),
     manifest: &str,
     tools: tlc::Tools<'_>,
     resources: tlc::Resources,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let work = WorkDir::new("sany")?;
-    stage_modules(formal, work.path(), &[])?;
+    stage_modules(formal, work.path(), imported)?;
     let modules: Vec<String> = files_with(work.path(), "tla")
         .iter()
+        .filter(|path| {
+            path.file_name()
+                .is_none_or(|name| !imported.iter().any(|(file, _)| name == file.as_str()))
+        })
         .filter_map(|path| path.file_stem())
         .map(|stem| stem.to_string_lossy().into_owned())
         .collect();
@@ -2198,7 +2224,14 @@ pub fn check(
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let problems = declared(&manifest, formal);
+    // docs/adr/0220: what the manifest imports is read, and refused by name,
+    // before anything of its own is judged; what it records of them stands
+    // only over what they are now, unless it is being recorded again.
+    let imported = imports::resolve(manifest_path, &manifest, report)?;
+    if !options.record {
+        imported.unchanged(&shown, report)?;
+    }
+    let problems = declared(&manifest, formal, &imported);
     if !problems.is_empty() && !options.record {
         for problem in &problems {
             (report.out)(&format!("FAIL {problem}"));
@@ -2217,13 +2250,28 @@ pub fn check(
     if let Some((index, count)) = options.shard {
         (report.out)(&format!("shard {index} of {count}, {} run(s)", mine.len()));
     }
+    // What the judgement assumes of each module it imports, said before
+    // anything is judged over it (docs/adr/0220, D2).
+    for assumption in imported.assumptions() {
+        (report.out)(&assumption);
+    }
+    let imported_files = imported.files();
     let pins = toolchain::pinned();
     // TLC holds no module `Apalache`; a model that extends it is read with the
     // pinned Apalache's, the one module both tools read.
-    let admitted = tlc::Admitted::pinned(&pins, modules_extend_apalache(formal))?;
+    let admitted = tlc::Admitted::pinned(
+        &pins,
+        modules_extend_apalache(formal) || imported.extends_apalache(),
+    )?;
     let tools = admitted.tools();
     if options.units == Units::Parse {
-        return parse_modules(formal, &shown, tools, options.resources, report);
+        return parse_modules(
+            (formal, &imported_files),
+            &shown,
+            tools,
+            options.resources,
+            report,
+        );
     }
     let mut apalache_tool: Option<PathBuf> = None;
     let mut failures = Vec::new();
@@ -2260,7 +2308,7 @@ pub fn check(
             // An incomplete run checks its module changed by its mutant, staged
             // over the one beside the manifest.
             let mutated = mutated_module(model, run, formal);
-            let (checked, beside, config_text) = match &staged {
+            let (checked, written, config_text) = match &staged {
                 Some(staged) => (
                     staged.module.as_str(),
                     std::slice::from_ref(&staged.file),
@@ -2268,6 +2316,11 @@ pub fn check(
                 ),
                 None => (model.module.as_str(), mutated.as_slice(), read_config),
             };
+            // The modules the manifest imports are written beside the run's
+            // own, with every run (docs/adr/0220, D2).
+            let given: Vec<(String, String)> =
+                written.iter().chain(&imported_files).cloned().collect();
+            let beside = given.as_slice();
             let tlc_run = |config: &str, resources: tlc::Resources| {
                 tlc::run(&tlc::Run {
                     tools,
@@ -2355,7 +2408,14 @@ pub fn check(
                     java_home: admitted.java_home(),
                 };
                 let memory = options.resources.memory;
-                match inductive::check_run(apalache_tools, memory, formal, model, stated, run)? {
+                match inductive::check_run(
+                    apalache_tools,
+                    memory,
+                    (formal, &imported_files),
+                    model,
+                    stated,
+                    run,
+                )? {
                     None => (report.out)(&format!("ok   {unit}: {}", run.expect)),
                     Some((why, output)) => {
                         (report.out)(&format!("FAIL {unit}: {why}"));
@@ -2380,6 +2440,7 @@ pub fn check(
                 },
                 memory: options.resources.memory,
                 formal,
+                imported: &imported_files,
                 module,
                 types: entry.types.as_deref(),
                 actions: &entry.actions,
@@ -2436,7 +2497,7 @@ pub fn check(
             match symbolic::check_run(
                 apalache_tools,
                 memory,
-                formal,
+                (formal, &imported_files),
                 model,
                 symbolic_run,
                 run,
@@ -2456,6 +2517,7 @@ pub fn check(
     if options.record {
         let written = record_counts(&text, &recorded)
             .and_then(|counted| houdini::record_subsets(&counted, &recorded_subsets))
+            .and_then(|subsets| imports::record_digests(&subsets, &imported.digests()))
             .map_err(|problem| FormalError::Declaration {
                 manifest: shown.clone(),
                 problems: vec![problem],
@@ -2681,9 +2743,14 @@ mod tests {
         }
 
         fn declared(&self, manifest: &Value) -> Vec<String> {
+            self.declared_importing(manifest, &Imported::default())
+        }
+
+        fn declared_importing(&self, manifest: &Value, imported: &Imported) -> Vec<String> {
             declared(
                 &serde_json::from_value(manifest.clone()).expect("a manifest"),
                 self.formal(),
+                imported,
             )
         }
 
@@ -3329,7 +3396,7 @@ mod tests {
         manifest["models"][0]["refines"] = json!("Nobody");
         assert!(f.finds(
             &manifest,
-            "M: refines Nobody, which the manifest does not declare"
+            "M: refines Nobody, which the manifest does not declare or import"
         ));
     }
 

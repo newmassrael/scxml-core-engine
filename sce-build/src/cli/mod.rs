@@ -4559,9 +4559,11 @@ enum Commands {
     /// 1 with `formal/declaration` (the manifest is not as the tree is),
     /// `formal/verdict` (a run answered otherwise than declared),
     /// `formal/proof-unsound` (a proof takes a formula on trust) or
-    /// `formal/proof-incomplete` (an obligation is not proved) or
-    /// `formal/allowlist` (a downstream file the allowlist does not accept),
-    /// 7 with `formal/no-translation` (a document has no model), 15 with
+    /// `formal/proof-incomplete` (an obligation is not proved),
+    /// `formal/allowlist` (a downstream file the allowlist does not accept) or
+    /// `formal/import-*` (a module another manifest declares that this one
+    /// imports does not resolve, is not declared there, clashes, leads back
+    /// to the manifest, or changed since its digest was recorded), 7 with `formal/no-translation` (a document has no model), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
     /// is not the one pinned), `formal/tool-out-of-memory` (a tool ran out
     /// of the memory the judge gave it, `--memory`) or `formal/tool-undecided`
@@ -18144,6 +18146,12 @@ enum FormalCommand {
     /// by Houdini with the pinned Apalache: the largest inductive subset of
     /// them must be the one the manifest records, and each run with a
     /// candidate taken out must take another with it (docs/adr/0156, D9).
+    ///
+    /// A module another models manifest declares may be imported (`imports`,
+    /// docs/adr/0220): it is read from beside that manifest, given every run
+    /// of this one, and judged by that manifest, never here. The report says
+    /// what each judgement assumes of it, at the digest of what was read,
+    /// which the manifest records.
     Models {
         /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
         #[arg(long)]
@@ -18177,7 +18185,8 @@ enum FormalCommand {
         /// Write the counts of distinct states TLC found into the manifest, the
         /// depth of the search of each run a symbolic run names, and the
         /// largest inductive subset Houdini finds of each entry and of each of
-        /// its runs without a candidate, after a change that moves one on
+        /// its runs without a candidate, and the digest of what each import
+        /// takes (docs/adr/0220, D3), after a change that moves one on
         /// purpose; read the diff.
         #[arg(long)]
         record: bool,
