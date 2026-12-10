@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The configuration cargo builds zenohd with in the host image's stage
+# zenoh-router (./Containerfile), which has no network: the crates of
+# crates.io come from the directory the stage unpacks zenohd-crates.txt's
+# into, each held to the checksum the lock zenohd's crate carries records.
+# Cargo asks no registry.
+
+[net]
+offline = true
+
+[source.crates-io]
+replace-with = "sce-vendored"
+
+[source.sce-vendored]
+directory = "/tmp/zenohd/vendor"

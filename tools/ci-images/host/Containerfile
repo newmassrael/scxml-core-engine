@@ -176,6 +176,19 @@ ARG ZENOH_C_RUSTC_SHA256=7436f13797475082cd87aa65547449e01659d6a810b4cd5f8aedc48
 ARG ZENOH_C_CARGO_SHA256=0aff33b57b0e0b102d762a2b53042846c1ca346cff4b7bd96b5c03c9e8e51d81
 ARG ZENOH_C_RUST_STD_SHA256=285e105d25ebdf501341238d4c0594ecdda50ec9078f45095f793a736b1f1ac2
 
+# The reference Zenoh router (the stage zenoh-router): the Rust release
+# zenoh's rust-toolchain.toml names at the router's tag, as the same three
+# archives of that release, each with the SHA-256 static.rust-lang.org
+# publishes beside it; the zenohd crate of the release the Zenoh binding pins,
+# with the SHA-256 the registry's index gives for it; and the crates of
+# crates.io the lock that crate carries names, zenohd-crates.txt.
+ARG ZENOHD_RUST=1.97.1
+ARG ZENOHD_RUSTC_SHA256=9819d0a32d56bd339585319c80260e332779f5541fd66838ab7e016d6c814819
+ARG ZENOHD_CARGO_SHA256=e1be5f5ff7f7f80ca506fb65770b759edbdc6d303781ed71c5de8ec8a8394779
+ARG ZENOHD_RUST_STD_SHA256=1c1e704ae80126b7de34f72ea2825f7fd01736dec20732faed47374b95282fba
+ARG ZENOHD_RELEASE=1.10.1
+ARG ZENOHD_SHA256=083d233996c5f958ded7b920ea7a90554598dac8249dba299b4de06ef08cf235
+
 # The mesh transport SDKs, each at the tag scripts/install_mesh_transports.sh
 # pins and the commit that tag names, fetched as GitHub's archive of that
 # commit (codeload.github.com/<repository>/tar.gz/<commit>), whose SHA-256 is
@@ -378,6 +391,12 @@ ARG ZENOH_C_RUST
 ARG ZENOH_C_RUSTC_SHA256
 ARG ZENOH_C_CARGO_SHA256
 ARG ZENOH_C_RUST_STD_SHA256
+ARG ZENOHD_RUST
+ARG ZENOHD_RUSTC_SHA256
+ARG ZENOHD_CARGO_SHA256
+ARG ZENOHD_RUST_STD_SHA256
+ARG ZENOHD_RELEASE
+ARG ZENOHD_SHA256
 ARG CYCLONEDDS_COMMIT
 ARG CYCLONEDDS_SHA256
 ARG CYCLONEDDS_CXX_COMMIT
@@ -433,6 +452,27 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
         "https://codeload.github.com/eclipse-zenoh/zenoh/tar.gz/${ZENOH_COMMIT}" \
         /fetched/mesh/zenoh.tar.gz \
     && sce_fetch_list /run/sce-fetch/mesh-crates.txt /fetched/mesh/crates
+
+# The reference Zenoh router: its Rust release, its crate, and the crates
+# its lock names.
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    --mount=type=bind,source=zenohd-crates.txt,target=/run/sce-fetch/zenohd-crates.txt \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch "${ZENOHD_RUSTC_SHA256}" \
+        "https://static.rust-lang.org/dist/rustc-${ZENOHD_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/zenohd/rust/rustc.tar.xz \
+    && sce_fetch "${ZENOHD_CARGO_SHA256}" \
+        "https://static.rust-lang.org/dist/cargo-${ZENOHD_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/zenohd/rust/cargo.tar.xz \
+    && sce_fetch "${ZENOHD_RUST_STD_SHA256}" \
+        "https://static.rust-lang.org/dist/rust-std-${ZENOHD_RUST}-x86_64-unknown-linux-gnu.tar.xz" \
+        /fetched/zenohd/rust/rust-std.tar.xz \
+    && sce_fetch "${ZENOHD_SHA256}" \
+        "https://static.crates.io/crates/zenohd/zenohd-${ZENOHD_RELEASE}.crate" \
+        /fetched/zenohd/zenohd.crate \
+    && sce_fetch_list /run/sce-fetch/zenohd-crates.txt /fetched/zenohd/crates
 
 # The toolchains the image unpacks by path.
 RUN --mount=type=tmpfs,target=/run/sce-fetch \
@@ -585,39 +625,47 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # (`zenoh = "=X"` in backends/rust/mesh/Cargo.toml, SCE_MESH.md section 20.4), and the
 # registry's self-test holds the two to one
 # (`an-image-installs-the-releases-the-tree-pins`). It is the crate crates.io
-# publishes, checked against the SHA-256 the registry's index gives for it, and
-# built with the lock file the crate carries (`--locked`), so every dependency
-# is the one its publisher resolved, each held to its own checksum. It is a
-# Rust build, so this stage holds the Rust release zenoh's rust-toolchain.toml
-# names at the same tag (1.97.1), installed by rustup-init of the release and
-# SHA-256 the stage above pins; the image copies the program and nothing of
-# this stage's toolchain.
+# publishes, built with no network from what the stage fetched names by
+# digest: the Rust release zenoh's rust-toolchain.toml names at the same tag,
+# unpacked from its archives as the stage mesh-transports unpacks zenoh-c's,
+# and the crates of zenohd-crates.txt as a directory source
+# (zenohd-cargo-config.toml), each with the checksum the lock the crate
+# carries records, which `--locked` holds the build to. The image copies the
+# program and nothing of this stage's toolchain.
 FROM base AS zenoh-router
 
-ARG RUSTUP_INIT_RELEASE=1.28.2
-ARG RUSTUP_INIT_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
-ARG ZENOHD_RUST=1.97.1
-ARG ZENOHD_RELEASE=1.10.1
-ARG ZENOHD_SHA256=083d233996c5f958ded7b920ea7a90554598dac8249dba299b4de06ef08cf235
+ARG ZENOHD_RUST
+ARG ZENOHD_RELEASE
 ARG BUILD_JOBS=
-ENV RUSTUP_HOME=/tmp/sce-rust/rustup \
-    CARGO_HOME=/tmp/sce-rust/cargo \
-    PATH=/tmp/sce-rust/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_RELEASE}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum --check --strict - \
-    && chmod +x /tmp/rustup-init \
-    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${ZENOHD_RUST}" \
-    && rm /tmp/rustup-init
-RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/zenohd.crate \
-        "https://static.crates.io/crates/zenohd/zenohd-${ZENOHD_RELEASE}.crate" \
-    && echo "${ZENOHD_SHA256}  /tmp/zenohd.crate" | sha256sum --check --strict - \
-    && mkdir -p /tmp/zenohd \
-    && tar -xzf /tmp/zenohd.crate -C /tmp/zenohd --strip-components=1 \
-    && cargo install --locked --path /tmp/zenohd --root /opt/zenohd \
-        --jobs "${BUILD_JOBS:-$(nproc)}" \
+ENV CARGO_HOME=/tmp/sce-rust/cargo \
+    PATH=/tmp/sce-rust/toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=bind,source=zenohd-cargo-config.toml,target=/run/sce-zenohd/config.toml \
+    mkdir -p /tmp/sce-rust/archives /tmp/zenohd/vendor /tmp/zenohd/src "$CARGO_HOME" \
+    && tar -xJf /fetched/zenohd/rust/rustc.tar.xz -C /tmp/sce-rust/archives \
+    && tar -xJf /fetched/zenohd/rust/cargo.tar.xz -C /tmp/sce-rust/archives \
+    && tar -xJf /fetched/zenohd/rust/rust-std.tar.xz -C /tmp/sce-rust/archives \
+    && for component in rustc cargo rust-std; do \
+        "/tmp/sce-rust/archives/$component-${ZENOHD_RUST}-x86_64-unknown-linux-gnu/install.sh" \
+            --prefix=/tmp/sce-rust/toolchain --disable-ldconfig >/dev/null || exit 1; \
+    done \
+    && rm -rf /tmp/sce-rust/archives \
+    && [[ "$(rustc --version)" == "rustc ${ZENOHD_RUST} "* ]] \
+    && [[ "$(cargo --version)" == "cargo ${ZENOHD_RUST} "* ]] \
+    && for crate in /fetched/zenohd/crates/*.crate; do \
+        name="$(basename "$crate" .crate)"; \
+        tar -xzf "$crate" -C /tmp/zenohd/vendor || exit 1; \
+        sum="$(sha256sum "$crate" | cut -d ' ' -f 1)" || exit 1; \
+        printf '{"files":{},"package":"%s"}\n' "$sum" >"/tmp/zenohd/vendor/$name/.cargo-checksum.json" || exit 1; \
+    done \
+    && cp /run/sce-zenohd/config.toml "$CARGO_HOME/config.toml" \
+    && tar -xzf /fetched/zenohd/zenohd.crate -C /tmp/zenohd/src --strip-components=1 \
+    && cargo build --release --locked --offline --manifest-path /tmp/zenohd/src/Cargo.toml \
+        --bin zenohd --jobs "${BUILD_JOBS:-$(nproc)}" \
+    && mkdir -p /opt/zenohd/bin \
+    && cp /tmp/zenohd/src/target/release/zenohd /opt/zenohd/bin/zenohd \
     && [[ "$(/opt/zenohd/bin/zenohd --version)" == *"${ZENOHD_RELEASE}"* ]] \
-    && rm -rf /tmp/zenohd /tmp/zenohd.crate /tmp/sce-rust
+    && rm -rf /tmp/zenohd /tmp/sce-rust
 
 # ── The image the gates run in ──────────────────────────────────────
 FROM base
