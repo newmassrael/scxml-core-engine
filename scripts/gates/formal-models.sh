@@ -258,6 +258,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
     judge sce-build/tests/fixtures/formal_theorems/formal/models.json
     judge sce-build/tests/fixtures/formal_houdini/formal/models.json
+    # The imports fixture (docs/adr/0220): a service judged by its own
+    # manifest, and a client of another manifest that imports it, refines it
+    # and assumes it as that manifest judges it.
+    judge sce-build/tests/fixtures/formal_imports/service/formal/models.json
+    judge sce-build/tests/fixtures/formal_imports/consumer/formal/models.json
     RECORDED="$(mktemp)"
     SCENARIOS="$(mktemp -d)"
     PROPERTIES_FLAGS=(--record "$RECORDED" --scenarios "$SCENARIOS")
@@ -842,14 +847,17 @@ fi
 # the graph TLC writes into the pipe the judge reads, which decides each
 # check of a module as the file TLC wrote did, the graph labelled by the
 # carrying module's ALIAS, which decides each as the whole states did, and
-# the pinned TLC read by the codes of its messages (docs/adr/0217, D5). The
-# fixture of event runs is formal-traces' (its test is run there).
+# the pinned TLC read by the codes of its messages (docs/adr/0217, D5), and
+# the imports fixture's client refining the service it imports, its digest
+# written by --record (docs/adr/0220). The fixture of event runs is
+# formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
         a_violation_among_several_properties_is_of_the_one_the_run_names \
         the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
-        every_printed_form_is_the_formula_it_means
+        every_printed_form_is_the_formula_it_means \
+        the_imports_fixture_refines_the_service_it_imports
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \

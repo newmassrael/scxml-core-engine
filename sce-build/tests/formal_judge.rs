@@ -214,6 +214,297 @@ fn the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate() {
     assert_eq!(status, Some(0), "{printed}");
 }
 
+fn imports_fixture() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/formal_imports")
+}
+
+/// A copy of the imports fixture, both of its manifests with their modules,
+/// in a directory of its own named by `name`, as the fixture lays them out:
+/// each edit `(file, from, to)` made once in the file it names, and each file
+/// of `added` written, a file named as `service/Service.tla` is in
+/// `service/formal`. Answers the copy's root.
+fn imports_copy(name: &str, edits: &[(&str, &str, &str)], added: &[(&str, &str)]) -> PathBuf {
+    let root =
+        std::env::temp_dir().join(format!("sce-formal-imports-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let placed = |named: &str| {
+        let (side, file) = named.split_once('/').expect("a side and a file");
+        root.join(side).join("formal").join(file)
+    };
+    let mut made = 0;
+    for side in ["service", "consumer"] {
+        let from = imports_fixture().join(side).join("formal");
+        std::fs::create_dir_all(root.join(side).join("formal")).expect("a directory");
+        for entry in std::fs::read_dir(&from).expect("the fixture") {
+            let path = entry.expect("an entry").path();
+            let named = format!(
+                "{side}/{}",
+                path.file_name().expect("a file name").to_string_lossy()
+            );
+            let mut text = std::fs::read_to_string(&path).expect("the fixture's file");
+            for (in_file, from, to) in edits {
+                if *in_file == named {
+                    assert!(text.contains(from), "{named} holds {from:?}");
+                    text = text.replacen(from, to, 1);
+                    made += 1;
+                }
+            }
+            std::fs::write(placed(&named), text).expect("written");
+        }
+    }
+    assert_eq!(made, edits.len(), "every edit names a file of the fixture");
+    for (named, text) in added {
+        std::fs::write(placed(named), text).expect("written");
+    }
+    root
+}
+
+/// The digest the consumer of the imports fixture records of what it takes
+/// from the service.
+const SERVICE_DIGEST: &str = "8112528bcb1d06848c4d476178205fd8cc1f3fbd6282bb3cd8ea9c38db176051";
+
+/// Both manifests of the imports fixture are declared whole: the service as
+/// any manifest, and the consumer with the module it imports resolved, as
+/// its manifest declares it and at the digest it records (docs/adr/0220).
+/// Turns red if the judge of the declaration refuses an import of a module
+/// a model instantiates and refines, does not resolve it from the manifest
+/// that declares it, or says otherwise what the judgement assumes.
+#[test]
+fn the_imports_fixture_is_declared_whole() {
+    use sce_build::formal::{imports, models};
+    let service = imports_fixture().join("service/formal/models.json");
+    let text = std::fs::read_to_string(&service).expect("the service's manifest");
+    let parsed = models::parse(&text).expect("a manifest");
+    let problems = models::declared(
+        &parsed,
+        service.parent().expect("its directory"),
+        &imports::Imported::default(),
+    );
+    assert_eq!(problems, Vec::<String>::new());
+
+    let consumer = imports_fixture().join("consumer/formal/models.json");
+    let text = std::fs::read_to_string(&consumer).expect("the consumer's manifest");
+    let parsed = models::parse(&text).expect("a manifest");
+    let mut lines: Vec<String> = Vec::new();
+    let mut out = |line: &str| lines.push(line.to_string());
+    let mut detail = |_: &str| {};
+    let mut report = models::Report {
+        out: &mut out,
+        detail: &mut detail,
+    };
+    let imported = imports::resolve(&consumer, &parsed, &mut report).expect("resolved");
+    imported
+        .unchanged(shown(&consumer), &mut report)
+        .expect("the digest recorded is the one the service gives");
+    let problems = models::declared(
+        &parsed,
+        consumer.parent().expect("its directory"),
+        &imported,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        imported.assumptions(),
+        [format!(
+            "assume Service of ../../service/formal/models.json, sha256 {SERVICE_DIGEST}: \
+             judged by that manifest, not here"
+        )]
+    );
+    let brought: Vec<String> = imported.files().into_iter().map(|(file, _)| file).collect();
+    assert_eq!(brought, ["Service.tla"]);
+    assert_eq!(lines, Vec::<String>::new());
+}
+
+/// Each way an import is refused, by its code (docs/adr/0220, D4), before any
+/// tool is asked for: no TLC is there, and the judgement still ends 1, with
+/// nothing on stdout. Turns red if an import of no manifest, of a module the
+/// manifest does not declare, of a module held beside the importer too, one
+/// that leads back to the importer, or one whose module changed since its
+/// digest was recorded, passes, is refused by another code, or is judged
+/// after the tool is looked for.
+#[test]
+fn an_import_refused_is_refused_by_name_before_any_tool_runs() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let cycle = "\"v\": 1,\n  \"imports\": [{\"manifest\": \"../../consumer/formal/models.json\", \
+                 \"modules\": [\"Client\"], \"sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\"}],";
+    let changed = format!(
+        "../../service/formal/models.json: sha256 {} recorded",
+        &SERVICE_DIGEST[..12]
+    );
+    let cases: [(&str, Vec<(&str, &str, &str)>, Vec<(&str, &str)>, &str, &str); 5] = [
+        (
+            "unresolved",
+            vec![(
+                "consumer/models.json",
+                "../../service/formal/models.json",
+                "../../absent/formal/models.json",
+            )],
+            vec![],
+            "formal/import-unresolved",
+            "imports ../../absent/formal/models.json: not read",
+        ),
+        (
+            "undeclared",
+            vec![(
+                "consumer/models.json",
+                "\"modules\": [\"Service\"]",
+                "\"modules\": [\"Service\", \"Channel\"]",
+            )],
+            vec![],
+            "formal/import-undeclared",
+            "takes Channel, which it does not declare",
+        ),
+        (
+            "clash",
+            vec![],
+            vec![("consumer/Service.tla", "---- MODULE Service ----\n====\n")],
+            "formal/import-clash",
+            "Service.tla: brought by ../../service/formal/models.json, and beside",
+        ),
+        (
+            "cycle",
+            vec![("service/models.json", "\"v\": 1,", cycle)],
+            vec![],
+            "formal/import-cycle",
+            "imports ../../service/formal/models.json, which imports \
+             ../../consumer/formal/models.json",
+        ),
+        (
+            "changed",
+            vec![(
+                "service/Service.tla",
+                "WithinLimit == n <= Limit",
+                "WithinLimit == n <= Limit + 0",
+            )],
+            vec![],
+            "formal/import-changed",
+            changed.as_str(),
+        ),
+    ];
+    for (name, edits, added, code, said) in cases {
+        let root = imports_copy(name, &edits, &added);
+        let manifest = root.join("consumer/formal/models.json");
+        let (status, stdout, record) =
+            formal(&["models", "--manifest", shown(&manifest)], &missing);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(status, Some(1), "{name}");
+        assert_eq!(stdout, "", "a failure writes nothing on stdout");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], code, "{record}");
+        assert_eq!(record["stage"], "formal", "{record}");
+        assert_eq!(record["spec"], "ADR 0220 D4", "{record}");
+        let message = record["message"].as_str().expect("a message");
+        assert!(message.contains(said), "{name}: {record}");
+    }
+}
+
+/// The judge of theorems reads the imports as the judge of models does, and
+/// refuses a module changed since its digest was recorded whatever it is
+/// asked, since only `formal models --record` records it. Turns red if a
+/// proof is keyed over an import that is not the one recorded.
+#[test]
+fn the_judge_of_theorems_refuses_an_import_changed_since_it_was_recorded() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let root = imports_copy(
+        "theorems-changed",
+        &[(
+            "service/Service.tla",
+            "WithinLimit == n <= Limit",
+            "WithinLimit == n <= Limit + 0",
+        )],
+        &[],
+    );
+    let manifest = root.join("consumer/formal/models.json");
+    let (status, stdout, record) = formal(&["theorems", "--manifest", shown(&manifest)], &missing);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(status, Some(1));
+    assert_eq!(stdout, "", "a failure writes nothing on stdout");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/import-changed", "{record}");
+}
+
+/// A caller that confines the judge to a folder (`SCE_FILE_ROOT`) confines
+/// its imports with it (docs/adr/0220, D5): the service's manifest, outside
+/// the consumer's folder, is answered as not there. Turns red if an import
+/// is read past the folder.
+#[test]
+fn an_import_outside_the_confined_folder_is_not_read() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let manifest = imports_fixture().join("consumer/formal/models.json");
+    let folder = manifest.parent().expect("its directory");
+    let (status, stdout, record) = formal_with(
+        &["models", "--manifest", shown(&manifest)],
+        &[("TLA2TOOLS", missing.as_path()), ("SCE_FILE_ROOT", folder)],
+    );
+    assert_eq!(status, Some(1));
+    assert_eq!(stdout, "", "a failure writes nothing on stdout");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/import-unresolved", "{record}");
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        message.contains("imports ../../service/formal/models.json: not read"),
+        "{record}"
+    );
+}
+
+/// The imports fixture under TLC: the service as its manifest declares it,
+/// and the consumer's client refining the service it imports, which the
+/// judgement assumes as the service's manifest judges it, and the client
+/// without its guard breaking that promise. A consumer that records no
+/// digest is refused, and `--record` writes the one it measured its counts
+/// over, the manifest otherwise as it was. Turns red if the imported module
+/// is not given the client's runs, the refinement is not judged over it, the
+/// assumption is not said, or recording writes another digest or moves
+/// anything else.
+#[test]
+#[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+fn the_imports_fixture_refines_the_service_it_imports() {
+    let root = imports_copy("judged", &[], &[]);
+    let (status, printed) = models_run(&root.join("service/formal/models.json"), false);
+    assert_eq!(status, Some(0), "{printed}");
+    let consumer = root.join("consumer/formal/models.json");
+    let (status, printed) = models_run(&consumer, false);
+    assert_eq!(status, Some(0), "{printed}");
+    for line in [
+        format!(
+            "assume Service of ../../service/formal/models.json, sha256 {SERVICE_DIGEST}: \
+             judged by that manifest, not here"
+        ),
+        "ok   Client.cfg: holds".to_string(),
+        "ok   Client_without_guard.cfg: violates".to_string(),
+        "every model is as declared".to_string(),
+    ] {
+        assert!(printed.contains(&line), "{line}: {printed}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+
+    let unrecorded = imports_copy(
+        "unrecorded",
+        &[(
+            "consumer/models.json",
+            &format!(",\n      \"sha256\": \"{SERVICE_DIGEST}\""),
+            "",
+        )],
+        &[],
+    );
+    let consumer = unrecorded.join("consumer/formal/models.json");
+    let (status, printed) = models_run(&consumer, false);
+    assert_eq!(status, Some(1), "{printed}");
+    assert!(printed.contains("formal/declaration"), "{printed}");
+    assert!(
+        printed.contains("records no digest of what it takes"),
+        "{printed}"
+    );
+    let (status, printed) = models_run(&consumer, true);
+    assert_eq!(status, Some(0), "{printed}");
+    let written = std::fs::read_to_string(&consumer).expect("the manifest");
+    let original = std::fs::read_to_string(imports_fixture().join("consumer/formal/models.json"))
+        .expect("the fixture's manifest");
+    assert_eq!(written, original, "{printed}");
+    let (status, printed) = models_run(&consumer, false);
+    assert_eq!(status, Some(0), "{printed}");
+    let _ = std::fs::remove_dir_all(&unrecorded);
+}
+
 #[test]
 fn a_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");

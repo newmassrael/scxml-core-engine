@@ -35,6 +35,9 @@
               # The fixture of the judge of theorems (docs/adr/0179), whose
               # runs are judged as any models manifest's.
               "sce-build/tests/fixtures/formal_theorems/**",
+              # The imports fixture (docs/adr/0220): two manifests, one of
+              # which imports a module of the other.
+              "sce-build/tests/fixtures/formal_imports/**",
               # The machine whose properties the gate judges, each form held and
               # each broken on purpose (docs/adr/0115, D15).
               "sce-build/tests/fixtures/formal_properties/**",
@@ -54,6 +57,7 @@
             "a_violation_among_several_properties_is_of_the_one_the_run_names",
             "the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate",
             "every_printed_form_is_the_formula_it_means",
+            "the_imports_fixture_refines_the_service_it_imports",
         ],
         "sce-build/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",
