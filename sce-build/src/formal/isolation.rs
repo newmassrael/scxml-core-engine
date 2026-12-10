@@ -1008,7 +1008,7 @@ fn judged_commit(
             problems.push(format!("  and {} more", beside.len() - 12));
         }
     }
-    if !REASON.is_match(&repository.message(commit)?) {
+    if !names_its_reason(&repository.message(commit)?) {
         if beside.is_empty() {
             said(&mut problems);
         }
