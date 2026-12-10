@@ -1130,8 +1130,8 @@ Everything above is judged of this repository by commands another repository run
 section is what such a repository writes. It pins one thing, the revision of this repository whose `sce-codegen` it
 builds or installs; the tools are that revision's (`sce-codegen formal install` fetches them, and a manifest that
 names a tool is refused), and so are the modules of the semantics, which the judge stages into every run. A judge
-reads the manifest it is given, every `.tla` and `.cfg` of the manifest's directory, and nothing of this repository's
-tree.
+reads the manifest it is given, every `.tla` and `.cfg` of the manifest's directory, the manifests it imports and the
+modules it takes from them (`imports`, below), and nothing of this repository's tree.
 
 ### One manifest is one judgement
 
@@ -1154,6 +1154,7 @@ The judge's exit is its own, and a gate reads it and nothing TLC printed:
 | 0 | none | every run answered as the manifest declares |
 | 1 | `formal/declaration` | the manifest is not as its directory is; no tool was run |
 | 1 | `formal/verdict` | a tool ran, and a run answered otherwise than declared |
+| 1 | `formal/import-unresolved`, `formal/import-undeclared`, `formal/import-clash`, `formal/import-cycle`, `formal/import-changed` | an import is refused before anything is judged (`imports`, below) |
 | 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory`, `formal/tool-undecided` | a tool could not run, or a clock ended it before it decided: nothing was judged, no pass |
 
 TLC's status is what the judge reads of each run, never what it leaves with: 0 for a run declared to hold, at the
@@ -1212,6 +1213,63 @@ run. Three things are worth knowing before the first run.
 
 Here `Service_without_gate.cfg` is `Service.cfg` with `Gate = FALSE`, its `PROPERTIES` unchanged: of the properties it
 checks, the run names the one the missing part breaks.
+
+### Modules another manifest declares: `imports` (ADR 0220)
+
+A model may extend, instantiate or refine a module another repository's manifest declares, a service it is a client
+of, without copying the module. The manifest imports it, naming the other manifest by a path relative to its own
+directory, the modules it takes from it, and the digest of what it takes:
+
+```json
+{
+  "v": 1,
+  "imports": [
+    {
+      "manifest": "../../service/formal/models.json",
+      "sha256": "8112528bcb1d06848c4d476178205fd8cc1f3fbd6282bb3cd8ea9c38db176051",
+      "modules": ["Service"]
+    }
+  ],
+  "models": [
+    {
+      "module": "Client",
+      "parts": {"Guarded": "TRUE"},
+      "promise": "RefinesService",
+      "refines": "Service",
+      "no_progress": "a client that stops at the service's limit",
+      "runs": [
+        {"config": "Client.cfg", "expect": "holds", "states": 7},
+        {"config": "Client_without_guard.cfg", "expect": "violates", "invariant": "CountWithin",
+         "without": "Guarded", "promise": "broken"}
+      ]
+    }
+  ]
+}
+```
+
+- **A module taken is one that manifest declares as a model**, so one its own judgement judges; every module it reads,
+  beside that manifest or brought by that manifest's own imports, comes with it, and every run of this manifest is
+  given them beside its own modules. They are not judged here: SANY reads them only as a module of this manifest reads
+  them, no run of theirs is made and no proof of theirs is asked. The report says what the judgement assumes, one line
+  for each: `assume Service of ../../service/formal/models.json, sha256 ...: judged by that manifest, not here`. A
+  refinement judged here establishes that this manifest's model refines the service at this manifest's
+  configurations, and nothing of the service's own properties, which its manifest's judgement establishes.
+- **The digest is of content**: each module's declaration by its own manifest and the text of every module that comes
+  with it, never a path. `--record` writes it, beside the counts; a judgement over modules that give another digest
+  is refused before any tool runs (`formal/import-changed`), since the counts it records were measured over other
+  modules. Run `--record` again and read the diff. `formal theorems` refuses a changed import as well.
+- **An import is refused by name**: one whose manifest is not there or cannot be read (`formal/import-unresolved`),
+  one that takes a module that manifest does not declare (`formal/import-undeclared`), a module name an import brings
+  that a module of this manifest, a module it declares or another import's module holds too
+  (`formal/import-clash`), and an import that leads back to a manifest on the way to it (`formal/import-cycle`): an
+  assumption that rests on itself proves nothing. A malformed import, one no module reads or refines, or one that
+  records no digest is a problem of the declaration (`formal/declaration`).
+- **A caller that confines the judge confines its imports.** Every import is read through the folder `SCE_FILE_ROOT`
+  names, where a caller names one; an import outside it is answered as a file that is not there. A repository that
+  confines the judge and imports another repository's models names a folder that holds both checkouts.
+
+`sce-build/tests/fixtures/formal_imports` is two manifests shaped so: a service, and a client of another manifest
+that imports it, instantiates it and refines it.
 
 ### A run of code that is no document's: `events`
 

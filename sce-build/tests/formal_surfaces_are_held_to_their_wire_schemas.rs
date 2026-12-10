@@ -44,13 +44,68 @@ const MODELS_SCHEMA: &str = "schemas/sce-formal-models.v1.schema.json";
 const TOOLCHAIN_SCHEMA: &str = "schemas/sce-formal-toolchain.v1.schema.json";
 
 /// Every models manifest of this tree: this repository's and the consumer
-/// fixture's (docs/adr/0146, D6).
+/// fixture's (docs/adr/0146, D6), and the two of the imports fixture, one of
+/// which imports a module of the other (docs/adr/0220).
 const MODELS_MANIFESTS: &[&str] = &[
     "docs/formal/models.json",
     "sce-build/tests/fixtures/formal_consumer/formal/models.json",
     "sce-build/tests/fixtures/formal_theorems/formal/models.json",
     "sce-build/tests/fixtures/formal_houdini/formal/models.json",
+    "sce-build/tests/fixtures/formal_imports/service/formal/models.json",
+    "sce-build/tests/fixtures/formal_imports/consumer/formal/models.json",
 ];
+
+/// An import is held to what the judge reads of one (docs/adr/0220, D1 and
+/// D3): a manifest by its path, the modules it takes, at least one and each
+/// once, and the digest `--record` writes. Turns red if the schema refuses
+/// the consumer of the imports fixture, or accepts an import the judge
+/// refuses as a problem of its declaration.
+#[test]
+fn the_models_schema_holds_an_import_to_what_the_judge_reads() {
+    let schema = compile(MODELS_SCHEMA);
+    let whole = instance("sce-build/tests/fixtures/formal_imports/consumer/formal/models.json");
+    assert!(
+        whole["imports"]
+            .as_array()
+            .is_some_and(|imports| !imports.is_empty()),
+        "the consumer of the imports fixture imports"
+    );
+    let found = errors(&schema, &whole);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    let refused = |what: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = whole.clone();
+        edit(&mut value);
+        assert!(
+            !errors(&schema, &value).is_empty(),
+            "the schema accepts a manifest with {what}"
+        );
+    };
+    refused("an unknown key of an import", &|v| {
+        v["imports"][0]["path"] = serde_json::json!("x")
+    });
+    refused("an import that takes no module", &|v| {
+        v["imports"][0]["modules"] = serde_json::json!([])
+    });
+    refused("an import that takes a module twice", &|v| {
+        v["imports"][0]["modules"] = serde_json::json!(["Service", "Service"])
+    });
+    refused("an import that records no digest", &|v| {
+        v["imports"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("sha256");
+    });
+    refused(
+        "a digest that is not 64 lowercase hexadecimal digits",
+        &|v| v["imports"][0]["sha256"] = serde_json::json!("ABC"),
+    );
+    refused("an import that names no manifest", &|v| {
+        v["imports"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("manifest");
+    });
+}
 
 #[test]
 fn this_repositorys_formal_manifest_validates_against_the_wire_schema() {

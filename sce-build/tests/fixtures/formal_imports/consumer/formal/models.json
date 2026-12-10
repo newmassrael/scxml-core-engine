@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "imports": [
+    {
+      "manifest": "../../service/formal/models.json",
+      "sha256": "8112528bcb1d06848c4d476178205fd8cc1f3fbd6282bb3cd8ea9c38db176051",
+      "modules": ["Service"]
+    }
+  ],
+  "models": [
+    {
+      "module": "Client",
+      "decision": "docs/adr/0220",
+      "parts": {
+        "Guarded": "TRUE"
+      },
+      "promise": "RefinesService",
+      "refines": "Service",
+      "no_progress": "a client that stops at the service's limit: nothing is promised to happen, only what may not",
+      "runs": [
+        {
+          "config": "Client.cfg",
+          "expect": "holds",
+          "states": 7
+        },
+        {
+          "config": "Client_without_guard.cfg",
+          "expect": "violates",
+          "invariant": "CountWithin",
+          "without": "Guarded",
+          "promise": "broken"
+        }
+      ]
+    }
+  ]
+}
