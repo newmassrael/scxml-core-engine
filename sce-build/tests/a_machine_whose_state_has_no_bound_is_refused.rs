@@ -13,9 +13,18 @@
 //!   every lane, the loop named in the message.
 //! * The same handler counting by `saturatingAdd` raises nothing: generated on
 //!   every lane.
+//! * No statechart of the static data model's fixtures, from which each
+//!   lane's tree is generated, holds such a loop.
+//!
+//! The handler that fails is not bounded by failing alike each time: it runs
+//! on the data it failed on, so it fails again, and the error it raises is
+//! taken by the same handler while the internal queue is not empty, without
+//! end.
 
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
 use sce_build::generator::Language;
+use sce_build::internal_queue_bound::InternalQueueBound;
+use sce_build::parser::SCXMLParser;
 
 /// A machine whose `idle` state counts its `tick`s, which can fail, and
 /// takes `error.execution` with no target, counting by `count`.
@@ -100,4 +109,43 @@ fn a_handler_that_counts_by_a_sum_that_cannot_fail_is_generated() {
             );
         }
     }
+}
+
+/// Every statechart of the static data model's fixtures, read as `generate`
+/// reads it, holds no loop: a handler of `error.execution` there counts by a
+/// sum that cannot fail. Turns red if a fixture's handler counts by `+ 1`
+/// again, as `static_deployed_ledger.scxml` did, which the generation of every
+/// lane's tree then refuses.
+#[test]
+fn no_statechart_of_the_static_data_model_fixtures_holds_a_loop() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/static_datamodel");
+    let mut read = 0usize;
+    let mut looping = Vec::new();
+    for entry in std::fs::read_dir(fixtures).expect("the fixtures") {
+        let path = entry.expect("an entry of the fixtures").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("scxml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read the fixture");
+        if !text.contains(r#"datamodel="sce-static""#) {
+            continue;
+        }
+        let label = path.to_str().expect("a utf-8 path");
+        // A document the parser or the static lowering refuses is judged by
+        // the test that reads it, and is not judged here, as generation does.
+        let Ok(mut model) = SCXMLParser::new().parse_file(label) else {
+            continue;
+        };
+        sce_build::analyzer::analyze(&mut model, label);
+        let Ok(bound) = InternalQueueBound::of_document(&model) else {
+            continue;
+        };
+        read += 1;
+        if let Some(refused) = bound.refusal(&model.name) {
+            looping.push(format!("{}: {refused}", path.display()));
+        }
+    }
+    assert!(read > 100, "only {read} fixtures read");
+    assert!(looping.is_empty(), "{}", looping.join("\n"));
 }
