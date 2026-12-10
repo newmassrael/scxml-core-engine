@@ -330,7 +330,11 @@ fn an_import_refused_is_refused_by_name_before_any_tool_runs() {
         "../../service/formal/models.json: sha256 {} recorded",
         &SERVICE_DIGEST[..12]
     );
-    let cases: [(&str, Vec<(&str, &str, &str)>, Vec<(&str, &str)>, &str, &str); 5] = [
+    // An edit of a fixture file: the file, the text it holds, the text put
+    // in its place; and a file placed beside the importer, with its text.
+    type Edit<'a> = (&'a str, &'a str, &'a str);
+    type Placed<'a> = (&'a str, &'a str);
+    let cases: [(&str, Vec<Edit>, Vec<Placed>, &str, &str); 5] = [
         (
             "unresolved",
             vec![(
