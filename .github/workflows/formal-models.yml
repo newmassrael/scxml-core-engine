@@ -91,11 +91,11 @@ jobs:
     name: Formal Parse
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # As the job below: `packages: write` for the image a run on main builds
-    # and pushes, `contents: read` for checkout.
+    # As the job below: `packages: read` pulls the gate's image,
+    # `contents: read` is for checkout.
     permissions:
       contents: read
-      packages: write
+      packages: read
 
     steps:
       - name: Checkout Repository

@@ -61,12 +61,11 @@ jobs:
     # A cold cache builds TLAPS (OCaml's compiler and packages, Isabelle's
     # heaps) before the tests; no run is measured yet.
     timeout-minutes: 150
-    # `packages: write` for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why the permission cannot follow the
-    # event); `contents: read` is what checkout needs.
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
 
     steps:
       - name: Checkout Repository
