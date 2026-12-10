@@ -52,6 +52,15 @@
 //! bounds-check panic, after a control that indexes a slice has shown the
 //! reading finds one.
 //!
+//! One more calls an algorithm, the committed `algorithm_bytes_equal` golden,
+//! whose loop reads two indexes the interval analysis proved in range
+//! (`algorithm`, `bytes_equal`). The script reads every entry point for a call
+//! of any panic entry point and refuses one that reaches it (docs/adr/0219,
+//! D5): a stop of the runtime panics only where debug assertions are on, and
+//! this crate is built for release. It also requires the algorithm to reach
+//! the out-of-line proven read, one body for each element type, as a call
+//! (docs/adr/0219, D4).
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -103,6 +112,11 @@ pub mod codec_zenoh_put;
 pub mod codec_zenoh_reply;
 #[path = "codec_zenoh_response.rs"]
 pub mod codec_zenoh_response;
+
+// The algorithm golden, staged by the same script: a body that reads proven
+// indexes.
+#[path = "algorithm_bytes_equal.rs"]
+pub mod algorithm_bytes_equal;
 
 use codec_chain_has_envelope::{
     CodecChainHasEnvelope, CodecChainHasEnvelopeExtensionsField, CodecChainHasEnvelopeOwned,
@@ -552,6 +566,25 @@ pub unsafe extern "C" fn sce_codec_frame_paired_try_into_owned(
         }
         Err(_) => 1,
     }
+}
+
+/// Whether the `len_a` bytes at `a` and the `len_b` bytes at `b` are the
+/// same, by the `algorithm_bytes_equal` golden: a loop that reads both at an
+/// index the interval analysis proved below their lengths. Answers 1 or 0.
+///
+/// # Safety
+///
+/// `a` points at `len_a` readable bytes and `b` at `len_b`.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_algorithm_bytes_equal(
+    a: *const u8,
+    len_a: usize,
+    b: *const u8,
+    len_b: usize,
+) -> u8 {
+    let a = core::slice::from_raw_parts(a, len_a);
+    let b = core::slice::from_raw_parts(b, len_b);
+    u8::from(algorithm_bytes_equal::bytes_equal(a, b))
 }
 
 /// The control of the projections' reading: an index into a slice whose
