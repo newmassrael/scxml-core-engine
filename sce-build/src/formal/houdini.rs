@@ -972,6 +972,9 @@ pub struct ApalacheChecker<'a> {
     pub tools: apalache::Tools<'a>,
     pub memory: tlc::Memory,
     pub formal: &'a Path,
+    /// The modules the manifest imports, by file name and text, given every
+    /// run beside those in `formal` (docs/adr/0220).
+    pub imported: &'a [(String, String)],
     pub module: &'a str,
     pub types: Option<&'a str>,
     pub actions: &'a [Action],
@@ -991,7 +994,8 @@ impl Checker for ApalacheChecker<'_> {
         };
         let (name, text) = staged_module(self.module, self.types, self.actions, assumed, checked);
         let (init, next, length) = asked(obligation);
-        let extra = [(format!("{name}.tla"), text)];
+        let mut extra = vec![(format!("{name}.tla"), text)];
+        extra.extend_from_slice(self.imported);
         let invariants = [CHECKED.to_string()];
         let answer = apalache::run(&apalache::Run {
             tools: self.tools,

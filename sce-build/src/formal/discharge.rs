@@ -140,6 +140,18 @@ impl KeyInputs {
         Self { hasher }
     }
 
+    /// The inputs of the digest a models manifest records of what it imports
+    /// (docs/adr/0220, D3): each module it takes, with its declaration by its
+    /// own manifest, and the text of every module that comes with it. It is
+    /// tagged as an import's, so it is never the key of a record the store
+    /// keeps, nor an obligation's.
+    pub fn import() -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(DOMAIN);
+        feed(&mut hasher, "import", b"models");
+        Self { hasher }
+    }
+
     /// One more input, `value` under the name `name`.
     pub fn field(mut self, name: &str, value: &[u8]) -> Self {
         feed(&mut self.hasher, name, value);

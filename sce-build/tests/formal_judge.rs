@@ -56,8 +56,11 @@ fn the_consumer_fixture_is_declared_whole() {
     let manifest = consumer_manifest();
     let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
     let parsed = sce_build::formal::models::parse(&text).expect("a manifest");
-    let problems =
-        sce_build::formal::models::declared(&parsed, manifest.parent().expect("its directory"));
+    let problems = sce_build::formal::models::declared(
+        &parsed,
+        manifest.parent().expect("its directory"),
+        &sce_build::formal::imports::Imported::default(),
+    );
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -74,8 +77,11 @@ fn the_houdini_fixture_is_declared_whole() {
     let manifest = houdini_manifest();
     let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
     let parsed = sce_build::formal::models::parse(&text).expect("a manifest");
-    let problems =
-        sce_build::formal::models::declared(&parsed, manifest.parent().expect("its directory"));
+    let problems = sce_build::formal::models::declared(
+        &parsed,
+        manifest.parent().expect("its directory"),
+        &sce_build::formal::imports::Imported::default(),
+    );
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -1375,7 +1381,14 @@ fn the_theorems_fixture_is_declared_whole_and_takes_nothing_on_trust() {
     let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
     let parsed = models::parse(&text).expect("a manifest");
     let formal = theorems_fixture();
-    assert_eq!(models::declared(&parsed, &formal), Vec::<String>::new());
+    assert_eq!(
+        models::declared(
+            &parsed,
+            &formal,
+            &sce_build::formal::imports::Imported::default()
+        ),
+        Vec::<String>::new()
+    );
     let library = declared::Library::of(&formal);
     let model = &parsed.models[0];
     let theorem = &model.theorems[0];
