@@ -168,7 +168,7 @@ pub fn judge(
                     Judged::Invariant | Judged::Possible => {
                         found_states[planned.stronger[part]].holds()
                     }
-                    Judged::Temporal | Judged::Refinement => runner
+                    Judged::Temporal | Judged::Refinement | Judged::Noninterference => runner
                         .alone(guarantee.judged, &stronger.operator, &holding)?
                         .0
                         .holds(),

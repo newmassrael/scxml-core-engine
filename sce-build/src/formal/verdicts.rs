@@ -999,7 +999,9 @@ fn guarantee_checks<'a>(
             checks.property = Some(push(properties, Planned::property(&guarantee.operator)));
             return checks;
         }
-        Judged::Refinement => return checks,
+        // A statement of two runs is an invariant of the self-composition,
+        // decided by a run of its own (docs/adr/0151, D7 and D10).
+        Judged::Refinement | Judged::Noninterference => return checks,
     };
     let at = push(states, own);
     checks.state = Some(at);
@@ -1021,7 +1023,7 @@ fn guarantee_checks<'a>(
 fn state_verdict(found: &Found, judged: Judged, holding: &Verdict) -> Verdict {
     match judged {
         Judged::Possible => possible_verdict(found.held("whether it stays possible"), holding),
-        Judged::Invariant | Judged::Temporal | Judged::Refinement => {
+        Judged::Invariant | Judged::Temporal | Judged::Refinement | Judged::Noninterference => {
             match found.held("the property") {
                 Ok(true) => holding.clone(),
                 Ok(false) => Verdict::Violated {
@@ -1187,7 +1189,7 @@ fn judge_coverage(
                         Planned::property(&guarantee.operator),
                     )),
                 ),
-                Judged::Refinement => (None, None),
+                Judged::Refinement | Judged::Noninterference => (None, None),
             })
             .collect();
         let found_states = runner.states(&states)?;
@@ -3136,7 +3138,10 @@ mod tests {
                         .map(|part| part.operator.as_str()),
                 );
             }
-            if guarantee.judged != Judged::Refinement {
+            if !matches!(
+                guarantee.judged,
+                Judged::Refinement | Judged::Noninterference
+            ) {
                 owns.push(guarantee.operator.as_str());
             }
         }
@@ -3171,7 +3176,7 @@ mod tests {
                     properties.push(&guarantee.operator);
                     continue;
                 }
-                Judged::Refinement => continue,
+                Judged::Refinement | Judged::Noninterference => continue,
             };
             expected.push(&guarantee.operator);
             expected.extend(
@@ -3266,7 +3271,12 @@ mod tests {
             let alone: Vec<String> = written
                 .guarantees
                 .iter()
-                .filter(|guarantee| guarantee.judged != Judged::Refinement)
+                .filter(|guarantee| {
+                    !matches!(
+                        guarantee.judged,
+                        Judged::Refinement | Judged::Noninterference
+                    )
+                })
                 .map(|guarantee| {
                     let verdict = if !held(&guarantee.operator) {
                         Verdict::Violated {
@@ -3321,7 +3331,7 @@ mod tests {
                         })
                         .expect("no part fails")
                     }
-                    Judged::Temporal | Judged::Refinement => verdict,
+                    Judged::Temporal | Judged::Refinement | Judged::Noninterference => verdict,
                 };
                 decided.push(verdict.to_string());
             }
