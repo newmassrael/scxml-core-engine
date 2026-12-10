@@ -267,8 +267,22 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         // (which `staged` is) copies each of them for Verus.
         &[("declared", 4), ("check", 3), ("staged_changed", 1)],
     ),
-    // `run` reads back the graph TLC wrote in the run's scratch.
-    ("src/formal/tlc.rs", Why::Operator, &[("run", 1)]),
+    // The graph TLC writes of a run's states: `graph_read_as_written` makes it a pipe in the
+    // directory the judge made for the run and reads it while TLC writes it, or, off Linux,
+    // reads back the file TLC wrote there once it has ended.
+    (
+        "src/formal/tlc.rs",
+        Why::Output,
+        &[("graph_read_as_written", 3)],
+    ),
+    // The directories a judge makes for its runs, each opened to be locked while it is in use,
+    // and the temporary directory swept of those a judge that is gone left behind
+    // (`formal::ending`): the judge's own scratch, never a file a document names.
+    (
+        "src/formal/ending.rs",
+        Why::Output,
+        &[("locked", 1), ("sweep", 2)],
+    ),
     // The memory the judge may give TLC: `/proc/self/cgroup`, each `memory.max` up to
     // `/sys/fs/cgroup`, and `/proc/meminfo`.
     (
@@ -318,8 +332,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // (`formal schedules`).
     ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
     // The documents the operator names on the command line (`formal obligations`), read whole
-    // for the kind their root declares before they are parsed.
-    ("src/formal/obligations.rs", Why::Operator, &[("derive", 1)]),
+    // for the kind their root declares before they are parsed, and read first to find the
+    // explorations among them, under each of which an invariant's obligations are stated.
+    ("src/formal/obligations.rs", Why::Operator, &[("derive", 2)]),
     // The allowlist manifest the operator names (`formal allowlist`).
     ("src/formal/allowlist.rs", Why::Operator, &[("check", 1)]),
     // The work tree an allowlist is read in (docs/adr/0169, D14): the files git tracks there,
@@ -527,9 +542,10 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("judge_history_files", 1),
             // The verdicts a formal properties run is told were recorded (`--recorded`):
             // the operator's record of a judgement, not a document a document names. It
-            // is read inside the judge the arm hands to `judged`, the nested function
-            // every formal judge's report goes through, so the scan finds it there.
-            ("judged", 1),
+            // is read inside the judge the arm hands to `judged`, and the nearest `fn`
+            // above it is `read_alone`, the nested function a `--parse` run's report goes
+            // through, so the scan finds it there.
+            ("read_alone", 1),
             // The replay scenario a command is named: the operator's own
             // argument, as `cmd_scenarios` reads it. (The document a command is
             // named is read through `confine`, so a plan run can answer for a
@@ -739,11 +755,12 @@ fn code_of(source: &str) -> String {
 }
 
 /// The lines of `code` before its tests, which have their own files to open: the first
-/// `#[cfg(test)]` at the left margin that is followed by a module with a body.
+/// attribute at the left margin that compiles what follows for tests alone ([`is_test_only`])
+/// and is followed by a module with a body.
 fn before_its_tests(code: &str) -> Vec<&str> {
     let lines: Vec<&str> = code.lines().collect();
     for (at, line) in lines.iter().enumerate() {
-        if line.trim_end() != "#[cfg(test)]" {
+        if !is_test_only(line.trim_end()) {
             continue;
         }
         let next = lines[at + 1..]
@@ -762,6 +779,17 @@ fn before_its_tests(code: &str) -> Vec<&str> {
         }
     }
     lines
+}
+
+/// Whether `attribute` compiles what follows for tests alone: `#[cfg(test)]`, or
+/// `#[cfg(all(..))]` with `test` among what it joins (a test module that runs on one platform,
+/// `#[cfg(all(test, unix))]`).
+fn is_test_only(attribute: &str) -> bool {
+    attribute == "#[cfg(test)]"
+        || attribute
+            .strip_prefix("#[cfg(all(")
+            .and_then(|rest| rest.strip_suffix("))]"))
+            .is_some_and(|joined| joined.split(',').any(|part| part.trim() == "test"))
 }
 
 /// One place that opens a file, and the function the scan finds it in.
@@ -1064,6 +1092,29 @@ mod tests {
 
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].function, "after");
+}
+
+#[test]
+fn a_test_module_on_one_platform_is_a_test_module_too() {
+    // `formal::ending` keeps its tests under `#[cfg(all(test, unix))]`; a conjunction without
+    // `test` among its parts, or with `test` inside another of them, is code.
+    let source = "
+fn before() { std::fs::read(p); }
+#[cfg(all(unix, not(test)))]
+mod platform {
+    fn code() { std::fs::read(p); }
+}
+#[cfg(all(test, unix))]
+mod tests {
+    fn t() { std::fs::read(p); }
+}
+";
+
+    let found: Vec<String> = opens_in(source).into_iter().map(|o| o.function).collect();
+
+    assert_eq!(found, vec!["before".to_string(), "code".to_string()]);
+    assert!(is_test_only("#[cfg(all(unix, test))]"));
+    assert!(!is_test_only("#[cfg(all(unix, any(test, windows)))]"));
 }
 
 #[test]
