@@ -802,6 +802,13 @@ name = "b9_drift_detection"
 path = "tests/b9_drift_detection.rs"
 required-features = ["cli"]
 
+# docs/adr/0218: `sce-codegen source-hash` prints the hash `generate` writes,
+# asked of the binary beside the header and the sourcemap it wrote.
+[[test]]
+name = "the_source_hash_command_prints_what_generation_writes"
+path = "tests/the_source_hash_command_prints_what_generation_writes.rs"
+required-features = ["cli"]
+
 # SCE Protocol-Synthesis RFC §5.O — per-backend SCE-MAP marker
 # presence assertion. Drives `sce-codegen generate -l <backend>`
 # against a minimal SCXML fixture and asserts the rendered output
