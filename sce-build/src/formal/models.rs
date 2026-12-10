@@ -1498,15 +1498,7 @@ pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
     }
     if run.holds() {
         if status != tlc::HOLDS {
-            let named = if output.contains("Temporal properties were violated") {
-                "Temporal properties were violated".to_string()
-            } else {
-                tlc::violated_invariants(output)
-                    .first()
-                    .map_or("no violation named".to_string(), |name| {
-                        format!("Invariant {name} is violated")
-                    })
-            };
+            let named = tlc::violation(output).unwrap_or_else(|| "no violation named".to_string());
             return Some(format!(
                 "expected no violation, and TLC answered {status} ({named})"
             ));
@@ -2008,8 +2000,7 @@ fn decided_over(
 /// printed.
 fn unwritten(answer: &tlc::Answer) -> String {
     let shown = tlc::sany_report(&answer.output).unwrap_or_else(|| {
-        answer
-            .output
+        tlc::plain(&answer.output)
             .chars()
             .rev()
             .take(1500)
@@ -2633,6 +2624,7 @@ fn with_field(text: &str, at: usize, key: &str, value: u64, after: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::tlc::said;
     use serde_json::json;
 
     /// The checks that judge a model are judged here, with no TLC.
@@ -3209,15 +3201,24 @@ mod tests {
     #[test]
     fn a_state_space_that_moved_is_found() {
         let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7}));
-        assert_eq!(judged(&holding, 0, "7 distinct states found"), None);
-        assert!(judged(&holding, 0, "6 distinct states found").is_some());
+        assert_eq!(judged(&holding, 0, &said::held(9, 7)), None);
+        assert!(judged(&holding, 0, &said::held(9, 6)).is_some());
         assert!(judged(&holding, 0, "nothing").is_some());
-        assert!(judged(
-            &holding,
-            12,
-            "Invariant Safe is violated. 7 distinct states found"
-        )
-        .is_some());
+        assert!(
+            judged(
+                &holding,
+                0,
+                "9 states generated, 7 distinct states found, 0 states left on queue."
+            )
+            .is_some(),
+            "a count outside a message of TLC's counts is none"
+        );
+        let broken = format!(
+            "{}{}",
+            said::invariant_violated("Safe"),
+            said::stats(9, 7, 0)
+        );
+        assert!(judged(&holding, 12, &broken).is_some());
     }
 
     /// Turns red if a search of another depth than the one recorded, or a
@@ -3227,18 +3228,14 @@ mod tests {
     #[test]
     fn a_search_whose_depth_moved_is_found() {
         let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7, "depth": 4}));
-        let searched = |depth: u64| {
-            format!(
-                "7 distinct states found\nThe depth of the complete state graph search is {depth}."
-            )
-        };
+        let searched = |depth: u64| format!("{}{}", said::held(9, 7), said::depth(depth));
         assert_eq!(depth_judged(&holding, &searched(4)), None);
         assert_eq!(
             depth_judged(&holding, &searched(5)).as_deref(),
             Some("a search of depth 5, and the manifest records 4")
         );
         assert_eq!(
-            depth_judged(&holding, "7 distinct states found").as_deref(),
+            depth_judged(&holding, &said::held(9, 7)).as_deref(),
             Some("TLC reported no depth of its search")
         );
         let unrecorded = run(json!({"config": "M.cfg", "expect": "holds", "states": 7}));
@@ -3938,12 +3935,40 @@ mod tests {
     #[test]
     fn a_property_judged_by_its_own_status() {
         let violating = run(json!({"config": "c", "expect": "violates", "property": "Ends"}));
+        assert_eq!(judged(&violating, 13, &said::temporal_violated()), None);
         assert_eq!(
-            judged(&violating, 13, "Temporal properties were violated."),
+            judged(&violating, 13, &said::action_property_violated("Ends")),
             None
         );
-        assert!(judged(&violating, 12, "Invariant Safe is violated.").is_some());
-        assert!(judged(&violating, 0, "7 distinct states found").is_some());
+        assert!(judged(&violating, 12, &said::invariant_violated("Safe")).is_some());
+        assert!(judged(&violating, 0, &said::held(9, 7)).is_some());
+    }
+
+    /// A run declared to hold that TLC found violated names the violation as
+    /// TLC's message of it says, whatever its wording (TLC 1.8 words an
+    /// action property otherwise than 1.7.4). Turns red if the violation is
+    /// named of words outside a message, or a message of a violation is not
+    /// named.
+    #[test]
+    fn a_holding_run_found_violated_names_the_message_of_the_violation() {
+        let holding = run(json!({"config": "M.cfg", "expect": "holds", "states": 7}));
+        let reworded =
+            said::action_property_violated("line 4, col 1 to line 4, col 30 of module M");
+        assert_eq!(
+            judged(&holding, tlc::LIVENESS, &reworded).as_deref(),
+            Some(
+                "expected no violation, and TLC answered 13 (Action property line 4, col 1 to \
+                 line 4, col 30 of module M is violated.)"
+            )
+        );
+        assert_eq!(
+            judged(&holding, tlc::LIVENESS, &said::temporal_violated()).as_deref(),
+            Some("expected no violation, and TLC answered 13 (Temporal properties were violated.)")
+        );
+        assert_eq!(
+            judged(&holding, tlc::SAFETY, "Error: Invariant Safe is violated.").as_deref(),
+            Some("expected no violation, and TLC answered 12 (no violation named)")
+        );
     }
 
     /// Turns red if a promise said broken is judged otherwise than by a
@@ -3973,9 +3998,13 @@ mod tests {
     #[test]
     fn a_violation_of_another_invariant_is_found() {
         let violating = run(json!({"config": "c", "expect": "violates", "invariant": "Safe"}));
-        assert_eq!(judged(&violating, 12, "Invariant Safe is violated."), None);
-        assert!(judged(&violating, 12, "Invariant Other is violated.").is_some());
-        assert!(judged(&violating, 0, "7 distinct states found").is_some());
+        assert_eq!(
+            judged(&violating, 12, &said::invariant_violated("Safe")),
+            None
+        );
+        assert!(judged(&violating, 12, &said::invariant_violated("Other")).is_some());
+        assert!(judged(&violating, 12, "Error: Invariant Safe is violated.").is_some());
+        assert!(judged(&violating, 0, &said::held(9, 7)).is_some());
         assert!(judged(&violating, tlc::SANY_REFUSED, "parse error").is_some());
     }
 
@@ -3988,12 +4017,15 @@ mod tests {
             "config": "c", "expect": "incomplete", "unassigned": "state",
             "mutant": {"breaks": "b", "from": "f", "to": ""}
         }));
-        let unspecified = "Error: Successor state is not completely specified by action Tx of \
-                           the next-state relation. The following variable is not defined: \
-                           state.\n";
-        assert_eq!(judged(&incomplete, 75, unspecified), None);
-        assert!(judged(&incomplete, 0, "8 distinct states found").is_some());
-        assert!(judged(&incomplete, 0, unspecified).is_some());
+        let unspecified = said::message(
+            tlc::code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT,
+            tlc::CLASS_ERROR,
+            "Successor state is not completely specified by action Tx of the next-state \
+             relation. The following variable is not defined: state.\n",
+        );
+        assert_eq!(judged(&incomplete, 75, &unspecified), None);
+        assert!(judged(&incomplete, 0, &said::held(9, 8)).is_some());
+        assert!(judged(&incomplete, 0, &unspecified).is_some());
         assert!(judged(&incomplete, 75, &unspecified.replace("state.", "world.")).is_some());
         assert!(judged(&incomplete, tlc::SANY_REFUSED, "parse error").is_some());
     }

@@ -279,6 +279,7 @@ pub(crate) fn listed<'a>(checks: &[Checked<'a>]) -> (Vec<&'a str>, Vec<&'a str>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::tlc::said;
 
     /// A run's answer as the pinned TLC gives it: its status and what it
     /// printed.
@@ -292,27 +293,38 @@ mod tests {
     }
 
     /// What TLC prints of a run that holds.
-    const HELD: &str = "Model checking completed. No error has been found.\n\
-                        40 states generated, 17 distinct states found, 0 states left on queue.\n";
+    fn held() -> String {
+        said::held(40, 17)
+    }
 
     /// What TLC prints of a run that breaks the invariant `name`, which it
-    /// names, as the judge's fixtures record it: so 1.7.4 printed it, and so
-    /// the pinned commit's `tlc2.output.MP` words it.
+    /// names, in its tool mode, as the pinned commit's `tlc2.output.MP` words
+    /// it.
     fn broke(name: &str) -> String {
         format!(
-            "Error: Invariant {name} is violated.\nError: The behavior up to this point is:\n\
-             State 1: <Initial predicate>\n/\\ x = 0\n\nState 2: <PExternal line 9, col 1 to \
-             line 9, col 30 of module M>\n/\\ x = 1\n\n\
-             12 states generated, 9 distinct states found, 3 states left on queue.\n"
+            "{}{}{}{}{}",
+            said::invariant_violated(name),
+            said::behaviour_follows(),
+            said::state(1, "<Initial predicate>", "/\\ x = 0"),
+            said::state(
+                2,
+                "<PExternal line 9, col 1 to line 9, col 30 of module M>",
+                "/\\ x = 1"
+            ),
+            said::stats(12, 9, 3)
         )
     }
 
     /// What TLC prints of a run that breaks a temporal property, which it
     /// does not name.
-    const TEMPORAL: &str = "Error: Temporal properties were violated.\n\
-                            Error: The following behavior constitutes a counter-example:\n\
-                            State 1: <Initial predicate>\n/\\ x = 0\n\n\
-                            Back to state 1: <PStep line 3, col 1 to line 3, col 9 of module M>\n";
+    fn temporal() -> String {
+        format!(
+            "{}{}{}",
+            said::temporal_violated(),
+            said::state(1, "<Initial predicate>", "/\\ x = 0"),
+            said::back_to(1, "<PStep line 3, col 1 to line 3, col 9 of module M>")
+        )
+    }
 
     /// The names each run was given, in the order of the runs.
     type Runs = Vec<Vec<String>>;
@@ -362,7 +374,7 @@ mod tests {
     /// that run leaves out a check or says one does not hold.
     #[test]
     fn a_plan_nothing_breaks_is_one_run() {
-        let (found, runs) = settled(&plan(), &[(tlc::HOLDS, HELD.to_string())]);
+        let (found, runs) = settled(&plan(), &[(tlc::HOLDS, held())]);
         assert_eq!(runs.len(), 1, "{runs:?}");
         assert_eq!(
             runs[0],
@@ -390,7 +402,7 @@ mod tests {
             &[
                 (tlc::SAFETY, broke("Guarantee1Stronger1")),
                 (tlc::SAFETY, broke("WithinMost")),
-                (tlc::HOLDS, HELD.to_string()),
+                (tlc::HOLDS, held()),
             ],
         );
         assert_eq!(runs.len(), 3, "{runs:?}");
@@ -424,15 +436,8 @@ mod tests {
     /// not read as that invariant's.
     #[test]
     fn an_invariant_broken_by_the_initial_state_is_named() {
-        let initial = "Error: Invariant Guarantee2 is violated by the initial state:\n\
-                       /\\ x = 0\n";
-        let (found, runs) = settled(
-            &plan(),
-            &[
-                (tlc::SAFETY, initial.to_string()),
-                (tlc::HOLDS, HELD.to_string()),
-            ],
-        );
+        let initial = said::invariant_violated_initially("Guarantee2", "/\\ x = 0\n");
+        let (found, runs) = settled(&plan(), &[(tlc::SAFETY, initial), (tlc::HOLDS, held())]);
         assert_eq!(runs.len(), 2);
         assert!(matches!(&found[5], Outcome::Broken(answer) if answer.run == 1));
     }
@@ -443,10 +448,7 @@ mod tests {
     fn a_part_made_stronger_is_not_asked_of_a_broken_guarantee() {
         let (found, runs) = settled(
             &plan(),
-            &[
-                (tlc::SAFETY, broke("Guarantee1")),
-                (tlc::HOLDS, HELD.to_string()),
-            ],
+            &[(tlc::SAFETY, broke("Guarantee1")), (tlc::HOLDS, held())],
         );
         assert_eq!(runs.len(), 2, "{runs:?}");
         assert_eq!(
@@ -467,9 +469,9 @@ mod tests {
         let (found, runs) = settled(
             &plan(),
             &[
-                (tlc::LIVENESS, TEMPORAL.to_string()),
-                (tlc::HOLDS, HELD.to_string()),
-                (tlc::LIVENESS, TEMPORAL.to_string()),
+                (tlc::LIVENESS, temporal()),
+                (tlc::HOLDS, held()),
+                (tlc::LIVENESS, temporal()),
             ],
         );
         assert_eq!(runs.len(), 3, "{runs:?}");
@@ -508,9 +510,9 @@ mod tests {
             &plan,
             &[
                 (75, failed.to_string()),
-                (tlc::HOLDS, HELD.to_string()),
+                (tlc::HOLDS, held()),
                 (75, failed.to_string()),
-                (tlc::HOLDS, HELD.to_string()),
+                (tlc::HOLDS, held()),
             ],
         );
         assert_eq!(
@@ -535,7 +537,7 @@ mod tests {
         let plan = [Planned::property("Guarantee3")];
         let (found, _) = settled(&plan, &[(tlc::SAFETY, broke("NoOverflow"))]);
         assert!(matches!(&found[0], Outcome::Unanswered(answer) if answer.status == tlc::SAFETY));
-        let (found, _) = settled(&plan, &[(tlc::LIVENESS, TEMPORAL.to_string())]);
+        let (found, _) = settled(&plan, &[(tlc::LIVENESS, temporal())]);
         assert!(matches!(found[0], Outcome::Broken(_)));
     }
 

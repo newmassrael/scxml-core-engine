@@ -7,6 +7,16 @@
 //! here: the exit status, the count of distinct states, the depth of its
 //! search, the invariant it names violated, and the graph.
 //!
+//! Every run is made in TLC's tool mode (`-tool`), in which TLC frames each
+//! message it prints with the message's code and class ([`messages`]), and
+//! the answer is read of the exit status and of those codes, never of the
+//! words, which a release of TLC may change (docs/adr/0217, D5): a message of
+//! a code whose words fit no form the pinned commit gives it ([`Message::params`])
+//! is no reading, never another one. Where no message of TLC's carries a code,
+//! SANY's report of a module it refused and the virtual machine's
+//! `OutOfMemoryError`, the words are read, and each reader says so
+//! ([`sany_report`], `ran_out_of_memory`; docs/adr/0217, D6).
+//!
 //! The workers are a count, never TLC's `auto`: a judge is given a share of a
 //! machine (a build machine's grant, a hosted runner's processors), and TLC's
 //! `auto` is every processor the machine has, whatever share the judge was
@@ -74,6 +84,7 @@
 //! a second time. A `VIEW` would be the state's fingerprint too, so a graph of
 //! fewer values would be a graph of fewer states.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
@@ -133,7 +144,9 @@ pub struct Answer {
     pub run: usize,
     /// TLC's exit status.
     pub status: i32,
-    /// What TLC printed, its standard output then its standard error.
+    /// What TLC printed, its standard output then its standard error, its
+    /// messages framed as its tool mode frames them ([`messages`]; [`plain`]
+    /// shows it as a person reads it).
     pub output: String,
     /// The graph TLC wrote in the dot form, when it was asked for one.
     pub graph: Option<String>,
@@ -151,70 +164,489 @@ impl Answer {
     }
 }
 
-/// The last count of distinct states in a TLC report: the digits before each
-/// " distinct states found", which TLC prints alone and inside a longer line
-/// ("12 states generated, 9 distinct states found, 0 states left on queue.").
-pub fn distinct_states(output: &str) -> Option<u64> {
-    output
-        .match_indices(" distinct states found")
-        .filter_map(|(at, _)| {
-            let before = &output[..at];
-            let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-            before[at - digits..].parse().ok()
-        })
-        .last()
+/// The codes of the messages of the pinned TLC this judge reads, as
+/// `tlc2.output.EC` of its commit (932d35ec2b9f) numbers them. In its tool
+/// mode (`-tool`, which every run is given) TLC frames each message it prints
+/// with its code and its class ([`messages`]), and a verdict is read of the
+/// code, never of the wording, which a release may change (TLC 1.8 says
+/// "Action property X is violated." where 1.7.4 said otherwise) (docs/adr/0217,
+/// D5).
+pub mod code {
+    /// Java ran out of memory while TLC searched.
+    pub const SYSTEM_OUT_OF_MEMORY: u32 = 1001;
+    /// Java ran out of memory computing the initial states.
+    pub const SYSTEM_OUT_OF_MEMORY_TOO_MANY_INIT: u32 = 1002;
+    /// Java ran out of memory checking liveness.
+    pub const SYSTEM_OUT_OF_MEMORY_LIVENESS: u32 = 1003;
+    /// An invariant an initial state violates: its name, then the state.
+    pub const INVARIANT_VIOLATED_INITIAL: u32 = 2107;
+    /// A property an initial state violates: its name, then the state.
+    pub const PROPERTY_VIOLATED_INITIAL: u32 = 2108;
+    /// A successor state an action leaves with a variable of no value.
+    pub const STATE_NOT_COMPLETELY_SPECIFIED_NEXT: u32 = 2109;
+    /// An invariant a behaviour violates: its name.
+    pub const INVARIANT_VIOLATED_BEHAVIOR: u32 = 2110;
+    /// An action property a behaviour violates: its name.
+    pub const ACTION_PROPERTY_VIOLATED_BEHAVIOR: u32 = 2112;
+    /// A deadlock reached.
+    pub const DEADLOCK_REACHED: u32 = 2114;
+    /// Temporal properties a behaviour violates: their names, where TLC
+    /// gives them.
+    pub const TEMPORAL_PROPERTY_VIOLATED: u32 = 2116;
+    /// What opens the behaviour that shows a violation.
+    pub const BEHAVIOR_UP_TO_THIS_POINT: u32 = 2121;
+    /// The state a behaviour's cycle returns to: its number, then the action.
+    pub const BACK_TO_STATE: u32 = 2122;
+    /// A search that found no error.
+    pub const SUCCESS: u32 = 2193;
+    /// The depth of a complete search.
+    pub const SEARCH_DEPTH: u32 = 2194;
+    /// The counts of states at the end of a search.
+    pub const STATS: u32 = 2199;
+    /// The counts of states as a search goes.
+    pub const PROGRESS_STATS: u32 = 2200;
+    /// The counts of states at the end of a depth-first search.
+    pub const STATS_DFID: u32 = 2204;
+    /// A state of a behaviour with no action: its number, then the state.
+    pub const STATE_PRINT1: u32 = 2216;
+    /// A state of a behaviour: its number, the action that reached it, then
+    /// the state.
+    pub const STATE_PRINT2: u32 = 2217;
+    /// A behaviour that stutters for ever after the state numbered.
+    pub const STATE_PRINT3: u32 = 2218;
 }
 
-/// The last depth of a complete search in a TLC report: the digits of each
-/// "The depth of the complete state graph search is N.", which TLC prints
-/// after a search that explored every reachable state. TLC numbers an
-/// initial state 1 and a state first reached by a step from a state of depth
-/// n with n + 1, so every reachable state is the last of a behaviour from an
-/// initial state of at most N - 1 steps.
-pub fn search_depth(output: &str) -> Option<u64> {
-    const SAID: &str = "The depth of the complete state graph search is ";
-    output
-        .match_indices(SAID)
-        .filter_map(|(at, _)| {
-            let after = &output[at + SAID.len()..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            after[..digits].parse().ok()
-        })
-        .last()
+/// The class of a message that says what TLC did (`tlc2.output.MP.NONE`),
+/// which TLC opens with nothing outside its tool mode.
+pub const CLASS_NONE: u8 = 0;
+/// The class of a message that is an error (`MP.ERROR`), which TLC opens
+/// with `Error: ` outside its tool mode.
+pub const CLASS_ERROR: u8 = 1;
+/// The class of a message that is a bug of TLC (`MP.TLCBUG`).
+pub const CLASS_TLC_BUG: u8 = 2;
+/// The class of a message that is a warning (`MP.WARNING`).
+pub const CLASS_WARNING: u8 = 3;
+/// The class of a message that is a state of a behaviour (`MP.STATE`).
+pub const CLASS_STATE: u8 = 4;
+
+/// What opens and closes each message TLC prints in its tool mode
+/// (`MP.DELIM`, `MP.STARTMSG`, `MP.ENDMSG`): `@!@!@STARTMSG <code>:<class>
+/// @!@!@`, the message, and `@!@!@ENDMSG <code> @!@!@`, each on a line of its
+/// own.
+const DELIM: &str = "@!@!@";
+const STARTMSG: &str = "@!@!@STARTMSG ";
+const ENDMSG: &str = "@!@!@ENDMSG ";
+
+/// One message TLC printed in its tool mode: its code (`tlc2.output.EC`),
+/// its class, and its text, the lines between its frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub code: u32,
+    pub class: u8,
+    pub body: String,
 }
 
-/// The invariants a TLC report names violated, in order.
-pub fn violated_invariants(output: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for (at, _) in output.match_indices("Invariant ") {
-        let rest = &output[at + "Invariant ".len()..];
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        if !name.is_empty() && rest[name.len()..].starts_with(" is violated") {
-            found.push(name);
+/// The templates of the pinned TLC's messages this judge reads the
+/// parameters of (`tlc2.output.MP`, `getMessage0`), each a message's text
+/// with `%n%` where TLC puts a parameter, numbered as this judge reads it; a
+/// message of a code is read by the first of its templates it fits. TLC
+/// writes the moment of a line of progress into the template itself, which
+/// is read here as a parameter of its own, `%9%`, and the form of an
+/// incomplete successor state that names no action numbers its variables as
+/// the form that names one does.
+const TEMPLATES: &[(u32, &str)] = &[
+    (
+        code::STATS,
+        "%1% states generated, %2% distinct states found, %3% states left on queue.",
+    ),
+    (
+        code::STATS_DFID,
+        "%1% states generated, %2% distinct states found.",
+    ),
+    (
+        code::PROGRESS_STATS,
+        "Progress(%1%) at %9%: %2% states generated, %3% distinct states found, %4% states left \
+         on queue.",
+    ),
+    (
+        code::PROGRESS_STATS,
+        "Progress(%1%) at %9%: %2% states generated (%5% s/min), %3% distinct states found (%6% \
+         ds/min), %4% states left on queue.",
+    ),
+    (
+        code::SEARCH_DEPTH,
+        "The depth of the complete state graph search is %1%.",
+    ),
+    (
+        code::INVARIANT_VIOLATED_BEHAVIOR,
+        "Invariant %1% is violated.",
+    ),
+    (
+        code::INVARIANT_VIOLATED_INITIAL,
+        "Invariant %1% is violated by the initial state:\n%2%",
+    ),
+    (
+        code::ACTION_PROPERTY_VIOLATED_BEHAVIOR,
+        "Action property %1% is violated.",
+    ),
+    (
+        code::PROPERTY_VIOLATED_INITIAL,
+        "Property %1% is violated by the initial state:\n%2%",
+    ),
+    (
+        code::TEMPORAL_PROPERTY_VIOLATED,
+        "Temporal property %1% was violated.",
+    ),
+    (
+        code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT,
+        "Successor state is not completely specified by action %1% of the next-state relation. \
+         The following variable%2% not defined: %3%.",
+    ),
+    (
+        code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT,
+        "Successor state is not completely specified by the next-state action. The following \
+         variable%2% not defined: %3%.",
+    ),
+    (
+        code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT,
+        "Successor state is not completely specified by the next-state action.",
+    ),
+    (code::STATE_PRINT2, "%1%: %2%\n%3%"),
+    (code::STATE_PRINT2, "%1%: %2%"),
+    (code::STATE_PRINT1, "%1%:\n%2%"),
+    (code::STATE_PRINT1, "%1%:"),
+    (code::STATE_PRINT3, "%1%: Stuttering"),
+    (code::BACK_TO_STATE, "%1%: Back to state: %2%"),
+    (code::BACK_TO_STATE, "%1%: Back to state"),
+];
+
+impl Message {
+    /// The parameters TLC filled the message's template with, by their
+    /// number; None where the message fits no template of its code, which
+    /// gives no reading, never another one.
+    pub fn params(&self) -> Option<BTreeMap<usize, String>> {
+        TEMPLATES
+            .iter()
+            .filter(|(code, _)| *code == self.code)
+            .find_map(|(_, template)| filled(template, &self.body))
+    }
+
+    /// The parameter numbered `n` ([`Self::params`]).
+    pub fn param(&self, n: usize) -> Option<String> {
+        self.params()?.remove(&n)
+    }
+
+    /// The message as TLC prints it outside its tool mode: its text opened by
+    /// what its class opens it with, and the cycle's return as TLC words it
+    /// there (`Back to state N: ..`).
+    fn plain(&self) -> String {
+        if self.code == code::BACK_TO_STATE {
+            if let Some(number) = self.param(1) {
+                return match self.param(2) {
+                    Some(action) => format!("Back to state {number}: {action}"),
+                    None => format!("Back to state {number}"),
+                };
+            }
+        }
+        let opening = match self.class {
+            CLASS_ERROR => "Error: ",
+            CLASS_TLC_BUG => "TLC Bug: ",
+            CLASS_WARNING => "Warning: ",
+            CLASS_STATE => "State ",
+            _ => "",
+        };
+        format!("{opening}{}", self.body)
+    }
+}
+
+/// A piece of a template ([`TEMPLATES`]): text TLC prints as it is, or the
+/// parameter of a number.
+enum Piece<'a> {
+    Text(&'a str),
+    Parameter(usize),
+}
+
+/// The pieces of `template`, in order; None where a parameter's number is
+/// no number.
+fn pieces(template: &str) -> Option<Vec<Piece<'_>>> {
+    let mut pieces = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('%') {
+        let after = &rest[open + 1..];
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 && after[digits..].starts_with('%') {
+            if open > 0 {
+                pieces.push(Piece::Text(&rest[..open]));
+            }
+            pieces.push(Piece::Parameter(after[..digits].parse().ok()?));
+            rest = &after[digits + 1..];
+        } else {
+            pieces.push(Piece::Text(&rest[..=open]));
+            rest = after;
         }
     }
-    found
+    if !rest.is_empty() {
+        pieces.push(Piece::Text(rest));
+    }
+    Some(pieces)
 }
 
-/// What TLC prints where an action leaves a variable with no value in the
-/// successor state it writes, before the variables it names.
-pub const UNSPECIFIED: &str = "Successor state is not completely specified";
+/// The parameters `body` fills `template` with, by their number, where it
+/// fits it: each text of the template in its place, each parameter what lies
+/// between them, up to the next text's first place, and the last parameter
+/// the rest. A newline TLC ends a message with is no part of either.
+fn filled(template: &str, body: &str) -> Option<BTreeMap<usize, String>> {
+    let pieces = pieces(template.trim_end_matches('\n'))?;
+    let body = body.trim_end_matches('\n');
+    let mut at = 0;
+    let mut found = BTreeMap::new();
+    for (place, piece) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Text(text) => {
+                if !body[at..].starts_with(text) {
+                    return None;
+                }
+                at += text.len();
+            }
+            Piece::Parameter(number) => {
+                let end = match pieces.get(place + 1) {
+                    Some(Piece::Text(text)) => at + body[at..].find(text)?,
+                    Some(Piece::Parameter(_)) => return None,
+                    None => body.len(),
+                };
+                found.insert(*number, body[at..end].to_string());
+                at = end;
+            }
+        }
+    }
+    (at == body.len()).then_some(found)
+}
 
-/// The variables TLC names unassigned where an action leaves a successor
-/// state with no value for them ("Successor state is not completely
-/// specified by action ... The following variables are not defined: a, b.",
-/// as the pinned TLC's `tlc2.output.MP` words it; 1.7.4 said "not
-/// assigned"), in its order; None where it names no such state.
+/// The code and the class a line that opens a message names, where it is
+/// one.
+fn opened(line: &str) -> Option<(u32, u8)> {
+    let (code, class) = line
+        .trim()
+        .strip_prefix(STARTMSG)?
+        .strip_suffix(DELIM)?
+        .trim()
+        .split_once(':')?;
+    Some((code.parse().ok()?, class.parse().ok()?))
+}
+
+/// The code a line that closes a message names, where it is one.
+fn closed(line: &str) -> Option<u32> {
+    line.trim()
+        .strip_prefix(ENDMSG)?
+        .strip_suffix(DELIM)?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// The lines of `output`, each frame that opens or closes a message on a
+/// line of its own: TLC begins a message on a new line, but a print of
+/// another thread, or of Java, may have left the line open.
+fn lines_of(output: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for line in output.lines() {
+        let mut rest = line;
+        while let Some(at) = [STARTMSG, ENDMSG]
+            .iter()
+            .filter_map(|frame| {
+                rest.match_indices(frame)
+                    .map(|(at, _)| at)
+                    .find(|at| *at > 0)
+            })
+            .min()
+        {
+            lines.push(&rest[..at]);
+            rest = &rest[at..];
+        }
+        lines.push(rest);
+    }
+    lines
+}
+
+/// The messages TLC printed in its tool mode, in the order it began them. A
+/// message opened inside another is a message of its own, whose lines are
+/// its own; a line outside every message is none, and so is a message never
+/// closed, or one opened inside another that closed first.
+pub fn messages(output: &str) -> Vec<Message> {
+    let mut found: Vec<Option<Message>> = Vec::new();
+    // The messages open, outermost first: each one's place and its lines.
+    let mut open: Vec<(usize, Vec<&str>)> = Vec::new();
+    for line in lines_of(output) {
+        if let Some((code, class)) = opened(line) {
+            open.push((found.len(), Vec::new()));
+            found.push(Some(Message {
+                code,
+                class,
+                body: String::new(),
+            }));
+            continue;
+        }
+        let closing = closed(line).and_then(|code| {
+            open.iter().rposition(|(place, _)| {
+                found[*place]
+                    .as_ref()
+                    .is_some_and(|message| message.code == code)
+            })
+        });
+        if let Some(at) = closing {
+            for (place, _) in open.drain(at + 1..) {
+                found[place] = None;
+            }
+            let (place, lines) = open.pop().expect("the message closed is open");
+            if let Some(message) = found[place].as_mut() {
+                message.body = lines.join("\n");
+            }
+            continue;
+        }
+        if let Some((_, lines)) = open.last_mut() {
+            lines.push(line);
+        }
+    }
+    for (place, _) in open {
+        found[place] = None;
+    }
+    found.into_iter().flatten().collect()
+}
+
+/// What TLC printed in its tool mode as it prints it outside that mode, each
+/// message opened by its class ([`Message::plain`]) and its frames gone: the
+/// form a report shows a person, and the form SANY's report, which carries no
+/// code, is read in ([`sany_report`]). A message never closed is shown as
+/// its lines; a text with no message is itself.
+pub fn plain(output: &str) -> String {
+    if !output.contains(STARTMSG) {
+        return output.to_string();
+    }
+    let mut shown: Vec<String> = Vec::new();
+    // The messages open, outermost first: each one's code, class and lines.
+    let mut open: Vec<(u32, u8, Vec<String>)> = Vec::new();
+    for line in lines_of(output) {
+        if let Some((code, class)) = opened(line) {
+            open.push((code, class, Vec::new()));
+            continue;
+        }
+        let closing =
+            closed(line).and_then(|code| open.iter().rposition(|(began, ..)| *began == code));
+        let text = match closing {
+            Some(at) => {
+                let inner: Vec<String> = open
+                    .drain(at + 1..)
+                    .flat_map(|(_, _, lines)| lines)
+                    .collect();
+                let (code, class, mut lines) = open.pop().expect("the message closed is open");
+                lines.extend(inner);
+                Message {
+                    code,
+                    class,
+                    body: lines.join("\n"),
+                }
+                .plain()
+            }
+            None => line.to_string(),
+        };
+        match open.last_mut() {
+            Some((_, _, lines)) => lines.push(text),
+            None => shown.push(text),
+        }
+    }
+    shown.extend(open.into_iter().flat_map(|(_, _, lines)| lines));
+    let mut text = shown.join("\n");
+    if output.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+/// A count TLC printed, its digits grouped by commas or not.
+fn count_of(text: &str) -> Option<u64> {
+    text.trim().replace(',', "").parse().ok()
+}
+
+/// The last count of distinct states TLC reported: of its counts at the end
+/// of a search (`STATS`, `STATS_DFID`) or as it goes (`PROGRESS_STATS`).
+pub fn distinct_states(output: &str) -> Option<u64> {
+    messages(output)
+        .iter()
+        .rev()
+        .filter(|m| {
+            matches!(
+                m.code,
+                code::STATS | code::STATS_DFID | code::PROGRESS_STATS
+            )
+        })
+        .find_map(|m| {
+            let at = if m.code == code::PROGRESS_STATS { 3 } else { 2 };
+            count_of(&m.param(at)?)
+        })
+}
+
+/// The last depth of a complete search TLC reported (`SEARCH_DEPTH`),
+/// which it reports after a search that explored every reachable state. TLC
+/// numbers an initial state 1 and a state first reached by a step from a
+/// state of depth n with n + 1, so every reachable state is the last of a
+/// behaviour from an initial state of at most N - 1 steps.
+pub fn search_depth(output: &str) -> Option<u64> {
+    messages(output)
+        .iter()
+        .rev()
+        .filter(|m| m.code == code::SEARCH_DEPTH)
+        .find_map(|m| count_of(&m.param(1)?))
+}
+
+/// The invariants TLC reported violated, by a behaviour or by an initial
+/// state, in order.
+pub fn violated_invariants(output: &str) -> Vec<String> {
+    messages(output)
+        .iter()
+        .filter(|m| {
+            matches!(
+                m.code,
+                code::INVARIANT_VIOLATED_BEHAVIOR | code::INVARIANT_VIOLATED_INITIAL
+            )
+        })
+        .filter_map(|m| m.param(1))
+        .map(|name| name.trim().to_string())
+        .collect()
+}
+
+/// The first violation TLC reported of an invariant, a property or a
+/// deadlock, as it words it, to show; None where it reported none.
+pub fn violation(output: &str) -> Option<String> {
+    messages(output)
+        .iter()
+        .find(|m| {
+            matches!(
+                m.code,
+                code::INVARIANT_VIOLATED_BEHAVIOR
+                    | code::INVARIANT_VIOLATED_INITIAL
+                    | code::ACTION_PROPERTY_VIOLATED_BEHAVIOR
+                    | code::PROPERTY_VIOLATED_INITIAL
+                    | code::TEMPORAL_PROPERTY_VIOLATED
+                    | code::DEADLOCK_REACHED
+            )
+        })
+        .map(|m| m.body.lines().next().unwrap_or_default().trim().to_string())
+}
+
+/// The variables TLC named unassigned where an action left a successor state
+/// with no value for them (`STATE_NOT_COMPLETELY_SPECIFIED_NEXT`), in its
+/// order, none where it named none; None where it reported no such state, or
+/// a message of that code that fits no template of it.
 pub fn unassigned_variables(output: &str) -> Option<Vec<String>> {
-    let at = output.find(UNSPECIFIED)?;
-    let (_, after) = output[at..].split_once("not defined:")?;
-    let line = after.lines().next().unwrap_or_default();
+    let message = messages(output)
+        .into_iter()
+        .find(|m| m.code == code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT)?;
+    let params = message.params()?;
     Some(
-        line.trim()
-            .trim_end_matches('.')
+        params
+            .get(&3)
+            .map(String::as_str)
+            .unwrap_or_default()
             .split(',')
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -326,6 +758,7 @@ pub fn reported(output: &str, count: usize) -> String {
     if let Some(refused) = sany_report(output) {
         return refused;
     }
+    let output = plain(output);
     let lines: Vec<&str> = output.lines().collect();
     let tail = lines.len().saturating_sub(count);
     let mut shown: Vec<&str> = Vec::new();
@@ -382,6 +815,9 @@ const SANY_SEMANTIC_PROCESSING: &str = "Semantic processing of module ";
 /// `Could not parse module`, and `Error: Parsing or semantic analysis
 /// failed.`) are left out: they say only that SANY refused a module.
 pub fn sany_report(output: &str) -> Option<String> {
+    // SANY prints no message of TLC's, so no code says what it refused: its
+    // report is read as it words it, in the plain form (docs/adr/0217, D6).
+    let output = plain(output);
     let lines: Vec<&str> = output.lines().collect();
     let (at, semantic) = lines.iter().enumerate().find_map(|(at, line)| {
         if line.contains(SANY_PARSE_ERROR) {
@@ -914,13 +1350,24 @@ fn answer(
 }
 
 /// Whether TLC's output says its virtual machine ran out of memory: TLC's own
-/// report of it, or the virtual machine's error.
+/// report of it, by its code, or the virtual machine's `OutOfMemoryError`
+/// where it was thrown past TLC's handler, which prints no message of TLC and
+/// so has no code: there the name of the error is read (docs/adr/0217, D6).
 fn ran_out_of_memory(output: &str) -> bool {
-    output.contains("Java ran out of memory") || output.contains("java.lang.OutOfMemoryError")
+    messages(output).iter().any(|m| {
+        matches!(
+            m.code,
+            code::SYSTEM_OUT_OF_MEMORY
+                | code::SYSTEM_OUT_OF_MEMORY_TOO_MANY_INIT
+                | code::SYSTEM_OUT_OF_MEMORY_LIVENESS
+        )
+    }) || output.contains("java.lang.OutOfMemoryError")
 }
 
 /// The command of `run`, in the directory `work` it was staged in.
 ///
+/// `-tool` asks for TLC's tool mode, in which each message it prints carries
+/// its code, which the answer is read by ([`messages`]).
 /// `-fp` and `-seed` are [`FINGERPRINT_POLYNOMIAL`] and [`SEED`], so a run
 /// on any machine searches its state graph in one order.
 /// `-workers` is the count the judge was given, and
@@ -958,6 +1405,7 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
         .arg("-cp")
         .arg(run.tools.jar)
         .arg("tlc2.TLC")
+        .arg("-tool")
         .args(["-workers", workers.as_str()])
         .args(["-fp", FINGERPRINT_POLYNOMIAL.to_string().as_str()])
         .args(["-seed", SEED.to_string().as_str()])
@@ -1107,6 +1555,129 @@ pub fn parse_judged(status: i32, output: &str) -> Option<String> {
         "SANY refused it, ending {status}: {}",
         said.join("; ")
     ))
+}
+
+/// What the pinned TLC prints in its tool mode, built for the tests of the
+/// judges that read it: each message framed with its code and its class, its
+/// text as `tlc2.output.MP` words it.
+#[cfg(test)]
+pub(crate) mod said {
+    use super::{code, CLASS_ERROR, CLASS_NONE, CLASS_STATE, DELIM, ENDMSG, STARTMSG};
+
+    /// The message of `code` and `class` whose text is `body`, framed.
+    pub(crate) fn message(code: u32, class: u8, body: &str) -> String {
+        format!("{STARTMSG}{code}:{class} {DELIM}\n{body}\n{ENDMSG}{code} {DELIM}\n")
+    }
+
+    /// The counts of states at the end of a search.
+    pub(crate) fn stats(generated: u64, distinct: u64, left: u64) -> String {
+        message(
+            code::STATS,
+            CLASS_NONE,
+            &format!(
+                "{generated} states generated, {distinct} distinct states found, {left} states \
+                 left on queue."
+            ),
+        )
+    }
+
+    /// A search that found no error, and its counts.
+    pub(crate) fn held(generated: u64, distinct: u64) -> String {
+        format!(
+            "{}{}",
+            message(
+                code::SUCCESS,
+                CLASS_NONE,
+                "Model checking completed. No error has been found.\n  Estimates of the \
+                 probability that TLC did not check all reachable states\n  because two distinct \
+                 states had the same fingerprint:\n  calculated (optimistic):  val = 0.0"
+            ),
+            stats(generated, distinct, 0)
+        )
+    }
+
+    /// The depth of a complete search.
+    pub(crate) fn depth(depth: u64) -> String {
+        message(
+            code::SEARCH_DEPTH,
+            CLASS_NONE,
+            &format!("The depth of the complete state graph search is {depth}."),
+        )
+    }
+
+    /// An invariant a behaviour violates.
+    pub(crate) fn invariant_violated(name: &str) -> String {
+        message(
+            code::INVARIANT_VIOLATED_BEHAVIOR,
+            CLASS_ERROR,
+            &format!("Invariant {name} is violated."),
+        )
+    }
+
+    /// An invariant the initial state `state` violates.
+    pub(crate) fn invariant_violated_initially(name: &str, state: &str) -> String {
+        message(
+            code::INVARIANT_VIOLATED_INITIAL,
+            CLASS_ERROR,
+            &format!("Invariant {name} is violated by the initial state:\n{state}"),
+        )
+    }
+
+    /// An action property a behaviour violates.
+    pub(crate) fn action_property_violated(name: &str) -> String {
+        message(
+            code::ACTION_PROPERTY_VIOLATED_BEHAVIOR,
+            CLASS_ERROR,
+            &format!("Action property {name} is violated."),
+        )
+    }
+
+    /// Temporal properties a behaviour violates, which TLC does not name.
+    pub(crate) fn temporal_violated() -> String {
+        message(
+            code::TEMPORAL_PROPERTY_VIOLATED,
+            CLASS_ERROR,
+            "Temporal properties were violated.\n",
+        )
+    }
+
+    /// What opens the behaviour of a violation.
+    pub(crate) fn behaviour_follows() -> String {
+        message(
+            code::BEHAVIOR_UP_TO_THIS_POINT,
+            CLASS_ERROR,
+            "The behavior up to this point is:",
+        )
+    }
+
+    /// The state numbered `number`, reached as `header` says (`<Initial
+    /// predicate>` for the first), its variables the `/\ name = value`
+    /// lines `variables`.
+    pub(crate) fn state(number: usize, header: &str, variables: &str) -> String {
+        message(
+            code::STATE_PRINT2,
+            CLASS_STATE,
+            &format!("{number}: {header}\n{variables}\n"),
+        )
+    }
+
+    /// The behaviour stuttering for ever after the state numbered `number`.
+    pub(crate) fn stuttering(number: usize) -> String {
+        message(
+            code::STATE_PRINT3,
+            CLASS_STATE,
+            &format!("{number}: Stuttering"),
+        )
+    }
+
+    /// A cycle back to the state numbered `number`, closed by `header`.
+    pub(crate) fn back_to(number: usize, header: &str) -> String {
+        message(
+            code::BACK_TO_STATE,
+            CLASS_STATE,
+            &format!("{number}: Back to state: {header}\n"),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1628,6 +2199,38 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert!(heap < class_path, "{args:?}");
     }
 
+    /// Turns red if a run of TLC is not asked for its tool mode, the one in
+    /// which every message it prints carries its code ([`messages`]), or is
+    /// asked for it as an option of the virtual machine.
+    #[test]
+    fn tlc_is_run_in_its_tool_mode() {
+        let run = Run {
+            tools: Tools {
+                java: Path::new("/opt/jre/bin/java"),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            write_graph: false,
+        };
+        let built = java_command(&run, Path::new("."));
+        let args: Vec<String> = built
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let class = args.iter().position(|arg| arg == "tlc2.TLC");
+        let tool = args.iter().position(|arg| arg == "-tool");
+        assert!(tool.is_some() && class < tool, "{args:?}");
+    }
+
     /// Turns red if a run that ran out of memory is read as an answer, whose
     /// status a judge would take for a verdict, or is reported as a tool
     /// that is missing, which a consumer may skip.
@@ -1636,9 +2239,16 @@ Finished in 00s at (2026-12-05 02:30:00)";
         use crate::forge::diagnostic::ToDiagnostics;
 
         let memory = Memory::of_total(4096);
-        let liveness = "Checking temporal properties for the current state space\n\
-                        Error: Java ran out of memory during liveness checking.\n";
-        let refused = match answer(1, LIVENESS, liveness.to_string(), None, memory) {
+        let liveness = format!(
+            "Checking temporal properties for the current state space\n{}",
+            said::message(
+                code::SYSTEM_OUT_OF_MEMORY_LIVENESS,
+                CLASS_ERROR,
+                "Java ran out of memory during liveness checking.  Running Java with a larger \
+                 memory\nallocation pool (heap) may fix this."
+            )
+        );
+        let refused = match answer(1, LIVENESS, liveness, None, memory) {
             Err(refused) => refused,
             Ok(answered) => panic!("an answer of status {}", answered.status),
         };
@@ -1663,15 +2273,23 @@ Finished in 00s at (2026-12-05 02:30:00)";
             answer(2, -1, thrown.to_string(), None, memory),
             Err(FormalError::OutOfMemory { .. })
         ));
-        let held = answer(
-            3,
-            HOLDS,
-            "Model checking completed. No error has been found.".to_string(),
-            None,
-            memory,
-        )
-        .expect("a run that ended is an answer");
+        let held = answer(3, HOLDS, said::held(9, 5), None, memory)
+            .expect("a run that ended is an answer");
         assert_eq!((held.run, held.status), (3, HOLDS));
+        // The code decides, not the words: TLC's own report of memory it ran
+        // out of, under any wording, is no answer, and its words outside a
+        // message of that code are none.
+        let reworded = said::message(code::SYSTEM_OUT_OF_MEMORY, CLASS_ERROR, "Heap exhausted.");
+        assert!(matches!(
+            answer(4, -1, reworded, None, memory),
+            Err(FormalError::OutOfMemory { .. })
+        ));
+        let quoted = said::message(
+            code::INVARIANT_VIOLATED_BEHAVIOR,
+            CLASS_ERROR,
+            "Invariant Java ran out of memory is violated.",
+        );
+        assert!(answer(5, SAFETY, quoted, None, memory).is_ok());
     }
 
     #[test]
@@ -1849,12 +2467,43 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_ne!(first, second, "two runs are given one directory");
     }
 
+    /// Turns red if a count is read of another message than TLC's counts of
+    /// states, of words outside a message, of other than the last count, or
+    /// of digits grouped by commas as anything but their number.
     #[test]
     fn the_last_count_of_distinct_states_is_read() {
-        assert_eq!(distinct_states("7 distinct states found"), Some(7));
+        let progress = said::message(
+            code::PROGRESS_STATS,
+            CLASS_NONE,
+            "Progress(2) at 2026-12-10 02:00:00: 12 states generated (720 s/min), 3 distinct \
+             states found (180 ds/min), 1 states left on queue.",
+        );
+        assert_eq!(distinct_states(&progress), Some(3));
         assert_eq!(
-            distinct_states("Progress: 3 distinct states found\n12 states generated, 9 distinct states found, 0 states left on queue."),
+            distinct_states(&format!("{progress}{}", said::stats(12, 9, 0))),
             Some(9)
+        );
+        assert_eq!(
+            distinct_states(&said::stats(1_234_567, 1_000_000, 0).replace("1000000", "1,000,000")),
+            Some(1_000_000)
+        );
+        let depth_first = said::message(
+            code::STATS_DFID,
+            CLASS_NONE,
+            "40 states generated, 17 distinct states found.",
+        );
+        assert_eq!(distinct_states(&depth_first), Some(17));
+        assert_eq!(
+            distinct_states(
+                "12 states generated, 9 distinct states found, 0 states left on queue."
+            ),
+            None,
+            "words outside a message are no count"
+        );
+        assert_eq!(
+            distinct_states(&said::message(code::STATS, CLASS_NONE, "9 distinct states")),
+            None,
+            "a message of the code in no form of it is no count"
         );
         assert_eq!(distinct_states("nothing"), None);
     }
@@ -1864,36 +2513,42 @@ Finished in 00s at (2026-12-05 02:30:00)";
     /// if the digits of another count are taken for it.
     #[test]
     fn the_depth_of_the_complete_search_is_read() {
-        let held = "Model checking completed. No error has been found.\n\
-                    40 states generated, 17 distinct states found, 0 states left on queue.\n\
-                    The depth of the complete state graph search is 9.\n\
-                    The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).\n\
-                    Finished in 01s";
-        assert_eq!(search_depth(held), Some(9));
-        assert_eq!(
-            search_depth("The depth of the complete state graph search is 1."),
-            Some(1)
+        let held = format!(
+            "{}{}{}Finished in 01s\n",
+            said::held(40, 17),
+            said::depth(9),
+            said::message(
+                2268,
+                CLASS_NONE,
+                "The average outdegree of the complete state graph is 1 (minimum is 0, the \
+                 maximum 3 and the 95th percentile is 2)."
+            )
         );
+        assert_eq!(search_depth(&held), Some(9));
+        assert_eq!(search_depth(&said::depth(1)), Some(1));
         assert_eq!(
-            search_depth(
-                "The depth of the complete state graph search is 3.\n\
-                 The depth of the complete state graph search is 12."
-            ),
+            search_depth(&format!("{}{}", said::depth(3), said::depth(12))),
             Some(12)
         );
+        assert_eq!(search_depth(&said::stats(40, 17, 0)), None);
         assert_eq!(
-            search_depth("40 states generated, 17 distinct states found, 0 states left on queue."),
+            search_depth(&said::message(
+                code::SEARCH_DEPTH,
+                CLASS_NONE,
+                "The depth of the complete state graph search is ."
+            )),
             None
         );
         assert_eq!(
-            search_depth("The depth of the complete state graph search is ."),
-            None
+            search_depth("The depth of the complete state graph search is 9."),
+            None,
+            "words outside a message are no depth"
         );
         assert_eq!(search_depth("nothing"), None);
         let answer = Answer {
             run: 1,
             status: HOLDS,
-            output: held.to_string(),
+            output: held,
             graph: None,
         };
         assert_eq!(
@@ -1902,42 +2557,177 @@ Finished in 00s at (2026-12-05 02:30:00)";
         );
     }
 
+    /// Turns red if an invariant is read of words outside a message of a
+    /// violated invariant, of another code's message, or of a message of the
+    /// code that fits no form of it; or one TLC names is lost or reordered.
     #[test]
     fn the_violated_invariants_are_read_in_order() {
         assert_eq!(
-            violated_invariants("Error: Invariant Safe is violated."),
+            violated_invariants(&said::invariant_violated("Safe")),
             vec!["Safe".to_string()]
         );
         assert_eq!(
-            violated_invariants("Invariant Other is violated. Invariant Safe is violated."),
+            violated_invariants(&format!(
+                "{}{}",
+                said::invariant_violated_initially("Other", "/\\ x = 0\n"),
+                said::invariant_violated("Safe")
+            )),
             vec!["Other", "Safe"]
         );
-        assert!(violated_invariants("Invariant Safe holds").is_empty());
+        assert!(violated_invariants("Error: Invariant Safe is violated.").is_empty());
+        assert!(violated_invariants(&said::action_property_violated("Safe")).is_empty());
+        assert!(violated_invariants(&said::message(
+            code::INVARIANT_VIOLATED_BEHAVIOR,
+            CLASS_ERROR,
+            "The invariant Safe was broken."
+        ))
+        .is_empty());
+    }
+
+    /// TLC 1.8 words a violated action property otherwise than 1.7.4 did;
+    /// the violation is read by its code whatever the words. Turns red if a
+    /// violation is read of words outside a message, or the message of a
+    /// violation is not read as one.
+    #[test]
+    fn a_violation_is_read_by_its_code_and_not_its_words() {
+        let reworded = said::message(
+            code::ACTION_PROPERTY_VIOLATED_BEHAVIOR,
+            CLASS_ERROR,
+            "Action property line 3, col 1 to line 3, col 20 of module M is violated.",
+        );
+        assert_eq!(
+            violation(&reworded).as_deref(),
+            Some("Action property line 3, col 1 to line 3, col 20 of module M is violated.")
+        );
+        assert_eq!(
+            violation(&format!(
+                "{}{}",
+                said::stats(3, 2, 0),
+                said::temporal_violated()
+            ))
+            .as_deref(),
+            Some("Temporal properties were violated.")
+        );
+        assert_eq!(
+            violation("Error: Temporal properties were violated.\nError: Invariant S is violated."),
+            None
+        );
+        assert_eq!(violation(&said::held(4, 4)), None);
+    }
+
+    /// Turns red if a message is lost where TLC left a line open before it,
+    /// a message opened inside another takes the other's lines or loses its
+    /// own, or a message never closed is read.
+    #[test]
+    fn the_messages_are_read_by_their_frames() {
+        let inner = said::message(code::STATE_PRINT3, CLASS_STATE, "2: Stuttering");
+        let nested = format!(
+            "{STARTMSG}{}:{CLASS_ERROR} {DELIM}\nTemporal properties were violated.\n{inner}{ENDMSG}{} {DELIM}\n",
+            code::TEMPORAL_PROPERTY_VIOLATED,
+            code::TEMPORAL_PROPERTY_VIOLATED
+        );
+        let read = messages(&format!("Progress: half a line{nested}"));
+        assert_eq!(
+            read,
+            vec![
+                Message {
+                    code: code::TEMPORAL_PROPERTY_VIOLATED,
+                    class: CLASS_ERROR,
+                    body: "Temporal properties were violated.".to_string(),
+                },
+                Message {
+                    code: code::STATE_PRINT3,
+                    class: CLASS_STATE,
+                    body: "2: Stuttering".to_string(),
+                },
+            ]
+        );
+        let unclosed = format!(
+            "{STARTMSG}{}:{CLASS_ERROR} {DELIM}\nInvariant Safe is violated.\n",
+            code::INVARIANT_VIOLATED_BEHAVIOR
+        );
+        assert!(messages(&unclosed).is_empty());
+        assert!(violated_invariants(&unclosed).is_empty());
+    }
+
+    /// Turns red if the plain form of TLC's output loses a line outside the
+    /// messages, opens a message otherwise than its class opens it outside
+    /// the tool mode, keeps a frame, or words a cycle's return otherwise than
+    /// TLC does outside that mode; or if a report of a violation read in the
+    /// tool mode shows less of it than one read of the plain form.
+    #[test]
+    fn the_plain_form_is_what_tlc_prints_outside_its_tool_mode() {
+        let output = format!(
+            "Starting...\n{}{}{}{}{}",
+            said::invariant_violated("Safe"),
+            said::behaviour_follows(),
+            said::state(1, "<Initial predicate>", "/\\ x = 0"),
+            said::back_to(1, "<Next line 3, col 1 to line 3, col 9 of module M>"),
+            said::stats(3, 2, 0)
+        );
+        assert_eq!(
+            plain(&output),
+            "Starting...\n\
+             Error: Invariant Safe is violated.\n\
+             Error: The behavior up to this point is:\n\
+             State 1: <Initial predicate>\n/\\ x = 0\n\n\
+             Back to state 1: <Next line 3, col 1 to line 3, col 9 of module M>\n\
+             3 states generated, 2 distinct states found, 0 states left on queue.\n"
+        );
+        assert_eq!(plain("no message\n"), "no message\n");
+        let shown = reported(&output, 2);
+        assert!(
+            shown.contains("Error: Invariant Safe is violated."),
+            "{shown}"
+        );
+        assert!(!shown.contains(DELIM), "{shown}");
     }
 
     /// Turns red if a variable TLC names unassigned is not read, or one is
     /// read where TLC names no successor state it could not complete.
     #[test]
     fn the_unassigned_variables_are_read_in_order() {
+        let unspecified = |body: &str| {
+            said::message(code::STATE_NOT_COMPLETELY_SPECIFIED_NEXT, CLASS_ERROR, body)
+        };
         assert_eq!(
-            unassigned_variables(
-                "Error: Successor state is not completely specified by action Tx of the \
-                 next-state relation. The following variable is not defined: state.\n\
-                 Error: The behavior up to this point is:"
-            ),
+            unassigned_variables(&format!(
+                "{}{}",
+                unspecified(
+                    "Successor state is not completely specified by action Tx of the next-state \
+                     relation. The following variable is not defined: state.\n"
+                ),
+                said::behaviour_follows()
+            )),
             Some(vec!["state".to_string()])
+        );
+        assert_eq!(
+            unassigned_variables(&unspecified(
+                "Successor state is not completely specified by the next-state action. The \
+                 following variables are not defined: state, world.\n"
+            )),
+            Some(vec!["state".to_string(), "world".to_string()])
+        );
+        assert_eq!(
+            unassigned_variables(&unspecified(
+                "Successor state is not completely specified by the next-state action.\n"
+            )),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            unassigned_variables(&unspecified("A successor state lacks state.")),
+            None,
+            "a message of the code in no form of it names nothing"
         );
         assert_eq!(
             unassigned_variables(
                 "Error: Successor state is not completely specified by the next-state action. \
-                 The following variables are not defined: state, world.\n"
+                 The following variable is not defined: state.\n"
             ),
-            Some(vec!["state".to_string(), "world".to_string()])
+            None,
+            "words outside a message name nothing"
         );
-        assert_eq!(
-            unassigned_variables("Model checking completed. No error has been found."),
-            None
-        );
+        assert_eq!(unassigned_variables(&said::held(4, 4)), None);
     }
 
     /// Turns red if a state's line of the graph is read past its label's
@@ -2112,6 +2902,85 @@ Finished in 00s at (2026-12-05 02:30:00)";
             })
         }));
         assert!(panicked.is_err(), "the reader's panic is lost");
+    }
+
+    /// A counter of two variables that counts `x` to 3 and stays there:
+    /// `Small` holds of every state, `Tiny` not of the third, and the action
+    /// property `Twice` not of the first step.
+    const CODES: &str = "---- MODULE Codes ----\nEXTENDS Naturals\nVARIABLES x, y\n\
+                         vars == <<x, y>>\nInit == x = 0 /\\ y = 0\n\
+                         Next == x' = (IF x < 3 THEN x + 1 ELSE 3) /\\ y' = y\n\
+                         Spec == Init /\\ [][Next]_vars\nSmall == x <= 3\nTiny == x < 2\n\
+                         Twice == [][x' = x + 2]_vars\n====\n";
+
+    /// docs/adr/0217, D5: the pinned TLC, run as every run is, is read by
+    /// the codes of its messages: the counts and the depth of a search that
+    /// holds, the invariant a run violates and the behaviour that violates
+    /// it, and an action property violated, which TLC 1.8 words otherwise
+    /// than 1.7.4 did. Turns red if the pinned TLC is not run in its tool
+    /// mode, prints a message this judge reads under another code or in
+    /// another form than its template, or the plain form keeps a frame. The
+    /// gate formal-models runs it by name with `--ignored`, where the pinned
+    /// tools are (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn the_pinned_tlc_is_read_by_the_codes_of_its_messages() {
+        let admitted =
+            Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
+        let sources = WorkDir::new("test-codes").expect("a working directory");
+        std::fs::write(sources.path().join("Codes.tla"), CODES).expect("the module is written");
+        let resources = Resources {
+            workers: NonZeroUsize::MIN,
+            memory: Memory::of_total(2048),
+        };
+        let ran = |config: &str| {
+            run(&Run {
+                tools: admitted.tools(),
+                sources: sources.path(),
+                module: "Codes",
+                config_name: "Codes.cfg",
+                config_text: config,
+                extra: &[],
+                resources,
+                write_graph: false,
+            })
+            .expect("TLC answers")
+        };
+        let held = ran("INIT Init\nNEXT Next\nINVARIANT Small\n");
+        assert_eq!(held.status, HOLDS, "{}", held.output);
+        assert_eq!(
+            (held.distinct_states(), held.search_depth()),
+            (Some(4), Some(4)),
+            "{}",
+            held.output
+        );
+        let broken = ran("INIT Init\nNEXT Next\nINVARIANT Tiny\n");
+        assert_eq!(broken.status, SAFETY, "{}", broken.output);
+        assert_eq!(
+            violated_invariants(&broken.output),
+            ["Tiny"],
+            "{}",
+            broken.output
+        );
+        let behaviour = crate::formal::behaviour::read(&broken.output).expect("a behaviour");
+        assert_eq!(behaviour.states.len(), 3, "{}", broken.output);
+        assert_eq!(behaviour.states[0].action, None);
+        assert_eq!(behaviour.states[2].action.as_deref(), Some("Next"));
+        assert_eq!(
+            behaviour.states[2].variables.get("x").map(String::as_str),
+            Some("2")
+        );
+        let action = ran("SPECIFICATION Spec\nPROPERTY Twice\n");
+        assert_eq!(action.status, LIVENESS, "{}", action.output);
+        assert!(
+            messages(&action.output)
+                .iter()
+                .any(|m| m.code == code::ACTION_PROPERTY_VIOLATED_BEHAVIOR),
+            "{}",
+            action.output
+        );
+        assert!(violation(&action.output).is_some(), "{}", action.output);
+        assert!(!plain(&action.output).contains(DELIM), "{}", action.output);
     }
 
     /// A dial that counts to 3 and stays there.

@@ -172,6 +172,7 @@ pub(crate) fn decide<'a, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::tlc::said;
 
     /// A run's answer: its status and what it printed.
     fn answer(run: usize, status: i32, output: &str) -> tlc::Answer {
@@ -263,8 +264,8 @@ mod tests {
                         .collect(),
                 );
                 Ok(match runs.len() {
-                    1 => answer(1, tlc::SAFETY, "Error: Invariant Guarantee1 is violated.\n"),
-                    2 => answer(2, tlc::SAFETY, "Error: Invariant WithinMost is violated.\n"),
+                    1 => answer(1, tlc::SAFETY, &said::invariant_violated("Guarantee1")),
+                    2 => answer(2, tlc::SAFETY, &said::invariant_violated("WithinMost")),
                     _ => answer(3, tlc::HOLDS, ""),
                 })
             },
