@@ -21,24 +21,30 @@
 # the certificate authorities; the signed index checks what is installed, and
 # the `No system certificates available` apt says then is that step's), and
 # the toolchain by its release and SHA-256. A fetch of the archive is tried
-# again and watched, its caches are mounted and a cache of the archives is used as that
-# file says ("A package archive that fails to answer", "A cache of the package
-# archives"). Rust, sccache and the rev-pinned
-# Mnemosyne build are handed in by the runner, as they are to every image.
+# again and watched, its caches are mounted and a cache of the archives is
+# used as that file says ("A package archive that fails to answer", "A cache of
+# the package archives"); the toolchain is fetched by its digest alone, through the cache
+# of fetched artifacts the build may be given, and installed with no network,
+# as that file says ("What the image fetches beside the packages"). Rust,
+# sccache and the rev-pinned Mnemosyne build are handed in by the runner, as
+# they are to every image.
 #
 # The release and the digest of its tarball are bx.toml's
 # `[platform.linux.tools.swift]` (the Ubuntu 24.04 one), written here again
 # because nothing outside this directory reaches the build;
 # `an-image-installs-the-releases-the-tree-pins` in the registry's self-test
 # holds the copy to that table.
-FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+ARG SWIFT_RELEASE=6.4.0
+ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
+
+FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS base
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG UBUNTU_SNAPSHOT=20261126T000000Z
 
-RUN [[ "$(dpkg --print-architecture)" == amd64 ]] \
+RUN --network=none [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
 # The snapshot as the one package source, a fetch that a failing answer does
@@ -96,22 +102,33 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         bash ca-certificates curl xz-utils python3 build-essential \
         libxml2 libclang-dev
 
+# The toolchain's archive, fetched by its digest and nothing else
+# (fetch_by_digest.sh); the image copies nothing of this stage.
+FROM base AS fetched
+
+ARG SWIFT_RELEASE
+ARG SWIFT_SHA256
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch "${SWIFT_SHA256}" \
+        "https://download.swift.org/swift-${SWIFT_RELEASE}-release/ubuntu2404/swift-${SWIFT_RELEASE}-RELEASE/swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
+        /fetched/swift.tar.gz
+
+FROM base
+
 # The Swift toolchain: swift.org's tarball of the release bx.toml pins for
-# Ubuntu 24.04, refused before it is unpacked unless its SHA-256 is the one
-# bx.toml carries, and refused after unless it names itself by the tag the
-# gates look for (`sce_swift_pin_tag` in scripts/lib/swift_pin.sh: 6.4.0
-# answers `swift-6.4-RELEASE`). The gates find it on PATH (`sce_gate_require_swift` in
+# Ubuntu 24.04, fetched only as the bytes of the SHA-256 bx.toml carries, and
+# refused unless it names itself by the tag the gates look for
+# (`sce_swift_pin_tag` in scripts/lib/swift_pin.sh: 6.4.0 answers
+# `swift-6.4-RELEASE`). The gates find it on PATH (`sce_gate_require_swift` in
 # scripts/gates/lib.sh takes the `swift` on PATH when it prints the pinned
 # tag).
-ARG SWIFT_RELEASE=6.4.0
-ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
-RUN archive="swift-${SWIFT_RELEASE}-RELEASE-ubuntu24.04.tar.gz" \
-    && curl -fsSL --retry 3 --retry-all-errors -o "/tmp/${archive}" \
-        "https://download.swift.org/swift-${SWIFT_RELEASE}-release/ubuntu2404/swift-${SWIFT_RELEASE}-RELEASE/${archive}" \
-    && echo "${SWIFT_SHA256}  /tmp/${archive}" | sha256sum --check --strict - \
-    && mkdir -p /opt/swift \
-    && tar -xzf "/tmp/${archive}" -C /opt/swift --strip-components=1 \
-    && rm "/tmp/${archive}" \
+ARG SWIFT_RELEASE
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /opt/swift \
+    && tar -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
     && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null
 
 ENV PATH=/opt/swift/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

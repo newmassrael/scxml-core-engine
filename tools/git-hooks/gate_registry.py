@@ -55,9 +55,11 @@ import os
 import pathlib
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import types
+import urllib.parse
 from pathlib import Path
 
 
@@ -1124,14 +1126,16 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # (`a-lane-of-a-gate-in-an-image-pulls-it`).
 #
 # A rebuild of one context yields the same packages (D3): the base image named
-# by digest, the package archive read from a dated snapshot, and each
-# downloaded toolchain by its release and checksum
-# (`a-gate-image-is-pinned`). A release a script or bx.toml pins already is
-# written in the Containerfile again, since nothing outside the context reaches
-# the build, and `an-image-installs-the-releases-the-tree-pins` holds every
-# such copy to its source. `IMAGES_NOT_YET_PINNED` names an image that does
-# not yet name its base and archive so, with the reason, and is refused once
-# the image does.
+# by digest and the package archive read from a dated snapshot alone
+# (`a-gate-image-is-pinned`), and every other input named by the SHA-256 of
+# its bytes, fetched by that digest in instructions that do nothing else, and
+# read by the others with no network
+# (`a-gate-image-fetches-only-what-it-names-by-digest`, docs/adr/0215 D6). A
+# release a script or bx.toml pins already is written in the Containerfile
+# again, since nothing outside the context reaches the build, and
+# `an-image-installs-the-releases-the-tree-pins` holds every such copy to its
+# source. `IMAGES_NOT_YET_PINNED` names an image that does not yet name its
+# base and archive so, with the reason, and is refused once the image does.
 #
 # The image starts from an environment of its own, so what a lane sets for the
 # gate crosses by name: the variables its entry names in `container_env`
@@ -1303,20 +1307,27 @@ GATE_IMAGE_ACTION = "./.github/actions/gate-image"
 GATE_IMAGE_PERMISSION = "packages: write"
 
 # What `a-gate-image-is-pinned` reads: a `FROM` that names its base by digest,
-# and the dated snapshot an image that installs packages reads them from.
+# and the package sources an image that installs packages writes, each a dated
+# snapshot of an archive: the URL with the `ARG` that dates it, which the file
+# declares with a date. The image removes the sources its base came with before
+# its first fetch, so those are the only ones apt reads.
 IMAGE_BASE_BY_DIGEST = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$", re.I)
-IMAGE_INSTALLS_PACKAGES = re.compile(r"\bapt-get\b.*\binstall\b|\bapt\s+install\b")
-IMAGE_SNAPSHOT = re.compile(r"^ARG\s+UBUNTU_SNAPSHOT=\d{8}T\d{6}Z\s*$", re.M)
-IMAGE_SNAPSHOT_SOURCE = "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}"
+IMAGE_INSTALLS_PACKAGES = re.compile(r"\b(?:apt-get|sce_apt)\b.*\binstall\b|\bapt\s+install\b")
+IMAGE_SNAPSHOT_SOURCES = {
+    "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}": "UBUNTU_SNAPSHOT",
+    "https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}": "DEBIAN_SNAPSHOT",
+    "https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}": "DEBIAN_SNAPSHOT",
+}
+IMAGE_SNAPSHOT_DATE = re.compile(r"^\d{8}T\d{6}Z$")
+IMAGE_SOURCE_URI = re.compile(
+    r"\bURIs:\s*([^\s'\"]+)"
+    r"|(?<![\w-])deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?([A-Za-z][A-Za-z0-9+.-]*://[^\s'\"]+)")
+IMAGE_BASE_SOURCES_REMOVED = ("rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources "
+                              "/etc/apt/sources.list.d/*.list")
 
 # An image that does not yet name its base by digest and its archive by date,
 # with why; refused once it does, so the list is no longer than what is true.
-IMAGES_NOT_YET_PINNED: dict[str, str] = {
-    "tools/interface-standard/Containerfile":
-        "cpp-interface-standard's GCC 15 image is built from the tag gcc:15.3.0 "
-        "and reads Debian's live archive; its gate keeps no verdict for that "
-        "reason (its entry's no_cache_reason) until the file names both",
-}
+IMAGES_NOT_YET_PINNED: dict[str, str] = {}
 
 
 def image_last_stage(code: str) -> list[str]:
@@ -1356,9 +1367,10 @@ def image_runs(text: str) -> list[str]:
 
 def image_pin_failures(path: str, text: str) -> list[str]:
     """What `a-gate-image-is-pinned` refuses in the Containerfile `text` at
-    `path`: a base not named by digest, packages read from an archive that is
-    not a dated snapshot, a download not checked against a checksum in the
-    same step, and a repository cloned without a commit checked out."""
+    `path`: a base not named by digest, and in an image that installs
+    packages, a package source that is not a dated snapshot or one whose date
+    the file does not declare, no source of its own, and the base image's
+    sources left in place for its first fetch to read."""
     failures: list[str] = []
     code = [line.strip() for line in text.splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -1377,20 +1389,30 @@ def image_pin_failures(path: str, text: str) -> list[str]:
             failures.append(f"{path} names its base {line!r} by a tag, which the "
                             f"registry can move; name it by its digest (@sha256:...)")
     runs = image_runs(text)
-    if any(IMAGE_INSTALLS_PACKAGES.search(run) for run in runs) and not (
-            IMAGE_SNAPSHOT.search(text) and IMAGE_SNAPSHOT_SOURCE in text):
-        failures.append(f"{path} installs packages from an archive that is not a "
-                        f"dated snapshot (ARG UBUNTU_SNAPSHOT and "
-                        f"{IMAGE_SNAPSHOT_SOURCE}), so a rebuild reads whatever "
-                        f"the archive holds that day")
-    for run in runs:
-        if re.search(r"\b(?:curl|wget)\s+-", run) and "sha256sum --check" not in run:
-            failures.append(f"{path} downloads in a step that checks no SHA-256: "
-                            f"{run[:90]!r}")
-        if re.search(r"\bgit\s+clone\b", run) \
-                and not re.search(r"\bcheckout\b|\brev-parse\s+HEAD\b", run):
-            failures.append(f"{path} clones a repository and neither checks out a "
-                            f"commit nor holds the clone to one: {run[:90]!r}")
+    if not any(IMAGE_INSTALLS_PACKAGES.search(run) for run in runs):
+        return failures
+    args = image_args(text)
+    sources = [found.group(1) or found.group(2)
+               for run in runs for found in IMAGE_SOURCE_URI.finditer(run)]
+    if not sources:
+        failures.append(f"{path} installs packages and writes no package source of "
+                        f"its own, so apt reads the base image's, which no date fixes")
+    for source in sources:
+        dated_by = IMAGE_SNAPSHOT_SOURCES.get(source)
+        if dated_by is None:
+            failures.append(f"{path} reads packages from {source}, which is not a dated "
+                            f"snapshot ({sorted(IMAGE_SNAPSHOT_SOURCES)}), so a rebuild "
+                            f"reads whatever the archive holds that day")
+        elif not IMAGE_SNAPSHOT_DATE.match(args.get(dated_by, "")):
+            failures.append(f"{path} reads {source} and declares no ARG {dated_by} "
+                            f"with a date (YYYYMMDDTHHMMSSZ)")
+    first = next(run for run in runs if re.search(r"\b(?:apt-get|sce_apt)\b", run))
+    fetch = re.search(r"\b(?:apt-get|sce_apt)\b", first)
+    removed = first.find(IMAGE_BASE_SOURCES_REMOVED)
+    if fetch is not None and not 0 <= removed < fetch.start():
+        failures.append(f"{path}: the first instruction that runs apt does not run "
+                        f"{IMAGE_BASE_SOURCES_REMOVED!r} before it fetches, so apt "
+                        f"reads the base image's own sources beside the snapshot")
     return failures
 
 
@@ -1634,7 +1656,7 @@ APT_DOCKER_CLEAN = "/etc/apt/apt.conf.d/docker-clean"
 # How `scripts/gate` hands a build the cache bx names: a secret, read from the
 # environment, never a build argument.
 APT_CACHE_SECRET = '--secret "id=apt-cache,env=BX_APT_CACHE"'
-PROXY_ARGUMENT = re.compile(r"^ARG\s+\S*(proxy|apt_cache)", re.IGNORECASE)
+PROXY_ARGUMENT = re.compile(r"^ARG\s+\S*(proxy|apt_cache|artifact_cache)", re.IGNORECASE)
 
 
 def containerfile_instructions(text: str) -> list[str]:
@@ -1709,6 +1731,185 @@ def apt_fetch_failures(text: str) -> list[str]:
         if line not in first or first.find(line) > fetch:
             failures.append(f"the first instruction that runs apt does not write "
                             f"{line} before it fetches: {why}")
+    return failures
+
+
+# What a Containerfile holds of what it fetches beside the packages
+# (tools/ci-images/host/Containerfile, "What the image fetches beside the
+# packages"; docs/adr/0215, D6). An instruction fetches through
+# `FETCH_HELPER` and does nothing else: it mounts `FETCH_RUN_MOUNTS` (and
+# binds a list of the context beside them at most), sources the helper, and
+# runs `sce_fetch <sha256> <https URL> <path>` and
+# `sce_fetch_list <list> <directory>` alone, each digest 64 hex digits
+# written in the file or an `ARG` that holds them, each list a file of the
+# context whose every line is `<sha256> <https URL>`. An instruction that
+# runs apt fetches through apt, which checks what it fetches against the
+# signed index; every other instruction runs with no network. No
+# instruction runs a program that fetches on its own (`DIRECT_FETCH`), and
+# a pip install reads no index.
+FETCH_HELPER = "fetch_by_digest.sh"
+FETCH_RUN_MOUNTS = (
+    "--mount=type=tmpfs,target=/run/sce-fetch",
+    f"--mount=type=bind,source={FETCH_HELPER},target=/run/sce-fetch/{FETCH_HELPER}",
+    "--mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache")
+FETCH_SOURCE = f"source /run/sce-fetch/{FETCH_HELPER}"
+FETCH_LIST_MOUNT = re.compile(r"^--mount=type=bind,source=([A-Za-z0-9._-]+),"
+                              r"target=/run/sce-fetch/\1$")
+FETCH_CALL = re.compile(r"^sce_fetch\s+(\"[^\"]*\"|\S+)\s+(\"[^\"]*\"|\S+)\s+(\"[^\"]*\"|\S+)$")
+FETCH_LIST_CALL = re.compile(r"^sce_fetch_list\s+/run/sce-fetch/([A-Za-z0-9._-]+)\s+(\S+)$")
+FETCH_DIGEST_ARG = re.compile(r"^\$\{?([A-Z][A-Z0-9_]*)\}?$")
+FETCH_LIST_LINE = re.compile(r"^[0-9a-f]{64} https://\S+$")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+NO_NETWORK = "--network=none"
+DIRECT_FETCH = re.compile(
+    r"\b(?:curl|wget|aria2c)\b|\bgit\s+(?:clone|fetch|pull|submodule|ls-remote|archive)\b"
+    r"|\brustup(?:-init)?\b|\bnpm\s+(?:install|ci|i|update)\b|\bnpx\b"
+    r"|\bcargo\s+(?:install|fetch|vendor|update)\b|\bgo\s+(?:get|install|mod\s+download)\b"
+    r"|\bgem\s+install\b|\bconda\b|\buv\s+(?:pip|sync|tool)\b")
+PIP_INSTALL = re.compile(r"\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b")
+# How `scripts/gate` hands a build the cache of fetched artifacts bx names.
+ARTIFACT_CACHE_SECRET = '--secret "id=artifact-cache,env=BX_ARTIFACT_CACHE"'
+
+
+def image_run_parts(instruction: str) -> tuple[list[str], list[str]]:
+    """A `RUN` instruction's flags (the words before its command that start
+    with `--`) and its command split at `&&`, each part stripped."""
+    words = instruction.split(None, 1)[1] if " " in instruction else ""
+    flags = []
+    rest = words
+    while rest.startswith("--"):
+        flag, _, rest = rest.partition(" ")
+        flags.append(flag)
+        rest = rest.lstrip()
+    return flags, [part.strip() for part in rest.split("&&")]
+
+
+def image_fetch_failures(text: str, context: dict[str, str] | None = None) -> list[str]:
+    """What `a-gate-image-fetches-only-what-it-names-by-digest` refuses in a
+    Containerfile, `context` being the text of the files beside it by name:
+    an instruction that runs a program that fetches on its own, a pip install
+    that reads an index, an instruction that fetches through `FETCH_HELPER`
+    without its mounts, with another mount, or with anything else to do, a
+    fetch of no 64-digit SHA-256 or of no https URL, a list that is not in the
+    context or has a line that is not `<sha256> <https URL>`, and any other
+    instruction but apt's with a network."""
+    context = context or {}
+    args = image_args(text)
+    failures: list[str] = []
+    for instruction in containerfile_instructions(text):
+        if not instruction.startswith("RUN "):
+            continue
+        shown = instruction[:70]
+        flags, parts = image_run_parts(instruction)
+        command = " && ".join(parts)
+        # The packages an apt line names are names, not commands: `curl` is one.
+        commands = " && ".join(part for part in parts
+                               if not re.match(r"(?:sce_apt|apt-get)\b", part))
+        direct = DIRECT_FETCH.search(commands)
+        if direct:
+            failures.append(f"{shown!r} runs a program that fetches on its own "
+                            f"({direct.group(0)!r}); fetch the input by its digest "
+                            f"with sce_fetch instead")
+        if PIP_INSTALL.search(command) and "--no-index" not in command:
+            failures.append(f"{shown!r} installs with pip from an index; install the "
+                            f"wheels fetched by their digests with --no-index")
+        apt = re.search(r"\b(?:apt-get|sce_apt)\b", command)
+        fetches = re.search(r"\bsce_fetch(?:_list)?\b", command)
+        if fetches:
+            mounts = [flag for flag in flags if flag.startswith("--mount=")]
+            if any(not flag.startswith("--mount=") for flag in flags):
+                failures.append(f"{shown!r} fetches and sets {flags}; a fetch runs "
+                                f"with the network and its mounts alone")
+            if not set(FETCH_RUN_MOUNTS) <= set(mounts):
+                failures.append(f"{shown!r} fetches without the mounts "
+                                f"{list(FETCH_RUN_MOUNTS)}")
+            lists = set()
+            for mount in set(mounts) - set(FETCH_RUN_MOUNTS):
+                bound = FETCH_LIST_MOUNT.match(mount)
+                if bound is None:
+                    failures.append(f"{shown!r} fetches with the mount {mount!r}, "
+                                    f"which binds no list of the context into "
+                                    f"/run/sce-fetch")
+                else:
+                    lists.add(bound.group(1))
+            if parts[0] != FETCH_SOURCE:
+                failures.append(f"{shown!r} fetches and does not start with "
+                                f"{FETCH_SOURCE!r}")
+            for part in parts[1:]:
+                call = FETCH_CALL.match(part)
+                listed = FETCH_LIST_CALL.match(part)
+                if call is not None:
+                    digest = call.group(1).strip('"')
+                    named = FETCH_DIGEST_ARG.match(digest)
+                    value = args.get(named.group(1), "") if named else digest
+                    if not SHA256_HEX.match(value):
+                        failures.append(f"{shown!r} fetches by {digest!r}, which is no "
+                                        f"SHA-256 of 64 hex digits written in the file")
+                    if not call.group(2).strip('"').startswith("https://"):
+                        failures.append(f"{shown!r} fetches {call.group(2)!r}, which is "
+                                        f"no https URL")
+                elif listed is not None:
+                    name = listed.group(1)
+                    if name not in lists:
+                        failures.append(f"{shown!r} fetches the list {name}, which it "
+                                        f"does not bind from the context")
+                    elif name not in context:
+                        failures.append(f"{shown!r} fetches the list {name}, which is "
+                                        f"not a file of the context")
+                    else:
+                        lines = [line for line in context[name].splitlines()
+                                 if line.strip() and not line.startswith("#")]
+                        wrong = [line for line in lines if not FETCH_LIST_LINE.match(line)]
+                        if not lines or wrong:
+                            failures.append(f"the list {name} has {len(wrong)} line(s) "
+                                            f"that are not <sha256> <https URL> (the "
+                                            f"first: {wrong[:1]!r}) among {len(lines)}")
+                else:
+                    failures.append(f"{shown!r} fetches and also runs {part[:50]!r}; an "
+                                    f"instruction that fetches does nothing else")
+        elif not apt and NO_NETWORK not in flags:
+            failures.append(f"{shown!r} runs with the network and fetches neither "
+                            f"through sce_fetch nor through apt; give it {NO_NETWORK}")
+        if apt and fetches:
+            failures.append(f"{shown!r} fetches through apt and through sce_fetch in "
+                            f"one instruction")
+        if not fetches and "://" in command and not apt:
+            failures.append(f"{shown!r} names a URL outside a fetch by digest")
+    return failures
+
+
+def image_wheel_failures(requirements: str, wheels: str) -> list[str]:
+    """What `a-gate-image-fetches-only-what-it-names-by-digest` refuses of an
+    image's Python environment: a wheel the requirements name by a digest that
+    the list of wheels to fetch does not hold, a wheel fetched that no
+    requirement names, and one whose file is not of the release its digest is
+    required at."""
+    failures: list[str] = []
+
+    def canonical(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    required = {digest: (canonical(name), version) for name, version, digest in re.findall(
+        r"^([A-Za-z0-9_.-]+)==(\S+)\s+\\\s*\n\s*--hash=sha256:([0-9a-f]{64})\s*$",
+        requirements, re.M)}
+    fetched = {}
+    for line in wheels.splitlines():
+        if line.strip() and not line.startswith("#"):
+            digest, _, url = line.partition(" ")
+            fetched[digest] = url.rsplit("/", 1)[-1]
+    if not required:
+        failures.append("the requirements name no wheel by its digest; the reader is broken")
+    for digest in sorted(set(required) - set(fetched)):
+        failures.append(f"{required[digest][0]}=={required[digest][1]} is required by "
+                        f"the digest {digest[:12]}..., which no wheel to fetch has")
+    for digest in sorted(set(fetched) - set(required)):
+        failures.append(f"the wheel {fetched[digest]} is fetched and no requirement names it")
+    for digest in sorted(set(fetched) & set(required)):
+        name, version = required[digest]
+        wheel = fetched[digest].split("-")
+        if len(wheel) < 3 or (canonical(wheel[0]), wheel[1]) != (name, version):
+            failures.append(f"the wheel {fetched[digest]} is fetched by the digest "
+                            f"{name}=={version} is required at")
     return failures
 
 
@@ -6690,27 +6891,38 @@ def self_test(repo_root: Path) -> int:
                 "that is not the pinned release's")
 
     # a-gate-image-is-pinned. Every image a gate runs in names its base by
-    # digest, reads its packages from a dated snapshot and checks every
-    # download against a checksum in the step that downloads it, so a rebuild
-    # of one context yields the same environment (docs/adr/0145, D3). An image
-    # in IMAGES_NOT_YET_PINNED is read the other way: once it is pinned, the
+    # digest and reads its packages from dated snapshots alone, its base's own
+    # sources removed first, so a rebuild of one context yields the same
+    # packages (docs/adr/0145, D3); what else it reads is held by
+    # `a-gate-image-fetches-only-what-it-names-by-digest`. An image in
+    # IMAGES_NOT_YET_PINNED is read the other way: once it is pinned, the
     # entry is stale. The fixture holds the reader to each refusal.
     cases += 1
     digest = "a" * 64
+    ubuntu_source = "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}"
     pinned_fixture = "\n".join([
-        f"FROM ubuntu:24.04@sha256:{digest}",
+        f"FROM ubuntu:24.04@sha256:{digest} AS base",
         "ARG UBUNTU_SNAPSHOT=20261126T000000Z",
-        f'RUN echo "{IMAGE_SNAPSHOT_SOURCE}" && apt-get install -y git',
-        "ARG X_SHA256=" + digest,
-        'RUN curl -fsSL -o /tmp/x "https://x" \\',
-        '    && echo "${X_SHA256}  /tmp/x" | sha256sum --check --strict -',
-        "RUN git clone https://x /opt/x && git -C /opt/x checkout --quiet abc"])
+        "ARG DEBIAN_SNAPSHOT=20261209T000000Z",
+        f"RUN {IMAGE_BASE_SOURCES_REMOVED} \\",
+        f"    && printf '%s\\n' 'Types: deb' \"URIs: {ubuntu_source}\" \\",
+        "        'Types: deb' \"URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}\" \\",
+        "        >/etc/apt/sources.list.d/snapshot.sources \\",
+        "    && sce_apt update && sce_apt install -y git",
+        "FROM base"])
     for label, text, want in (
             ("pinned", pinned_fixture, 0),
             ("a base by tag", pinned_fixture.replace(f"@sha256:{digest}", ""), 1),
-            ("a live archive", pinned_fixture.replace(IMAGE_SNAPSHOT_SOURCE, "http://archive"), 1),
-            ("an unchecked download", pinned_fixture.replace(" | sha256sum --check --strict -", ""), 1),
-            ("a clone of no commit", pinned_fixture.replace(" && git -C /opt/x checkout --quiet abc", ""), 1)):
+            ("a live archive", pinned_fixture.replace(ubuntu_source, "http://archive.ubuntu.com/ubuntu"), 1),
+            ("a one-line live archive", pinned_fixture.replace(
+                "'Types: deb' \"URIs:", "'deb http://deb.debian.org/debian trixie main' \"URIs:", 1), 1),
+            ("a snapshot of no date", pinned_fixture.replace("ARG DEBIAN_SNAPSHOT=20261209T000000Z",
+                                                             "ARG DEBIAN_SNAPSHOT=latest"), 1),
+            ("no source of its own", "\n".join(
+                line for line in pinned_fixture.splitlines() if "URIs:" not in line), 1),
+            ("the base's sources kept", pinned_fixture.replace(IMAGE_BASE_SOURCES_REMOVED, "true"), 1),
+            ("an install through apt-get", pinned_fixture.replace(
+                ubuntu_source, "http://archive.ubuntu.com/ubuntu").replace("sce_apt", "apt-get"), 1)):
         got = image_pin_failures("x/Containerfile", text)
         if len(got) != want:
             failures.append(f"image-pinned: the fixture {label} gave {len(got)} "
@@ -7285,6 +7497,203 @@ def self_test(repo_root: Path) -> int:
             if (got_status, got_calls) != (status, calls):
                 failures.append(f"image-watch: {label} ({command}) ended {got_status} "
                                 f"having run {got_calls}, not {status} having run {calls}")
+
+    # a-gate-image-fetches-only-what-it-names-by-digest. Every input of an
+    # image beside its packages is named by the SHA-256 of its bytes and
+    # fetched by that digest, through `FETCH_HELPER` and in instructions that
+    # do nothing else; every other instruction but apt's runs with no network,
+    # and none runs a program that fetches on its own, so what an image is
+    # built from is what its context names (docs/adr/0215, D6). Each image's
+    # copy of `FETCH_HELPER` is one file, the wheels it fetches are the ones
+    # its requirements hold by digest, and `scripts/gate`, when it builds,
+    # hands the cache of fetched artifacts bx names as a secret. The fixture
+    # holds the reader to each part an image could lose.
+    cases += 1
+    gi_fetchers = {}
+    for containerfile in image_files:
+        path = repo_root / containerfile
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        gi_context = {entry.name: entry.read_text(encoding="utf-8", errors="replace")
+                      for entry in path.parent.iterdir() if entry.is_file()}
+        failures.extend(f"image-fetch: {containerfile}: {f}"
+                        for f in image_fetch_failures(text, gi_context))
+        if re.search(r"\bsce_fetch(?:_list)?\b", "\n".join(containerfile_instructions(text))):
+            helper = path.parent / FETCH_HELPER
+            gi_fetchers[containerfile] = (helper.read_bytes() if helper.is_file() else None)
+        if "python-requirements.txt" in gi_context or "python-wheels.txt" in gi_context:
+            failures.extend(f"image-fetch: {containerfile}: {f}" for f in image_wheel_failures(
+                gi_context.get("python-requirements.txt", ""),
+                gi_context.get("python-wheels.txt", "")))
+    if not gi_fetchers or None in gi_fetchers.values() or len(set(gi_fetchers.values())) > 1:
+        failures.append(f"image-fetch: the copies of {FETCH_HELPER} beside the "
+                        f"Containerfiles that fetch are not one file: "
+                        f"{sorted(c for c, h in gi_fetchers.items() if h is None)} have none, "
+                        f"and {len(set(gi_fetchers.values()) - {None})} differ")
+    if gi_builds and (ARTIFACT_CACHE_SECRET not in gi_runner
+                      or not all('"${artifact_cache[@]}"' in line for line in gi_builds)):
+        failures.append(f"image-fetch: scripts/gate builds an image without handing it "
+                        f"the cache of fetched artifacts bx names ({ARTIFACT_CACHE_SECRET})")
+    gi_digest = "b" * 64
+    gi_fetch_mounts = " \\\n    ".join(FETCH_RUN_MOUNTS)
+    gi_fetch = (f"ARG X_SHA256={gi_digest}\n"
+                f"FROM ubuntu@sha256:{'0' * 64} AS base\n"
+                f"FROM base AS fetched\n"
+                f"ARG X_SHA256\n"
+                f"RUN {gi_fetch_mounts} \\\n"
+                f"    --mount=type=bind,source=list.txt,target=/run/sce-fetch/list.txt \\\n"
+                f"    {FETCH_SOURCE} \\\n"
+                f'    && sce_fetch "${{X_SHA256}}" "https://example.org/x.tar.gz" /fetched/x.tar.gz \\\n'
+                f"    && sce_fetch {gi_digest} https://example.org/y /fetched/y \\\n"
+                f"    && sce_fetch_list /run/sce-fetch/list.txt /fetched/wheels\n"
+                f"FROM base\n"
+                f"# RUN curl https://example.org is a comment\n"
+                f"RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \\\n"
+                f"    tar -xzf /fetched/x.tar.gz -C /opt \\\n"
+                f"    && python3 -m pip install --no-index --find-links /fetched/wheels -r r.txt\n")
+    gi_list = {"list.txt": f"# a comment\n{gi_digest} https://example.org/a-1.0-py3-none-any.whl\n"}
+    if image_fetch_failures(gi_fetch, gi_list):
+        failures.append(f"image-fetch: a Containerfile that fetches only by digest was "
+                        f"refused: {image_fetch_failures(gi_fetch, gi_list)}")
+    for label, broken, listed in (
+            ("a download by curl", gi_fetch.replace(
+                "tar -xzf /fetched/x.tar.gz -C /opt",
+                "curl -fsSL -o /tmp/x https://example.org/x && tar -xzf /tmp/x -C /opt"), gi_list),
+            ("a clone", gi_fetch.replace(
+                "tar -xzf /fetched/x.tar.gz -C /opt", "git clone /fetched/x /opt/x"), gi_list),
+            ("a pip install from an index", gi_fetch.replace("--no-index ", ""), gi_list),
+            ("an install with the network", gi_fetch.replace("--network=none ", ""), gi_list),
+            ("a URL outside a fetch", gi_fetch.replace(
+                "tar -xzf /fetched/x.tar.gz -C /opt", "echo https://example.org/x"), gi_list),
+            ("a fetch by a short digest", gi_fetch.replace(
+                f"sce_fetch {gi_digest} https://", "sce_fetch abc123 https://"), gi_list),
+            ("a fetch by an ARG of no digest", gi_fetch.replace(
+                f"ARG X_SHA256={gi_digest}", "ARG X_SHA256=latest"), gi_list),
+            ("a fetch by an ARG no file declares", gi_fetch.replace(
+                "${X_SHA256}", "${Y_SHA256}"), gi_list),
+            ("a fetch over http", gi_fetch.replace(
+                "https://example.org/y", "http://example.org/y"), gi_list),
+            ("a fetch that does more", gi_fetch.replace(
+                "/fetched/y \\", "/fetched/y && tar -xzf /fetched/y -C /opt \\"), gi_list),
+            ("a fetch without the cache's secret", gi_fetch.replace(
+                FETCH_RUN_MOUNTS[2] + " ", ""), gi_list),
+            ("a fetch without its helper", gi_fetch.replace(f"    {FETCH_SOURCE} \\\n    && ", "    "),
+             gi_list),
+            ("a fetch with another mount", gi_fetch.replace(
+                FETCH_RUN_MOUNTS[0], FETCH_RUN_MOUNTS[0] + " --mount=type=cache,target=/root/.cache"),
+             gi_list),
+            ("a fetch with the network set", gi_fetch.replace(
+                FETCH_RUN_MOUNTS[0], FETCH_RUN_MOUNTS[0] + " --network=host"), gi_list),
+            ("a list not in the context", gi_fetch, {}),
+            ("a list with a line of no digest",
+             gi_fetch, {"list.txt": "https://example.org/a-1.0-py3-none-any.whl\n"}),
+            ("an empty list", gi_fetch, {"list.txt": "# nothing\n"})):
+        if not image_fetch_failures(broken, listed):
+            failures.append(f"image-fetch: a Containerfile with {label} was taken")
+    gi_requirements = f"a==1.0 \\\n    --hash=sha256:{gi_digest}\n"
+    gi_wheels = f"{gi_digest} https://example.org/a-1.0-py3-none-any.whl\n"
+    if image_wheel_failures(gi_requirements, gi_wheels):
+        failures.append(f"image-fetch: wheels that match their requirements were refused: "
+                        f"{image_wheel_failures(gi_requirements, gi_wheels)}")
+    for label, requirements, wheels in (
+            ("a required wheel not fetched", gi_requirements, ""),
+            ("a fetched wheel not required", gi_requirements,
+             gi_wheels + f"{'c' * 64} https://example.org/b-1.0-py3-none-any.whl\n"),
+            ("a wheel of another release", gi_requirements,
+             gi_wheels.replace("a-1.0-", "a-2.0-")),
+            ("requirements the reader cannot read", "a==1.0\n", gi_wheels)):
+        if not image_wheel_failures(requirements, wheels):
+            failures.append(f"image-fetch: an environment with {label} was taken")
+
+    # the-fetch-asks-the-cache-first-and-keeps-only-the-named-bytes.
+    # `sce_fetch` (`FETCH_HELPER`) asks the cache it was given for the digest,
+    # with the origin's URL percent-encoded, then the origin, and keeps only the
+    # bytes of the digest named, so the cache can spare a fetch and cannot
+    # change an input. Run here over the helper as an image holds it, with a
+    # curl that answers as each scenario says and records what it was asked.
+    cases += 1
+    gi_fetch_helper = (next((repo_root / c).parent / FETCH_HELPER for c in sorted(gi_fetchers))
+                       if gi_fetchers else repo_root / "tools/ci-images/host" / FETCH_HELPER)
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_scratch = Path(scratch)
+        gi_curl = gi_scratch / "bin" / "curl"
+        gi_curl.parent.mkdir()
+        gi_curl.write_text(
+            "#!/bin/bash\n"
+            "out='' url=''\n"
+            "while (( $# )); do\n"
+            "    case \"$1\" in\n"
+            "        --output) out=\"$2\"; shift 2 ;;\n"
+            "        --retry | --connect-timeout | --speed-limit | --speed-time) shift 2 ;;\n"
+            "        -*) shift ;;\n"
+            "        *) url=\"$1\"; shift ;;\n"
+            "    esac\n"
+            "done\n"
+            "printf '%s\\n' \"$url\" >>\"$STUB_LOG\"\n"
+            "case \"$url\" in http://cache.test*) how=\"$STUB_CACHE\" ;; *) how=\"$STUB_ORIGIN\" ;; esac\n"
+            "case \"$how\" in\n"
+            "    good) printf 'payload\\n' >\"$out\" ;;\n"
+            "    other) printf 'other\\n' >\"$out\" ;;\n"
+            "    *) exit 7 ;;\n"
+            "esac\n", encoding="utf-8")
+        gi_curl.chmod(0o755)
+        gi_sha = hashlib.sha256(b"payload\n").hexdigest()
+        gi_origin = "https://example.org/dl/x%2By.tar.gz?v=1&w=a+b"
+        gi_asked = (f"http://cache.test:3142/sha256/{gi_sha}?url="
+                    + urllib.parse.quote(gi_origin, safe=""))
+
+        def gi_fetch_run(cache, origin, secret, command):
+            log = gi_scratch / "log"
+            log.unlink(missing_ok=True)
+            secret_file = gi_scratch / "secret"
+            secret_file.unlink(missing_ok=True)
+            if secret is not None:
+                secret_file.write_text(secret, encoding="utf-8")
+            shutil.rmtree(gi_scratch / "out", ignore_errors=True)
+            env = {**os.environ, "PATH": f"{gi_curl.parent}:{os.environ.get('PATH', '')}",
+                   "STUB_LOG": str(log), "STUB_CACHE": cache, "STUB_ORIGIN": origin,
+                   "SCE_FETCH_SECRET": str(secret_file)}
+            done = subprocess.run(
+                ["bash", "-c", f'set -euo pipefail; source "$1"; cd "$2"; {command}', "bash",
+                 str(gi_fetch_helper), str(gi_scratch)], env=env, capture_output=True,
+                text=True, timeout=120, check=False)
+            asked = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            kept = sorted(str(p.relative_to(gi_scratch)) for p in (gi_scratch / "out").rglob("*")
+                          if p.is_file())
+            held = [(gi_scratch / k).read_bytes() for k in kept]
+            return done.returncode, asked, kept, held
+
+        gi_one = f"sce_fetch {gi_sha} '{gi_origin}' out/x"
+        gi_cache = "http://cache.test:3142/\n"
+        gi_good = [b"payload\n"]
+        for label, cache, origin, secret, command, want in (
+                ("a cache that holds it", "good", "down", gi_cache, gi_one,
+                 (0, [gi_asked], ["out/x"], gi_good)),
+                ("a cache that is down", "down", "good", gi_cache, gi_one,
+                 (0, [gi_asked, gi_origin], ["out/x"], gi_good)),
+                ("a cache that gives other bytes", "other", "good", gi_cache, gi_one,
+                 (0, [gi_asked, gi_origin], ["out/x"], gi_good)),
+                ("no cache", "good", "good", None, gi_one, (0, [gi_origin], ["out/x"], gi_good)),
+                ("a secret that is no address", "good", "good", "not an address\n", gi_one,
+                 (0, [gi_origin], ["out/x"], gi_good)),
+                ("an origin that gives other bytes", "down", "other", gi_cache, gi_one,
+                 (1, [gi_asked, gi_origin], [], [])),
+                ("a digest of 12 digits", "good", "good", None,
+                 f"sce_fetch {gi_sha[:12]} '{gi_origin}' out/x", (2, [], [], [])),
+                ("an origin over http", "good", "good", None,
+                 f"sce_fetch {gi_sha} http://example.org/x out/x", (2, [], [], [])),
+                ("a list", "good", "good", None,
+                 f"printf '# a comment\\n{gi_sha} https://example.org/a.whl\\n"
+                 f"{gi_sha} https://example.org/b.whl\\n' >list && sce_fetch_list list out",
+                 (0, ["https://example.org/a.whl", "https://example.org/b.whl"],
+                  ["out/a.whl", "out/b.whl"], gi_good * 2)),
+                ("a list with a line of three words", "good", "good", None,
+                 f"printf '{gi_sha} https://example.org/a.whl x\\n' >list && sce_fetch_list list out",
+                 (2, [], [], []))):
+            got = gi_fetch_run(cache, origin, secret, command)
+            if got != want:
+                failures.append(f"image-fetch-run: {label}: got {got!r}, not {want!r}")
 
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "

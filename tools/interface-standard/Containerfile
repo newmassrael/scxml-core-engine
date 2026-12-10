@@ -14,7 +14,24 @@
 # `<cstdint>` through `<string>` at C++17 while still doing so at C++20. The
 # newest libstdc++ is the one that drops such includes first, so the gate runs
 # the newest GCC, pinned so that a new release moves the measurement only when
-# someone moves the pin. The image is Debian with GCC 15 in /usr/local.
+# someone moves the pin. The image is Debian with GCC 15 in /usr/local: the
+# official gcc:15.3.0, named by the digest of the index Docker Hub served for
+# that tag on 2026-12-10 (Debian 13, trixie, its packages as of 2026-12-05).
+#
+# ## What makes a rebuild the same image (D3)
+#
+# As tools/ci-images/host/Containerfile says for its own: the base by digest,
+# and the packages from a dated snapshot, here of Debian's archive
+# (snapshot.debian.org) at a time after the base image's own packages were
+# installed, so that what apt adds is never older than what the base holds.
+# Its signed indexes carry a Valid-Until a dated snapshot outlives, so the
+# source does not check it (`Check-Valid-Until: no`, as snapshot.debian.org
+# documents); the signature and every hash it gives are checked as always. The
+# archive's failing answers are fetched through and its caches mounted, a cache
+# of the archives is used when the build is given one ("A package archive that
+# fails to answer", "A cache of the package archives"), and the one wheel this
+# image installs is fetched by its digest and installed with no network ("What
+# the image fetches beside the packages").
 #
 # ## What the configure needs beside it
 #
@@ -45,15 +62,15 @@
 # header that needs one of them is reported by name as NOT MEASURED, which is
 # neither a pass nor a failure. The floors the gate holds are set below what
 # such an image measures.
-FROM gcc:15.3.0
+FROM gcc:15.3.0@sha256:6b6ba0e5e405237d3cd0924b5bc4f3c401ab8138fd28052eceee21871d15b60c AS base
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
-# The package archive as tools/ci-images/host/Containerfile reads its own ("A
-# package archive that fails to answer", "A cache of the package archives"):
-# a fetch tried again through the archive's failing answers, the package caches
-# and the logs mounted out of the layers, and a cache of the archives used
-# when the build is given one.
+ARG DEBIAN_FRONTEND=noninteractive
+ARG DEBIAN_SNAPSHOT=20261209T000000Z
+
+# The snapshot as the one package source, and a fetch that a failing answer
+# does not end, as tools/ci-images/host/Containerfile reads its own archive.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
@@ -61,13 +78,29 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
     source /run/sce-apt/apt_through_cache.sh \
-    && rm -f /etc/apt/apt.conf.d/docker-clean \
+    && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+        /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' \
         'Acquire::Retries "10";' \
         'Acquire::Retries::Delay "false";' \
         'Acquire::http::Timeout "120";' \
         'Acquire::https::Timeout "120";' \
         >/etc/apt/apt.conf.d/80-retries \
+    && printf '%s\n' \
+        'Types: deb' \
+        "URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+        'Suites: trixie trixie-updates' \
+        'Components: main' \
+        'Check-Valid-Until: no' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+        '' \
+        'Types: deb' \
+        "URIs: https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+        'Suites: trixie-security' \
+        'Components: main' \
+        'Check-Valid-Until: no' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+        >/etc/apt/sources.list.d/snapshot.sources \
     && sce_apt_through_cache \
     && sce_apt update \
     && sce_apt install -y --no-install-recommends \
@@ -85,8 +118,28 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libxml2-dev \
         libclang-dev
 
-RUN python3 -m venv /opt/clang-format-19 \
-    && /opt/clang-format-19/bin/pip install --no-cache-dir clang-format==19.1.7
+# The wheel of clang-format below, fetched by its digest and nothing else
+# (fetch_by_digest.sh); the image copies nothing of this stage.
+FROM base AS fetched
+
+RUN --mount=type=tmpfs,target=/run/sce-fetch \
+    --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
+    --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    --mount=type=bind,source=python-wheels.txt,target=/run/sce-fetch/python-wheels.txt \
+    source /run/sce-fetch/fetch_by_digest.sh \
+    && sce_fetch_list /run/sce-fetch/python-wheels.txt /fetched/wheels
+
+FROM base
+
+# clang-format 19 from its wheel (python-requirements.txt), installed from the
+# wheel fetched above with no index and no network.
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=bind,source=python-requirements.txt,target=/run/sce-python/requirements.txt \
+    python3 -m venv /opt/clang-format-19 \
+    && /opt/clang-format-19/bin/pip install --no-cache-dir --disable-pip-version-check \
+        --no-index --find-links /fetched/wheels \
+        --require-hashes --only-binary :all: -r /run/sce-python/requirements.txt \
+    && /opt/clang-format-19/bin/clang-format --version | grep -F "clang-format version 19.1.7" >/dev/null
 
 ENV PATH=/opt/clang-format-19/bin:$PATH \
     CC=gcc \

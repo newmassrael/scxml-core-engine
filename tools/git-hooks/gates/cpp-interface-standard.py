@@ -59,19 +59,18 @@
     # The verdict is GCC 15's: its libstdc++ is the one that drops a
     # transitive include first. So the gate runs in one image wherever it
     # runs, the hosted lane, a build machine or a workstation alike: the
-    # runner builds `container` (gcc:15.3.0 and what the configure needs)
-    # and runs `scripts/gate cpp-interface-standard` inside it, generator
-    # build included (see "Gates that run in an image"). A machine's own
-    # GCC never judges it. A build machine takes the unit only where its
-    # run account has a rootless Docker (`needs`).
+    # image of `container` (gcc:15.3.0 by its digest, and what the configure
+    # needs from a dated snapshot of Debian's archive) runs
+    # `scripts/gate cpp-interface-standard`, generator build included (see
+    # "Gates that run in an image"). A machine's own GCC never judges it. A
+    # build machine takes the unit only where its run account has a rootless
+    # Docker (`needs`). The image is a function of its tracked context, so the
+    # verdict is one of the tree and is kept.
     "container": "tools/interface-standard/Containerfile",
     "needs": ["docker"],
-    "cache": False,
-    "no_cache_reason": "the image is built from a tag (gcc:15.3.0) and the "
-                       "Debian archive, and neither is fixed by the tree: "
-                       "a rebuilt image can carry another compiler patch "
-                       "or package, and the verdict moves with them",
+    "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,
