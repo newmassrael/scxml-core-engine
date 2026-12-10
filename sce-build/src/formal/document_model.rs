@@ -4024,7 +4024,9 @@ fn texts_held(
         None => condition,
     };
     // The texts each element of the sequence at `path` holds, appended in
-    // the sequence's order: `inner` those of the element `item` names.
+    // the sequence's order: `inner` those of the element `item` names. Its
+    // step names its accumulator once, so it is Apalache's fold itself and no
+    // strict one of Values.tla's (docs/adr/0115, D15, "Labelled by the alias").
     let folded = |item: &str, inner: &[(Option<String>, Texts)]| {
         let texts = format!("held_texts{depth}");
         Texts::Many(format!(
@@ -14173,6 +14175,137 @@ topology:
         strings.replace_all(&text, "\"\"").into_owned()
     }
 
+    /// docs/adr/0115, D15, "Labelled by the alias": every fold of the
+    /// semantics gives its step the value of the folds before it once, so
+    /// where TLC keeps no value it evaluates (under a prime) a fold of n
+    /// passes whose step reads its accumulator k times costs no k^n. Apalache's
+    /// `Repeat` and `ApaFoldSeqLeft` are called by their own names only in
+    /// Values.tla's `RepeatStrict` and `FoldSeqLeftStrict`, whose step names
+    /// its accumulator once and gives the step it wraps the value as `@`; and
+    /// in DocumentTables.tla's `StructureOf`, which a module of a document
+    /// defines its structure by, a constant TLC evaluates once before it
+    /// explores and never under a prime. Turns red if a fold of the semantics
+    /// calls Apalache's directly anywhere else, or if a strict fold's step
+    /// reads its accumulator a second time.
+    #[test]
+    fn every_fold_step_reads_its_accumulator_once() {
+        let raw = regex::Regex::new(r"(?:^|[^A-Za-z0-9_])(?:Repeat|ApaFoldSeqLeft)\(")
+            .expect("a pattern");
+        let top = regex::Regex::new(
+            r"(?m)^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*==",
+        )
+        .expect("a pattern");
+        let lambda =
+            regex::Regex::new(r"LAMBDA\s+([A-Za-z_][A-Za-z0-9_]*)\s*,").expect("a pattern");
+        let allowed = [
+            ("Values", "RepeatStrict"),
+            ("Values", "FoldSeqLeftStrict"),
+            ("DocumentTables", "StructureOf"),
+        ];
+        let mut seen: BTreeSet<(&str, String)> = BTreeSet::new();
+        for (module, text) in SEMANTICS_MODULES {
+            let code = code_of_module(text);
+            let tops: Vec<(usize, String)> = top
+                .captures_iter(&code)
+                .map(|found| (found.get(0).expect("a match").start(), found[1].to_string()))
+                .collect();
+            for call in raw.find_iter(&code) {
+                let within = tops
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at <= call.start())
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_default();
+                assert!(
+                    allowed.contains(&(module, within.as_str())),
+                    "{module}.tla calls {:?} in {within}, not through Values.tla's strict folds",
+                    call.as_str()
+                );
+                seen.insert((module, within));
+            }
+        }
+        let expected: BTreeSet<(&str, String)> = allowed
+            .iter()
+            .map(|(module, name)| (*module, name.to_string()))
+            .collect();
+        assert_eq!(seen, expected);
+        let (_, values) = SEMANTICS_MODULES
+            .iter()
+            .find(|(module, _)| *module == "Values")
+            .expect("Values.tla");
+        let code = code_of_module(values);
+        for strict in ["RepeatStrict", "FoldSeqLeftStrict"] {
+            let start = code
+                .find(&format!("\n{strict}("))
+                .unwrap_or_else(|| panic!("{strict} in Values.tla"));
+            let rest = &code[start + 1..];
+            let end = top
+                .find_iter(rest)
+                .nth(1)
+                .map_or(rest.len(), |next| next.start());
+            let definition = &rest[..end];
+            let held = &lambda.captures(definition).expect("a step of its own")[1];
+            let named = regex::Regex::new(&format!(r"\b{held}\b"))
+                .expect("a pattern")
+                .find_iter(definition)
+                .count();
+            assert_eq!(
+                named, 2,
+                "{strict} names {held} once past its LAMBDA:\n{definition}"
+            );
+            assert!(
+                definition.contains(&format!("[{held} EXCEPT !.value = StrictStep(@, ")),
+                "{definition}"
+            );
+        }
+    }
+
+    /// docs/adr/0115, D15, "Labelled by the alias": a block is a chain of
+    /// Effects.tla's `Then`, one a statement, so `Then` reads the effect of
+    /// the statements before it once, by the record whose `@` it gives
+    /// `ThenRead`, which runs the statement once and gives its effect as a
+    /// value as well. Turns red if `Then` names its effect a second time, or
+    /// `ThenRead` runs the statement in more than one place.
+    #[test]
+    fn a_block_reads_the_effect_before_each_statement_once() {
+        let top = regex::Regex::new(
+            r"(?m)^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*==",
+        )
+        .expect("a pattern");
+        let (_, effects) = SEMANTICS_MODULES
+            .iter()
+            .find(|(module, _)| *module == "Effects")
+            .expect("Effects.tla");
+        let code = code_of_module(effects);
+        let definition = |name: &str| -> String {
+            let start = code
+                .find(&format!("\n{name}("))
+                .unwrap_or_else(|| panic!("{name} in Effects.tla"));
+            let rest = &code[start + 1..];
+            let end = top
+                .find_iter(rest)
+                .nth(1)
+                .map_or(rest.len(), |next| next.start());
+            rest[..end].to_string()
+        };
+        let then = definition("Then");
+        let named = regex::Regex::new(r"\be\b")
+            .expect("a pattern")
+            .find_iter(&then)
+            .count();
+        assert_eq!(named, 2, "{then}");
+        assert!(
+            then.contains("[[value |-> e] EXCEPT !.value = ThenRead(@, S)].value"),
+            "{then}"
+        );
+        let read = definition("ThenRead");
+        assert_eq!(read.matches("S(").count(), 2, "{read}");
+        assert!(
+            read.contains("[[value |-> S(e.data)] EXCEPT !.value = ComposedEffect(e, @)].value"),
+            "{read}"
+        );
+    }
+
     /// The name of every definition of a module's code, a LET's among them.
     fn definitions_of(code: &str) -> Vec<String> {
         let definition = regex::Regex::new(
@@ -16829,7 +16962,7 @@ topology:
             "{}",
             written.text
         );
-        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft"] {
+        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft", "FoldSeqLeftStrict"] {
             assert!(!written.flat.contains(word), "{word} in\n{}", written.flat);
         }
     }

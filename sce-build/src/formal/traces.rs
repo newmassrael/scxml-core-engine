@@ -955,7 +955,7 @@ TraceHostCalls(traceCalls) ==
     LET \* @type: (Seq($call), $call) => Seq($call);
         TraceKeptHost(traceKept, traceCall) ==
             IF VariantTag(traceCall) {sent} THEN traceKept ELSE Append(traceKept, traceCall)
-    IN ApaFoldSeqLeft(TraceKeptHost, <<>>, traceCalls)
+    IN FoldSeqLeftStrict(TraceKeptHost, <<>>, traceCalls)
 
 "#
             ),
@@ -1002,12 +1002,12 @@ TraceRow(f) ==
     IF f[2] + 1 <= Len(TransitionsOf(f[1])) THEN TransitionsOf(f[1])[f[2] + 1] ELSE 0
 
 \* The rows of the transitions a step names, in order: a fold, which TLC and
-\* Apalache both read.
+\* Apalache both read, as every fold of a model is, Values.tla's strict one.
 \* @type: Seq(<<Str, Int>>) => Seq(Int);
 TraceRows(fs) ==
     LET \* @type: (Seq(Int), <<Str, Int>>) => Seq(Int);
         Row(rows, f) == Append(rows, TraceRow(f))
-    IN ApaFoldSeqLeft(Row, <<>>, fs)
+    IN FoldSeqLeftStrict(Row, <<>>, fs)
 
 \* @type: {STEP_TYPE} => {SAID_TYPE};
 TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> s.entered]
@@ -3712,7 +3712,7 @@ mod tests {
         // Apalache reads the module as TLC does: no recursion, the cursor typed.
         assert!(!module.contains("RECURSIVE"), "{module}");
         assert!(
-            module.contains("    IN ApaFoldSeqLeft(Row, <<>>, fs)\n"),
+            module.contains("    IN FoldSeqLeftStrict(Row, <<>>, fs)\n"),
             "{module}"
         );
         assert!(
@@ -3814,7 +3814,7 @@ mod tests {
                  \\* @type: (Seq($call), $call) => Seq($call);\n        \
                  TraceKeptHost(traceKept, traceCall) ==\n            IF VariantTag(traceCall) = \
                  \"Send\" THEN traceKept ELSE Append(traceKept, traceCall)\n    IN \
-                 ApaFoldSeqLeft(TraceKeptHost, <<>>, traceCalls)\n"
+                 FoldSeqLeftStrict(TraceKeptHost, <<>>, traceCalls)\n"
             ),
             "{module}"
         );

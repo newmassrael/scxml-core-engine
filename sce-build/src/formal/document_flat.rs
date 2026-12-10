@@ -3456,6 +3456,7 @@ mod tests {
             .join("\n");
         for word in [
             "ApaFoldSeqLeft",
+            "FoldSeqLeftStrict",
             "ApaFoldSet",
             "CHOOSE",
             "RECURSIVE",
@@ -3479,6 +3480,7 @@ mod tests {
                 .join("\n");
             for word in [
                 "ApaFoldSeqLeft",
+                "FoldSeqLeftStrict",
                 "ApaFoldSet",
                 "SelectSeq",
                 "CHOOSE",
