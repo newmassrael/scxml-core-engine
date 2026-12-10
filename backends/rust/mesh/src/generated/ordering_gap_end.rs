@@ -21,7 +21,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xd0b5bbe315f34cac;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn ordering_gap_end(
     pending: &[ordering_slot::OrderingSlotPayload],
     next: u64,

@@ -19,7 +19,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x3993d914fee9c41e;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn retry_exhausted(
     attempts: u32,
     max_retries: u32,

@@ -21,7 +21,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x6f74251d767a0747;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn dedup_holds(
     window: &[envelope_id::EnvelopeIdPayload],
     id: envelope_id::EnvelopeIdPayload,

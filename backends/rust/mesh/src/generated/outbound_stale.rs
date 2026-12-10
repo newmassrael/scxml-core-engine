@@ -19,7 +19,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xf2dc9b546278dd4f;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn outbound_stale(
     enqueued_at_ms: i64,
     now: i64,

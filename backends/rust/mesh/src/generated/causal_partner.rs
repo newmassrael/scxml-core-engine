@@ -23,7 +23,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x34c5035ff4721200;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn causal_partner<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     members: &[envelope_id::EnvelopeIdPayload],
     own: envelope_id::EnvelopeIdPayload,

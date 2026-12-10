@@ -25,7 +25,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x1cf3d573ab92fc9e;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     members: u32,
     known: &[causal_known::CausalKnownPayload],

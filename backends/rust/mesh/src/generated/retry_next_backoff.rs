@@ -19,7 +19,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0x2e0fe61249733536;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn retry_next_backoff(
     prev_ms: i64,
     multiplier: f64,

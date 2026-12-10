@@ -23,7 +23,6 @@ pub const SCE_DOCUMENT_DIGEST: u64 = 0xc8f9914986633098;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
-#[inline]
 pub fn ordering_hold<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     pending: &[ordering_slot::OrderingSlotPayload],
     seq: u64,
