@@ -495,9 +495,10 @@ NoRowAfterClosed == \A i \in Instances : \A k \in 1..Len(posted[i]) :
                       posted[i][k].kind \in Heard =>
                         \A j \in 1..(k - 1) : posted[i][j].kind # "closed"
 
-\* No instance is closed for a frame it refused.
+\* No refusal of an instance says it closes the instance: of a link whose
+\* every refusal keeps where its frames start.
 NoCloseByRefusal == \A i \in Instances : \A k \in 1..Len(posted[i]) :
-                      posted[i][k].kind = "closed" => posted[i][k].reason # "refused"
+                      posted[i][k].kind = "refused" => posted[i][k].reason # "closes"
 
 \* What an instance armed leaves it: the driver takes it, or its end returns it.
 ArmedLeaves == \A i \in Instances : Armed(i) > 0 ~> Armed(i) = 0

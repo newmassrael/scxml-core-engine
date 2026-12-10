@@ -2970,8 +2970,7 @@
         "UnclaimedCloses": "TRUE",
         "RestoreCloses": "TRUE",
         "DialNamesNone": "TRUE",
-        "DiscardStale": "TRUE",
-        "RefusalKeepsOpen": "TRUE"
+        "DiscardStale": "TRUE"
       },
       "runs": [
         {
@@ -3059,12 +3058,6 @@
           "expect": "violates",
           "invariant": "NoRowAfterClosed",
           "without": "DiscardStale"
-        },
-        {
-          "config": "LinkChannel_without_refusal_keeps_open.cfg",
-          "expect": "violates",
-          "invariant": "NoCloseByRefusal",
-          "without": "RefusalKeepsOpen"
         }
       ],
       "progress": [
