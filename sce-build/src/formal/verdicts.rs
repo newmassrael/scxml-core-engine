@@ -3493,4 +3493,53 @@ mod tests {
             read[1].beside[0].1
         );
     }
+
+    /// docs/adr/0115, D15, "Labelled by the alias": the module the judge
+    /// writes for the one graph of a properties module's states evaluates
+    /// every check of the states in the state its alias labels, and none
+    /// under a prime, where TLC keeps no value it evaluates and a check that
+    /// reads the semantics' folds costs a power of their length. Turns red if
+    /// `models::carrying` carries a check into the next state again
+    /// (`v' = (P)'`), declares a variable beside the specification's, or
+    /// leaves a check the graph decides out of the alias.
+    #[test]
+    fn the_module_of_the_graph_primes_no_check_of_the_states() {
+        let written = turnstile();
+        let names: Vec<&str> = questions(&written)
+            .states
+            .iter()
+            .map(|check| check.name)
+            .collect();
+        assert!(
+            names.len() > 1,
+            "the turnstile asks several checks of its states"
+        );
+        let (_, text) = written.carrying_module(&names);
+        assert!(!text.contains('\''), "a prime in\n{text}");
+        assert!(
+            !text.contains("VARIABLE"),
+            "a variable of its own in\n{text}"
+        );
+        assert!(
+            text.contains("\nPossibleSpec == PInit /\\ [][PNext]_pvars\n"),
+            "{text}"
+        );
+        let alias = text
+            .lines()
+            .find(|line| line.starts_with("PossibleAlias == ["))
+            .unwrap_or_else(|| panic!("an alias in\n{text}"));
+        for (at, name) in names.iter().enumerate() {
+            let field = format!("sce_holds_{} |-> ({name})", at + 1);
+            assert!(alias.contains(&field), "{field} in {alias}");
+            let elsewhere: Vec<&str> = text
+                .lines()
+                .filter(|line| !line.starts_with("PossibleAlias == "))
+                .filter(|line| line.contains(name))
+                .collect();
+            assert!(
+                elsewhere.is_empty(),
+                "{name} outside the alias: {elsewhere:?}"
+            );
+        }
+    }
 }

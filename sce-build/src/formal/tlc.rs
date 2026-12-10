@@ -2991,17 +2991,18 @@ Finished in 00s at (2026-12-05 02:30:00)";
     /// check of a module as the graph TLC wrote whole into a file, read once
     /// it had ended, decides it. The module is the dial ([`DIAL`]): `x = 3`
     /// stays possible from every state and `x = 0` does not, `x <= 3` holds
-    /// in every state and `x < 3` does not. The run of the pipe is given the
-    /// carrying module's `ALIAS` (`models::with_alias`) and the run of the
-    /// file is not, so its labels are the whole states. Turns red if a line of
-    /// the graph is lost, added or moved on its way through the pipe, so a
-    /// predicate is decided or a state counted otherwise than over the file. The gate formal-models runs it by name with `--ignored`,
-    /// where the pinned tools are (`ignored_tests` in its registry entry).
+    /// in every state and `x < 3` does not. Both runs are given the carrying
+    /// module's `ALIAS` (`models::with_alias`), which alone labels a state
+    /// with its predicates. Turns red if a line of the graph is lost, added or
+    /// moved on its way through the pipe, so a predicate is decided or a
+    /// state counted otherwise than over the file. The gate formal-models
+    /// runs it by name with `--ignored`, where the pinned tools are
+    /// (`ignored_tests` in its registry entry).
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did() {
         use crate::formal::models::{
-            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
+            carrying_module_each, decided_over_graph, labelled, with_alias, Labelled, Over,
         };
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
@@ -3030,12 +3031,13 @@ Finished in 00s at (2026-12-05 02:30:00)";
         // The graph as TLC wrote it before it was given a pipe: whole, into a
         // file of the run's directory, read once TLC had ended.
         let work = WorkDir::new("test-graph-file").expect("a working directory");
+        let aliased = with_alias(config);
         stage_modules(
             sources.path(),
             work.path(),
             &[
                 (format!("{carried}.tla"), text.clone()),
-                (format!("{carried}.cfg"), config.to_string()),
+                (format!("{carried}.cfg"), aliased.clone()),
             ],
         )
         .expect("the modules are staged");
@@ -3046,7 +3048,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             sources: sources.path(),
             module: carried,
             config_name: &config_name,
-            config_text: config,
+            config_text: &aliased,
             extra: &[],
             resources,
             write_graph: true,
@@ -3112,17 +3114,20 @@ Finished in 00s at (2026-12-05 02:30:00)";
         graph.expect("the graph is read")
     }
 
-    /// docs/adr/0115, D15: the graph whose labels are the carrying module's
-    /// `ALIAS`, the predicates its states carry and nothing of the model,
-    /// decides each check as the graph whose labels are the whole states
-    /// does, and is a graph of the same states. The module is the dial
-    /// ([`DIAL`]), its checks those of the test above. Turns red if the alias
-    /// leaves a predicate out of a label or puts a variable of the model in,
-    /// if TLC writes other states under it (fewer, more, or other
-    /// fingerprints), or if a check is decided otherwise over the labels it
-    /// gives than over the whole states. The gate formal-models runs it by
-    /// name with `--ignored`, where the pinned tools are (`ignored_tests` in
-    /// its registry entry).
+    /// docs/adr/0115, D15, "Labelled by the alias": the carrying module's
+    /// graph is the graph of the specification it extends, and its `ALIAS`
+    /// labels each state with whether each predicate holds there, and with
+    /// nothing of the model. The module is the dial ([`DIAL`]), its checks
+    /// those of the test above. The run without the alias writes the whole
+    /// states, which say no predicate; the run with it writes the same states
+    /// and steps, and the value each label gives a predicate is the
+    /// predicate's of the whole state of the same fingerprint. Turns red if
+    /// the alias leaves a predicate out of a label, puts a variable of the
+    /// model in, or gives a predicate another value than the state's; if TLC
+    /// writes other states or steps under it; or if a check is decided
+    /// otherwise than the states say. The gate formal-models runs it by name
+    /// with `--ignored`, where the pinned tools are (`ignored_tests` in its
+    /// registry entry).
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn the_graph_labelled_by_the_alias_decides_as_the_whole_states_did() {
@@ -3135,6 +3140,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         let sources = WorkDir::new("test-graph-alias").expect("a working directory");
         std::fs::write(sources.path().join("Dial.tla"), DIAL).expect("the module is written");
         let predicates = ["x = 3", "x = 0", "x <= 3", "x < 3"];
+        let of_x: [fn(i64) -> bool; 4] = [|x| x == 3, |x| x == 0, |x| x <= 3, |x| x < 3];
         let over = [Over::Possible, Over::Possible, Over::Every, Over::Every];
         let carried = "DialPossible";
         let text = carrying_module_each(carried, "Dial", &predicates, ("Init", "Next", "vars"));
@@ -3165,44 +3171,51 @@ Finished in 00s at (2026-12-05 02:30:00)";
             &with_alias(config),
             resources,
         );
-        let states = |graph: &str| -> Vec<(String, String)> {
+        let states = |graph: &str| -> BTreeMap<String, String> {
             graph
                 .lines()
                 .filter_map(DotState::of)
                 .map(|state| (state.fingerprint.to_string(), dot_unescaped(state.label)))
                 .collect()
         };
-        let (whole_states, aliased_states) = (states(&whole), states(&aliased));
-        let fingerprints = |states: &[(String, String)]| -> BTreeSet<String> {
-            states
-                .iter()
-                .map(|(fingerprint, _)| fingerprint.clone())
+        let steps = |graph: &str| -> BTreeSet<(String, String)> {
+            graph
+                .lines()
+                .filter_map(dot_step)
+                .map(|(from, to)| (from.to_string(), to.to_string()))
                 .collect()
         };
+        let (whole_states, aliased_states) = (states(&whole), states(&aliased));
         assert_eq!(whole_states.len(), 4, "{whole}");
         assert_eq!(
-            fingerprints(&whole_states),
-            fingerprints(&aliased_states),
+            whole_states.keys().collect::<Vec<_>>(),
+            aliased_states.keys().collect::<Vec<_>>(),
             "the alias names the same states: {aliased}"
         );
-        for (_, label) in &whole_states {
-            assert!(label.contains("x = "), "a whole state: {label}");
-        }
-        for (_, label) in &aliased_states {
+        assert_eq!(steps(&whole), steps(&aliased), "{aliased}");
+        for (fingerprint, label) in &whole_states {
+            assert!(!label.contains("sce_holds"), "a whole state: {label}");
+            let x: i64 = label
+                .trim_start_matches("/\\ ")
+                .strip_prefix("x = ")
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or_else(|| panic!("a whole state of the dial: {label}"));
+            let given = &aliased_states[fingerprint];
             assert!(
-                !label.contains("x = "),
-                "the alias gives nothing of the model: {label}"
+                !given.contains("x = "),
+                "the alias gives nothing of the model: {given}"
             );
-            for variable in &variables {
+            for (variable, holds) in variables.iter().zip(of_x) {
+                let value = if holds(x) { "TRUE" } else { "FALSE" };
                 assert!(
-                    label.contains(&format!("{variable} = ")),
-                    "the alias gives {variable}: {label}"
+                    given.contains(&format!("{variable} = {value}")),
+                    "the alias gives {variable} = {value} where x = {x}: {given}"
                 );
             }
         }
-        assert_eq!(
-            labelled(whole.as_bytes(), &variables, &over).expect("the whole states are read"),
-            expected
+        assert!(
+            labelled(whole.as_bytes(), &variables, &over).is_err(),
+            "a whole state says no predicate: {whole}"
         );
         assert_eq!(
             labelled(aliased.as_bytes(), &variables, &over).expect("the aliased states are read"),

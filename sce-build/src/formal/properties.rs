@@ -714,8 +714,9 @@ pub enum Spec {
     /// With the interpreter's fairness, time's, and the arrivals the
     /// assumptions say keep coming: temporal properties.
     Live,
-    /// The safe specification with one more variable, whether a predicate
-    /// holds, for the graph `AG EF` is decided over.
+    /// The safe specification of the module that labels each state with
+    /// whether each predicate holds, by its alias, for the graph `AG EF` and
+    /// every invariant the graph decides are decided over.
     Possible,
     /// The live specification, of the behaviours that do not end at the
     /// most events from outside where arrivals are counted: a refinement
@@ -8852,18 +8853,14 @@ mod tests {
         let (name, possible) = written.carrying_module(&["Guarantee4", "Guarantee4Stronger1"]);
         assert_eq!(name, "turnstilePropertiesPossible");
         assert!(
-            possible.contains("VARIABLE sce_holds_1, sce_holds_2\n"),
+            possible.contains("\nPossibleSpec == PInit /\\ [][PNext]_pvars\n"),
             "{possible}"
         );
         assert!(
             possible.contains(
-                "PossibleInit == PInit /\\ sce_holds_1 = (Guarantee4) /\\ sce_holds_2 = \
-                 (Guarantee4Stronger1)\n"
+                "\nPossibleAlias == [sce_holds_1 |-> (Guarantee4), sce_holds_2 |-> \
+                 (Guarantee4Stronger1)]\n"
             ),
-            "{possible}"
-        );
-        assert!(
-            possible.contains("[][PossibleNext]_<<pvars, sce_holds_1, sce_holds_2>>"),
             "{possible}"
         );
         let together = written.config(

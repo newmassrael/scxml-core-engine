@@ -11,9 +11,10 @@
 //! can be reached from every one (`AG EF`, a `<sce:possible>` and each part of
 //! one made stronger) are each a question of the state graph alone, answered
 //! by labelling its states (Clarke, Grumberg and Peled, *Model Checking*,
-//! 1999, the labelling algorithm of CTL). The module a run explores carries
-//! each predicate in a variable of its own, a function of the state, so the
-//! graph is the specification's, and TLC writes it whole: every check is
+//! 1999, the labelling algorithm of CTL). The module a run explores labels
+//! each state with whether each predicate holds there, by its alias, and adds
+//! no variable, so the graph is the specification's, and TLC writes it whole
+//! (docs/adr/0115, D15, "Labelled by the alias"): every check is
 //! decided by one run however many there are and however many are broken. A
 //! check broken that a verdict shows the run of (a guarantee violated, a
 //! capacity passed) is run again alone, for the behaviour TLC gives of it.
