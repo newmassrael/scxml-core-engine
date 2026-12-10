@@ -1515,8 +1515,8 @@ references against a real document and drift silently.
 | `formal/schedule-not-a-behaviour` | `formal` | no | ADR 0178 D7 |
 | `formal/seam-harness-incomplete` | `formal` | no | ADR 0170 D5 |
 | `formal/tool-out-of-memory` | `formal` | no | ADR 0146 D1 |
-| `formal/tool-undecided` | `formal` | no | ADR 0217 D3 |
 | `formal/tool-unavailable` | `formal` | no | ADR 0146 D1 |
+| `formal/tool-undecided` | `formal` | no | ADR 0217 D3 |
 | `formal/verdict` | `formal` | no | ADR 0146 D1 |
 
 <!-- END GENERATED: code catalog -->
