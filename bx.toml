@@ -387,12 +387,23 @@ needed_by = ["rust-version"]
 #
 # `scripts/lib/swift_pin.sh` reads the version and the digests out of this table, for the hosted
 # lanes and the gates; it finds the table by this header.
+#
+# `needed_by` names the one unit that starts this toolchain on the machine: the action
+# `capture-cbor-pin`, whose script builds the Swift capture package with the swift this table
+# installs (`capture_swift` in scripts/capture_cbor_pin.sh). The Swift gates (`swift-backend`,
+# `forge-swift`, `w3c-swift`, `ecma262-lowered-swift`, `mutation-swift`) run in the swift
+# image (ADR 0145), whose Containerfile pins the same release and digest and holds the toolchain
+# itself, so they need Docker and not this table; the sce-build tests that type-check generated
+# Swift skip where no swiftc is found, and no regeneration action builds Swift (each writes
+# sources). A table that names no unit is needed by every unit, which would keep every unit off a
+# machine whose Ubuntu release this pin has no digest for.
 [platform.linux.tools.swift]
 version = "6.4.0"
 path = "~/.local/share/swift/{version}/bin/swift"
 check = "swift-6.4-RELEASE"
 install = '. /etc/os-release && case "$ID$VERSION_ID" in ubuntu24.04) sum=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e ;; ubuntu22.04) sum=bce85ea80f1471b85f39993f9285dbc798ec8e1eac5f677e24b2ac693856f9f8 ;; *) echo "no Swift {version} tarball is pinned for $ID $VERSION_ID" >&2; exit 1 ;; esac && d="ubuntu$VERSION_ID" && f="swift-{version}-RELEASE-$d.tar.gz" && curl -fsSL --retry 3 --retry-all-errors -o "$f" "https://download.swift.org/swift-{version}-release/${d//./}/swift-{version}-RELEASE/$f" && echo "$sum  $f" > "$f.sha256" && sha256sum -c --quiet "$f.sha256" && tar -xzf "$f" -C {prefix} --strip-components=1'
 prefix_file = "usr/bin/swift"
+needed_by = ["scripts/capture_cbor_pin.sh"]
 
 # GenMC, the C11 memory-model checker `scripts/gates/genmc-queue.sh` runs, at the
 # revision `scripts/install_genmc.sh` pins. That script stays the one place the
