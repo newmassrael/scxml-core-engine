@@ -1847,6 +1847,13 @@ DIRECT_FETCH = re.compile(
     r"|\brustup(?:-init)?\b|\bnpm\s+(?:install|ci|i|update)\b|\bnpx\b"
     r"|\bcargo\s+(?:install|fetch|vendor|update)\b|\bgo\s+(?:get|install|mod\s+download)\b"
     r"|\bgem\s+install\b|\bconda\b|\buv\s+(?:pip|sync|tool)\b")
+# A tar that unpacks as root gives each file the owner the archive records
+# unless told not to, and a build in a user namespace (rootless Docker, the
+# build machines') cannot give an id it does not map: a crate packed by uid
+# 460880 fails there and nowhere else (2026-12-10). Every unpack takes
+# --no-same-owner, so what it writes is the builder's, as the image wants.
+TAR_COMMAND = re.compile(r"\btar\b[^;&|\n]*")
+TAR_EXTRACT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*x[A-Za-z]*|--extract|--get)\b")
 PIP_INSTALL = re.compile(r"\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b")
 # How `scripts/gate` hands a build the cache of fetched artifacts bx names.
 ARTIFACT_CACHE_SECRET = '--secret "id=artifact-cache,env=BX_ARTIFACT_CACHE"'
@@ -1891,6 +1898,12 @@ def image_fetch_failures(text: str, context: dict[str, str] | None = None) -> li
             failures.append(f"{shown!r} runs a program that fetches on its own "
                             f"({direct.group(0)!r}); fetch the input by its digest "
                             f"with sce_fetch instead")
+        for tar in TAR_COMMAND.finditer(command):
+            if TAR_EXTRACT.search(tar.group(0)) and "--no-same-owner" not in tar.group(0):
+                failures.append(f"{shown!r} unpacks with {tar.group(0)[:40]!r}, which keeps "
+                                f"the owners the archive records; a build in a user "
+                                f"namespace cannot give an id it does not map: pass "
+                                f"--no-same-owner")
         if PIP_INSTALL.search(command) and "--no-index" not in command:
             failures.append(f"{shown!r} installs with pip from an index; install the "
                             f"wheels fetched by their digests with --no-index")
@@ -7757,7 +7770,7 @@ def self_test(repo_root: Path) -> int:
                 f"FROM base\n"
                 f"# RUN curl https://example.org is a comment\n"
                 f"RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \\\n"
-                f"    tar -xzf /fetched/x.tar.gz -C /opt \\\n"
+                f"    tar --no-same-owner -xzf /fetched/x.tar.gz -C /opt \\\n"
                 f"    && python3 -m pip install --no-index --find-links /fetched/wheels -r r.txt\n")
     gi_list = {"list.txt": f"# a comment\n{gi_digest} https://example.org/a-1.0-py3-none-any.whl\n"}
     if image_fetch_failures(gi_fetch, gi_list):
@@ -7765,14 +7778,16 @@ def self_test(repo_root: Path) -> int:
                         f"refused: {image_fetch_failures(gi_fetch, gi_list)}")
     for label, broken, listed in (
             ("a download by curl", gi_fetch.replace(
-                "tar -xzf /fetched/x.tar.gz -C /opt",
+                "tar --no-same-owner -xzf /fetched/x.tar.gz -C /opt",
                 "curl -fsSL -o /tmp/x https://example.org/x && tar -xzf /tmp/x -C /opt"), gi_list),
+            ("an unpack that keeps the archive's owners", gi_fetch.replace(
+                "tar --no-same-owner -xzf", "tar -xzf"), gi_list),
             ("a clone", gi_fetch.replace(
-                "tar -xzf /fetched/x.tar.gz -C /opt", "git clone /fetched/x /opt/x"), gi_list),
+                "tar --no-same-owner -xzf /fetched/x.tar.gz -C /opt", "git clone /fetched/x /opt/x"), gi_list),
             ("a pip install from an index", gi_fetch.replace("--no-index ", ""), gi_list),
             ("an install with the network", gi_fetch.replace("--network=none ", ""), gi_list),
             ("a URL outside a fetch", gi_fetch.replace(
-                "tar -xzf /fetched/x.tar.gz -C /opt", "echo https://example.org/x"), gi_list),
+                "tar --no-same-owner -xzf /fetched/x.tar.gz -C /opt", "echo https://example.org/x"), gi_list),
             ("a fetch by a short digest", gi_fetch.replace(
                 f"sce_fetch {gi_digest} https://", "sce_fetch abc123 https://"), gi_list),
             ("a fetch by an ARG of no digest", gi_fetch.replace(
