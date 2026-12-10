@@ -492,9 +492,10 @@ pub(crate) mod tests {
     /// The name the test binary knows that test by.
     const CHILD_TEST: &str = "formal::ending::tests::as_a_child_judge_runs_the_tool_it_is_given";
 
-    /// What the tool prints as TLC prints how far its search has gone.
+    /// What the tool prints as TLC prints how far its search has gone, in the
+    /// form of the pinned commit's `tlc2.output.MP`.
     const PROGRESS: &str = "Progress(2) at 2026-12-09 10:00:01: 120 states generated (120 s/min), \
-                            80 distinct states found, 40 states left on queue.";
+                            80 distinct states found (80 ds/min), 40 states left on queue.";
 
     /// The step the child judge runs its tool in.
     const STEP: &str = "the run under test";
@@ -537,15 +538,21 @@ pub(crate) mod tests {
     }
 
     /// Write, into `dir`, a tool that prints as TLC starts and as it says how
-    /// far its search has gone, writes its process's number into `started`
-    /// in the directory it is run in, and then runs `then`.
+    /// far its search has gone, the latter a message of TLC's tool mode,
+    /// writes its process's number into `started` in the directory it is run
+    /// in, and then runs `then`.
     pub(crate) fn fake_tlc(dir: &Path, then: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("java");
+        let progress: String =
+            tlc::said::message(tlc::code::PROGRESS_STATS, tlc::CLASS_NONE, PROGRESS)
+                .lines()
+                .map(|line| format!("echo '{line}'\n"))
+                .collect();
         std::fs::write(
             &path,
             format!(
-                "#!/bin/sh\necho 'Starting... (2026-12-09 10:00:00)'\necho '{PROGRESS}'\n\
+                "#!/bin/sh\necho 'Starting... (2026-12-09 10:00:00)'\n{progress}\
                  echo $$ > started\n{then}\n"
             ),
         )

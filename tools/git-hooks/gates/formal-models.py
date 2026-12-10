@@ -64,6 +64,7 @@
         "sce-build/src/formal/tlc.rs": [
             "a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did",
             "the_graph_labelled_by_the_alias_decides_as_the_whole_states_did",
+            "the_pinned_tlc_is_read_by_the_codes_of_its_messages",
         ],
     },
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "

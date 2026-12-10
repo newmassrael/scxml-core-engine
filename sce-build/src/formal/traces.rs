@@ -3286,6 +3286,7 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::tlc::said;
     use serde_json::json;
 
     const RUN: &str = r#"{
@@ -4110,23 +4111,24 @@ mod tests {
     /// TLC's behaviour that is the whole run, as TLC prints a violation of
     /// `TraceUnfinished`: its start and two steps, of a module with a variable
     /// of its own, `x`.
-    const ACCEPTED: &str = "Error: Invariant TraceUnfinished is violated.\n\
-        Error: The behavior up to this point is:\n\
-        State 1: <Initial predicate>\n\
-        /\\ traceCursor = 1\n\
-        /\\ x = <<0, \"a\">>\n\
-        \n\
-        State 2: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
-        /\\ traceCursor = 2\n\
-        /\\ x = <<1, \"b\">>\n\
-        \n\
-        State 3: <TraceNext line 60, col 5 to line 62, col 40 of module MTrace>\n\
-        /\\ traceCursor = 3\n\
-        /\\ x = <<2, \"c\">>\n\
-        \n\
-        4 states generated, 3 distinct states found, 0 states left on queue.\n";
+    fn accepted() -> String {
+        let step = "<TraceNext line 60, col 5 to line 62, col 40 of module MTrace>";
+        format!(
+            "{}{}{}{}{}{}",
+            said::invariant_violated("TraceUnfinished"),
+            said::behaviour_follows(),
+            said::state(
+                1,
+                "<Initial predicate>",
+                "/\\ traceCursor = 1\n/\\ x = <<0, \"a\">>"
+            ),
+            said::state(2, step, "/\\ traceCursor = 2\n/\\ x = <<1, \"b\">>"),
+            said::state(3, step, "/\\ traceCursor = 3\n/\\ x = <<2, \"c\">>"),
+            said::stats(4, 3, 0)
+        )
+    }
 
-    /// The module `M` TLC's behaviour [`ACCEPTED`] is of: one variable, of
+    /// The module `M` TLC's behaviour [`accepted`] is of: one variable, of
     /// an alias it declares.
     const TYPED_MODULE: &str = "---- MODULE M ----\n\
         (*\n  @typeAlias: pair = <<Int, Str>>;\n*)\n\
@@ -4207,7 +4209,7 @@ mod tests {
         let symbolic = symbolic_run(decl.judging(&trace, &written), CONFIG);
         let dir = fixture.dir.path();
         let (validated, steps) =
-            witnessed(dir, "M", symbolic.clone(), ACCEPTED).expect("a witness");
+            witnessed(dir, "M", symbolic.clone(), &accepted()).expect("a witness");
         assert_eq!(steps, 2);
         assert_eq!(validated.module, "MTraceWitness");
         assert_eq!(validated.constants, symbolic.constants);
@@ -4244,13 +4246,13 @@ mod tests {
                 apalache::Disabled::Discarded
             )
         );
-        let partial = ACCEPTED.replace("/\\ x = <<1, \"b\">>\n", "");
+        let partial = accepted().replace("/\\ x = <<1, \"b\">>\n", "");
         let why = witnessed(dir, "M", symbolic.clone(), &partial).expect_err("no x at state 2");
         assert!(
             why.contains("TLC's state 2 holds the variables traceCursor, and"),
             "{why}"
         );
-        let unread = witnessed(dir, "MNone", symbolic, ACCEPTED).expect_err("no module");
+        let unread = witnessed(dir, "MNone", symbolic, &accepted()).expect_err("no module");
         assert!(unread.contains("MNone.tla cannot be read"), "{unread}");
     }
 
@@ -4346,22 +4348,33 @@ mod tests {
         assert_eq!(
             judged(&answer(
                 tlc::SAFETY,
-                "Error: Invariant TraceUnfinished is violated.",
+                &said::invariant_violated("TraceUnfinished"),
                 None
             )),
             Judged::Accepted
         );
+        assert!(
+            matches!(
+                judged(&answer(
+                    tlc::SAFETY,
+                    "Error: Invariant TraceUnfinished is violated.",
+                    None
+                )),
+                Judged::NoVerdict(_)
+            ),
+            "words outside a message of TLC's are no violation"
+        );
         assert!(matches!(
             judged(&answer(
                 tlc::SAFETY,
-                "Error: Invariant LegalConfiguration is violated.",
+                &said::invariant_violated("LegalConfiguration"),
                 None
             )),
             Judged::NoVerdict(_)
         ));
         match judged(&answer(
             tlc::SAFETY,
-            "Error: Invariant NoOverflow is violated.",
+            &said::invariant_violated("NoOverflow"),
             None,
         )) {
             Judged::NoVerdict(why) => {
@@ -4393,13 +4406,16 @@ mod tests {
                     .to_string()
             )
         );
-        let broken = "Error: Invariant NoRunAfterDeliveryEnded is violated.\n\
-                      State 1: <Initial predicate>\n/\\ traceCursor = 1\n\
-                      State 2: <TraceNext>\n/\\ traceCursor = 2\n\
-                      State 3: <TraceNext>\n/\\ traceCursor = 3\n";
-        assert_eq!(violated_at(broken), Some(1));
+        let broken = format!(
+            "{}{}{}{}",
+            said::invariant_violated("NoRunAfterDeliveryEnded"),
+            said::state(1, "<Initial predicate>", "/\\ traceCursor = 1"),
+            said::state(2, "<TraceNext>", "/\\ traceCursor = 2"),
+            said::state(3, "<TraceNext>", "/\\ traceCursor = 3")
+        );
+        assert_eq!(violated_at(&broken), Some(1));
         assert_eq!(
-            judged(&answer(tlc::SAFETY, broken, None)),
+            judged(&answer(tlc::SAFETY, &broken, None)),
             Judged::Violated {
                 invariant: "NoRunAfterDeliveryEnded".to_string(),
                 at: 1
