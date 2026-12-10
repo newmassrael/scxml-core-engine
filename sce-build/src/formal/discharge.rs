@@ -380,7 +380,13 @@ mod tests {
             },
             BTreeMap::from([("obligations".to_string(), 3)]),
             b"@!!BEGIN\n",
-            serde_json::json!({"obligations": [{"id": 1, "status": "proved"}]}),
+            serde_json::json!({"obligations": [{
+                "id": 1,
+                "line": 4,
+                "status": "proved",
+                "rlimit": 30_000_000,
+                "rlimit_count": 27_816_998
+            }]}),
         )
     }
 
@@ -429,7 +435,7 @@ mod tests {
             validator.validate(&valid).is_ok(),
             "the control record must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 6] = [
+        let cases: [Mutation; 9] = [
             ("a record without the generator stamp", |record| {
                 record
                     .as_object_mut()
@@ -450,6 +456,18 @@ mod tests {
             }),
             ("a member the record does not have", |record| {
                 record["note"] = serde_json::json!("x");
+            }),
+            (
+                "an obligation of TLAPS with a member it does not have",
+                |record| {
+                    record["result"]["obligations"][0]["note"] = serde_json::json!("x");
+                },
+            ),
+            ("an obligation of TLAPS whose work is no count", |record| {
+                record["result"]["obligations"][0]["rlimit_count"] = serde_json::json!(-1);
+            }),
+            ("a bound of z3's work past what z3 counts to", |record| {
+                record["result"]["obligations"][0]["rlimit"] = serde_json::json!(4_294_967_296_u64);
             }),
         ];
         for (case, change) in cases {

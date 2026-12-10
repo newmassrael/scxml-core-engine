@@ -4548,9 +4548,10 @@ enum Commands {
     /// `formal/allowlist` (a downstream file the allowlist does not accept),
     /// 7 with `formal/no-translation` (a document has no model), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
-    /// is not the one pinned) or `formal/tool-out-of-memory` (a tool ran out
-    /// of the memory the judge gave it, `--memory`). A judge never fetches a
-    /// tool; `formal install` does.
+    /// is not the one pinned), `formal/tool-out-of-memory` (a tool ran out
+    /// of the memory the judge gave it, `--memory`) or `formal/tool-undecided`
+    /// (a clock ended a tool before it decided, `--guard`). A judge never
+    /// fetches a tool; `formal install` does.
     Formal {
         #[command(subcommand)]
         judge: FormalCommand,
@@ -18084,6 +18085,14 @@ enum FormalCommand {
         /// without its part into a directory beside them, and prove nothing.
         #[arg(long, value_name = "DIR", conflicts_with = "record")]
         emit_skeleton: Option<PathBuf>,
+        /// The seconds a tlapm process may run before the judge ends it (14400
+        /// where none is named): a guard against a run that never ends, far
+        /// past what a proof takes, since z3 is bounded by its count of work
+        /// and no clock decides an obligation. A run it ends is undecided
+        /// (`formal/tool-undecided`), never a failure of a proof
+        /// (docs/adr/0217, D3).
+        #[arg(long, value_name = "SECONDS", value_parser = crate::formal::tlaps::guard_spec)]
+        guard: Option<std::time::Duration>,
     },
     /// Verify every Rust file a proofs manifest declares, with the pinned Verus
     /// (docs/adr/0115, D10 and D13).
@@ -18800,6 +18809,7 @@ fn cmd_formal(judge: FormalCommand) {
             memory,
             record,
             emit_skeleton,
+            guard,
         } => {
             use crate::formal::tlaps;
             let options = tlaps::Options {
@@ -18807,6 +18817,8 @@ fn cmd_formal(judge: FormalCommand) {
                 budget: tlaps::Budget::of(jobs, memory),
                 record,
                 emit_skeleton: emit_skeleton.as_deref(),
+                guard: guard
+                    .unwrap_or(std::time::Duration::from_secs(tlaps::DEFAULT_GUARD_SECONDS)),
             };
             if let Err(err) = judged(|report| tlaps::check(&manifest, &options, report)) {
                 leave(err);

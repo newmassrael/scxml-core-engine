@@ -757,7 +757,8 @@ the pinned tools and admits each by its digest, the runtime with TLC or Apalache
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13): the formal-seams gate runs Kani and CBMC,
 and the formal-theorems gate builds TLAPS in the host image and proves the fixture of theorems with it. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
-tool ran out of the memory the judge gave it, which `--memory` raises) is "could not run". Every virtual machine the
+tool ran out of the memory the judge gave it, which `--memory` raises, or `formal/tool-undecided` when a clock ended
+tlapm before it decided) is "could not run". Every virtual machine the
 judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by default: the cgroup's limit, else the
 memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
@@ -853,7 +854,14 @@ each theorem's skeleton, one module per action, from the declaration, refuses a 
 (`formal/proof-unsound`: an `OMITTED`, an `AXIOM`, an `ASSUME` outside the assumptions module) and a declaration not as
 the tree is before any tool, runs one tlapm per module under a bound of memory, and refuses any obligation not proved
 (`formal/proof-incomplete`, by module, theorem and step), a count other than the recorded one, and a run with the
-declared part taken out of the invariant that proves everything (`formal/verdict`). A module whose every obligation was
+declared part taken out of the invariant that proves everything (`formal/verdict`). No clock decides an obligation
+(docs/adr/0217): z3 is bounded by a count of its work, `rlimit`, declared in tlapm's own syntax, `SMTT("rN")` (N units of
+3,000,000 of z3's resource count; `USE SMTT("rN")` for every obligation of a module, `BY SMTT("rN")` for one step), and
+an obligation that declares none is given 10 units by the judge; each line reports the most work z3 spent on an
+obligation against its bound. The default methods
+are `smt,zenon`, each ended by a bound of its own; Isabelle is tried where a proof names it. A wall-clock guard
+(`--guard <seconds>`, 4 hours by default) ends a run that never ends, and a run it ends, like an obligation a clock of
+tlapm's own ended, is undecided (`formal/tool-undecided`, exit 15), never a failure of a proof. A module whose every obligation was
 proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
 everything it reads and is not run again. `sce-build/tests/fixtures/formal_theorems` is a manifest with one theorem,
 whose runs the formal-models gate judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves its theorem
@@ -1146,7 +1154,7 @@ The judge's exit is its own, and a gate reads it and nothing TLC printed:
 | 0 | none | every run answered as the manifest declares |
 | 1 | `formal/declaration` | the manifest is not as its directory is; no tool was run |
 | 1 | `formal/verdict` | a tool ran, and a run answered otherwise than declared |
-| 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory` | a tool could not run: nothing was judged, no pass |
+| 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory`, `formal/tool-undecided` | a tool could not run, or a clock ended it before it decided: nothing was judged, no pass |
 
 TLC's status is what the judge reads of each run, never what it leaves with: 0 for a run declared to hold, at the
 count of distinct states the run records; 12 naming the invariant for a run that names one; 13 for a run that names a

@@ -116,7 +116,9 @@ const ROWS_NOT_PROBED_HERE: &[(&str, &str)] = &[
          `Some(15)` and the record's code. `formal/tool-out-of-memory` needs \
          a pinned TLC run that exhausts the memory it was given, which no \
          argument makes so without the tool; the unit tests of \
-         `formal::tlc` hold its status",
+         `formal::tlc` hold its status. `formal/tool-undecided` needs a \
+         pinned tlapm a clock ends, which no argument makes so without the \
+         tool; the unit tests of `formal::tlaps` hold its status",
     ),
 ];
 
