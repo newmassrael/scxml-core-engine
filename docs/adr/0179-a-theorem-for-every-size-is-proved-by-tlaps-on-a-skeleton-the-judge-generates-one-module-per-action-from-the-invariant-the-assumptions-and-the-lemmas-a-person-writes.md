@@ -26,6 +26,10 @@
   textbook in its foundations, cost ignored), in building ADR 0156 D4 before order step 5: a theorem of a generated
   model is a theorem of its flat module, whose assumptions module is generated ("Amended 2026-12-04: a generated
   model's theorem is of its flat module"), and the risk of the folds in that module's closure is an open question.
+- Amended by: ADR 0221 (2026-12-10): a part of the invariant may range over a set, proved at a new element of it
+  (D2's cells), the type invariant may be declared by its parts, a cell for each (D2, D3), the invariant's definition
+  is held to the conjunction the entry reads before tlapm runs (D4), and a theorem may declare a bound of z3's work,
+  printed into every module of its skeleton (D3).
 
 ## Context
 

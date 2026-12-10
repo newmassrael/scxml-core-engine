@@ -7,6 +7,9 @@
   what TLC printed (`behaviour.rs`, `models.rs`, `verdicts.rs`, `traces.rs`), the code `formal/tool-undecided`, and
   the TLAPS result of `schemas/sce-discharge-record.v1.schema.json`.
 - Related: docs/adr/0146 (the formal judges and their codes), docs/adr/0179 (the judge of theorems, D4 and D5).
+- Amended by: ADR 0221 (2026-12-10): a theorem may declare its bound of z3's work in its manifest entry, which the
+  skeleton prints as `USE SMTT("rN"), Zenon` in every module it writes; the bound is still declared in the proof, in
+  tlapm's syntax, and reaches z3 by D2's one path.
 
 ## Context
 
@@ -115,7 +118,9 @@ code.
 - A longer timeout, or `--stretch` raised until the consumer's runs passed: the verdict still depends on the machine,
   only less often.
 - A bound declared in the models manifest beside the theorem: tlapm already has the declaration, in the proof where
-  the obligation is, and a second spelling of the same bound could disagree with it.
+  the obligation is, and a second spelling of the same bound could disagree with it. (ADR 0221 D3: a theorem's
+  budget in the manifest is no such bound, for the judge never reads it beside the proof; the skeleton prints it into
+  the proof, in this spelling, since the generated modules are written from the manifest and never edited.)
 - Refusing an obligation that declares no bound: every proof would repeat the default, which bounds it as well.
 - Matching TLC's prose with looser patterns: a looser pattern still breaks on the next rewording, and can match a
   message it was not written for.
