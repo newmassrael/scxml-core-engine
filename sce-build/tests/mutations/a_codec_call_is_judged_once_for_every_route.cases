@@ -195,8 +195,12 @@ edit("sce-build/src/forge/rust_codec_call.rs",
      r'''    if may_fail && buffer.is_empty() {''')
 PY
 
-mutation_case "a Rust body that calls a codec is hinted inline as a leaf" <<'PY'
-edit("sce-build/src/forge/codec_call.rs",
-     r'''    calls(m, imports).is_ok_and(|found| !found.is_empty())''',
-     r'''    calls(m, imports).is_ok_and(|found| !found.is_empty() && m.name.is_empty())''')
+# A body that calls a codec is never a lone return, so it is held larger than
+# its call and carries no inline hint (docs/adr/0219, D4).
+mutation_case "a Rust body that calls a codec is hinted inline" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        }] => no_larger_than_a_call(text),
+        _ => false,''',
+     r'''        }] => no_larger_than_a_call(text),
+        _ => true,''')
 PY

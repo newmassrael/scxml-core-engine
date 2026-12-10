@@ -850,8 +850,9 @@ fn attributes_of<'u>(unit: &'u str, symbol: &str) -> Vec<&'u str> {
 /// or the one that can refuse is not folded by `append_encoded`
 /// (`rust_codec_call::encoded`), where a parameter takes the value and is
 /// not lent it (`record_param_type` in `sce-build/src/forge/generator.rs`),
-/// and where a body that calls a codec is counted a leaf
-/// (`codec_call::calls_a_codec`).
+/// and where a body that calls a codec, which is never a lone return, is
+/// hinted inline as one no larger than its call
+/// (`algorithm_body_no_larger_than_a_call` in `sce-build/src/forge/generator.rs`).
 #[test]
 fn rust_decodes_the_whole_byte_string_and_encodes_into_the_buffer() {
     let wide = writer("Wide", true);

@@ -59864,13 +59864,14 @@ fn render_algorithm(
     // expression does not parse (`None`) was refused where it was lowered. The
     // decode and the encode of a codec are functions its document generates,
     // reached through the codec's alias and not as a function of their own
-    // (docs/adr/0205), so a body that calls one is no leaf either.
+    // (docs/adr/0205); a body that calls one is never a lone return, since a
+    // decode stands only as the init of a record local and an encode only as a
+    // value appended to a buffer, so it is no copy either.
     ctx.insert(
         "inline_hint".into(),
         (body_reads.as_ref().is_some_and(|reads| {
             calls_no_generated_function(reads.iter().map(String::as_str), imports)
-        }) && !crate::forge::codec_call::calls_a_codec(m, imports)
-            && algorithm_body_no_larger_than_a_call(&m.body))
+        }) && algorithm_body_no_larger_than_a_call(&m.body))
         .into(),
     );
     // The bound of each map a Rust algorithm is lent, which its caller's
