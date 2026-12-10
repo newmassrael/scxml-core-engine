@@ -550,11 +550,10 @@ jobs:
   cpp-thread-safe:
     name: C++ event queue (SCE_THREAD_SAFE, under ThreadSanitizer)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     # A cold configure of the main project and a cached generator build, as in
     # ecma262-lowered-cpp.yml, then one small program; the allowance is that
     # lane's until runs of this job are measured.
