@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "models": [
+    {
+      "module": "Service",
+      "decision": "docs/adr/0220",
+      "parts": {
+        "Bounded": "TRUE"
+      },
+      "no_progress": "a service that stops at its limit: nothing is promised to happen, only what may not",
+      "runs": [
+        {
+          "config": "Service.cfg",
+          "expect": "holds",
+          "states": 4
+        },
+        {
+          "config": "Service_without_bound.cfg",
+          "expect": "violates",
+          "invariant": "WithinLimit",
+          "without": "Bounded"
+        }
+      ]
+    }
+  ]
+}

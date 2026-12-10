@@ -61,6 +61,10 @@ parse docs/formal/models.json
 parse sce-build/tests/fixtures/formal_consumer/formal/models.json
 parse sce-build/tests/fixtures/formal_theorems/formal/models.json
 parse sce-build/tests/fixtures/formal_houdini/formal/models.json
+# The imports fixture (docs/adr/0220): the service, and the consumer whose
+# client is read with the service it imports staged beside it.
+parse sce-build/tests/fixtures/formal_imports/service/formal/models.json
+parse sce-build/tests/fixtures/formal_imports/consumer/formal/models.json
 
 # Each pair of documents formal-models runs the properties judge on
 # (docs/adr/0115, D15), read as that judge reads it and no run made: the

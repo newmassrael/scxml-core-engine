@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-models.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal models manifest (wire schema v1)",
-  "description": "What a repository declares of its TLA+ models, judged by `sce-codegen formal models --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D5 and D9). Written by the repository beside its modules and configurations, which are read relative to this file's directory; never emitted by SCE. Every module and configuration in that directory is declared, every part of a model has a run that takes it out, and everything a holding run checks has a run that shows it can fail; an inductive invariant a model states is checked by Apalache for every length of execution at a configuration's parameters, and has a run that shows it can fail (docs/adr/0115, D3); the candidate invariants a model names are judged by Houdini, whose largest inductive subset the manifest records (docs/adr/0156, D9). No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/models.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of its TLA+ models, judged by `sce-codegen formal models --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D5 and D9). Written by the repository beside its modules and configurations, which are read relative to this file's directory; never emitted by SCE. Every module and configuration in that directory is declared, every part of a model has a run that takes it out, and everything a holding run checks has a run that shows it can fail; an inductive invariant a model states is checked by Apalache for every length of execution at a configuration's parameters, and has a run that shows it can fail (docs/adr/0115, D3); the candidate invariants a model names are judged by Houdini, whose largest inductive subset the manifest records (docs/adr/0156, D9). No tool is named here: the judge pins its tools (docs/adr/0146, D3). A model may also read or refine a module another models manifest declares, which this one imports (docs/adr/0220): that module is judged by its own manifest, never here, and a judgement of this one assumes it as that one judges it, at the digest this one records of it. Authoritative reader is sce-build/src/formal/models.rs, with sce-build/src/formal/imports.rs for the imports, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -20,9 +20,46 @@
       "items": {
         "$ref": "#/definitions/model"
       }
+    },
+    "imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/import"
+      },
+      "description": "The modules this manifest takes from other models manifests, each judged by the manifest it is taken from (docs/adr/0220, D1 and D2). Each import names one manifest, once; a module is taken by one import, and every module taken is read or refined by a module of this manifest."
     }
   },
   "definitions": {
+    "import": {
+      "type": "object",
+      "required": [
+        "manifest",
+        "modules",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The models manifest the modules are taken from, by a path relative to this manifest's directory; never an absolute path. The judge reads it, and each module it takes, through the folder it is confined to, where a caller confines it (SCE_FILE_ROOT; docs/adr/0220, D5)."
+        },
+        "modules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/name"
+          },
+          "description": "The modules taken, each one that manifest declares as a model (formal/import-undeclared). Every module each one reads by EXTENDS or INSTANCE, beside that manifest or brought by its own imports, comes with it; none may share a name with a module of this manifest or another import's (formal/import-clash)."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The digest of what is taken: each module's declaration by its own manifest and the text of every module that comes with it, as `sce-codegen formal models --record` writes it (docs/adr/0220, D3). A judgement over modules that give another digest is refused (formal/import-changed)."
+        }
+      }
+    },
     "name": {
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -62,7 +99,7 @@
         },
         "refines": {
           "$ref": "#/definitions/name",
-          "description": "The module this one refines: another module of the manifest, abstract or with runs of its own, which may refine a third. No module refines itself, in one step or through others, and a holding run gives no part of a module it refines another value than the one that keeps the part in (docs/adr/0211, D14)."
+          "description": "The module this one refines: another module of the manifest, abstract or with runs of its own, or a module the manifest imports (docs/adr/0220), which may refine a third. No module refines itself, in one step or through others, and a holding run gives no part of a module it refines another value than the one that keeps the part in (docs/adr/0211, D14)."
         },
         "abstract": {
           "type": "boolean",

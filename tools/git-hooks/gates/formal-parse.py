@@ -32,6 +32,7 @@
               "sce-build/tests/fixtures/formal_consumer/**",
               "sce-build/tests/fixtures/formal_theorems/**",
               "sce-build/tests/fixtures/formal_houdini/**",
+              "sce-build/tests/fixtures/formal_imports/**",
               "sce-build/tests/fixtures/formal_properties/**",
               "scripts/gates/formal-models.sh",
               # The suite of the test named in `ignored_tests` below, and
