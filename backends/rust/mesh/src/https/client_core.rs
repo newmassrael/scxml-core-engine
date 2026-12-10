@@ -53,6 +53,7 @@
 //! ended; a fence lets go of the incarnation only where the store still holds it. The core goes on
 //! under what the store answered, which may be another page's.
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -522,11 +523,20 @@ enum Phase {
 
 /// What a lane does once the store answered a change of the membership (docs/adr/0117, D5).
 enum Keeping {
-    /// Make the join `request` of `exchange`, its moment drawn as this, with the nonce the
-    /// store holds; or none, where the store holds an incarnation.
-    Join(Exchange, HttpsRequest, Duration),
+    /// Make the join, with the nonce the store holds; or none, where the store holds an
+    /// incarnation. Boxed: a join carries its whole exchange and request, which [`Self::Resume`]
+    /// does not.
+    Join(Box<Joining>),
     /// Go on under what the store holds, after an offer or a fence.
     Resume,
+}
+
+/// A join that waits for the store's nonce: the join `request` of `exchange`, its moment drawn
+/// as `moment`.
+struct Joining {
+    exchange: Exchange,
+    request: HttpsRequest,
+    moment: Duration,
 }
 
 struct LaneState {
@@ -960,7 +970,11 @@ impl ClientCore {
             // it first; the store is asked to keep this one, and the join waits for its answer.
             (Asked::Join, Some(membership)) if membership.kept => {
                 effects.push(Effect::Ask(lane, Task::Keep(Keep::Nonce(nonce))));
-                self.lane(lane).phase = Phase::Keeping(Keeping::Join(exchange, request, moment));
+                self.lane(lane).phase = Phase::Keeping(Keeping::Join(Box::new(Joining {
+                    exchange,
+                    request,
+                    moment,
+                })));
                 return;
             }
             (Asked::Join, Some(membership)) => membership.nonce.get_or_insert(nonce).clone(),
@@ -1604,19 +1618,27 @@ impl ClientCore {
         }
         match (keeping, kept) {
             (
-                Keeping::Join(exchange, request, moment),
+                Keeping::Join(joining),
                 Kept {
                     incarnation: None,
                     nonce: Some(nonce),
                 },
-            ) => self.prepare(lane, exchange, request, nonce, moment, effects),
+            ) => {
+                let Joining {
+                    exchange,
+                    request,
+                    moment,
+                } = *joining;
+                self.prepare(lane, exchange, request, nonce, moment, effects);
+            }
             (
-                Keeping::Join(exchange, ..),
+                Keeping::Join(joining),
                 Kept {
                     incarnation: None,
                     nonce: None,
                 },
             ) => {
+                let Joining { exchange, .. } = *joining;
                 let failure =
                     HttpsFailure::Other("the store kept no nonce for the join".to_string());
                 self.settle(lane, exchange, Err(failure), effects);
