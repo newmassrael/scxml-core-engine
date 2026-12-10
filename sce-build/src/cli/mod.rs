@@ -19949,7 +19949,7 @@ fn cmd_formal(judge: FormalCommand) {
                 })
                 .filter_map(
                     |obligation| match attestation::find(&store, &obligation.key, &trust) {
-                        Ok(Some(attestation::Found::Admitted(judgment))) => Some(judgment),
+                        Ok(Some(attestation::Found::Admitted(judgment))) => Some(*judgment),
                         Ok(Some(attestation::Found::Void(_)) | None) | Err(_) => None,
                     },
                 )
@@ -20195,7 +20195,7 @@ fn cmd_model(
             }
             ModelText::Module => crate::formal::document_model::write(model, scxml, options)
                 .map(|written| written.text),
-            ModelText::SelfComposed => crate::formal::document_model::write(&model, scxml, options)
+            ModelText::SelfComposed => crate::formal::document_model::write(model, scxml, options)
                 .and_then(|written| crate::formal::self_composed::write(&written, scxml))
                 .map(|written| written.text),
         };

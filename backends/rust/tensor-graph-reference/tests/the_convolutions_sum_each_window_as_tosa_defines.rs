@@ -543,35 +543,54 @@ fn every_element_a_convolution_computes_is_within_its_bounds() {
     };
     let input_values: Vec<i64> = (0..18).map(|at| (at * 7) % 23 - 11).collect();
     let weight_values: Vec<i64> = (0..18).map(|at| (at * 5) % 13 - 6).collect();
-    let cases: [(Operator, [usize; 4], [usize; 4], &[i32], &[i32], [usize; 4]); 3] = [
-        (
-            Operator::Conv2d,
-            [1, 3, 3, 2],
-            [1, 3, 3, 2],
-            &[1, 1, 1, 1],
-            &[1, 1],
-            [1, 3, 3, 1],
-        ),
-        (
-            Operator::DepthwiseConv2d,
-            [1, 3, 3, 2],
-            [3, 3, 2, 1],
-            &[1, 1, 1, 1],
-            &[1, 1],
-            [1, 3, 3, 2],
-        ),
-        (
-            Operator::TransposeConv2d,
-            [1, 3, 3, 2],
-            [1, 3, 3, 2],
-            &[-1, 0, 0, -1],
-            &[2, 2],
-            [1, 6, 6, 1],
-        ),
+    /// One convolution the bounds are held to: its operator, the shapes of
+    /// its input and its weights, its padding and stride, and the shape it
+    /// writes.
+    struct Case {
+        operator: Operator,
+        input_shape: [usize; 4],
+        weight_shape: [usize; 4],
+        pad: &'static [i32],
+        stride: &'static [i32],
+        shape: [usize; 4],
+    }
+    let cases = [
+        Case {
+            operator: Operator::Conv2d,
+            input_shape: [1, 3, 3, 2],
+            weight_shape: [1, 3, 3, 2],
+            pad: &[1, 1, 1, 1],
+            stride: &[1, 1],
+            shape: [1, 3, 3, 1],
+        },
+        Case {
+            operator: Operator::DepthwiseConv2d,
+            input_shape: [1, 3, 3, 2],
+            weight_shape: [3, 3, 2, 1],
+            pad: &[1, 1, 1, 1],
+            stride: &[1, 1],
+            shape: [1, 3, 3, 2],
+        },
+        Case {
+            operator: Operator::TransposeConv2d,
+            input_shape: [1, 3, 3, 2],
+            weight_shape: [1, 3, 3, 2],
+            pad: &[-1, 0, 0, -1],
+            stride: &[2, 2],
+            shape: [1, 6, 6, 1],
+        },
     ];
     let input_zp = zp(DType::I8, 1);
     let weight_zp = zp(DType::I8, -1);
-    for (operator, input_shape, weight_shape, pad, stride, shape) in cases {
+    for Case {
+        operator,
+        input_shape,
+        weight_shape,
+        pad,
+        stride,
+        shape,
+    } in cases
+    {
         let dilation: &[i32] = if operator == Operator::TransposeConv2d {
             &[]
         } else {

@@ -123,7 +123,7 @@ fn a_discharge_is_found_by_the_hash_of_what_it_read() {
     attestation::put(&store, &key, &envelope).expect("the record is kept");
     assert_eq!(
         attestation::find(&store, &key, &trust()).expect("read"),
-        Some(Found::Admitted(judged))
+        Some(Found::Admitted(Box::new(judged)))
     );
     for moved in [slots_moved, document_moved] {
         assert_eq!(
