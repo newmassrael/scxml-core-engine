@@ -12,7 +12,9 @@
 //! refuses every other read), and reads it through [`proven`] of the case's
 //! view: the arm of the other cases is one no run reaches, written once here
 //! rather than in every unit, as a proven optional is read through
-//! [`crate::optional::proven`].
+//! [`crate::optional::proven`], and a broken proof stops the program through
+//! the runtime's one stop, which panics only where debug assertions are on
+//! (docs/adr/0219, D2).
 //!
 //! Everything is `core` only, with no allocator.
 
@@ -27,9 +29,9 @@
 pub fn proven<T>(case: Option<T>) -> T {
     match case {
         Some(record) => record,
-        None => unreachable!(
+        None => crate::stop::broken(
             "a union read as the case a test of its tag proved was in another case \
-             (docs/adr/0092, section 6.1)"
+             (docs/adr/0092, section 6.1)",
         ),
     }
 }
@@ -45,6 +47,7 @@ mod tests {
         assert_eq!(proven(Some(3_i64)), 3);
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved was in another case")]
     fn a_proven_read_of_another_case_is_unreachable() {

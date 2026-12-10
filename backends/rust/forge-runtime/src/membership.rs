@@ -659,7 +659,9 @@ impl<L: Default + Entries, K, const MAX: usize> Default for Placed<L, K, MAX> {
             )
         };
         let empty = L::default();
-        assert!(empty.entry_count() == 0, "a list's default holds entries");
+        if empty.entry_count() != 0 {
+            crate::stop::broken("a list's default holds entries");
+        }
         Self {
             rest: empty,
             place: 0,
@@ -804,15 +806,16 @@ const fn stateless<T>() -> bool {
 
 /// What a decode door returns, `group` left at its default unless the chain it
 /// read is the arm's. `None` is an arm `install` made that `held` does not find
-/// the chain in: a caller's defect, refused after the value is put back to its
-/// default, so that it holds no unread chain.
+/// the chain in: a defect of the generated pair, which no frame's bytes can
+/// make, so it stops the program (docs/adr/0219, D2) after the value is put
+/// back to its default, so that it holds no unread chain.
 fn settle<G: Default>(
     group: &mut G,
     read: Option<Result<(bool, bool), CodecError>>,
 ) -> Result<(bool, bool), CodecError> {
     let settled = read.unwrap_or_else(|| {
         *group = G::default();
-        unreachable!("the arm `install` makes holds the chain `held` finds")
+        crate::stop::broken("the arm `install` makes holds the chain `held` finds")
     });
     if !matches!(settled, Ok((true, _))) {
         *group = G::default();
@@ -1641,5 +1644,30 @@ mod tests {
             Ok((false, true))
         );
         assert_eq!(group, ByBothInOne::default());
+    }
+
+    /// The `held` of no arm: a defect of a generated pair, whose `install`
+    /// makes an arm this does not find.
+    #[cfg(debug_assertions)]
+    fn held_nowhere(
+        _group: &mut ByBothInOne,
+    ) -> Option<&mut Chain<Entries1, (Even, Small), (), 4, 1>> {
+        None
+    }
+
+    /// A decode door whose `held` does not find the arm its `install` made
+    /// stops the program (docs/adr/0219, D2): no frame's bytes make the pair
+    /// disagree, so there is no codec error to answer.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the arm `install` makes holds the chain `held` finds")]
+    fn a_decode_door_whose_held_misses_its_installed_arm_stops_the_program() {
+        let mut group = ByBothInOne::default();
+        let _ = decode_chain_in(
+            &mut group,
+            ByBothInOne::Both,
+            held_nowhere,
+            |_: &mut Entries1| -> Result<(), CodecError> { Ok(()) },
+        );
     }
 }

@@ -24,10 +24,11 @@
 
 /// Stop the program where the fact `why` names was found broken: a panic
 /// with `why` as its message, out of line and cold, where debug assertions
-/// are on.
+/// are on, placed where a caller that tracks its own caller was called.
 #[cfg(debug_assertions)]
 #[cold]
 #[inline(never)]
+#[track_caller]
 pub(crate) fn broken(why: &'static str) -> ! {
     panic!("{why}")
 }
