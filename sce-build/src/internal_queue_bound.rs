@@ -263,11 +263,17 @@ use crate::model::{
 /// no member for an event the document does not): a breach of a seam's
 /// contract is named by every document that imports one.
 const ERROR_EVENTS: [&str; 4] = [
-    "error.execution",
-    "error.communication",
+    EXECUTION,
+    COMMUNICATION,
     crate::forge::seam_call::CONTRACT_EVENT,
     crate::forge::seam_call::TIMEOUT_EVENT,
 ];
+
+/// The error of an argument, a statement or a guard that cannot be computed.
+const EXECUTION: &str = "error.execution";
+
+/// The error of a `<send>` whose message did not go, besides `EXECUTION`.
+const COMMUNICATION: &str = "error.communication";
 
 /// The internal queue's depth for one document, or why none is proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1143,8 +1149,13 @@ struct Analysis<'m> {
     raises_communication: bool,
     /// The events the internal queue can hold, by name, errors aside.
     held: BTreeSet<String>,
-    /// Whether some counted site raises an error event.
-    may_raise_error: bool,
+    /// The error events some counted site can raise, each by the site's own
+    /// kind: what fails to be computed raises `error.execution` alone, a
+    /// `<send>` either error of a send, and a call of a seam every error of
+    /// one. A site that raises one error is not read as raising the others,
+    /// so a handler of `error.communication` that can fail only to compute
+    /// raises no `error.communication` (docs/adr/0169, D2 item 4).
+    may_raise: BTreeSet<&'static str>,
     /// The places that hold a value where the walk stands, which a
     /// `<foreach>` walks.
     places: BlockPlaces,
@@ -1154,10 +1165,10 @@ impl<'m> Analysis<'m> {
     fn new(model: &'m SCXMLModel) -> Self {
         Self {
             model,
-            raises_execution: model.events.contains("error.execution"),
-            raises_communication: model.events.contains("error.communication"),
+            raises_execution: model.events.contains(EXECUTION),
+            raises_communication: model.events.contains(COMMUNICATION),
             held: BTreeSet::new(),
-            may_raise_error: false,
+            may_raise: BTreeSet::new(),
             places: BlockPlaces::of(model),
         }
     }
@@ -1311,14 +1322,14 @@ impl<'m> Analysis<'m> {
     /// for a payload it reads that was not delivered (docs/adr/0170, the
     /// amendment of order step 6, item 8).
     fn seam_breach(&mut self) -> usize {
-        self.may_raise_error = true;
+        self.may_raise.extend(ERROR_EVENTS);
         1
     }
 
     /// One `error.execution`, when the document names that event.
     fn execution_error(&mut self) -> usize {
         if self.raises_execution {
-            self.may_raise_error = true;
+            self.may_raise.insert(EXECUTION);
             1
         } else {
             0
@@ -1403,7 +1414,7 @@ impl<'m> Analysis<'m> {
     /// when the document names either.
     fn send_error(&mut self) -> usize {
         if self.raises_execution || self.raises_communication {
-            self.may_raise_error = true;
+            self.may_raise.extend([EXECUTION, COMMUNICATION]);
             1
         } else {
             0
@@ -1631,7 +1642,7 @@ impl<'m> Analysis<'m> {
             0
         };
         if failing_values > 0 {
-            self.may_raise_error = true;
+            self.may_raise.insert(EXECUTION);
         }
         // A send to this session's own queue, with nothing computed and
         // nothing that can fail, raises no error; any other can.
@@ -1738,7 +1749,7 @@ impl<'m> Analysis<'m> {
         };
         let failing = params + content;
         if failing > 0 && self.raises_execution {
-            self.may_raise_error = true;
+            self.may_raise.insert(EXECUTION);
             failing
         } else {
             0
@@ -1790,7 +1801,7 @@ impl<'m> Analysis<'m> {
         if fallible == 0 {
             return 0;
         }
-        self.may_raise_error = true;
+        self.may_raise.insert(EXECUTION);
         fallible.saturating_mul(MicrostepBounds::of(self.model).enabled)
     }
 
@@ -1813,7 +1824,7 @@ impl<'m> Analysis<'m> {
         let first_generation = self.first_generation()?;
         let errors = ERROR_EVENTS
             .iter()
-            .filter(|name| self.may_raise_error && model.events.contains(**name))
+            .filter(|name| self.may_raise.contains(**name) && model.events.contains(**name))
             .map(|name| (*name).to_string());
         let held: Vec<String> = self.held.iter().cloned().chain(errors).collect();
         // Each transition that takes an event the queue can hold, in words.
@@ -2070,27 +2081,25 @@ impl<'m> Analysis<'m> {
         walked.map(|()| statements)
     }
 
-    /// What `walk` returns, with the events it can enqueue by name, the error
-    /// events among them when it can raise one. The events are gathered apart
-    /// from the document's and added to them.
+    /// What `walk` returns, with the events it can enqueue by name, among them
+    /// the error events its sites can raise (`may_raise`). The
+    /// events are gathered apart from the document's and added to them.
     fn capturing<T>(
         &mut self,
         walk: impl FnOnce(&mut Self) -> Result<T, Stop>,
     ) -> Result<(T, BTreeSet<String>), Stop> {
         let document_held = std::mem::take(&mut self.held);
-        let document_raises_error = std::mem::replace(&mut self.may_raise_error, false);
+        let document_raises = std::mem::take(&mut self.may_raise);
         let walked = walk(self);
         let mut events = std::mem::replace(&mut self.held, document_held);
         self.held.extend(events.iter().cloned());
-        if self.may_raise_error {
-            events.extend(
-                ERROR_EVENTS
-                    .iter()
-                    .filter(|name| self.model.events.contains(**name))
-                    .map(|name| (*name).to_string()),
-            );
-        }
-        self.may_raise_error |= document_raises_error;
+        events.extend(
+            self.may_raise
+                .iter()
+                .filter(|name| self.model.events.contains(**name))
+                .map(|name| (*name).to_string()),
+        );
+        self.may_raise.extend(document_raises);
         Ok((walked?, events))
     }
 
@@ -4413,6 +4422,39 @@ mod tests {
         let saturating = read("saturatingAdd(errors, 1)");
         assert!(saturating.depth().is_some(), "{saturating:?}");
         assert!(saturating.refusal("m").is_none());
+    }
+
+    /// A handler of `error.communication` that counts by `+ 1` can fail only
+    /// to compute, which raises `error.execution` and never the event it
+    /// takes; with `error.execution` counted by a sum that cannot fail, the
+    /// chain ends and the depth is proven. A handler that sends where nothing
+    /// may answer raises its own event again, and the machine is refused.
+    /// Red if a site that fails to compute is read as raising every error
+    /// event the document names (`Analysis::may_raise`).
+    #[test]
+    fn a_site_raises_its_own_error_and_not_every_error_of_the_document() {
+        let send = || Action {
+            action_type: "send".to_string(),
+            event: "ping".to_string(),
+            target: "#_parent".to_string(),
+            ..Action::default()
+        };
+        let peer = |handler: Action| {
+            Doc::new()
+                .names("error.execution")
+                .names("error.communication")
+                .state("a", None)
+                .transition("a", on("tick", "", vec![send()]))
+                .transition("a", on("error.communication", "", vec![handler]))
+                .transition("a", on("error.execution", "", Vec::new()))
+        };
+        let counting = peer(failing_assign()).bound();
+        assert!(counting.depth().is_some(), "{counting:?}");
+        assert!(counting.refusal("m").is_none());
+
+        let sending = peer(send()).bound();
+        assert_eq!(kind_of(&sending), Unproven::Loop, "{sending:?}");
+        not_proven_because(&sending, "error.communication");
     }
 
     #[test]
