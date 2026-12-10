@@ -16,10 +16,12 @@
 # registry's self-test holds both copies to bx.toml.
 #
 # What makes a rebuild the same image is what tools/ci-images/host/Containerfile
-# says for its own: the base by digest, the package archive from a dated
-# snapshot (fetched first without checking the server's certificate, to install
-# the certificate authorities; the signed index checks what is installed, and
-# the `No system certificates available` apt says then is that step's), and
+# says for its own: the base by digest, the package archive's indexes from a
+# dated snapshot and its packages from a mirror first (mirrors-ubuntu.list;
+# the snapshot is fetched first without checking the server's certificate, to
+# install the certificate authorities; the signed index checks what is
+# installed, and the `No system certificates available` apt says then is that
+# step's), and
 # the toolchain by its release and SHA-256. A fetch of the archive is tried
 # again and watched, its caches are mounted and a cache of the archives is
 # used as that file says ("A package archive that fails to answer", "A cache of
@@ -42,19 +44,20 @@ FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90b
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG UBUNTU_SNAPSHOT=20261126T000000Z
 
 RUN --network=none [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
-# The snapshot as the one package source, a fetch that a failing answer does
-# not end, and the certificate authorities.
+# The archive as the one package source, its indexes from the dated snapshot
+# and its packages from a mirror first (mirrors-ubuntu.list), a fetch that a
+# failing answer does not end, and the certificate authorities.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/run/sce-apt \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
+    --mount=type=bind,source=mirrors-ubuntu.list,target=/run/sce-apt/mirrors-ubuntu.list \
     source /run/sce-apt/apt_through_cache.sh \
     && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
         /etc/apt/apt.conf.d/docker-clean \
@@ -64,13 +67,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         'Acquire::http::Timeout "120";' \
         'Acquire::https::Timeout "120";' \
         >/etc/apt/apt.conf.d/80-retries \
+    && install -D -m 0644 /run/sce-apt/mirrors-ubuntu.list /etc/apt/mirrors/mirrors-ubuntu.list \
     && printf '%s\n' \
         'Types: deb' \
-        "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
+        'URIs: mirror+file:/etc/apt/mirrors/mirrors-ubuntu.list' \
         'Suites: noble noble-updates noble-security' \
         'Components: main universe restricted multiverse' \
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
-        >/etc/apt/sources.list.d/snapshot.sources \
+        >/etc/apt/sources.list.d/archive.sources \
     && sce_apt_through_cache \
     && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
     && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
