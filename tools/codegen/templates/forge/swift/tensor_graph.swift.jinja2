@@ -26,7 +26,7 @@
 {% macro lit64(v) %}{% if v < -9223372036854775807 %}Int64.min{% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
 {% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
-{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}{{ r.base or 0 }}{% endfor %}{% if r.offset and r.base %}{% if r.base > 0 %} + {{ r.base }}{% else %} - {{ -r.base }}{% endif %}{% endif %}]{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}{{ r.base or 0 }}{% endfor %}{% if r.offset and r.base %}{% if r.base > 0 %} + {{ r.base }}{% else %} - {{ -(r.base) }}{% endif %}{% endif %}]{% endmacro %}
 {% macro within(ws) %}{% for w in ws %}{% if w.least is not none %}{{ part(w.index) }} >= {{ w.least }}{% if w.below is not none %} && {% endif %}{% endif %}{% if w.below is not none %}{{ part(w.index) }} < {{ w.below }}{% endif %}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
 {# PAD reads its input where the element's coordinate along each padded
    dimension is of the input (`within`), and writes its `pad` elsewhere;
