@@ -12,9 +12,13 @@
 //! language); the manifest declares them, and tlapm proves the declaration in
 //! the case split it checks. What is read here is what a word alone decides:
 //! that a name the manifest uses is defined, with the number of arguments the
-//! manifest gives it, and that no `OMITTED`, `AXIOM` or `ASSUME` outside the
-//! assumptions module stands in a module of a theorem. Comments and strings
-//! are no words, so a comment that says `OMITTED` is no omission.
+//! manifest gives it, that no `OMITTED`, `AXIOM` or `ASSUME` outside the
+//! assumptions module stands in a module of a theorem, and the words of each
+//! definition, which the judge compares with the words of the conjunction a
+//! theorem declares its invariant to be (docs/adr/0221, D1): words compared,
+//! never a formula parsed, so the layout of the conjunction stays tlapm's to
+//! read. Comments and strings are no words, so a comment that says
+//! `OMITTED` is no omission.
 //!
 //! The words follow the lexical grammar of TLA+ (Lamport, Specifying Systems,
 //! 2002, chapter 15.1, and the proof language of TLA+2): nested block comments
@@ -199,6 +203,9 @@ pub struct Module {
     pub instantiated: BTreeMap<String, String>,
     /// The operators it defines, by name.
     pub definitions: BTreeMap<String, Definition>,
+    /// The words of each operator's definition after its `==`, by name, up
+    /// to the unit of the module that follows it.
+    pub bodies: BTreeMap<String, Vec<Token>>,
     /// The names it gives its theorems and assumptions (`THEOREM T == ..`,
     /// `ASSUME A == ..`), which a proof cites as facts.
     pub facts: BTreeSet<String>,
@@ -302,6 +309,7 @@ pub fn read(text: &str) -> Module {
         }
     }
     let mut let_depth = 0usize;
+    let mut heads: Vec<Head> = Vec::new();
     for (at, here) in outer.iter().copied().enumerate() {
         let before = at.checked_sub(1).map(|b| outer[b]);
         match &here.token {
@@ -337,7 +345,14 @@ pub fn read(text: &str) -> Module {
                     let introduced = named_at
                         .checked_sub(1)
                         .and_then(|b| word(outer.get(b).copied()));
-                    if introduced.is_some_and(|w| NAMING_A_FACT.contains(&w)) {
+                    let fact = introduced.is_some_and(|w| NAMING_A_FACT.contains(&w));
+                    let previous = heads.last().map(|head| head.equals);
+                    heads.push(Head {
+                        start: head_start(&outer, named_at, previous),
+                        equals: at,
+                        name: (!fact).then(|| name.clone()),
+                    });
+                    if fact {
                         module.facts.insert(name);
                     } else {
                         if let (Some("INSTANCE"), Some(instantiated)) = (
@@ -358,7 +373,90 @@ pub fn read(text: &str) -> Module {
             _ => {}
         }
     }
+    for (at, head) in heads.iter().enumerate() {
+        let Some(name) = &head.name else {
+            continue;
+        };
+        let next = heads
+            .get(at + 1)
+            .map_or(outer.len(), |next| next.start)
+            .max(head.equals + 1);
+        let end = body_end(&outer, head.equals + 1, next);
+        module.bodies.entry(name.clone()).or_insert_with(|| {
+            outer[head.equals + 1..end]
+                .iter()
+                .map(|lexeme| lexeme.token.clone())
+                .collect()
+        });
+    }
     module
+}
+
+/// Where a definition or a named fact of a module begins, where its `==`
+/// stands, and the name it defines where it is a definition.
+struct Head {
+    start: usize,
+    equals: usize,
+    name: Option<String>,
+}
+
+/// The words that begin a unit of a module, which ends the definition before
+/// it.
+const UNIT_WORDS: &[&str] = &[
+    "THEOREM",
+    "LEMMA",
+    "PROPOSITION",
+    "COROLLARY",
+    "ASSUME",
+    "ASSUMPTION",
+    "AXIOM",
+    "VARIABLE",
+    "VARIABLES",
+    "CONSTANT",
+    "CONSTANTS",
+    "RECURSIVE",
+    "LOCAL",
+    "USE",
+    "HIDE",
+    "EXTENDS",
+    "INSTANCE",
+];
+
+/// Where the unit whose name stands at `named_at` begins: the first word of
+/// the name's line past the `==` of the unit before it (`previous`), so what
+/// stands before the name on its line (`LOCAL`, `THEOREM`, the left operand
+/// of an infix definition) is no word of the definition before.
+fn head_start(words: &[&Lexeme], named_at: usize, previous: Option<usize>) -> usize {
+    let line = words[named_at].line;
+    let mut start = named_at;
+    while start > 0
+        && previous.is_none_or(|equals| start - 1 > equals)
+        && words[start - 1].line == line
+    {
+        start -= 1;
+    }
+    start
+}
+
+/// Where the definition whose words begin at `from` ends, at `next` at the
+/// latest: at a line of dashes, or at a word that begins a unit of the module
+/// outside a `LET`.
+fn body_end(words: &[&Lexeme], from: usize, next: usize) -> usize {
+    let mut let_depth = 0usize;
+    for (at, lexeme) in words.iter().copied().enumerate().take(next).skip(from) {
+        if lexeme.token == Token::Dashes {
+            return at;
+        }
+        match word(Some(lexeme)) {
+            Some("LET") => let_depth += 1,
+            Some("IN") => let_depth = let_depth.saturating_sub(1),
+            Some(unit) if let_depth == 0 && at > from && UNIT_WORDS.contains(&unit) => {
+                return at;
+            }
+            _ => {}
+        }
+    }
+    next
 }
 
 /// The names of a list `A, B(_), C` at the start of `words`: each name, its
@@ -630,6 +728,29 @@ mod tests {
             module.instantiated,
             BTreeMap::from([("Inst".to_string(), "Other".to_string())])
         );
+    }
+
+    /// Turns red if the words of a definition run past the unit that follows
+    /// it, end inside a `LET`, take in the name of the next definition, or if
+    /// a name a `LET` defines or a theorem is given words of its own.
+    #[test]
+    fn the_words_of_a_definition_end_where_the_next_unit_begins() {
+        let module = read(MODEL);
+        let words = |name: &str| module.bodies.get(name).cloned().unwrap_or_default();
+        let named = |text: &str| Token::Word(text.to_string());
+        assert_eq!(
+            words("Both"),
+            [named("p"), Token::Symbol("=".to_string()), named("q")]
+        );
+        let acquire = words("Acquire");
+        assert_eq!(acquire.last(), Some(&named("p")), "{acquire:?}");
+        assert!(acquire.contains(&named("LET")), "{acquire:?}");
+        assert!(!acquire.contains(&named("Both")), "{acquire:?}");
+        let instance = words("Inst");
+        assert_eq!(instance.first(), Some(&named("INSTANCE")), "{instance:?}");
+        assert_eq!(instance.last(), Some(&named("lock")), "{instance:?}");
+        assert!(!module.bodies.contains_key("q"));
+        assert!(!module.bodies.contains_key("Safe"));
     }
 
     /// Turns red if a line is placed in another theorem than the one it is
