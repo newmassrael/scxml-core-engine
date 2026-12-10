@@ -6,3 +6,9 @@ commit = "c2629165780f26e81a452292489f42c6bd82debe"
 base = "1706d1499b7d3da66e2f401b8faedb93c2be4284"
 machine = "mf977c53d872e"
 at = 1796888277
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 1; a unit was stopped at its progress limit, which a judgment again would meet again (docs/rfc/0025, 4.3a): formal-isolation was stopped at its quiet limit on hkl001: no output for 35m, with 1823s of CPU; its last line: «#22 47.56 [111/149] Building CXX object passes/CMakeFiles/genmc_passes.dir/passes/Transforms/CodeCondenserPass.cpp.o»; where it waited is in its; formal-parse was stopped at its quiet limit on pc2: no output for 35m, with 2661s of CPU; its last line: «#23 13.63 [87/149] Building CXX object genmc/CMakeFiles/genmc_lib.dir/genmc/Verification/Relinche/Linearization.cpp.o»; where it waited is in its b"
+report = "m6a944ec3ba29:0000000854-ea59f18ce260/attempt-1.log"
+at = 1796896649
