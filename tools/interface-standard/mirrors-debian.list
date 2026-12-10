@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The mirrors of Debian's archive this image reads,
+# as apt's mirror method reads a list (apt-transport-mirror(1)). The
+# Containerfile installs this file in /etc/apt/mirrors under its own name,
+# and the package source names it there
+# (`URIs: mirror+file:/etc/apt/mirrors/<this file>`). Each line is a URI, a
+# tab and what the mirror serves: `type:` the files it is asked for
+# (`index`, the signed InRelease and every index it names; `deb`, a package)
+# and `priority:` the order it is asked in, the lowest first.
+#
+# Every index comes from the dated snapshot alone, so a rebuild resolves every
+# package to the version it resolved to on that date. A package is asked of
+# the mirror first and of the snapshot when the mirror does not hold it: the
+# mirror is the live archive, which keeps a package until a newer one replaces
+# it, so what the archive replaced after the date is in the snapshot alone.
+# apt holds every package to the SHA-256 the snapshot's signed index gives,
+# whoever serves it, over http or https, so the mirror changes no byte of the
+# image and spares the snapshot service, which answers 503 when it is loaded.
+# The mirror is the owner's choice of 2026-12-10. The registry's self-test
+# holds every list to this (`a-gate-image-is-pinned`).
+http://mirror.kakao.com/debian/	priority:1 type:deb
+https://snapshot.debian.org/archive/debian/20261209T000000Z/	priority:2 type:index type:deb

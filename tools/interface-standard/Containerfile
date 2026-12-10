@@ -24,6 +24,9 @@
 # and the packages from a dated snapshot, here of Debian's archive
 # (snapshot.debian.org) at a time after the base image's own packages were
 # installed, so that what apt adds is never older than what the base holds.
+# Every index comes from the snapshot, and each package from a mirror of the
+# live archive first and from the snapshot when the mirror no longer holds it
+# (mirrors-debian.list, which says why that changes no byte of the image).
 # Its signed indexes carry a Valid-Until a dated snapshot outlives, so the
 # source does not check it (`Check-Valid-Until: no`, as snapshot.debian.org
 # documents); the signature and every hash it gives are checked as always. The
@@ -67,16 +70,19 @@ FROM gcc:15.3.0@sha256:6b6ba0e5e405237d3cd0924b5bc4f3c401ab8138fd28052eceee21871
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG DEBIAN_SNAPSHOT=20261209T000000Z
 
-# The snapshot as the one package source, and a fetch that a failing answer
-# does not end, as tools/ci-images/host/Containerfile reads its own archive.
+# The archive as the one package source, its indexes from the dated snapshot
+# and its packages from a mirror first (mirrors-debian.list,
+# mirrors-debian-security.list), and a fetch that a failing answer does not
+# end, as tools/ci-images/host/Containerfile reads its own archive.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/run/sce-apt \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
+    --mount=type=bind,source=mirrors-debian.list,target=/run/sce-apt/mirrors-debian.list \
+    --mount=type=bind,source=mirrors-debian-security.list,target=/run/sce-apt/mirrors-debian-security.list \
     source /run/sce-apt/apt_through_cache.sh \
     && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
         /etc/apt/apt.conf.d/docker-clean \
@@ -86,21 +92,24 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         'Acquire::http::Timeout "120";' \
         'Acquire::https::Timeout "120";' \
         >/etc/apt/apt.conf.d/80-retries \
+    && install -D -m 0644 /run/sce-apt/mirrors-debian.list /etc/apt/mirrors/mirrors-debian.list \
+    && install -D -m 0644 /run/sce-apt/mirrors-debian-security.list \
+        /etc/apt/mirrors/mirrors-debian-security.list \
     && printf '%s\n' \
         'Types: deb' \
-        "URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+        'URIs: mirror+file:/etc/apt/mirrors/mirrors-debian.list' \
         'Suites: trixie trixie-updates' \
         'Components: main' \
         'Check-Valid-Until: no' \
         'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
         '' \
         'Types: deb' \
-        "URIs: https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+        'URIs: mirror+file:/etc/apt/mirrors/mirrors-debian-security.list' \
         'Suites: trixie-security' \
         'Components: main' \
         'Check-Valid-Until: no' \
         'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
-        >/etc/apt/sources.list.d/snapshot.sources \
+        >/etc/apt/sources.list.d/archive.sources \
     && sce_apt_through_cache \
     && sce_apt update \
     && sce_apt install -y --no-install-recommends \
