@@ -1770,6 +1770,39 @@ fn calls_no_generated_function<'a>(
     })
 }
 
+/// The most operations ([`expr::operation_count`]) the one expression a Rust
+/// function's body is may perform and the function still be hinted
+/// `#[inline]` (docs/adr/0219, D4). A copy of a body where it is called is
+/// worth it only where it is no larger than the call. On the targets SCE builds
+/// for a call is a branch-and-link and a move for each argument not already
+/// in its register, and an integer operation one or two instructions, so three
+/// operations are about a call's bytes. A larger body carries no hint, and the
+/// compiler, which sees each call site, decides.
+const INLINE_OPERATIONS: usize = 3;
+
+/// Whether the expression `text`, the whole body of a Rust function, is no
+/// larger copied where the function is called than the call: at most
+/// [`INLINE_OPERATIONS`] operations. An expression that does not parse was
+/// refused where it was lowered, and is judged no copy here.
+fn no_larger_than_a_call(text: &str) -> bool {
+    expr::operation_count(text).is_ok_and(|operations| operations <= INLINE_OPERATIONS)
+}
+
+/// Whether an algorithm's body, copied where the algorithm is called, is no
+/// larger than the call: a lone `<sce:return>` of an expression
+/// [`no_larger_than_a_call`] judges so, or of nothing. A body of more
+/// statements holds a local, a branch or a loop, each a body past a call's
+/// size (docs/adr/0219, D4).
+fn algorithm_body_no_larger_than_a_call(body: &[AlgorithmStmt]) -> bool {
+    match body {
+        [] | [AlgorithmStmt::Return { expr: None, .. }] => true,
+        [AlgorithmStmt::Return {
+            expr: Some(text), ..
+        }] => no_larger_than_a_call(text),
+        _ => false,
+    }
+}
+
 /// Resolve a list of `ForgeImport` into template-ready `ImportContext`.
 ///
 /// Uses `options` to pick up language-specific knobs (today only
@@ -3278,13 +3311,15 @@ fn render_transform(
         )
     };
 
-    // ── A leaf output is hinted inline (Rust) ─────────────────────
+    // ── A small leaf output is hinted inline (Rust) ───────────────
     //
     // An output's function is hinted `#[inline]` in Rust when it calls no
     // function a document generates (SCE_FORGE.md §4.12): it reads no
     // sibling, a read lowered to a call of the sibling's function (below),
-    // and calls no function an import generates. An expression that does
-    // not parse was refused before rendering, and is no leaf here.
+    // and calls no function an import generates. Its expression is also no
+    // larger than the call it replaces (docs/adr/0219, D4); a larger one is
+    // left to the compiler. An expression that does not parse was refused
+    // before rendering, and is no leaf here.
     let output_is_leaf = |out: &ForgeField| -> bool {
         let text = out.expr.as_deref().unwrap_or("0");
         let Some(Ok(reads)) = crate::forge::previous_value::reads(text) else {
@@ -3294,6 +3329,7 @@ fn render_transform(
             && expr::read_identifiers(text).is_ok_and(|names| {
                 calls_no_generated_function(names.iter().map(String::as_str), imports)
             })
+            && no_larger_than_a_call(text)
     };
 
     // ── A sibling output is a CALL, not a bare name ───────────────
@@ -12998,15 +13034,15 @@ fn render_condition(
         .into(),
     );
     ctx.insert("expr".into(), expr_val.into());
-    // A condition that calls no function a document generates is hinted
-    // inline in Rust (SCE_FORGE.md §4.12).
+    // A condition that calls no function a document generates, and whose
+    // expression is no larger than the call it replaces, is hinted inline in
+    // Rust (SCE_FORGE.md §4.12, docs/adr/0219 D4).
     ctx.insert(
         "inline_hint".into(),
-        expr::read_identifiers(site.source)
-            .is_ok_and(|names| {
-                calls_no_generated_function(names.iter().map(String::as_str), imports)
-            })
-            .into(),
+        (expr::read_identifiers(site.source).is_ok_and(|names| {
+            calls_no_generated_function(names.iter().map(String::as_str), imports)
+        }) && no_larger_than_a_call(site.source))
+        .into(),
     );
     l.insert_imports(&mut ctx, imports);
 
@@ -59823,7 +59859,8 @@ fn render_algorithm(
     }
     ctx.insert("primary_symbol".into(), primary_symbol.into());
     // A leaf, a function that calls no algorithm or other function a document
-    // generates, is hinted inline in Rust (SCE_FORGE.md §4.12). A body whose
+    // generates, whose body is no larger than the call it replaces, is hinted
+    // inline in Rust (SCE_FORGE.md §4.12, docs/adr/0219 D4). A body whose
     // expression does not parse (`None`) was refused where it was lowered. The
     // decode and the encode of a codec are functions its document generates,
     // reached through the codec's alias and not as a function of their own
@@ -59832,7 +59869,8 @@ fn render_algorithm(
         "inline_hint".into(),
         (body_reads.as_ref().is_some_and(|reads| {
             calls_no_generated_function(reads.iter().map(String::as_str), imports)
-        }) && !crate::forge::codec_call::calls_a_codec(m, imports))
+        }) && !crate::forge::codec_call::calls_a_codec(m, imports)
+            && algorithm_body_no_larger_than_a_call(&m.body))
         .into(),
     );
     // The bound of each map a Rust algorithm is lent, which its caller's

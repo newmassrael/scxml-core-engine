@@ -26,7 +26,9 @@
 )]
 {# `#[inline]`: the hint C11's `static inline` gives, on a leaf, as an
    algorithm's function carries it (algorithm.rs.jinja2 says why). A condition
-   that calls an imported function is no leaf. #}
+   that calls an imported function is no leaf, and one whose expression is
+   more than three operations is larger than the call it replaces and carries
+   no hint (docs/adr/0219 D4). #}
 {% if inline_hint %}
 #[inline]
 {% endif %}
