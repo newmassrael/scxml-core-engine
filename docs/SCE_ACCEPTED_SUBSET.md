@@ -13749,8 +13749,15 @@ and a bare-metal build of the list is refused (docs/adr/0076, the amendment of
 
 A `<sce:tlv-chain>` may state which entries it admits (SCE_FORGE.md §4.6.5):
 `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`, a one-bit
-flag of the carrier its `entry-id` reads, and one `<sce:known id repeat>` per
-identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
+flag of the carrier its `entry-id` reads, and one `<sce:known id mandatory repeat>`
+per identity it knows (at most 64; `repeat` is `last`, the default, or
+`refuse`). `mandatory`, `true` or `false`, is required: the identity the
+chain knows is `id`, its `entry-id` with the mandatory flag clear, and that
+mark together, whole, as the wire carries it (ADR 0199, amendment of
+2026-12-10), so an entry whose mandatory flag says otherwise is an entry of an
+identity the chain does not know, refused where it is marked mandatory and the
+set refuses such an entry and read past otherwise, shown to no hook, kept in no
+field, its body not read.
 A `<sce:known>` may name a field the codec's view keeps the last entry of that
 identity in, `keep="<field>"` (ADR 0180, D6).
 
@@ -13772,13 +13779,16 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   carrier by the imported codec `alias`, whose decode takes no input; the
   carrier is then the entry codec's first field, at byte 0, of whole bytes. A
   body that codec refuses is the entry's refusal, and the bytes it leaves unread
-  are refused where the set refuses them.
-- `<sce:known mandatory="true|false">` states the mandatory mark the identity's
-  entries bear (ADR 0199, amendment SR11): an entry of it whose mandatory flag
-  says otherwise is judged as an entry of an identity the chain does not know,
-  refused where it is marked mandatory and the set refuses such an entry and
-  read past otherwise, shown to no hook, kept in no field, its body not read.
-  Where it is not stated, an entry is known whatever its flag says.
+  are refused where the set refuses them. Where the entry codec's variant
+  chooses its arm by bits of the identity, the identity states its encoding,
+  and the body's codec agrees with it (ADR 0199, amendment of 2026-12-10): the
+  arm's own codec, or a codec of no arm that presents nothing where the arm
+  presents nothing and something where it presents something.
+- `<sce:body chain="C" id="V" codec="A"/>`, a child of an
+  `<sce:admission-set>` (ADR 0199, amendment of 2026-12-10), reads the body of
+  the identity the chain `C` knows as `<sce:known id="V">` by the imported
+  codec `A` in place of the document's, from the same byte, held to the rules
+  of a `body` above; each identity of a chain is named once in a set.
 - `place="by-identity"` on the chain (`list`, the default, holds its list)
   holds it in the codec's parts as `{Codec}{Chain}Placed`: a `Maybe` of the
   entry for each `<sce:known>`, named by its `keep`, in the order the document
@@ -13791,14 +13801,15 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
 - **Accepted** on the Rust backend, which judges each entry in a view's read
   before the chain's hook is shown it; the eager decode reads every entry. A
   view keeps each entry `keep` names as its one scan of the chain reads it.
-  The codec's module holds one `pub static ADMISSION_<NAME>` per set and one
+  The codec's module holds one `pub static ADMISSION_<NAME>` per set, its
+  bodies each read by a function of the module, and one
   `pub const <CODEC>_<FIELD>_SITE` per chain. A codec with a chain placed by
   identity is written printed, whatever its build's cold codecs: no table
   writes the places.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
-  first chain placed by identity, else the `keep`, `feature`, `body` or
-  `mandatory` of the first `<sce:known>` that names one, else the chain's
+  first chain placed by identity, else the `keep`, `feature` or `body` of
+  the first `<sce:known>` that names one, else the chain's
   reserved value, else its admission, else the first `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of
   another carrier than its identity) is refused the same way, and so is a chain
@@ -13816,12 +13827,17 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   is a `keep` that names a field of the codec, `body`, or the field another
   identity is kept in, a `reserved-flag` that names no flag of the carrier or a
   `reserved-value` past its flag, a `body` that names no codec import, one
-  whose decode takes an input, or one of an entry whose carrier is not its
-  first whole-byte field, an admission set's name given twice, a `place` that
+  whose decode takes an input, one of an entry whose carrier is not its
+  first whole-byte field, or one whose codec disagrees with its identity's
+  encoding, an admission set's name given twice, a set's `<sce:body>` of no
+  chain that states its admission, of an identity the chain does not know, of
+  a codec a `body` may not name, or naming one identity twice, a `place` that
   is no word it takes, a `mandatory` that is not `true` or `false`, a `keep`
   of a placed chain named `forwarded`, and a
   placed chain ended by an entry flag and not gated by `sce:present-if`, or
-  knowing more identities than its `max-depth`.
+  knowing more identities than its `max-depth`; a `<sce:known>` without
+  `mandatory`, or a set's `<sce:body>` without one of its attributes, is
+  `validation/missing-attribute`.
 
 ---
 

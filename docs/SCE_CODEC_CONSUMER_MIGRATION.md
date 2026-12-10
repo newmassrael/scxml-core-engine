@@ -5676,14 +5676,20 @@ none of what follows reads as it read.
   `Maybe` of the chain. `placed_entries`, `PlacedEntries`, `BoundedIter::present` and
   `Bounded::<FrameSlice<_>, _>::empty` are new in the runtime. A codec with a placed chain is written printed under
   every build of cold codecs. Only a document that states `place` changes.
-- **A known identity may state its mandatory mark** (`<sce:known mandatory="true|false">`, ADR 0199 amendment
-  SR11). An entry of it whose mandatory flag says otherwise is judged as an entry of an identity the chain does not
-  know: refused as `Refusal::UnknownMandatory` where it is marked mandatory and the set refuses such an entry, read
-  past otherwise, shown to no participant's hook, kept in no `keep` field and its body not read. A reader that judged
-  such an entry by hand, as the upstream readers match an extension's identity with its mandatory flag, states the
-  mark instead. `ChainRules::marking`, `KnownMark` and `ChainAdmit::marked_as_known` are new in the runtime; a
-  `ChainRules` built by hand with `new`, `reserving` and `reading` states no mark and judges as it did. Only a
-  document that states `mandatory` changes.
+- **A known identity is the whole identity the wire carries** (ADR 0199, amendment of 2026-12-10): every
+  `<sce:known>` states `mandatory="true|false"`, the mark its entries bear, and a document that states none is
+  refused (`validation/missing-attribute`), so a document written before states it, read from the upstream
+  declaration of the extension it models. An entry whose mandatory flag says otherwise is an entry of an identity
+  the chain does not know: refused as `Refusal::UnknownMandatory` where it is marked mandatory and the set refuses
+  such an entry, read past otherwise, shown to no participant's hook, kept in no `keep` field and its body not
+  read. A `ChainAdmit` built by hand with `ChainAdmit::new` names each known identity whole, its mandatory bit
+  among its bits, and an `id` span that holds the mark's; `RefusedEntry::identity` is the identity whole, the mark
+  as the entry bore it.
+- **A set may read a known identity's body by a codec of its own** (`<sce:admission-set><sce:body chain id
+  codec/></sce:admission-set>`, the same amendment). `AdmissionSet` gains `bodies: &'static [SetBody]`, each a
+  `SetBody { site, id, codec, read }`, and `AdmissionSet::body_of(site, id)`; a set built by hand adds
+  `bodies: &[]`. A set's body read is taken before the document's. `ChainRules::reading(body_at, &[])` rules a
+  chain only a set reads a body of. `Admits::admits` takes the chain's `site`.
 
 ## A Rust codec's size is found without writing it: `{Codec}Wire::size_of` (ADR 0200)
 

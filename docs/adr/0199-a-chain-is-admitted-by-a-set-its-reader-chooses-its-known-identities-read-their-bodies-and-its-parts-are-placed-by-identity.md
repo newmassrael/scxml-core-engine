@@ -5,6 +5,7 @@
 - Requested by: a downstream consumer, 2026-12-07, whose reader judges every extension chain by hand because the
   document's admission (ADR 0173 decision 5) states one rule per chain and cannot state the rest of its rule.
 - Amends: ADR 0173 decision 5 (which entries a chain admits), ADR 0180 D6 (a view keeps an entry by identity).
+- Amended: 2026-12-10, a known identity is whole and a set reads a body by a codec of its own (below).
 - Related: ADR 0072 (a variant arm may name a build feature), ADR 0128 (one reader per frame, its first refusal the
   frame's), ADR 0130 and ADR 0171 (a chain's entries are shown to a hook at a site), ADR 0195 (a scan is handed
   what it judges by as a value).
@@ -215,3 +216,146 @@ reserved value is `codec/chain-known-id-outside-identity`, its reason written ou
   would refuse a value, and the encode of a codec whose every value has a frame refuses none. Refused.
 - **Placing every chain that states its admission by identity.** It would change the parts of every such codec,
   whose senders write lists today. Opt-in by `place`. Refused as a default.
+
+## Amendment (2026-12-10): a known identity is the whole identity the wire carries, and a set reads a known identity's body by a codec of its own
+
+Requested by the same downstream consumer, 2026-12-10, as two requests: SR11, that a known identity state its
+mandatory mark, required, and SR12, that a set read a known identity's body by a stricter codec, wanted. Decided by the
+owner the same day under the standing rule (the long-term, textbook structure, cost ignored): both in full. The
+amendment changes how D5 reads an identity and adds to D1 and D4; the decisions' core, a set chosen per read and one
+judgement over data printed from the document, is unchanged, so it amends this ADR rather than replacing it.
+
+### Context
+
+D5 reads an entry's identity with its mandatory flag cleared, so an identity a chain knows is known whatever its flag
+says. The two upstream readers of the protocol the fixtures model match an extension by the whole identifier they read:
+
+- zenoh-pico switches on `_Z_EXT_FULL_ID(header)`, the header masked by `0x7F`: the extension's number, its
+  mandatory flag and its encoding, everything but the flag that says another extension follows;
+- zenoh compares `iext::eid(header)`, the header without that flag, against the `ID` of each extension a message
+  declares, and that `ID` is built by the declaration macros `zextunit!(id, mandatory)`, `zextz64!(id, mandatory)`
+  and `zextzbuf!(id, mandatory)` from the number, the mandatory flag and the encoding together. An identifier no
+  declaration matches is skipped where it is not marked mandatory and refuses the message where it is.
+
+The declarations the repository's documents model: shared memory `zextunit!(0x2, true)`, the timestamp and the
+source info `zextzbuf!(.., false)`, QoS `zextz64!(0x1, false)`, a request's target `zextz64!(0x4, true)`. Two
+consequences follow that D5 reads otherwise. On a chain that declares an identity not mandatory, an entry of it sent
+with the flag set is an unknown mandatory extension upstream and refuses the message; D5 admits it. On a chain that
+declares a request's target, `0x34` on the wire, an entry `0x24` is an unknown extension not marked mandatory
+upstream, read past with its body never read; D5 reads its body, and refuses the frame where the body is not of its
+shape.
+
+### A1. A known identity is whole, and states its mark
+
+`<sce:known id="V" mandatory="true|false">`: `mandatory` is required on every `<sce:known>`, with no default. The
+identity the chain knows is `V`, the bits `entry-id` reads with the mandatory flag clear (the encoding among them
+where the entry's carrier holds one), and the mark together, whole, as the wire carries it: for an entry of
+`codec_zenoh_ext_entry` the header without `Z`, the `0x7F` of zenoh-pico. An entry is of a known identity only
+where all of it matches the declaration. An entry whose mark is not the one its identity states is judged exactly as
+an entry of an identity the chain does not know, in D5's order after the reserved value: refused
+(`Refusal::UnknownMandatory`) where its flag is set and the set refuses an unknown mandatory entry, read past
+otherwise, shown to no participant's hook, kept in no `keep` field, its body not read, and no first entry of its
+identity, so a later entry that bears the mark is no repeat. `RefusedEntry::identity` is the identity whole, the
+mark as the entry bore it.
+
+The mark is required because a document states what its chain declares: an extension's declaration always says
+whether it is mandatory, and either default would be a claim about the protocol the document does not make, silently
+wrong for every extension of the other kind. Every document, fixture and inline document of the repository states it,
+read from the upstream declaration the document models where its comments or this ADR name one, `false` where the
+document models no protocol.
+
+**The form it takes.** `ChainAdmit::identity` stops clearing the mark: the identity span of a `ChainAdmit` holds
+the mark's bit, which `ChainAdmit::new` asserts, and its table of known identities names each one whole. Nothing
+else of the runtime changes: one table of identities, one lookup, one judgement. The generator composes the whole
+identity from the stated `id` and `mandatory` (`AdmissionSpans::whole`). A `<sce:known id>` that sets the
+mandatory flag is still `codec/chain-known-id-outside-identity`: the mark is stated apart, once.
+
+### A2. A known identity's encoding is the one its body codec implies
+
+Where the entry codec's variant chooses its arm by bits of the identifier carrier that are all bits of the identity,
+whole (its tag is the carrier, read by no peeked byte and with no flag left out), the identity states its encoding:
+the arm its bits select reads the bytes after the carrier, which are the body. A body codec, of a `<sce:known body>`
+or of a set's `<sce:body>`, agrees with it where it is that arm's codec; it is refused where it is another arm's
+codec, or where it is a codec of no arm that presents something for an arm that presents nothing or nothing for an arm
+that presents something. An identity whose bits select no arm of a variant with no default is refused where a body is
+named for it. The refusal is `validation/attribute-rule-violated` of the attribute that names the codec.
+
+What is not judged, and why: between two codecs that each present something and are no arm's codec, whether the body
+is a number or a length and its bytes (the Z64 and ZBuf encodings) is the codec's own reading and no fact the document
+states apart from it. Judging it by the shape of the codec's first field would be a guess, and a guess that refuses a
+correct document is worse than a check that is not made. Where the arm's own codec is named, the agreement is exact.
+
+### A3. A set reads a known identity's body by a codec of its own (SR12)
+
+`<sce:admission-set name="strict"><sce:body chain="C" id="V" codec="A"/></sce:admission-set>` reads, under that
+set, the body of the identity the chain `C` knows as `<sce:known id="V">` by the imported codec `A`, in place of
+the document's body codec where it names one, from the same byte (D4). All three attributes are required. The body is
+held to every rule of a `<sce:known body>`: the chain states its admission, it knows the identity, its carrier is the
+entry's first whole-byte field, the codec is a codec import whose decode takes no input, and its encoding agrees with
+the identity's (A2). A set names each identity of a chain once. A body that codec refuses is the entry's refusal
+(`Refusal::MalformedBody`), and the bytes it leaves unread are refused where the set refuses them.
+
+`chain` is required although the request's example named only `id`. A set is a value one hook hands every chain of
+a frame (D1), chains of other codecs among them, and an identity is an identity of one chain: a codec may hold two
+chains that know the same number. An implicit chain would make a document whose meaning changes, or that becomes
+ambiguous, when a second chain is added, so the set names the chain as the runtime keys it, by site.
+
+**The form it takes.** `AdmissionSet` gains `bodies: &'static [SetBody]`, each a `SetBody { site, id, codec,
+read }`: the chain's site, the identity whole, the name of the codec's document and the read of its view.
+`AdmissionSet::body_of(site, id)` finds one, and the judgement asks it before the chain's own body table. Two sets
+are equal where their rules and the codecs they read each body by are, not by the address of a read. A chain whose
+document reads no body but that a set reads one of is ruled from the byte its body starts at
+(`ChainRules::reading(body_at, &[])`). The Rust generator prints, for each set's body, a function of the codec's
+module that reads it by the codec's view, and the set's `static` with its bodies. Sets are printed only where views
+are: a set is judged only by a view's read (D5), and its bodies read by view types that exist only there. The codec a
+set's body names is named in every build of the codec's module and held by none of its types.
+
+**Other surfaces.** The grammar gains the element `<sce:body>` inside `<sce:admission-set>`, the forge AST
+`AdmissionSetDecl.bodies` and `SetBodyDecl`, the pseudocode a `body C V codec A` line under its set, and its
+reader the same. Every other backend refuses a codec whose chain states admission by name before it reaches a set
+(D8), so a set's body, which names a known identity of such a chain, is refused with it.
+
+### Diagnostics
+
+No new diagnostic code (D9). A `<sce:known>` without `mandatory`, or a `<sce:body>` without one of its
+attributes, is `validation/missing-attribute`, and the grammar refuses it first where the build checks it
+(`xml/schema-validation`). A `<sce:body>` of a chain that states no admission, of an identity the chain does not
+know, of a codec no body may be read by or that disagrees with the identity's encoding, and one identity named twice
+in a set are `validation/attribute-rule-violated` of `chain`, `id` or `codec`. Making `mandatory` required is
+not additive on the grammar and the forge AST; both are pre-release (SCE_WIRE_CONTRACTS.md), where that is allowed.
+
+### Alternatives rejected
+
+- **A mark as a rule beside the identity** (`ChainRules` holding a table of `KnownMark { id, mandatory }`, the
+  identity still read with its flag cleared, an identity that states no mark known whatever its flag says). This was
+  the first form of SR11. It keeps two readings of one identity, matches neither upstream reader where the mark is not
+  written, and adds a second table and a second lookup that only restate the first table's keys.
+- **An optional `mandatory` with a default.** Either default is wrong for one of the two kinds of extension a
+  protocol declares, and silently so: a document that forgot the attribute would read as a document that chose.
+- **An explicit `encoding` attribute on `<sce:known>`.** The identity's own bits already state the encoding where
+  the entry's carrier holds one; a second statement could only agree with them or contradict them. What can disagree
+  is the body codec, and A2 judges that.
+- **Judging the Z64 and ZBuf encodings between codecs of no arm by their fields.** A guess at what the codec reads,
+  which would refuse correct documents.
+- **A set's bodies kept in the chain's rules, keyed by the set.** The set's meaning would live in each chain's
+  `static`, its equality would be one of addresses, and a hand-built set could not name a body. A set's own table,
+  keyed by site and identity, keeps a set one value.
+- **`<sce:body id>` with the chain implied.** Ambiguous where a codec holds two chains that know one number, and a
+  document's meaning would change when a chain is added.
+- **A set that may read the body of an identity the chain does not know, or by a codec of another encoding.** A set
+  chooses how lenient a reader is with what the protocol leaves to it; which identities exist and how their bodies are
+  framed is the protocol's, stated once by the chain.
+- **Printing the sets' `static`s where no view is printed.** Nothing would judge by them, and their bodies' reads
+  name view types that build does not print.
+
+### Fixtures and tests
+
+`codec_admission_push` states its shared memory entry `0x02` mandatory and its timestamp and source info not, and
+names the set `audit`, which reads the source info's body by `codec_admission_source_info_zid`, a codec that reads
+its length and `zid` and leaves the rest unread. `codec_admission_request` states its QoS entry `0x21` not
+mandatory and its target `0x24` mandatory (`0x34` on the wire), and keeps the target in `target`.
+`forge_chain_admission_sets.rs` holds each set to a QoS entry marked mandatory, a target entry not marked, a shared
+memory entry not marked (read past, kept nowhere) and the audit set's body read and its unread bytes refused; the
+corpus case of `codec_chain_admit` whose known identity `0x1` is sent marked mandatory is refused there
+(`numerical_reference.json`, written again by `gen_cases.py`). The generator's tests hold the required mark, the
+set's bodies and every refusal above.
