@@ -331,10 +331,13 @@ fn an_import_refused_is_refused_by_name_before_any_tool_runs() {
         &SERVICE_DIGEST[..12]
     );
     // An edit of a fixture file: the file, the text it holds, the text put
-    // in its place; and a file placed beside the importer, with its text.
+    // in its place; a file placed beside the importer, with its text; and a
+    // case: its name, its edits, its placed files, the code it is refused by
+    // and what the refusal says.
     type Edit<'a> = (&'a str, &'a str, &'a str);
     type Placed<'a> = (&'a str, &'a str);
-    let cases: [(&str, Vec<Edit>, Vec<Placed>, &str, &str); 5] = [
+    type Case<'a> = (&'a str, Vec<Edit<'a>>, Vec<Placed<'a>>, &'a str, &'a str);
+    let cases: [Case; 5] = [
         (
             "unresolved",
             vec![(
