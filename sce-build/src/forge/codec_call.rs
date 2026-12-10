@@ -171,14 +171,6 @@ pub(crate) fn reject_in_interpreter(
     unlowered(m, found.first(), "the Interpreter")
 }
 
-/// Whether the body of `m` calls a codec it imports: a function another
-/// document generates, which a backend that hints its leaf functions inline
-/// does not count the algorithm a leaf for. A body whose call breaks a rule
-/// was refused before it is asked ([`check_algorithm`]).
-pub(crate) fn calls_a_codec(m: &AlgorithmModel, imports: &[ImportContext]) -> bool {
-    calls(m, imports).is_ok_and(|found| !found.is_empty())
-}
-
 /// The refusal of `m` by `lane`, which lowers no call of a codec, placed at
 /// the first one the body makes; nothing when it makes none.
 fn unlowered(
