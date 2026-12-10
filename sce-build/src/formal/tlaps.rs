@@ -66,6 +66,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::imports;
 use super::models::{self, Report};
 use super::theorems::{self, Library, Theorem};
 use super::tla_lex;
@@ -990,7 +991,22 @@ pub fn check(
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let library = Library::of(formal);
+    // docs/adr/0220: the modules the manifest imports are read as the judge
+    // of models reads them, and the digest it records of them is the one it
+    // measured its counts over; that judge records it (`formal models
+    // --record`), so a change is refused here whatever is asked.
+    let imported = imports::resolve(manifest_path, &manifest, report)?;
+    imported.unchanged(&shown, report)?;
+    let imported_files = imported.files();
+    // A module imported is held with its text, so a proof that reads it is
+    // keyed by it, and is not beside the manifest, so no proof of its own is
+    // asked of it here: its manifest's judgement proves its theorems.
+    let mut library = Library::of(formal);
+    for (file, text) in &imported_files {
+        if let Some(name) = file.strip_suffix(".tla") {
+            library.add(name, text);
+        }
+    }
     let asked = chosen(&manifest, options.only);
     if asked.is_empty() {
         if let Some(only) = options.only {
@@ -1038,7 +1054,7 @@ pub fn check(
     }
 
     // The declaration, the whole manifest's, and the counts it records.
-    let mut problems = models::declared(&manifest, formal);
+    let mut problems = models::declared(&manifest, formal, &imported);
     if !options.record && options.emit_skeleton.is_none() {
         for judging in &judged {
             if judging.theorem.recorded_obligations().is_none() {
@@ -1058,7 +1074,7 @@ pub fn check(
     }
 
     if let Some(dir) = options.emit_skeleton {
-        return emit(dir, formal, &judged, report);
+        return emit(dir, (formal, &imported_files), &judged, report);
     }
 
     let pins = toolchain::pinned();
@@ -1110,6 +1126,7 @@ pub fn check(
                     }
                     extra.extend(apalache.iter().flatten().cloned());
                 }
+                extra.extend(imported_files.iter().cloned());
                 let key = key_of(
                     &pins.tlaps,
                     &built,
@@ -1393,10 +1410,12 @@ fn apalache_modules(pin: &toolchain::ApalachePin) -> Result<Vec<(String, String)
 /// of its own beside it, and prove nothing.
 fn emit(
     dir: &Path,
-    formal: &Path,
+    (formal, imported): (&Path, &[(String, String)]),
     judged: &[Judged<'_>],
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
+    // The modules the manifest imports are not in `formal`, so each skeleton's
+    // directory holds them beside its own (docs/adr/0220).
     let write = |into: &Path, skeleton: &Skeleton| -> Result<(), FormalError> {
         let failed = |e: std::io::Error| FormalError::ToolUnavailable {
             tool: "the skeleton's directory".to_string(),
@@ -1405,6 +1424,9 @@ fn emit(
         std::fs::create_dir_all(into).map_err(failed)?;
         for (name, text) in &skeleton.modules {
             std::fs::write(into.join(format!("{name}.tla")), text).map_err(failed)?;
+        }
+        for (file, text) in imported {
+            std::fs::write(into.join(file), text).map_err(failed)?;
         }
         Ok(())
     };
