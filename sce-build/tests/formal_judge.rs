@@ -2180,10 +2180,13 @@ fn properties_arg(name: &str) -> String {
 /// a machine that reads the turn's instant, given the moments its
 /// exploration names: the timed module with the instant on its clock, a part
 /// a run may take out, and the module it extends with the same moments. With
-/// no exploration the same document is refused by name. Turns red if the
-/// command drops the exploration it is given (the instant is then refused),
-/// gives the model none of what the exploration names, or writes the timed
-/// module without the one clock.
+/// no exploration the same document is refused by name. The instant's field
+/// and the moments it is chosen from are the flat module's, which holds the
+/// document's tables and which the module extends (docs/adr/0156, D17).
+/// Turns red if the command drops the exploration it is given (the instant
+/// is then refused), gives the flat module none of the moments the
+/// exploration names, writes the module apart from its flat module, or
+/// writes the timed module without the one clock.
 #[test]
 fn a_timed_module_that_reads_the_instant_is_written_with_its_exploration() {
     let watch = properties_arg("watch.scxml");
@@ -2209,7 +2212,25 @@ fn a_timed_module_that_reads_the_instant_is_written_with_its_exploration() {
     let (status, module, record) =
         model(&["--module", "Watch", "--exploration", &explored, &watch]);
     assert_eq!(status, Some(0), "{record:?}");
-    assert!(module.contains("_x_now_ms"), "{module}");
+    assert!(module.contains("\nEXTENDS WatchFlat\n"), "{module}");
+    let (status, flat, record) = model(&[
+        "--flat",
+        "--module",
+        "Watch",
+        "--exploration",
+        &explored,
+        &watch,
+    ]);
+    assert_eq!(status, Some(0), "{record:?}");
+    for expected in [
+        "---- MODULE WatchFlat ----",
+        "DocSample(start, d) ==\n    {[d EXCEPT !._x_now_ms = ",
+        " \\in {0, 100, 200, 300} : ",
+        " >= d._x_now_ms}",
+        "_x_now_ms |-> 0",
+    ] {
+        assert!(flat.contains(expected), "missing {expected:?} in\n{flat}");
+    }
 
     // The same machine, its variant named on the command line and no
     // exploration given: no moment is named, so its reads of the instant
