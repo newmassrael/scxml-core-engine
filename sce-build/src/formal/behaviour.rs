@@ -4,12 +4,13 @@
 //! A behaviour TLC reports of a machine's properties module, read back as the
 //! run every lane replays (docs/adr/0115, D15 and the converse of D8).
 //!
-//! TLC prints a behaviour that breaks a property as its states, each with the
-//! action that reached it and the value of every variable: `State n: <Action
-//! line .. of module ..>` and then one `/\ name = value` line per variable,
-//! continued on the lines after it where the value is long. A temporal
-//! property's behaviour ends in a cycle (`Back to state n: <Action ..>`) or in
-//! the machine waiting for ever (`State n: Stuttering`). The properties module
+//! TLC prints a behaviour that breaks a property as its states, each a
+//! message of its tool mode with the action that reached it and the value of
+//! every variable: `n: <Action line .. of module ..>` and then one
+//! `/\ name = value` line per variable, continued on the lines after it
+//! where the value is long. A temporal property's behaviour ends in a cycle
+//! (`n: Back to state: <Action ..>`) or in the machine waiting for ever
+//! (`n: Stuttering`). The properties module
 //! names each kind of step by an action of its own (`PStart`, ..., `PArrive`,
 //! `PDue`), so the action says which step of Appendix D a state was
 //! reached by, and its variables say what the step did: `told`, `active`
@@ -43,6 +44,7 @@ use super::document_model::{
 };
 use super::properties::{CALL_ACTION, CHILD_ACTION, CHILD_DUE_ACTION, HAND_ACTION};
 use super::tla_value::UNIT;
+use super::tlc;
 use crate::run_trace::{
     Called, Fired, Given, Input, InputKind, Microstep, RunTrace, Said, Sampled, Step,
 };
@@ -144,79 +146,55 @@ pub struct Behaviour {
     pub back_to: Option<usize>,
 }
 
-/// The behaviour in a report of TLC, or why there is none to read.
+/// The behaviour in a report of TLC, or why there is none to read. Each
+/// state is a message of TLC's tool mode ([`tlc::messages`]) and is read by
+/// its code (docs/adr/0217, D5): a state with the action that reached it
+/// (`STATE_PRINT2`) or with none (`STATE_PRINT1`), the machine waiting for
+/// ever (`STATE_PRINT3`), and the state a cycle returns to
+/// (`BACK_TO_STATE`).
 pub fn read(output: &str) -> Result<Behaviour, String> {
     let mut states: Vec<State> = Vec::new();
     let mut back_to: Option<(usize, Option<String>)> = None;
-    // The variable the last `/\ ` line began, while the state is open.
-    let mut open: Option<String> = None;
-    let mut inside = false;
-    for line in output.lines() {
-        if let Some(rest) = line.strip_prefix("State ") {
-            if let Some((number, header)) = rest.split_once(": ") {
-                if let Ok(number) = number.trim().parse::<usize>() {
-                    if header.trim() == "Stuttering" {
-                        inside = false;
-                        open = None;
-                        continue;
-                    }
-                    if number != states.len() + 1 {
-                        return Err(format!(
-                            "TLC's state {number} follows {} states of the behaviour",
-                            states.len()
-                        ));
-                    }
-                    states.push(State {
-                        action: action_of(header),
-                        variables: BTreeMap::new(),
-                    });
-                    inside = true;
-                    open = None;
-                    continue;
-                }
-            }
-        }
-        if let Some(rest) = line.strip_prefix("Back to state ") {
-            let (number, header) = rest.split_once(':').unwrap_or((rest, ""));
-            let number: usize = number
-                .trim()
-                .parse()
-                .map_err(|_| format!("TLC's cycle returns to no state: {line:?}"))?;
-            back_to = Some((number, action_of(header)));
-            inside = false;
-            open = None;
+    for message in tlc::messages(output) {
+        let printed = matches!(
+            message.code,
+            tlc::code::STATE_PRINT1 | tlc::code::STATE_PRINT2 | tlc::code::BACK_TO_STATE
+        );
+        if !printed {
             continue;
         }
-        if !inside {
-            continue;
-        }
-        if line.trim().is_empty() {
-            inside = false;
-            open = None;
-            continue;
-        }
-        let number = states.len();
-        let state = states.last_mut().expect("a state is open");
-        if let Some(rest) = line.strip_prefix("/\\ ") {
-            let Some((name, value)) = rest.split_once(" = ") else {
-                return Err(format!(
-                    "state {number}: a variable TLC printed with no value: {line:?}"
-                ));
-            };
-            let name = name.trim().to_string();
-            state
-                .variables
-                .insert(name.clone(), value.trim().to_string());
-            open = Some(name);
-        } else if let Some(name) = &open {
-            let value = state.variables.get_mut(name).expect("the open variable");
-            value.push(' ');
-            value.push_str(line.trim());
-        } else {
+        let Some(params) = message.params() else {
             return Err(format!(
-                "state {number}: a line that is no variable: {line:?}"
+                "TLC printed a state, message {}, in no form of it the judge reads: {:?}",
+                message.code, message.body
+            ));
+        };
+        let number: usize = params
+            .get(&1)
+            .and_then(|number| number.trim().parse().ok())
+            .ok_or_else(|| format!("TLC printed a state with no number: {:?}", message.body))?;
+        if message.code == tlc::code::BACK_TO_STATE {
+            back_to = Some((
+                number,
+                params.get(&2).map(String::as_str).and_then(action_of),
+            ));
+            continue;
+        }
+        if number != states.len() + 1 {
+            return Err(format!(
+                "TLC's state {number} follows {} states of the behaviour",
+                states.len()
             ));
         }
+        let (header, text) = if message.code == tlc::code::STATE_PRINT2 {
+            (params.get(&2), params.get(&3))
+        } else {
+            (None, params.get(&2))
+        };
+        states.push(State {
+            action: header.map(String::as_str).and_then(action_of),
+            variables: variables(number, text.map_or("", String::as_str))?,
+        });
     }
     if states.is_empty() {
         return Err("TLC's report holds no behaviour".to_string());
@@ -239,6 +217,39 @@ pub fn read(output: &str) -> Result<Behaviour, String> {
         }
     };
     Ok(Behaviour { states, back_to })
+}
+
+/// The variables of the state numbered `number` TLC printed as `text`: one
+/// `/\ name = value` line for each, its value continued on the lines after
+/// it where it is long.
+fn variables(number: usize, text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut variables: BTreeMap<String, String> = BTreeMap::new();
+    // The variable the last `/\ ` line began.
+    let mut open: Option<String> = None;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("/\\ ") {
+            let Some((name, value)) = rest.split_once(" = ") else {
+                return Err(format!(
+                    "state {number}: a variable TLC printed with no value: {line:?}"
+                ));
+            };
+            let name = name.trim().to_string();
+            variables.insert(name.clone(), value.trim().to_string());
+            open = Some(name);
+        } else if let Some(name) = &open {
+            let value = variables.get_mut(name).expect("the open variable");
+            value.push(' ');
+            value.push_str(line.trim());
+        } else {
+            return Err(format!(
+                "state {number}: a line that is no variable: {line:?}"
+            ));
+        }
+    }
+    Ok(variables)
 }
 
 /// The name of the action a state's header names, `<PStart line 3, col 1 to
@@ -1240,6 +1251,7 @@ impl Cursor<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::document_model::{state_field, CodecTexts, HeldCase, Width};
+    use super::super::tlc::said;
     use super::*;
 
     /// The turnstile's states, the domain of `active`.
@@ -1265,7 +1277,8 @@ mod tests {
         format!("[{}]", pairs.join(", "))
     }
 
-    /// One state as TLC prints it, with the variables a scenario reads:
+    /// One state as TLC prints it in its tool mode, with the variables a
+    /// scenario reads:
     /// `told` with no calls where it names none.
     fn state(
         header: &str,
@@ -1280,16 +1293,20 @@ mod tests {
             let open = told.trim_end().strip_suffix(']').expect("a record");
             format!("{open}, called |-> <<>>]")
         };
-        format!(
-            "State {header}\n\
-             /\\ active = {}\n\
-             /\\ arrived = 0\n\
-             /\\ currentEvent = {event}\n\
-             /\\ externalQueue = {external}\n\
-             /\\ internalQueue = {internal}\n\
-             /\\ outcome = \"<none>\"\n\
-             /\\ told = {told}\n\n",
-            active(held)
+        said::message(
+            tlc::code::STATE_PRINT2,
+            tlc::CLASS_STATE,
+            &format!(
+                "{header}\n\
+                 /\\ active = {}\n\
+                 /\\ arrived = 0\n\
+                 /\\ currentEvent = {event}\n\
+                 /\\ externalQueue = {external}\n\
+                 /\\ internalQueue = {internal}\n\
+                 /\\ outcome = \"<none>\"\n\
+                 /\\ told = {told}\n",
+                active(held)
+            ),
         )
     }
 
@@ -1303,6 +1320,17 @@ mod tests {
             events.len(),
             slot(0),
             slot(1)
+        )
+    }
+
+    /// A report of a violated invariant whose behaviour is its initial state
+    /// alone, the variables `variables`.
+    fn one_state(variables: &str) -> String {
+        format!(
+            "{}{}{}",
+            said::invariant_violated("G"),
+            said::behaviour_follows(),
+            said::state(1, "<Initial predicate>", variables)
         )
     }
 
@@ -1332,9 +1360,11 @@ mod tests {
     /// A report of a violated invariant: the start, a coin from outside, the
     /// coin taken, and a delayed send come due.
     fn invariant_report() -> String {
-        let mut text = "Error: Invariant Guarantee1 is violated.\n\
-                        Error: The behavior up to this point is:\n"
-            .to_string();
+        let mut text = format!(
+            "{}{}",
+            said::invariant_violated("Guarantee1"),
+            said::behaviour_follows()
+        );
         text.push_str(&state(
             "1: <Initial predicate>",
             NO_TOLD,
@@ -1371,7 +1401,7 @@ mod tests {
             "[Ev_coin |-> \"U_OF_UNIT\"]",
             [&queue(&["[Ev_relock |-> \"U_OF_UNIT\"]"]), &queue(&[])],
         ));
-        text.push_str("6 states generated, 5 distinct states found, 0 states left on queue.\n");
+        text.push_str(&said::stats(6, 5, 0));
         text
     }
 
@@ -1437,13 +1467,11 @@ mod tests {
     /// start at another step.
     #[test]
     fn a_cycle_is_closed_by_its_step_and_starts_where_it_returns() {
-        let mut text = invariant_report().replace(
-            "6 states generated, 5 distinct states found, 0 states left on queue.\n",
-            "",
-        );
-        text.push_str(
-            "Back to state 4: <PExternal line 44, col 1 to line 44, col 54 of module turnstileProperties>\n",
-        );
+        let mut text = invariant_report().replace(&said::stats(6, 5, 0), "");
+        text.push_str(&said::back_to(
+            4,
+            "<PExternal line 44, col 1 to line 44, col 54 of module turnstileProperties>",
+        ));
         let behaviour = read(&text).expect("a behaviour");
         assert_eq!(behaviour.back_to, Some(3));
         assert_eq!(behaviour.states.len(), 6);
@@ -1463,10 +1491,8 @@ mod tests {
     /// what follows its stuttering is read as a state.
     #[test]
     fn a_behaviour_that_stutters_ends_where_it_waits() {
-        let text = invariant_report().replace(
-            "6 states generated",
-            "State 6: Stuttering\n6 states generated",
-        );
+        let stats = said::stats(6, 5, 0);
+        let text = invariant_report().replace(&stats, &format!("{}{stats}", said::stuttering(6)));
         let behaviour = read(&text).expect("a behaviour");
         assert_eq!(behaviour.states.len(), 5);
         assert_eq!(behaviour.back_to, None);
@@ -1512,7 +1538,7 @@ mod tests {
             "{refused}"
         );
         assert!(read("Model checking completed. No error has been found.").is_err());
-        let skipped = invariant_report().replace("State 3:", "State 4:");
+        let skipped = invariant_report().replace("\n3: <PArrive", "\n4: <PArrive");
         assert!(read(&skipped).is_err(), "a state skipped is no behaviour");
     }
 
@@ -1581,10 +1607,7 @@ mod tests {
     #[test]
     fn the_configuration_is_read_from_its_record() {
         let configuration = |active: &str| {
-            let text = format!(
-                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
-                 State 1: <Initial predicate>\n/\\ active = {active}\n\n"
-            );
+            let text = one_state(&format!("/\\ active = {active}"));
             let behaviour = read(&text).expect("a behaviour");
             let reading = Reading {
                 state: &behaviour.states[0],
@@ -1621,9 +1644,11 @@ mod tests {
         let tick = "[Ev_tick |-> \"U_OF_UNIT\"]";
         let tock = "[Ev_tock |-> \"U_OF_UNIT\"]";
         let came_due = |queues: [&str; 2]| {
-            let mut text = "Error: Invariant G is violated.\n\
-                            Error: The behavior up to this point is:\n"
-                .to_string();
+            let mut text = format!(
+                "{}{}",
+                said::invariant_violated("G"),
+                said::behaviour_follows()
+            );
             text.push_str(&state(
                 "1: <Initial predicate>",
                 NO_TOLD,
@@ -1668,10 +1693,7 @@ mod tests {
     #[test]
     fn the_last_event_queued_is_in_the_slot_its_count_names() {
         let last = |queue: &str| {
-            let text = format!(
-                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
-                 State 1: <Initial predicate>\n/\\ externalQueue = {queue}\n\n"
-            );
+            let text = one_state(&format!("/\\ externalQueue = {queue}"));
             let behaviour = read(&text).expect("a behaviour");
             let reading = Reading {
                 state: &behaviour.states[0],
@@ -1713,11 +1735,7 @@ mod tests {
             }),
         );
         let last = |event: &str| {
-            let text = format!(
-                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
-                 State 1: <Initial predicate>\n/\\ externalQueue = {}\n\n",
-                queue(&[event])
-            );
+            let text = one_state(&format!("/\\ externalQueue = {}", queue(&[event])));
             let behaviour = read(&text).expect("a behaviour");
             let reading = Reading {
                 state: &behaviour.states[0],
@@ -1793,9 +1811,11 @@ mod tests {
         };
         let coin = "[Ev_coin |-> [amount |-> 200]]";
         let quiet = [queue(&[]), queue(&[])];
-        let mut text = "Error: Invariant Guarantee1 is violated.\n\
-                        Error: The behavior up to this point is:\n"
-            .to_string();
+        let mut text = format!(
+            "{}{}",
+            said::invariant_violated("Guarantee1"),
+            said::behaviour_follows()
+        );
         text.push_str(&with_datamodel(
             &state(
                 "1: <Initial predicate>",
@@ -1836,7 +1856,7 @@ mod tests {
             ),
             &data(1, 200),
         ));
-        text.push_str("5 states generated, 4 distinct states found, 0 states left on queue.\n");
+        text.push_str(&said::stats(5, 4, 0));
         text
     }
 

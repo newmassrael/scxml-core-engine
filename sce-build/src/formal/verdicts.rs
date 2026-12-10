@@ -1898,8 +1898,10 @@ fn possible_verdict(possible: Result<bool, String>, holding: &Verdict) -> Verdic
 }
 
 /// TLC's account of a violation: its report from the first error on, the
-/// behaviour that shows it, cut to its last 8000 characters.
+/// behaviour that shows it, in the form TLC prints outside its tool mode
+/// ([`tlc::plain`]), cut to its last 8000 characters.
 fn account(output: &str) -> String {
+    let output = tlc::plain(output);
     let from = output.find("Error:").unwrap_or(0);
     let shown = &output[from..];
     let cut = shown.len().saturating_sub(8000);
@@ -1937,6 +1939,7 @@ fn overflowed(module: &str, answer: &tlc::Answer) -> Option<FormalError> {
 /// of what TLC printed.
 pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
     let shown = tlc::sany_report(output).unwrap_or_else(|| {
+        let output = tlc::plain(output);
         let lines: Vec<&str> = output.lines().collect();
         lines[lines.len().saturating_sub(12)..].join("\n")
     });
@@ -1946,6 +1949,7 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::tlc::said;
 
     /// A run that passes a queue's capacity is refused by name, whatever it
     /// checked, and one that breaks only what it checked is not. Turns red if
@@ -1960,9 +1964,11 @@ mod tests {
             output: output.to_string(),
             graph: None,
         };
-        let passed = answer(
-            "Error: Invariant NoOverflow is violated.\nError: The behavior up to this point is:\n",
-        );
+        let passed = answer(&format!(
+            "{}{}",
+            said::invariant_violated(NO_OVERFLOW),
+            said::behaviour_follows()
+        ));
         match overflowed("turnstileProperties", &passed) {
             Some(FormalError::Verdict {
                 manifest,
@@ -1982,17 +1988,18 @@ mod tests {
         }
         // docs/adr/0214, the amendment of 2026-12-09, S20: a copy of a child's
         // queues is held to its slots as the machine's are.
-        let copies = answer("Error: Invariant CopiesNoOverflow is violated.\n");
+        let copies = answer(&said::invariant_violated(COPIES_NO_OVERFLOW));
         assert!(
             overflowed("turnstileProperties", &copies).is_some(),
             "a copy's queue passed"
         );
         for output in [
-            "Error: Invariant Guarantee1 is violated.\n",
-            "Model checking completed. No error has been found.\n",
+            said::invariant_violated("Guarantee1"),
+            said::held(9, 7),
+            "Error: Invariant NoOverflow is violated.\n".to_string(),
         ] {
             assert!(
-                overflowed("turnstileProperties", &answer(output)).is_none(),
+                overflowed("turnstileProperties", &answer(&output)).is_none(),
                 "{output}"
             );
         }
@@ -2807,24 +2814,31 @@ mod tests {
         assert!(matches!(
             with_scenario(
                 violated.clone(),
-                "Error: Invariant G is violated.\n",
+                &said::invariant_violated("G"),
                 &[],
                 &ModelTables::default()
             ),
             Verdict::NotJudged { why }
                 if why.starts_with("TLC found a run that breaks it, which is not read as a scenario")
         ));
-        let output = "Error: Invariant G is violated.\n\
-                      Error: The behavior up to this point is:\n\
-                      State 1: <Initial predicate>\n\
-                      /\\ active = [s_a |-> FALSE]\n\
-                      /\\ told = [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]\n\
-                      \n\
-                      State 2: <PStart line 1, col 1 to line 1, col 9 of module M>\n\
-                      /\\ active = [s_a |-> TRUE]\n\
-                      /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>, called |-> <<>>]\n\
-                      \n";
-        match with_scenario(violated, output, &[], &ModelTables::default()) {
+        let output = format!(
+            "{}{}{}{}",
+            said::invariant_violated("G"),
+            said::behaviour_follows(),
+            said::state(
+                1,
+                "<Initial predicate>",
+                "/\\ active = [s_a |-> FALSE]\n\
+                 /\\ told = [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]"
+            ),
+            said::state(
+                2,
+                "<PStart line 1, col 1 to line 1, col 9 of module M>",
+                "/\\ active = [s_a |-> TRUE]\n\
+                 /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>, called |-> <<>>]"
+            )
+        );
+        match with_scenario(violated, &output, &[], &ModelTables::default()) {
             Verdict::Violated {
                 scenario: Some(run),
                 ..
@@ -3011,18 +3025,9 @@ mod tests {
             .iter()
             .find(|checked| matches!(checked, Checked::Invariant(_)) && named(checked))
         {
-            Some(invariant) => (
-                tlc::SAFETY,
-                format!("Error: Invariant {} is violated.\n", invariant.name()),
-            ),
-            None if checks.iter().any(named) => (
-                tlc::LIVENESS,
-                "Error: Temporal properties were violated.\n".to_string(),
-            ),
-            None => (
-                tlc::HOLDS,
-                "Model checking completed. No error has been found.\n".to_string(),
-            ),
+            Some(invariant) => (tlc::SAFETY, said::invariant_violated(invariant.name())),
+            None if checks.iter().any(named) => (tlc::LIVENESS, said::temporal_violated()),
+            None => (tlc::HOLDS, said::held(9, 7)),
         };
         tlc::Answer {
             run,

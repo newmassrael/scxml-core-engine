@@ -4845,6 +4845,7 @@ impl Scope for ProductScope<'_> {
 mod tests {
     use super::*;
     use crate::formal::properties::{read_subject, Subject};
+    use crate::formal::tlc::said;
 
     /// A document of the fixture the properties judge is run on.
     fn fixture(name: &str) -> PathBuf {
@@ -6517,11 +6518,14 @@ mod tests {
         deployed("listen_properties.scxml", exploration)
     }
 
-    /// A report of TLC whose behaviour is `states`: each reached by the action
-    /// named (none for the first), with the values of the variables printed.
+    /// A report of TLC, in its tool mode, whose behaviour is `states`: each
+    /// reached by the action named (none for the first), with the values of
+    /// the variables printed.
     fn reported(states: &[(&str, Vec<(&str, String)>)]) -> String {
-        let mut text = String::from(
-            "Error: Invariant Guarantee1 is violated.\nError: The behavior up to this point is:\n",
+        let mut text = format!(
+            "{}{}",
+            said::invariant_violated("Guarantee1"),
+            said::behaviour_follows()
         );
         for (at, (action, variables)) in states.iter().enumerate() {
             let header = if at == 0 {
@@ -6531,11 +6535,11 @@ mod tests {
                     "<{action} line 1, col 1 to line 2, col 2 of module listen_propertiesProduct>"
                 )
             };
-            text.push_str(&format!("State {}: {header}\n", at + 1));
-            for (name, value) in variables {
-                text.push_str(&format!("/\\ {name} = {value}\n"));
-            }
-            text.push('\n');
+            let printed: Vec<String> = variables
+                .iter()
+                .map(|(name, value)| format!("/\\ {name} = {value}"))
+                .collect();
+            text.push_str(&said::state(at + 1, &header, &printed.join("\n")));
         }
         text
     }
