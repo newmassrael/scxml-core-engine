@@ -623,8 +623,10 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(EVENTLESS_AFTER_RAISE_FORM, MachineForm::Compiled);
     assert_eq!(EVENTLESS_BUDGET_FORM, MachineForm::Compiled);
     assert_eq!(RAISE_AT_END_FORM, MachineForm::Compiled);
-    // A raised event whose microstep can raise again leaves the internal
-    // queue's depth unproven (docs/adr/0076).
+    // A raised event whose microstep raises what leads back to it through a
+    // transition with a condition leaves the internal queue's depth unproven
+    // (docs/adr/0076); with no condition the machine is refused (docs/adr/0169,
+    // D2 item 4).
     assert_eq!(RAISE_UNPROVEN_FORM, MachineForm::Tables);
     // A script engine keeps a document out of the class, eventless
     // transitions and all.
