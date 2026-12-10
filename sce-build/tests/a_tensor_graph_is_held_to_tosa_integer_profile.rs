@@ -1022,6 +1022,30 @@ fn every_backend_lowers_a_tensor_graph() {
     }
 }
 
+/// A read moved back before its input's first element (a `base` below 0:
+/// PAD's, CONCAT's and a pool's or a convolution's padding) is printed by
+/// every lane as the sum of its terms less the distance: each lane writes
+/// every graph that has one, and Rust reads the input PAD pads at the sum
+/// less 3. Red if a template negates the read and not its base, which is a
+/// render error.
+#[test]
+fn a_read_before_its_inputs_first_element_is_printed_by_every_lane() {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for graph in [SHAPE, POOL, CONV] {
+        let path = resource_dir().join(format!("{graph}.scxml"));
+        for language in Language::ALL.iter().copied() {
+            if let Err(refusal) = sce_build::compile_forge_file(&path, language, &[], &options) {
+                panic!("{language:?} does not write {graph}: {refusal}");
+            }
+        }
+    }
+    let unit = rust_unit(&resource_dir().join(format!("{SHAPE}.scxml")));
+    assert!(unit.contains(" - 3]"), "{unit}");
+}
+
 /// A graph whose inputs take every value of their types is one function of
 /// arrays that cannot fail, and needs no runtime.
 #[test]
