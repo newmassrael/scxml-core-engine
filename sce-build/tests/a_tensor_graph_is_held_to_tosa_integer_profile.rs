@@ -2515,7 +2515,7 @@ fn every_lane_spells_a_resize() {
         };
         let (lift, cap) = match language {
             Language::Rust => ("sce_yq.max(1) - 1", "sce_xl.min(3)"),
-            Language::C | Language::Cpp => {
+            Language::C11 | Language::Cpp => {
                 ("(sce_yq > 1 ? sce_yq : 1) - 1", "(sce_xl < 3 ? sce_xl : 3)")
             }
             Language::Kotlin => ("maxOf(sce_yq, 1) - 1", "minOf(sce_xl, 3)"),
