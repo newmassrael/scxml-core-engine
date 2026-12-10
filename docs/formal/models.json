@@ -3084,11 +3084,13 @@
         },
         {
           "config": "LinkChannel_rows.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 6502
         },
         {
           "config": "LinkChannel_rows_lost.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 10354
         },
         {
           "config": "LinkChannel_without_discard_stale.cfg",
@@ -3330,11 +3332,13 @@
       "runs": [
         {
           "config": "CausalLayer.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 5806
         },
         {
           "config": "CausalLayer_live.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 283
         },
         {
           "config": "CausalLayer_live_without_fairness.cfg",
