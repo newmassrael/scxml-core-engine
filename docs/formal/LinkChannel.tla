@@ -44,10 +44,14 @@
 (* received (Deliver), decoded to a row, or refused, a row's codec having  *)
 (* refused its value or no row holding for the frame. The engine posts it  *)
 (* while the instance is in the table and discards it once the instance's  *)
-(* handle is gone, so no row of an instance follows its closed record; and *)
-(* a refusal leaves the instance open, as one of a link whose framer's     *)
-(* header refuses nothing does (a header the framer can refuse loses where *)
-(* the stream's frames start, and its refusal closes the instance).        *)
+(* handle is gone, so no row of an instance follows its closed record. A   *)
+(* refusal leaves its instance open, save where the link frames a stream   *)
+(* by its framer's header and a header can be refused (RefusalKeepsOpen    *)
+(* FALSE, a fact of the link and no promise): a refused header loses where *)
+(* the stream's frames start, its refusal says the instance closes, the    *)
+(* link reads nothing more of the stream (LostStops), and the host ends    *)
+(* the instance by its close. A refusal of such a link that keeps the      *)
+(* boundary (a row's codec, no row, an oversize frame) leaves it open.     *)
 (*                                                                         *)
 (* Taken as given:                                                         *)
 (*   HostEndsExplicitly: the host ends every instance by an explicit       *)
@@ -78,7 +82,8 @@ CONSTANTS N,                  \* the instances, 1..N
           DialNamesNone,      \* an instance a dial adds came in on no listener
           F,                  \* the frames the host hands on of each instance
           DiscardStale,       \* a frame of an instance no longer held is discarded
-          RefusalKeepsOpen    \* a refused frame leaves its instance open
+          RefusalKeepsOpen,   \* the link's every refusal leaves its instance open
+          LostStops           \* a stream that lost its boundary hands on nothing more
 
 Instances == 1..N
 Stages == 0..(S - 1)
@@ -88,14 +93,22 @@ DialEnds == {"done", "failed", "expired", "cancelled"}
 Causes == {"peer", "host"}
 Asks == {"asked", "discarded"}
 Heard == {"row", "refused"}
+\* What the host hands on of a frame: a row, a refusal that keeps where the
+\* stream's frames start, and, of a link whose header can be refused, the
+\* refusal of a header, which loses it ("lost").
+Refusals == IF RefusalKeepsOpen THEN {"refused"} ELSE {"refused", "lost"}
+Handed == {"row"} \cup Refusals
 
 Closed(r, u) == [kind |-> "closed", reason |-> r, unsent |-> u]
 Room == [kind |-> "tx-room", reason |-> "none", unsent |-> 0]
 \* The event that makes an instance's handle known: done (a dial's
 \* done.invoke) or opened (the host's own open).
 Handle(k) == [kind |-> k, reason |-> "none", unsent |-> 0]
-\* A frame handed on: the event of its row, or the instance's refusal.
-Delivered(w) == [kind |-> w, reason |-> "none", unsent |-> 0]
+\* A frame handed on: the event of its row, or the instance's refusal; the
+\* refusal of a header that lost the stream's boundary says it closes.
+Delivered(w) == [kind |-> IF w = "row" THEN "row" ELSE "refused",
+                 reason |-> IF w = "lost" THEN "closes" ELSE "none",
+                 unsent |-> 0]
 
 VARIABLES inst,    \* each instance none (not in the table yet), open or closed
           asked,   \* the close the machine asked of it: none, asked, discarded
@@ -118,12 +131,13 @@ VARIABLES inst,    \* each instance none (not in the table yet), open or closed
           born,    \* the restores before each instance entered the table
           restores, \* the restores so far
           via,     \* the listener each instance came in on, 0 for none
+          lost,    \* each instance's stream lost where its frames start
           heard    \* the frames the host handed on of each instance
 
 dialVars == <<dial, held, by, born, restores, via>>
-rxVars == <<heard>>
+rxVars == <<lost, heard>>
 vars == <<inst, asked, lim, bid, blen, armed, made, busy, free, unsent, last, room,
-          posted, rose, broken, dial, held, by, born, restores, via, heard>>
+          posted, rose, broken, dial, held, by, born, restores, via, lost, heard>>
 
 RECURSIVE SumOver(_, _)
 SumOver(f, Xs) == IF Xs = {} THEN 0
@@ -157,6 +171,7 @@ Init == /\ inst = [i \in Instances |-> "none"]
         /\ born = [i \in Instances |-> 0]
         /\ restores = 0
         /\ via = [i \in Instances |-> 0]
+        /\ lost = [i \in Instances |-> FALSE]
         /\ heard = [i \in Instances |-> 0]
 
 \* The instances told of a slot's return: each that asked for room, and, while
@@ -407,26 +422,27 @@ Restore ==
             /\ room' = [i \in Instances |-> FALSE]
             /\ free' = C
        ELSE UNCHANGED <<inst, posted, bid, blen, armed, busy, unsent, room, free>>
-    /\ UNCHANGED <<asked, lim, made, last, rose, broken, dial, held, by, born, via, heard>>
+    /\ UNCHANGED <<asked, lim, made, last, rose, broken, dial, held, by, born, via, lost, heard>>
 
 \* The host hands on a frame of instance i it received, as its row's event or
 \* as the instance's refusal (what). The engine posts it while the instance
 \* is open; with DiscardStale, a frame of an instance whose handle is no
-\* longer in the table is discarded, and without it, posted all the same.
-\* With RefusalKeepsOpen a refusal is posted and the instance stays open;
-\* without it, a refusal closes the instance, as a refused header of a
-\* framer that loses where frames start does.
+\* longer in the table is discarded, and without it, posted all the same. A
+\* refusal leaves the instance open; one of a header refused ("lost", only
+\* of a link without RefusalKeepsOpen) says it closes the instance and loses
+\* where the stream's frames start, after which, with LostStops, the link
+\* hands on nothing more of it. The instance stays in the table until the
+\* host ends it (HostClose), as it ends any instance.
 Deliver(i, what) ==
-    /\ inst[i] # "none" /\ heard[i] < F /\ what \in Heard
+    /\ inst[i] # "none" /\ heard[i] < F /\ what \in Handed
+    /\ LostStops => ~lost[i]
     /\ heard' = [heard EXCEPT ![i] = @ + 1]
-    /\ IF inst[i] = "open" /\ what = "refused" /\ ~RefusalKeepsOpen
-       THEN EndWith(i, "refused") /\ UNCHANGED held
-       ELSE IF inst[i] = "open" \/ ~DiscardStale
-            THEN /\ posted' = [posted EXCEPT ![i] = Append(@, Delivered(what))]
-                 /\ UNCHANGED <<inst, held, dial, by, born, restores, via>>
-                 /\ UNCHANGED txVars
-            ELSE /\ UNCHANGED <<inst, posted, held, dial, by, born, restores, via>>
-                 /\ UNCHANGED txVars
+    /\ lost' = [lost EXCEPT ![i] = @ \/ what = "lost"]
+    /\ IF inst[i] = "open" \/ ~DiscardStale
+       THEN posted' = [posted EXCEPT ![i] = Append(@, Delivered(what))]
+       ELSE UNCHANGED posted
+    /\ UNCHANGED <<inst, held, dial, by, born, restores, via>>
+    /\ UNCHANGED txVars
 
 Next == \/ Restore
         \/ \E d \in Dials :
@@ -435,7 +451,7 @@ Next == \/ Restore
               \/ \E i \in Instances : CompleteDial(d, i)
         \/ \E i \in Instances : HostOpen(i) \/ Claim(i) \/ Unclaim(i)
         \/ \E i \in Instances : \E l \in Listeners : HostAccept(i, l)
-        \/ \E i \in Instances : \E w \in Heard : Deliver(i, w)
+        \/ \E i \in Instances : \E w \in Handed : Deliver(i, w)
         \/ \E i \in Instances :
           \/ \E s \in Stages : Open(i, s) \/ AppendMessage(i, s) \/ Arm(i, s)
           \/ \E n \in 1..L : LowerLimit(i, n)
@@ -499,6 +515,13 @@ NoRowAfterClosed == \A i \in Instances : \A k \in 1..Len(posted[i]) :
 \* every refusal keeps where its frames start.
 NoCloseByRefusal == \A i \in Instances : \A k \in 1..Len(posted[i]) :
                       posted[i][k].kind = "refused" => posted[i][k].reason # "closes"
+
+\* No row or refusal of an instance is posted after a refusal that said it
+\* closes the instance: the stream lost where its frames start, and nothing
+\* more of it is read.
+NothingAfterLost == \A i \in Instances : \A k \in 1..Len(posted[i]) :
+                      posted[i][k] = Delivered("lost") =>
+                        \A j \in (k + 1)..Len(posted[i]) : posted[i][j].kind \notin Heard
 
 \* What an instance armed leaves it: the driver takes it, or its end returns it.
 ArmedLeaves == \A i \in Instances : Armed(i) > 0 ~> Armed(i) = 0

@@ -2970,7 +2970,8 @@
         "UnclaimedCloses": "TRUE",
         "RestoreCloses": "TRUE",
         "DialNamesNone": "TRUE",
-        "DiscardStale": "TRUE"
+        "DiscardStale": "TRUE",
+        "LostStops": "TRUE"
       },
       "runs": [
         {
@@ -3054,10 +3055,26 @@
           "expect": "holds"
         },
         {
+          "config": "LinkChannel_rows_lost.cfg",
+          "expect": "holds"
+        },
+        {
           "config": "LinkChannel_without_discard_stale.cfg",
           "expect": "violates",
           "invariant": "NoRowAfterClosed",
           "without": "DiscardStale"
+        },
+        {
+          "config": "LinkChannel_header_refused.cfg",
+          "expect": "violates",
+          "invariant": "NoCloseByRefusal",
+          "against": "a link whose framer's header can be refused (RefusalKeepsOpen FALSE)"
+        },
+        {
+          "config": "LinkChannel_without_lost_stops.cfg",
+          "expect": "violates",
+          "invariant": "NothingAfterLost",
+          "without": "LostStops"
         }
       ],
       "progress": [
