@@ -46,6 +46,12 @@ pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
    every crate that calls the caller copy both, and a large caller grows the
    code the hint was meant to shrink; the callees keep the hint, and whether
    the caller is inlined is the compiler's own judgement.
+   And only a body no larger than the call it replaces carries it: a lone
+   `<sce:return>` of an expression of at most three operations (the
+   generator's `algorithm_body_no_larger_than_a_call`, docs/adr/0219 D4). A
+   copy of a larger body at each call costs more than the calls, so such a
+   body carries no hint, and the compiler, which sees each call site, decides
+   whether to copy it.
    Whether a function is a leaf is read from its document and its imports
    alone, never from which documents call it: a unit is written with the same
    bytes in every set that generates it.

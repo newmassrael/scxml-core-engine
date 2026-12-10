@@ -7670,7 +7670,7 @@ Landing: the commit that adds this section. No generated tree moves.
   told of their changes by.
 ## A runtime stop is no panic in a release build (ADR 0219)
 
-Landing: the commit that adds this section. No generated tree moves for this part.
+Landing: the commits that add this section. Generated trees move for the last bullet alone.
 
 - **Nothing stops compiling.** Each stop of the Rust runtime for a fact no type states panics only where debug
   assertions are on. The stops are the proven index read, the proven append, the proven division and remainder, a
@@ -7684,3 +7684,9 @@ Landing: the commit that adds this section. No generated tree moves for this par
   the operator's panic.
 - **A proven read is one call.** `proven::at` and `proven::at_ref` call one out-of-line read for each element type,
   where each read used to be a copy of the test and the load. An image that counts inlined copies finds one body.
+- **A generated Rust function is hinted `#[inline]` only where its body is no larger than its call.** An algorithm,
+  a transform's output or a condition keeps the hint where it is a leaf whose body is one expression of at most
+  three operations (an algorithm: one `<sce:return>`); every other one carries no attribute, and the compiler decides
+  where it is called. Nothing stops compiling. A consumer that builds the generated code in another crate than its
+  caller with no LTO now calls such a function where the hint let the compiler copy it; one that wants it copied
+  there builds with LTO, which sees every call site.

@@ -6767,6 +6767,48 @@ pub fn read_identifiers(raw_expr: &str) -> Result<Vec<String>, Refusal> {
     Ok(names)
 }
 
+/// How many operations `raw_expr` performs, the measure its copy is judged
+/// by against the call that replaces it (docs/adr/0219, D4): every node of its
+/// tree but a literal or a name, a call once with its arguments, and the
+/// callee of a call only where it is more than the path of a function, which
+/// is no operation (`Math.max` costs nothing, `max` itself one).
+pub fn operation_count(raw_expr: &str) -> Result<usize, Refusal> {
+    /// Whether `node` names a function by its path: a name, or a member of
+    /// one.
+    fn is_path(node: &TypedExpr) -> bool {
+        match &node.kind {
+            ExprKind::Ident(_) | ExprKind::Raw(_) => true,
+            ExprKind::Member { object, .. } => is_path(object),
+            _ => false,
+        }
+    }
+    fn count(node: &TypedExpr) -> usize {
+        match &node.kind {
+            ExprKind::NumberLit(_)
+            | ExprKind::StringLit { .. }
+            | ExprKind::BytesLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::NullLit
+            | ExprKind::Ident(_)
+            | ExprKind::Raw(_) => 0,
+            ExprKind::Call { callee, args, .. } => {
+                let callee = if is_path(callee) { 0 } else { count(callee) };
+                1 + callee + args.iter().map(count).sum::<usize>()
+            }
+            ExprKind::Binary { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Conditional { .. }
+            | ExprKind::Member { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::BytesView { .. }
+            | ExprKind::Checked { .. }
+            | ExprKind::Total { .. } => 1 + node.children().into_iter().map(count).sum::<usize>(),
+        }
+    }
+    // Trimmed, as [`read_identifiers`] hands the parser its text.
+    Ok(count(&parse_to_ast(raw_expr.trim())?))
+}
+
 /// [`read_identifiers`] less the names only measured or indexed: an
 /// identifier that is the sole argument of the `len(…)` builtin is asked for
 /// its length, and one that is the object of an index is asked for one

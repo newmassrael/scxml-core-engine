@@ -14426,7 +14426,8 @@ fn render_rust_document(name: &str, content: &str) -> String {
 
 /// The free function an algorithm, a transform, a condition or a lookup
 /// generates for Rust carries `#[inline]` on the line before it when it is a
-/// leaf, one that calls no function a document generates: the hint C11's
+/// leaf, one that calls no function a document generates, whose body is no
+/// larger than the call it replaces (docs/adr/0219, D4): the hint C11's
 /// `static inline` gives the same function, and never `#[inline(always)]`, so
 /// the compiler keeps the choice. One leaf of each shape a template writes such
 /// a function in: an algorithm that cannot fail and one that can, a transform of
@@ -14437,14 +14438,16 @@ fn render_rust_document(name: &str, content: &str) -> String {
 /// caller and its callees alike lets every crate that calls the caller copy both
 /// (SCE_FORGE.md §4.12): an algorithm that calls the one it imports by a
 /// statement and by expressions (`algorithm_checked_call`, whose callee
-/// `algorithm_checked_arith` is a leaf above); a transform's output that reads a
+/// `algorithm_checked_arith` is a leaf, if no small one); a transform's output that reads a
 /// sibling and one that calls an imported transform, beside a leaf output; and a
 /// condition that calls an imported transform.
 #[test]
 fn forge_rust_pure_kind_functions_are_inline() {
     for (document, functions) in [
-        ("algorithm_crc16", &["algorithm_crc16"][..]),
-        ("algorithm_checked_arith", &["algorithm_checked_arith"][..]),
+        (
+            "algorithm_remaining_wait",
+            &["algorithm_remaining_wait"][..],
+        ),
         (
             "transform_multi_output",
             &["compute_fahrenheit", "compute_kelvin"][..],
@@ -14467,6 +14470,26 @@ fn forge_rust_pure_kind_functions_are_inline() {
             "{document}: a function is forced inline:\n{text}"
         );
     }
+
+    const MAY_FAIL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="checked_sum" version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="int32"/>
+    <sce:param name="b" type="int32"/>
+    <sce:return type="int32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a + b"/>
+  </sce:body>
+</scxml>
+"#;
+    let may_fail = render_rust_document("checked_sum", MAY_FAIL);
+    assert_eq!(
+        rust_line_before_fn("checked_sum", &may_fail, "checked_sum"),
+        Some("#[inline]"),
+        "a small leaf that may fail is not hinted inline:\n{may_fail}"
+    );
 
     let caller = render_golden_rust("algorithm_checked_call");
     assert_ne!(
@@ -14523,6 +14546,91 @@ fn forge_rust_pure_kind_functions_are_inline() {
         Some("#[inline]"),
         "a condition that calls a transform is hinted inline:\n{condition}"
     );
+}
+
+/// A leaf whose body is larger than the call it replaces carries no inline
+/// hint, whatever its shape (docs/adr/0219, D4): a copy of it at each call
+/// costs more than the calls, and the compiler, which sees each call site,
+/// decides. An algorithm whose body holds a loop (`algorithm_crc16`,
+/// `algorithm_bytes_equal`) or a branch (`algorithm_checked_arith`); the body
+/// of an algorithm that returns bytes, while its entry, one call of the body,
+/// keeps the hint (`algorithm_cobs_encode`); and, at the boundary of three
+/// operations, a transform's output and a condition of three operations
+/// hinted and of four not.
+#[test]
+fn forge_rust_a_body_larger_than_its_call_carries_no_inline_hint() {
+    for (document, function) in [
+        ("algorithm_crc16", "algorithm_crc16"),
+        ("algorithm_bytes_equal", "bytes_equal"),
+        ("algorithm_checked_arith", "algorithm_checked_arith"),
+    ] {
+        let text = render_golden_rust(document);
+        assert_ne!(
+            rust_line_before_fn(document, &text, function),
+            Some("#[inline]"),
+            "{document}: `{function}`, larger than a call, is hinted inline:\n{text}"
+        );
+    }
+    // The two functions are generic over the caller's storage, so each is
+    // found by its name and the `<` of its parameters.
+    let cobs = render_golden_rust("algorithm_cobs_encode");
+    assert!(
+        cobs.contains("pub fn algorithm_cobs_encode_into<")
+            && !cobs.contains("#[inline]\npub fn algorithm_cobs_encode_into<"),
+        "the body of an algorithm that returns bytes, larger than a call, is hinted inline:\n{cobs}"
+    );
+    assert!(
+        cobs.contains("#[inline]\npub fn algorithm_cobs_encode<"),
+        "the entry of an algorithm that returns bytes is one call and is not hinted:\n{cobs}"
+    );
+
+    const TRANSFORM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="transform" name="transform_sizes">
+  <datamodel>
+    <data id="a" sce:type="float64" sce:direction="in"/>
+    <data id="b" sce:type="float64" sce:direction="in"/>
+    <data id="c" sce:type="float64" sce:direction="in"/>
+    <data id="three" sce:type="float64" sce:direction="out" expr="a * b + c - 1.5"/>
+    <data id="four" sce:type="float64" sce:direction="out" expr="a * b + c - a * c"/>
+  </datamodel>
+</scxml>
+"#;
+    let transform = render_rust_document("transform_sizes", TRANSFORM);
+    for (function, hinted) in [("compute_three", true), ("compute_four", false)] {
+        assert_eq!(
+            rust_line_before_fn("transform_sizes", &transform, function) == Some("#[inline]"),
+            hinted,
+            "transform_sizes: `{function}` is hinted inline only at three operations or \
+             fewer ({hinted}):\n{transform}"
+        );
+    }
+
+    for (name, expression, hinted) in [
+        ("condition_three", "a &gt; b || d || e", true),
+        ("condition_four", "!(a &gt; b) || d || e", false),
+    ] {
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="condition" name="{name}">
+  <datamodel>
+    <data id="a" sce:type="int32" sce:direction="in"/>
+    <data id="b" sce:type="int32" sce:direction="in"/>
+    <data id="d" sce:type="bool" sce:direction="in"/>
+    <data id="e" sce:type="bool" sce:direction="in"/>
+    <data id="result" sce:type="bool" sce:direction="out" expr="{expression}"/>
+  </datamodel>
+</scxml>
+"#
+        );
+        let condition = render_rust_document(name, &document);
+        assert_eq!(
+            rust_line_before_fn(name, &condition, name) == Some("#[inline]"),
+            hinted,
+            "{name}: hinted inline only at three operations or fewer ({hinted}):\n{condition}"
+        );
+    }
 }
 
 // ── Codec (Rust) ─────────────────────────────────────────────
