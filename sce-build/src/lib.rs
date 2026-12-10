@@ -444,6 +444,10 @@ pub mod scxml_transition_function;
 // How long the id of a `<send>` of a document can be: the capacity the Rust
 // runtime's scheduler gives the key a `<cancel>` finds a delayed send by.
 pub mod send_id_bound;
+// What `sce-codegen source-hash` prints: the `source-hash` generation writes
+// into the drift header of some documents' files, with the closure it is the
+// digest of (docs/adr/0218).
+pub mod source_hash;
 // A number as the author wrote it, beside the number it denotes —
 // so the pseudocode review surface can show `0x1a` where the model
 // holds `26`. See [`source_literal`].

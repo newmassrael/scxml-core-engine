@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-source-hash.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE source hash (wire schema v1)",
+  "description": "One line of the NDJSON stream `sce-codegen source-hash` writes (docs/adr/0218): for one document, for several documents taken together (`--together`) or for every document under a directory (`--directory`, the set form), the `source-hash` generation writes into the drift header of the files generated from them, with the input closure it is the digest of (ADR 0094). The closure is taken by the code generation takes it by and the hash is spelled as the header spells it, so for the same documents under the same closure options (`-I`, `--input-root`, `--deploy`, `--platform-class`, the limits) the line's `source_hash` is byte-equal to the `source-hash` line of every file generated from them and to the `source_hash` of the sourcemap of a directory holding their one machine. The hash covers the documents and what their generation reads, and not the generator: `generator` names the generator that printed the line, whose rule the hash was taken by, and is no input of it. The line compares nothing with any generated tree. Each line is one instance of this schema. Authoritative producer is sce-build/src/source_hash.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": ["v", "generator", "form", "inputs", "source_hash", "seeds", "members", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "description": "The version of this line's shape.",
+      "const": 1
+    },
+    "generator": {
+      "description": "Digest of the sources of the generator that printed the line, or `unavailable` for a build that could not read them. It names whose rule the hash was taken by; it is no input of the hash. A version number identifies nothing here: the crate version is frozen pre-1.0.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$"
+    },
+    "form": {
+      "description": "`documents`: the closure of the documents a file is generated from, one document or several taken together. `directory`: the set form, the closure of every document under a directory, which a file generated from every document of the directory carries.",
+      "enum": ["documents", "directory"]
+    },
+    "inputs": {
+      "description": "What the line answers for, as the command line named it: the one document, the documents taken together, or the directory.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "source_hash": {
+      "description": "The digest of the closure, 64 lowercase hex characters: byte-equal to the value of the `source-hash:` line of the drift header of every file generated from the same documents under the same closure options.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "seeds": {
+      "description": "The values of the header's `source:` lines, in its order (sorted): each document as the closure keys it, relative to the deepest directory that holds every document, a standard document by its `sce:std/...` name; `./` alone for the set form.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "members": {
+      "description": "Every entry the digest folds, in the order it folds them: the documents, every file their generation reads (an import, a child started by its file, a fragment), each standard document they reach, and the entries the run's options fold beside them (`deploy.yaml`, `limits`, `platform-class`), each with the sha256 of its bytes. Two lines of one closure whose hashes differ differ in an entry here.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "The key the fold names the entry by: a file's path relative to the directory the closure is keyed from (`..` where it lies outside it), a standard document's `sce:std/...` name, or `deploy.yaml`, `limits` or `platform-class`.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "description": "The sha256 of the entry's bytes, 64 lowercase hex characters: a file's raw bytes before any expansion, the canonical text of the limits, the name of the platform class.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "files": {
+      "description": "Every file on disk whose bytes fed the digest, as a depfile of the same generation names them: the files a build watches for the closure. Empty when every member is a standard document, which is in the generator, or an option that is no file.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "if": {
+    "properties": { "form": { "const": "directory" } }
+  },
+  "then": {
+    "properties": {
+      "inputs": { "maxItems": 1 },
+      "seeds": { "const": ["./"] }
+    }
+  },
+  "else": {
+    "properties": {
+      "seeds": { "not": { "contains": { "const": "./" } } }
+    }
+  }
+}

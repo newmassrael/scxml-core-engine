@@ -698,32 +698,16 @@ fn drift_hash_failure(walked: &Path, err: drift::DriftHashError) -> CliError {
 }
 
 impl DriftContext {
-    /// The context of the files generated from `documents`: the closure of
-    /// those documents ([`drift::InputClosure::of`]). A document that cannot
-    /// be read is refused rather than left out of its own closure: a header
-    /// that does not describe the document is worse than a refusal.
+    /// The context of the files generated from `documents`: their closure
+    /// ([`closure_of_documents`]).
     fn of_documents(documents: &[&Path], options: drift::ClosureOptions<'_>) -> Self {
-        let first = documents.first().copied().unwrap_or(Path::new("."));
-        let closure = drift::InputClosure::of(documents, options)
-            .unwrap_or_else(|e| cli_exit(drift_hash_failure(first, e)));
-        Self::of_closure(&closure)
+        Self::of_closure(&closure_of_documents(documents, options))
     }
 
     /// The context of files generated from every document under `root`,
-    /// the set form ([`drift::InputClosure::of_directory`]). A directory
-    /// that holds no document is refused: its digest (the empty-input
-    /// sha256) would read on the wire exactly like a real one.
+    /// the set form ([`closure_of_directory`]).
     fn of_directory(root: &Path, options: drift::ClosureOptions<'_>) -> Self {
-        let closure = drift::InputClosure::of_directory(root, options)
-            .unwrap_or_else(|e| cli_exit(drift_hash_failure(root, e)));
-        if !closure.holds_a_document() {
-            cli_exit(CliError::SourceHashInputUncovered {
-                input: root.display().to_string(),
-                root: root.display().to_string(),
-                hashed: 0,
-            });
-        }
-        Self::of_closure(&closure)
+        Self::of_closure(&closure_of_directory(root, options))
     }
 
     fn of_closure(closure: &drift::InputClosure) -> Self {
@@ -732,6 +716,37 @@ impl DriftContext {
             sources: closure.contributing_paths(),
         }
     }
+}
+
+/// The input closure of the files generated from `documents`
+/// ([`drift::InputClosure::of`]), the one every route that heads a file by its
+/// documents takes and `source-hash` prints (docs/adr/0218). A document that
+/// cannot be read is refused rather than left out of its own closure: a header
+/// that does not describe the document is worse than a refusal.
+fn closure_of_documents(
+    documents: &[&Path],
+    options: drift::ClosureOptions<'_>,
+) -> drift::InputClosure {
+    let first = documents.first().copied().unwrap_or(Path::new("."));
+    drift::InputClosure::of(documents, options)
+        .unwrap_or_else(|e| cli_exit(drift_hash_failure(first, e)))
+}
+
+/// The input closure of files generated from every document under `root`,
+/// the set form ([`drift::InputClosure::of_directory`]). A directory that
+/// holds no document is refused: its digest (the empty-input sha256) would
+/// read on the wire exactly like a real one.
+fn closure_of_directory(root: &Path, options: drift::ClosureOptions<'_>) -> drift::InputClosure {
+    let closure = drift::InputClosure::of_directory(root, options)
+        .unwrap_or_else(|e| cli_exit(drift_hash_failure(root, e)));
+    if !closure.holds_a_document() {
+        cli_exit(CliError::SourceHashInputUncovered {
+            input: root.display().to_string(),
+            root: root.display().to_string(),
+            hashed: 0,
+        });
+    }
+    closure
 }
 
 /// File extension predicate matching `cmd_verify`'s
@@ -4809,6 +4824,29 @@ enum Commands {
         deploy: Option<String>,
     },
 
+    /// Print the `source-hash` generation writes into the drift header of
+    /// the files of some documents, with the input closure it is the digest
+    /// of, generating and writing nothing (docs/adr/0218).
+    ///
+    /// One JSON line per DOCUMENT, the closure of that document alone (the
+    /// header of the files `generate DOCUMENT` writes); one line for all of
+    /// them with `--together`; one per `--directory`, the set form. The
+    /// closure is taken by the code generation takes it by, so give the
+    /// closure options `generate` was given (`-I`, `--input-root`,
+    /// `--deploy`, `--platform-class`, the limits), or the two are hashes of
+    /// different closures. A generic's instance is headed by the closure of
+    /// the generic and of each document its arguments name: `--together`
+    /// over those documents. Every line is computed before the first is
+    /// printed: a refusal (an unreadable document, the walk ceiling) is a
+    /// diagnostic and leaves stdout empty.
+    ///
+    /// The line is a registered wire surface, one instance of
+    /// `schemas/sce-source-hash.v1.schema.json` per line. It compares
+    /// nothing: whether a generated tree's headers still describe their
+    /// inputs is `verify`'s question, and whether its files are what a run
+    /// would write is `--check`'s.
+    SourceHash(SourceHashArgs),
+
     /// Answer whether this binary was built from the sources in a given
     /// tree.
     ///
@@ -5761,6 +5799,7 @@ pub fn main() {
             input_root,
             deploy,
         } => cmd_verify(&out_dir, &input_root, deploy.as_deref(), error_format),
+        Commands::SourceHash(args) => cmd_source_hash(&args),
         Commands::VerifyGenerator { root } => cmd_verify_generator(root.as_deref(), error_format),
         Commands::Materialize {
             tree,
@@ -5973,6 +6012,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::LowerAlgorithm { .. }
         | Commands::Shape { .. }
         | Commands::Verify { .. }
+        | Commands::SourceHash(_)
         | Commands::VerifyGenerator { .. }
         | Commands::Materialize { .. }
         | Commands::Addr2Sce { .. }
@@ -17076,6 +17116,98 @@ fn cmd_shape(
         }),
         None => out_bytes(text.as_bytes()),
     }
+}
+
+// ── Subcommand: source-hash ────────────────────────────────────
+//
+// docs/adr/0218: the `source-hash` generation writes into the drift header of
+// the files of some documents, taken by the closure every route that heads a
+// file takes ([`closure_of_documents`], [`closure_of_directory`]) and spelled
+// as the header spells it (`crate::source_hash`). A repository that checks its
+// committed tree against its sources asks the generator it pins, and keeps no
+// second copy of the rule beside it.
+
+/// CLI arguments for the `source-hash` subcommand.
+#[derive(clap::Args)]
+struct SourceHashArgs {
+    /// The documents asked about: a path, or the `sce:std/...` name of a
+    /// standard document, as `generate` takes one. One line each, unless
+    /// `--together` is given.
+    #[arg(value_name = "DOCUMENT", required_unless_present = "directory")]
+    documents: Vec<String>,
+    /// The documents are the seeds of one output: one line, the closure of
+    /// all of them, as a file whose header has one `source:` line per
+    /// document carries (an instance and the documents its arguments name, a
+    /// deployed machine and the other machines' documents its generation
+    /// read).
+    #[arg(long, requires = "documents")]
+    together: bool,
+    /// The set form: the closure of every document under DIR, which a file
+    /// generated from every document of a directory carries (its one
+    /// `source:` line is `./`). Repeatable, one line each, after the lines
+    /// of the documents.
+    #[arg(long, value_name = "DIR")]
+    directory: Vec<String>,
+    /// Directories searched, in the order given, to resolve
+    /// `<xi:include href="...">` and `<sce:use template="...">` fragments by
+    /// name, as `generate --include-dir` takes them: a fragment found
+    /// through one is a member of the closure. Repeatable.
+    #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+    include_dir: Vec<String>,
+    /// The `--input-root` `generate` was given: where a staged copy's
+    /// original and a child started by `src` are looked for first.
+    #[arg(long, value_name = "DIR")]
+    input_root: Option<String>,
+    /// The `deploy.yaml` `generate` was given: every file of a run under a
+    /// deployment carries it in its closure.
+    #[arg(long, value_name = "PATH")]
+    deploy: Option<String>,
+    /// The `--platform-class` `generate` was given (`ap` or `mcu`): a
+    /// tree built for one class does not carry the hash of the other.
+    #[arg(long, value_parser = parse_platform_class, conflicts_with = "deploy")]
+    platform_class: Option<crate::mesh::deploy::PlatformClass>,
+}
+
+/// Print one line per document, or one for the documents `--together`, then
+/// one per directory. Nothing is printed until every line is computed, so a
+/// refusal of any of them leaves stdout empty.
+fn cmd_source_hash(args: &SourceHashArgs) {
+    use crate::source_hash::{SourceHashForm, SourceHashLine};
+
+    let include_dirs: Vec<PathBuf> = args.include_dir.iter().map(PathBuf::from).collect();
+    let options = drift::ClosureOptions {
+        include_dirs: &include_dirs,
+        input_root: args.input_root.as_deref().map(Path::new),
+        deploy_yaml: args.deploy.as_deref().map(Path::new),
+        platform_class: args.platform_class,
+    };
+    let of_documents = |documents: &[String]| {
+        let seeds: Vec<&Path> = documents
+            .iter()
+            .map(|document| Path::new(document.as_str()))
+            .collect();
+        SourceHashLine::of(
+            SourceHashForm::Documents,
+            documents.to_vec(),
+            &closure_of_documents(&seeds, options),
+        )
+    };
+    let mut lines: Vec<SourceHashLine> = if args.together {
+        vec![of_documents(&args.documents)]
+    } else {
+        args.documents
+            .iter()
+            .map(|document| of_documents(std::slice::from_ref(document)))
+            .collect()
+    };
+    lines.extend(args.directory.iter().map(|root| {
+        SourceHashLine::of(
+            SourceHashForm::Directory,
+            vec![root.clone()],
+            &closure_of_directory(Path::new(root), options),
+        )
+    }));
+    out_stream(|w| crate::source_hash::write_lines(&lines, w));
 }
 
 // ── Subcommand: verify ─────────────────────────────────────────

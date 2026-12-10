@@ -56,6 +56,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-scenario-set.v1.schema.json",
     "schemas/sce-observation-trace.v1.schema.json",
     "schemas/sce-transition-table.v1.schema.json",
+    "schemas/sce-source-hash.v1.schema.json",
     "schemas/sce-payload-schema.v1.schema.json",
     "schemas/sce-ttcn3-types-manifest.v1.schema.json",
     "schemas/sce-ttcn3-witness.v1.schema.json",
@@ -355,6 +356,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/src/transition_table.rs",
     ),
     (
+        "schemas/sce-source-hash.v1.schema.json",
+        "every_line_source_hash_prints_validates_against_the_wire_schema",
+        "sce-build/src/source_hash.rs",
+    ),
+    (
         "schemas/sce-payload-schema.v1.schema.json",
         "every_schema_the_product_writes_validates_against_the_wire_schema",
         "sce-build/src/forge/payload_schema.rs",
@@ -595,6 +601,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-transition-table.v1.schema.json",
         "the_wire_schema_rejects_what_the_producer_does_not_write",
         "sce-build/src/transition_table.rs",
+    ),
+    (
+        "schemas/sce-source-hash.v1.schema.json",
+        "the_source_hash_schema_rejects_what_the_command_does_not_print",
+        "sce-build/src/source_hash.rs",
     ),
     (
         "schemas/sce-payload-schema.v1.schema.json",
