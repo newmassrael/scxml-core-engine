@@ -2153,7 +2153,8 @@ mod tests {
             ObligationInputs::Inductive(_)
             | ObligationInputs::Invariant(_)
             | ObligationInputs::Property(_)
-            | ObligationInputs::View(_) => {
+            | ObligationInputs::View(_)
+            | ObligationInputs::Graph(_) => {
                 panic!("{} is of no composition", obligation.name)
             }
         }
@@ -2733,7 +2734,9 @@ mod tests {
             ),
             ObligationInputs::Inductive(_)
             | ObligationInputs::Invariant(_)
-            | ObligationInputs::Composition(_) => {
+            | ObligationInputs::Composition(_)
+            | ObligationInputs::View(_)
+            | ObligationInputs::Graph(_) => {
                 panic!("{} is of no property", first.name)
             }
         }
