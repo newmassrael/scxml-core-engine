@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9a655cf479fcb244b1dbab6d12bf0d1a6d5bdf2bddc253982638ed863549ec54
+// source-hash: 1c6dad13563ac10e28824853e58478f08f86ffa1469e7a309ef720e2519a312c
 // source: static_send_http.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -539,8 +539,6 @@ class StaticSendHttpStateMachine(
     private fun transitionContentOfIdleAt3() {
                 // SCE-MAP: static_send_http.scxml:67 :: idle :: _transition_3
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

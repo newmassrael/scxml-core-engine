@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 352864a4c39c778283c5c2d21ccea9374d94c18f74d8157bd491e6060cfe25b4
+// source-hash: f72cfac568ae4d780c16570ab7a87087e85db85b06d80c2a8b5d3d75a1fb1212
 // source: statechart_static_host_params.scxml
 
 
@@ -1732,9 +1732,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteTransitionContent(source State
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

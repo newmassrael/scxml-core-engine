@@ -33,9 +33,9 @@ fun itemStatusSet(items: List<SchemaItemPayload>, id: UInt, status: EnumItemStat
         val out = ArrayList<SchemaItemPayload>(4)
         for (e in items) {
             if (e.id == id) {
-                out.add(moved)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<SchemaItemPayload>(out.size, 4, moved))
             } else {
-                out.add(e)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<SchemaItemPayload>(out.size, 4, e))
             }
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)

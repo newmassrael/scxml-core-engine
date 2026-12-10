@@ -56,7 +56,7 @@ public enum RegisterValues {
             if chosen {
                 for w in values {
                     if w.id == id && w.field == field && w.wallTime == bestWall && w.counter == bestCounter && w.nodeId == bestNode {
-                        out.append(w)
+                        try Checked.append(&out, 512, w)
                     }
                 }
                 started = true

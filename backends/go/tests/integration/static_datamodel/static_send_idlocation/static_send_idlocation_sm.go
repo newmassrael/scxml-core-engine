@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5670778a8b98a2216d86439dbe64a6d9926ab2f4afdeabce667f836447f1c2af
+// source-hash: c78d5fc9891ca5911db61ed68b1df6bbdfb443d391088dd5740cb5b5684ab2c9
 // source: static_send_idlocation.scxml
 
 
@@ -1132,9 +1132,7 @@ func (p *StaticSendIdlocationPolicy) ExecuteTransitionContent(source StaticSendI
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticSendIdlocationEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8762d99a2bb66454d9d619dce944364196dd89914c6c54238fa29c0d1f63d484
+// source-hash: 5d2020fd5b9413f0a09b4d2ad0f06c5c223ea441cf509d1f9f5df050090f78fd
 // source: static_send_type.scxml
 
 
@@ -578,9 +578,7 @@ public final class StaticSendTypePolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefused, 1)); self.vRefused = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendTypeEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refused'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefused = Saturating.add(self.vRefused, 1)
 
                 }
             default:

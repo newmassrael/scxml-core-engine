@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9cb1dd9b226e75d286390c5e3973b68951686976499b7b00a959cbd7d6192449
+// source-hash: 13571503dd7103b792e8bc1248d2fa90058a87be5dbf6f0677386b88394dc7d4
 // source: static_union.scxml
 
 
@@ -3266,9 +3266,7 @@ func (p *StaticUnionPolicy) ExecuteTransitionContent(source StaticUnionState, tr
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticUnionEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

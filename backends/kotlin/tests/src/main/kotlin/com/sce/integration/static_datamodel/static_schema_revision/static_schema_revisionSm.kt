@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7828628515f006a844107cddc08ca13f21f7c6e49cafb43fa7217d0498c4d153
+// source-hash: 6bebea81a8db0116b90d513e0d7e2c8f394fe2581d8c558a8eb5ace25fdb33b5
 // source: static_schema_revision.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -557,8 +557,6 @@ class StaticSchemaRevisionStateMachine(
     private fun transitionContentOfReadingAt1() {
                 // SCE-MAP: static_schema_revision.scxml:37 :: reading :: _transition_1
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSchemaRevisionEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

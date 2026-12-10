@@ -42,12 +42,12 @@ fun dedupAdmit(window: List<EnvelopeIdPayload>, id: EnvelopeIdPayload, capacity:
         var i: UInt = 0.toUInt()
         for (kept in window) {
             if (i >= skip) {
-                out.add(kept)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<EnvelopeIdPayload>(out.size, 256, kept))
             }
             i = com.sce.forge.runtime.SceChecked.add(i, 1.toUInt())
         }
         if (!held) {
-            out.add(id)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<EnvelopeIdPayload>(out.size, 256, id))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

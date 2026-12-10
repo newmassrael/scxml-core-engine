@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1236bd6e70ebe857f5732c2388a38cd3b054ce609c2a9d1eb582863cbc1993d8
+// source-hash: 6c4473e3fb08095d17bb38e5e8e814c6099b38fb0b0daceef01d1bb70966e6c3
 // source: sce:std/merge/lww_write.scxml
-// SCE-MAP: lww_write.scxml:24 :: _forge_body
+// SCE-MAP: lww_write.scxml:23 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -22,9 +22,9 @@ import com.sce.generated.hlc_timestamp.*
 import com.sce.generated.hlc_compare.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x1236bd6e70ebe857uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6c4473e3fb08095duL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_1236bd6e70ebe857: ULong = 0x1236bd6e70ebe857uL
+const val SCE_DOCUMENT_DIGEST_6c4473e3fb08095d: ULong = 0x6c4473e3fb08095duL
 
 fun lwwWrite(cells: List<LwwCellPayload>, write: LwwCellPayload): com.sce.forge.runtime.AlgorithmResult<List<LwwCellPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
@@ -38,16 +38,16 @@ fun lwwWrite(cells: List<LwwCellPayload>, write: LwwCellPayload): com.sce.forge.
                 held = true
                 var stored = HlcTimestampPayload(wallTime = c.wallTime, counter = c.counter, nodeId = c.nodeId)
                 if (hlcCompare(incoming, stored) > 0) {
-                    out.add(write)
+                    out.add(com.sce.forge.runtime.SceChecked.roomFor<LwwCellPayload>(out.size, 256, write))
                 } else {
-                    out.add(c)
+                    out.add(com.sce.forge.runtime.SceChecked.roomFor<LwwCellPayload>(out.size, 256, c))
                 }
             } else {
-                out.add(c)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<LwwCellPayload>(out.size, 256, c))
             }
         }
         if (!held) {
-            out.add(write)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<LwwCellPayload>(out.size, 256, write))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ca19982e336749fae64074e57db588d1350ecfb2134ef5847d8ed9a1b7851e0a
+// source-hash: 51d19b8639b311cf3f89f23f05114675e4e8a733592b211bef76ff0524c8b101
 // source: static_cancel_expr.scxml
 
 
@@ -667,9 +667,7 @@ public final class StaticCancelExprPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticCancelExprEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

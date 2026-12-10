@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9f2a635e5f7a8ddcba120bf3baf2b9e10d8691a05cd72c4a3bee287d4fa865a4
+// source-hash: e6c630a0a34ca69df523214d4648bffee5e6f790d5d70c58c96e33c8a2d11d4c
 // source: static_wire_wide.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -609,8 +609,6 @@ class StaticWireWideStateMachine(
     private fun transitionContentOfRelayingAt2() {
                 // SCE-MAP: static_wire_wide.scxml:54 :: relaying :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticWireWideEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

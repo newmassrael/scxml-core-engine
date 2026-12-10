@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 149f46c7f9914e6cf0e2e9d0bcc1a9af0e290ed7bbf4685ef7fff3d524579ece
+// source-hash: 129ce3e51cc54db20e967e29f657fc50689a5e1444ad6767f1ebc25c38360e66
 // source: static_event_wildcard.scxml
 
 
@@ -809,9 +809,7 @@ func (p *StaticEventWildcardPolicy) ExecuteTransitionContent(source StaticEventW
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vStrays, 1); if sceFailure.Failed() { return true }; p.vStrays = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vStrays = scealgorithm.SaturatingAddUint32(p.vStrays, 1)
 
 			}()
 		}

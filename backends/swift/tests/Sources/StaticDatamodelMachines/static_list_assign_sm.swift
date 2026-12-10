@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 20bf5cdcf0bef845e9ba71e9624dba68249bf0dbaca4e5bc1cdac1ebb0962adb
+// source-hash: f605bf44a5b064773e6abbb9e2e81bff89b94fa0e8351410418561e4c28211cd
 // source: static_list_assign.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: static_list_assign.scxml:21 :: _machine
+// SCE-MAP: static_list_assign.scxml:20 :: _machine
 
 import SceRuntime
 import SceForgeRuntime
@@ -642,9 +642,7 @@ public final class StaticListAssignPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticListAssignEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

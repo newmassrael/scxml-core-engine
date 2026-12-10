@@ -101,9 +101,9 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                             }
                         }
                     }
-                    leftDays.add(com.sce.forge.runtime.SceChecked.narrowToLong(com.sce.forge.runtime.SceChecked.sub(leftBest, 64.toULong())))
-                    leftOut.add(xfound && xv == 1L)
-                    leftTwice.add(xheld > 1)
+                    leftDays.add(com.sce.forge.runtime.SceChecked.roomFor<Long>(leftDays.size, 512, com.sce.forge.runtime.SceChecked.narrowToLong(com.sce.forge.runtime.SceChecked.sub(leftBest, 64.toULong()))))
+                    leftOut.add(com.sce.forge.runtime.SceChecked.roomFor<Boolean>(leftOut.size, 512, xfound && xv == 1L))
+                    leftTwice.add(com.sce.forge.runtime.SceChecked.roomFor<Boolean>(leftTwice.size, 512, xheld > 1))
                     leftStarted = true
                     leftLast = leftBest
                 } else {
@@ -190,7 +190,7 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                                             }
                                             if (!excluded) {
                                                 var line = EventOccurrencePayload(id = id, start = occStart, end = occEnd, nth = com.sce.forge.runtime.SceChecked.narrowToUInt(nth), conflict = mark)
-                                                out.add(line)
+                                                out.add(com.sce.forge.runtime.SceChecked.roomFor<EventOccurrencePayload>(out.size, 64, line))
                                                 emitted = emitted + 1
                                             }
                                         }

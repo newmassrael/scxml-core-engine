@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b883d1570e41c8486c2da9ec27c6f1f303f703308339d2290f7848764517561a
+// source-hash: b191f96d9cd8ec745718e5c92b3f33d3ea68f5e56155030151a630d5ddafbd79
 // source: static_render.scxml
 
 
@@ -690,9 +690,7 @@ public final class StaticRenderPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticRenderEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

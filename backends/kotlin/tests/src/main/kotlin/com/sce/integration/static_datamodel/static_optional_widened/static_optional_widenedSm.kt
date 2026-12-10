@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: eacfe51aafa9f474c701f88324aca3df156debc152b8678c21b84d786f1e9c96
+// source-hash: e5741a20a54e4177f59e45cbfc34b483098227e0da3dd90edd51d5c12863b93d
 // source: static_optional_widened.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -521,8 +521,6 @@ class StaticOptionalWidenedStateMachine(
     private fun transitionContentOfReadingAt1() {
                 // SCE-MAP: static_optional_widened.scxml:36 :: reading :: _transition_1
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticOptionalWidenedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

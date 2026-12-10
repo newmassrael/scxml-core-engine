@@ -45,7 +45,7 @@ public enum MerkleInsert {
             prevPrefix = x.prefix
             while pd <= 30 && (pd < UInt32(x.depth) || pd == UInt32(x.depth) && pp < x.prefix) {
                 let created: MerkleNodePayload = MerkleNodePayload(depth: UInt8(truncatingIfNeeded: pd), prefix: pp, hash: hash)
-                out.append(created)
+                try Checked.append(&out, 2048, created)
                 pd = pd + 1
                 pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
                 if div > 1 {
@@ -54,19 +54,19 @@ public enum MerkleInsert {
             }
             if pd <= 30 && pd == UInt32(x.depth) && pp == x.prefix {
                 let merged: MerkleNodePayload = MerkleNodePayload(depth: x.depth, prefix: x.prefix, hash: x.hash ^ hash)
-                out.append(merged)
+                try Checked.append(&out, 2048, merged)
                 pd = pd + 1
                 pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
                 if div > 1 {
                     div = div / 3
                 }
             } else {
-                out.append(x)
+                try Checked.append(&out, 2048, x)
             }
         }
         while pd <= 30 {
             let tail: MerkleNodePayload = MerkleNodePayload(depth: UInt8(truncatingIfNeeded: pd), prefix: pp, hash: hash)
-            out.append(tail)
+            try Checked.append(&out, 2048, tail)
             pd = pd + 1
             pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
             if div > 1 {

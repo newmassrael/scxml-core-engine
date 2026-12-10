@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0879378edaa5373c922493214f1f29073e8b6e5a2491f1027460e86f176e7de2
+// source-hash: 393f9733d017ad6ff053861872109e64e1e525e22e3fe8cf9044f8656eec699d
 // source: static_record_real32.scxml
 
 
@@ -580,9 +580,7 @@ public final class StaticRecordReal32Policy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticRecordReal32Event.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

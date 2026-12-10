@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5670778a8b98a2216d86439dbe64a6d9926ab2f4afdeabce667f836447f1c2af
+// source-hash: c78d5fc9891ca5911db61ed68b1df6bbdfb443d391088dd5740cb5b5684ab2c9
 // source: static_send_idlocation.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -621,8 +621,6 @@ class StaticSendIdlocationStateMachine(
     private fun transitionContentOfIdleAt6() {
                 // SCE-MAP: static_send_idlocation.scxml:56 :: idle :: _transition_6
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendIdlocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

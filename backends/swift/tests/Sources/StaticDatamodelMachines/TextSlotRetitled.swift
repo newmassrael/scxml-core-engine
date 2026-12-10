@@ -34,7 +34,7 @@ public enum TextSlotRetitled {
             if s.text.utf8.elementsEqual("".utf8) {
                 shown.text = "untitled"
             }
-            out.append(shown)
+            try Checked.append(&out, 16, shown)
         }
         return out
     }

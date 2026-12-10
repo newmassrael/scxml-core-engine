@@ -31,7 +31,7 @@ public enum OrsetObserved {
         out.reserveCapacity(1024)
         for x in live {
             if x.element == element {
-                out.append(x)
+                try Checked.append(&out, 1024, x)
             }
         }
         return out

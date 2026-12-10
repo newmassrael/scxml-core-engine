@@ -34,7 +34,7 @@ func EventRoster(roster []sce_event_member.EventMemberPayload, node uint64, role
         if sceCond2 := m.Node != node; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, m)
+            out = scealgorithm.Append(&sceFailure, out, 64, m)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -47,7 +47,7 @@ func EventRoster(roster []sce_event_member.EventMemberPayload, node uint64, role
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        out = append(out, made)
+        out = scealgorithm.Append(&sceFailure, out, 64, made)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: de3cafd3e88bf0ba5a02844e2bf1ba2264c77c201553dce586fe0f79972dccb7
+// source-hash: 0678d9fe490e4fababa4a791adda4648d528c6e75c6ea5b5e2b70f44b237e1cb
 // source: static_composed_relay.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -643,8 +643,6 @@ class StaticComposedRelayStateMachine(
     private fun transitionContentOfIdleAt2() {
                 // SCE-MAP: static_composed_relay.scxml:57 :: idle :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticComposedRelayEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

@@ -270,15 +270,15 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                         }
                     }
                 }
-                leftDays = append(leftDays, int64(scealgorithm.NarrowInt64FromUint(&sceFailure, uint64(scealgorithm.SubUint64(&sceFailure, leftBest, 64)))))
+                leftDays = scealgorithm.Append(&sceFailure, leftDays, 512, int64(scealgorithm.NarrowInt64FromUint(&sceFailure, uint64(scealgorithm.SubUint64(&sceFailure, leftBest, 64)))))
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                leftOut = append(leftOut, bool(xfound && xv == 1))
+                leftOut = scealgorithm.Append(&sceFailure, leftOut, 512, bool(xfound && xv == 1))
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                leftTwice = append(leftTwice, bool(xheld > 1))
+                leftTwice = scealgorithm.Append(&sceFailure, leftTwice, 512, bool(xheld > 1))
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -568,7 +568,7 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
-                                            out = append(out, line)
+                                            out = scealgorithm.Append(&sceFailure, out, 64, line)
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }

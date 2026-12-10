@@ -1862,8 +1862,10 @@ impl StatePolicy for RequestLifePolicy {
 
     // W3C SCXML Appendix D internalQueue: only what this machine raises for
     // itself during a macrostep, so its no_std depth is the bound the
-    // generator proves from the document, and the external rule where it
-    // proves none (docs/adr/0076). Inert under std, as above.
+    // generator proves from the document, and a bare-metal machine for which
+    // it proves none is refused (codegen/no-std-internal-queue-unbounded);
+    // the hosted queue then grows under the external rule (docs/adr/0076).
+    // Inert under std, as above.
     // Proven depth 0: nothing this document does can put an event on its
     // internal queue.
     type InternalQueue = sce_rust_runtime::EventQueue<Self::Payload, 0>;

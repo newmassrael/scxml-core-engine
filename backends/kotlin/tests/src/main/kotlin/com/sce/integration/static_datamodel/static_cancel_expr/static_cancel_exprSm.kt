@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ca19982e336749fae64074e57db588d1350ecfb2134ef5847d8ed9a1b7851e0a
+// source-hash: 51d19b8639b311cf3f89f23f05114675e4e8a733592b211bef76ff0524c8b101
 // source: static_cancel_expr.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -606,8 +606,6 @@ class StaticCancelExprStateMachine(
     private fun transitionContentOfIdleAt7() {
                 // SCE-MAP: static_cancel_expr.scxml:51 :: idle :: _transition_7
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticCancelExprEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

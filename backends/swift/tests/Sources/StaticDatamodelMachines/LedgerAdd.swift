@@ -34,13 +34,13 @@ public enum LedgerAdd {
         for e in entries {
             if e.id == id {
                 seen = true
-                out.append(fresh)
+                try Checked.append(&out, 8, fresh)
             } else {
-                out.append(e)
+                try Checked.append(&out, 8, e)
             }
         }
         if !seen {
-            out.append(fresh)
+            try Checked.append(&out, 8, fresh)
         }
         return out
     }

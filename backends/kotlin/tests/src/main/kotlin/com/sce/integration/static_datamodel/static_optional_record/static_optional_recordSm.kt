@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d486c94fb82e5aba55730885159bb714d8a9905e05f692cebabde264a9d22195
+// source-hash: 46177f435dfe62653aef0038c4cad2018d3cc6e9b0a71e5d7fd3de100a94e8be
 // source: static_optional_record.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -758,8 +758,6 @@ class StaticOptionalRecordStateMachine(
     private fun transitionContentOfHoldingAt7() {
                 // SCE-MAP: static_optional_record.scxml:87 :: holding :: _transition_7
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticOptionalRecordEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

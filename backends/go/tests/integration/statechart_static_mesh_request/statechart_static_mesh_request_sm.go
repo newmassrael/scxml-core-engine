@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9d8d1f7b2aaf8d9fa856c8bdb2ec83b4e393441253f888d77e130e9e451b9639
+// source-hash: 418a262db5a9bd5d1074ab465fbc098cb2c426e8be682f1a0bb1323923de3085
 // source: statechart_static_mesh_request.scxml
 
 
@@ -1205,9 +1205,7 @@ func (p *StatechartStaticMeshRequestPolicy) ExecuteTransitionContent(source Stat
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefused, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StatechartStaticMeshRequestEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refused'>: an integer operation overflowed or failed")); return true }; p.vRefused = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefused = scealgorithm.SaturatingAddUint32(p.vRefused, 1)
 
 			}()
 		}

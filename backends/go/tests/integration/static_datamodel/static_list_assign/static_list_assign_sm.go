@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 20bf5cdcf0bef845e9ba71e9624dba68249bf0dbaca4e5bc1cdac1ebb0962adb
+// source-hash: f605bf44a5b064773e6abbb9e2e81bff89b94fa0e8351410418561e4c28211cd
 // source: static_list_assign.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_list_assign.scxml:21 :: _machine
+// SCE-MAP: static_list_assign.scxml:20 :: _machine
 
 package static_list_assign
 
@@ -858,7 +858,7 @@ func (p *StaticListAssignPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) ExecuteEntryActions(state StaticListAssignState, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -871,7 +871,7 @@ func (p *StaticListAssignPolicy) ExecuteEntryActions(state StaticListAssignState
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -879,7 +879,7 @@ func (p *StaticListAssignPolicy) ExecuteHistoryDefaultContent(history sce.Histor
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) ExecuteExitActions(state StaticListAssignState, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent], configurationBeforeExit []StaticListAssignState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -896,7 +896,7 @@ func (p *StaticListAssignPolicy) ExecuteExitActions(state StaticListAssignState,
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) BindCurrentEvent(event StaticListAssignEvent, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -906,7 +906,7 @@ func (p *StaticListAssignPolicy) BindCurrentEvent(event StaticListAssignEvent, e
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) FirstEnabledTransition(state StaticListAssignState, event StaticListAssignEvent, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent]) (sce.EnabledTransition[StaticListAssignState, sce.HistoryID], bool) {
 	switch state {
 	case StaticListAssignStateShowing:
@@ -986,13 +986,13 @@ func (p *StaticListAssignPolicy) FirstEnabledTransition(state StaticListAssignSt
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_list_assign.scxml:21
+//line static_list_assign.scxml:20
 func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssignState, transitionIndex int, engine *sce.Engine[StaticListAssignState, StaticListAssignEvent]) {
 	switch source {
 	case StaticListAssignStateShowing:
 		switch transitionIndex {
 		case 0:
-//line static_list_assign.scxml:34
+//line static_list_assign.scxml:33
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1007,7 +1007,7 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 1:
-//line static_list_assign.scxml:38
+//line static_list_assign.scxml:37
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1022,7 +1022,7 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 2:
-//line static_list_assign.scxml:42
+//line static_list_assign.scxml:41
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1037,7 +1037,7 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 3:
-//line static_list_assign.scxml:46
+//line static_list_assign.scxml:45
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1052,7 +1052,7 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 4:
-//line static_list_assign.scxml:50
+//line static_list_assign.scxml:49
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1067,7 +1067,7 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 5:
-//line static_list_assign.scxml:54
+//line static_list_assign.scxml:53
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1076,14 +1076,12 @@ func (p *StaticListAssignPolicy) ExecuteTransitionContent(source StaticListAssig
 
 			}()
 		case 6:
-//line static_list_assign.scxml:57
+//line static_list_assign.scxml:56
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticListAssignEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

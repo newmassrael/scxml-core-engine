@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 43ab6c1cb725b01dc77c9d0daa4646326988434ad71d90c09e1821aab68bc2d3
+// source-hash: 149d29e5a6fb9b699a3c8bed9a59b7d09d416ce7dd7049dfb2811f577c5b6105
 // source: sce:std/merge/mv_value_keep.scxml
 // SCE-MAP: mv_value_keep.scxml:22 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x43ab6c1cb725b01d
+const SceDocumentDigest uint64 = 0x149d29e5a6fb9b69
 
 func MvValueKeep(values []sce_mv_value.MvValuePayload, held sce_mv_value.MvValuePayload) (sceValue []sce_mv_value.MvValuePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -43,7 +43,7 @@ func MvValueKeep(values []sce_mv_value.MvValuePayload, held sce_mv_value.MvValue
                 return sceValue, sceFailure.Err()
             }
         }
-        out = append(out, v)
+        out = scealgorithm.Append(&sceFailure, out, 512, v)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -51,7 +51,7 @@ func MvValueKeep(values []sce_mv_value.MvValuePayload, held sce_mv_value.MvValue
     if sceCond1 := !there; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        out = append(out, held)
+        out = scealgorithm.Append(&sceFailure, out, 512, held)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

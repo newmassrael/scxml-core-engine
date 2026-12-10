@@ -32,9 +32,9 @@ public enum ItemStatusSet {
         out.reserveCapacity(4)
         for e in items {
             if e.id == id {
-                out.append(moved)
+                try Checked.append(&out, 4, moved)
             } else {
-                out.append(e)
+                try Checked.append(&out, 4, e)
             }
         }
         return out

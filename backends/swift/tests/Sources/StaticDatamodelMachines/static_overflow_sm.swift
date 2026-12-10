@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8d1d0253d66eaacc7401bbb05f2fc6f0a031e93c1e2c126eca32f9cee87315b2
+// source-hash: 6ca57506363f896c7b5f5c3024f43191e2ada1c88d7f7acce8d74354e32eada0
 // source: static_overflow.scxml
 
 
@@ -471,9 +471,7 @@ public final class StaticOverflowPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticOverflowEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

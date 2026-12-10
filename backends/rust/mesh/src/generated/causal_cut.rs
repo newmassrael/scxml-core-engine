@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1cf3d573ab92fc9e08a050068ca6365172535ffdd5e49890cb5b8c8db56b4fdb
+// source-hash: 46ca250549481c17f047a4f5fc2c2ac615a0cf604a8558000b6a517e70e3cf57
 // source: causal_cut.scxml
-#![doc = "SCE-MAP: causal_cut.scxml:51 :: _forge_body"]
-// SCE-MAP: causal_cut.scxml:51 :: _forge_body
+#![doc = "SCE-MAP: causal_cut.scxml:54 :: _forge_body"]
+// SCE-MAP: causal_cut.scxml:54 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -12,7 +12,7 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
-use sce_forge_runtime::portable::{BoundedList, CapacityExceeded};
+use sce_forge_runtime::portable::BoundedList;
 
 use super::causal_entry;
 use super::causal_known;
@@ -21,7 +21,7 @@ use super::envelope_id;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x1cf3d573ab92fc9e;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x46ca250549481c17;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
@@ -29,7 +29,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     members: u32,
     known: &[causal_known::CausalKnownPayload],
     out: &mut BoundedList<causal_entry::CausalEntryPayload, 64, SceStorage>,
-) -> Result<(), CapacityExceeded> {
+) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
     let mut holders =
         BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
     let mut bit_of = BoundedList::<u64, 4096, SceStorage>::with_capacity(4096);
@@ -97,7 +97,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
                                 low = entry.seq;
                             }
                         }
-                        naming = naming | sce_forge_runtime::algorithm::proven::at(&bit_of, t);
+                        naming = naming | sce_forge_runtime::algorithm::at(&bit_of, t)?;
                     }
                     t = sce_forge_runtime::algorithm::proven::add::<u32>(t, 1);
                 }
@@ -124,7 +124,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
             let mut k: u32 = 0;
             for &candidate in stable.iter() {
                 if k < first_at.len() as u32 {
-                    let place: u32 = sce_forge_runtime::algorithm::proven::at(&first_at, k);
+                    let place: u32 = sce_forge_runtime::algorithm::at(&first_at, k)?;
                     if (!started || place > after) && (!chosen || place < best) {
                         best = place;
                         chosen = true;

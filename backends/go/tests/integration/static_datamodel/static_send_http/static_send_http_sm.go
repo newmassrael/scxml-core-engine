@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9a655cf479fcb244b1dbab6d12bf0d1a6d5bdf2bddc253982638ed863549ec54
+// source-hash: 1c6dad13563ac10e28824853e58478f08f86ffa1469e7a309ef720e2519a312c
 // source: static_send_http.scxml
 
 
@@ -1088,9 +1088,7 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticSendHttpEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

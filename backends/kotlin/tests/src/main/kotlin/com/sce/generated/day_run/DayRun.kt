@@ -32,7 +32,7 @@ fun dayRun(first: UByte, count: UByte): com.sce.forge.runtime.AlgorithmResult<UB
         val out = SceListBuf(8)
         var i: UByte = 0.toUByte()
         while (i < count) {
-            out.add(com.sce.forge.runtime.SceChecked.add(first, i))
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<UByte>(out.size, 8, com.sce.forge.runtime.SceChecked.add(first, i)))
             i = (i.toUInt() + 1.toUInt()).toUByte()
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out.toUByteArray())

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 090e7cb74f9c593efdd443854a245b58eb615d97dba317908f2385a50bf15329
+// source-hash: 96b24762a7b4d936ce7446fbdcdfad383b8eea7b148b94031269a9e1e95a4b3f
 // source: static_state_algorithm_enum.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -737,8 +737,6 @@ class StaticStateAlgorithmEnumStateMachine(
     private fun transitionContentOfBoardAt4() {
                 // SCE-MAP: static_state_algorithm_enum.scxml:60 :: board :: _transition_4
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticStateAlgorithmEnumEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

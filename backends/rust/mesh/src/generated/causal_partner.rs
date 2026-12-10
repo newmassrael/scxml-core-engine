@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 34c5035ff4721200cdf3edd2f5fee12af490f1860cae1f2d5adf8a3936ee3b5b
+// source-hash: 852358e194881561d81ace61378bc6c7127c9cd02c1b52003cb858a223a42d81
 // source: causal_partner.scxml
-#![doc = "SCE-MAP: causal_partner.scxml:31 :: _forge_body"]
-// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+#![doc = "SCE-MAP: causal_partner.scxml:33 :: _forge_body"]
+// SCE-MAP: causal_partner.scxml:33 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -12,14 +12,14 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
-use sce_forge_runtime::portable::{BoundedList, CapacityExceeded};
+use sce_forge_runtime::portable::BoundedList;
 
 use super::envelope_id;
 
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x34c5035ff4721200;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x852358e194881561;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
@@ -28,7 +28,7 @@ pub fn causal_partner<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     own: envelope_id::EnvelopeIdPayload,
     last: envelope_id::EnvelopeIdPayload,
     out: &mut BoundedList<envelope_id::EnvelopeIdPayload, 1, SceStorage>,
-) -> Result<(), CapacityExceeded> {
+) {
     let mut has_after: bool = false;
     let mut after_hi: u64 = 0;
     let mut after_lo: u64 = 0;
@@ -60,14 +60,15 @@ pub fn causal_partner<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
             hi: after_hi,
             lo: after_lo,
         };
-        out.push(next)?;
+        sce_forge_runtime::algorithm::proven::appended(out.push(next));
+    } else {
+        if has_least {
+            let first = envelope_id::EnvelopeIdPayload {
+                hi: least_hi,
+                lo: least_lo,
+            };
+            sce_forge_runtime::algorithm::proven::appended(out.push(first));
+        }
     }
-    if !has_after && has_least {
-        let first = envelope_id::EnvelopeIdPayload {
-            hi: least_hi,
-            lo: least_lo,
-        };
-        out.push(first)?;
-    }
-    return Ok(());
+    return;
 }

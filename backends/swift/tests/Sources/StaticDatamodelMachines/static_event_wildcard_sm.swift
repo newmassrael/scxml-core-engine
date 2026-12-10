@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 149f46c7f9914e6cf0e2e9d0bcc1a9af0e290ed7bbf4685ef7fff3d524579ece
+// source-hash: 129ce3e51cc54db20e967e29f657fc50689a5e1444ad6767f1ebc25c38360e66
 // source: static_event_wildcard.scxml
 
 
@@ -442,9 +442,7 @@ public final class StaticEventWildcardPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vStrays, 1)); self.vStrays = sceValue } catch { return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vStrays = Saturating.add(self.vStrays, 1)
 
                 }
             default:

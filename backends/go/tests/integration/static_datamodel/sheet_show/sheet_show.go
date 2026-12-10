@@ -145,7 +145,7 @@ func SheetShow(cells []sce_lww_cell.LwwCellPayload, trail []int64) (sceValue []s
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
-            out = append(out, line)
+            out = scealgorithm.Append(&sceFailure, out, 256, line)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 753ea32b2c90a08da665461b922b5200e20b6ed8b5f9870a6ec4e24d2931b09a
+// source-hash: 7e0b5d3a9a5e0fff13ca8aa6e8e80f6aee52ca6656562676b39f4d682c1a7364
 // source: static_send_event.scxml
 
 
@@ -710,9 +710,7 @@ public final class StaticSendEventPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendEventEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

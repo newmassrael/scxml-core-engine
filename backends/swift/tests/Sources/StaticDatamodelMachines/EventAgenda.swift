@@ -99,9 +99,9 @@ public enum EventAgenda {
                             }
                         }
                     }
-                    leftDays.append((try Checked.narrow(try Checked.sub(leftBest, 64), to: Int64.self)))
-                    leftOut.append(xfound && xv == 1)
-                    leftTwice.append(xheld > 1)
+                    try Checked.append(&leftDays, 512, (try Checked.narrow(try Checked.sub(leftBest, 64), to: Int64.self)))
+                    try Checked.append(&leftOut, 512, xfound && xv == 1)
+                    try Checked.append(&leftTwice, 512, xheld > 1)
                     leftStarted = true
                     leftLast = leftBest
                 } else {
@@ -188,7 +188,7 @@ public enum EventAgenda {
                                             }
                                             if !excluded {
                                                 let line: EventOccurrencePayload = EventOccurrencePayload(id: id, start: occStart, end: occEnd, nth: (try Checked.narrow(nth, to: UInt32.self)), conflict: mark)
-                                                out.append(line)
+                                                try Checked.append(&out, 64, line)
                                                 emitted = emitted + 1
                                             }
                                         }

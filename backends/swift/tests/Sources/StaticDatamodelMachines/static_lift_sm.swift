@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f886bdeaf7d5b8231db83bbde000ac581bdb2c4845f71763c544d277d9f96aa8
+// source-hash: d3cc6c9506b54b87ef99bd4e95893f1af341ba9b752a14cefd05f7cdb1c148fd
 // source: static_lift.scxml
 
 
@@ -819,9 +819,7 @@ public final class StaticLiftPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticLiftEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

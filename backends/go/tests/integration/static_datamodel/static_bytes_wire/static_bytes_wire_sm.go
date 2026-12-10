@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e68b847626be9899c73b556942df5983c7859056be0e639dbdb54d3a7f574a77
+// source-hash: 9161b38e743ad7b38b349050030235c4d5ec01e0047bc3fc550c4f91f75d45e5
 // source: static_bytes_wire.scxml
 
 
@@ -1162,9 +1162,7 @@ func (p *StaticBytesWirePolicy) ExecuteTransitionContent(source StaticBytesWireS
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticBytesWireEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

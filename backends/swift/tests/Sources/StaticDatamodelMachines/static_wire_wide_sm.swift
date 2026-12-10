@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9f2a635e5f7a8ddcba120bf3baf2b9e10d8691a05cd72c4a3bee287d4fa865a4
+// source-hash: e6c630a0a34ca69df523214d4648bffee5e6f790d5d70c58c96e33c8a2d11d4c
 // source: static_wire_wide.scxml
 
 
@@ -684,9 +684,7 @@ public final class StaticWireWidePolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticWireWideEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

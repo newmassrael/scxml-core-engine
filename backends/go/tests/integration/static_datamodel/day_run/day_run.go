@@ -41,7 +41,7 @@ func DayRun(first uint8, count uint8) (sceValue []uint8, sceErr error) {
         if !sceCond1 {
             break
         }
-        out = append(out, uint8(scealgorithm.AddUint8(&sceFailure, first, i)))
+        out = scealgorithm.Append(&sceFailure, out, 8, uint8(scealgorithm.AddUint8(&sceFailure, first, i)))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

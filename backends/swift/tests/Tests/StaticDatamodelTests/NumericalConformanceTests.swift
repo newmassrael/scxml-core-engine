@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 04046e2fa63e7e18e909675bce8e611f90673fe2d2dc03d5f94fa38e7a2929d8
+// source-hash: 47332d01a0d3d3494f1f992eb766f6f32dd746a1a9d327ae78a123e3ba69e772
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -3565,7 +3565,22 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
                 seq: try oracleInteger(element.member("seq"), as: UInt64.self)
             )
         }
-        let returned = CausalCut.causalCut(arg0, arg1)
+        let outcome = Result { try CausalCut.causalCut(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "causal_cut")
+            case .failure(let error):
+                Issue.record("causal_cut: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("causal_cut: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("causal_cut: the case expects a value, got \(outcome)")
+            continue
+        }
         let expected = try oracleArray(testCase.member("expected"))
         #expect(returned.count == expected.count, "causal_cut length")
         for k in expected.indices where k < returned.count {
@@ -4559,7 +4574,22 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let arg1 = try oracleInteger(args[1], as: UInt64.self)
         let arg2 = try oracleInteger(args[2], as: Int64.self)
-        let returned = OrderingHold.orderingHold(arg0, arg1, arg2)
+        let outcome = Result { try OrderingHold.orderingHold(arg0, arg1, arg2) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "ordering_hold")
+            case .failure(let error):
+                Issue.record("ordering_hold: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("ordering_hold: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("ordering_hold: the case expects a value, got \(outcome)")
+            continue
+        }
         let expected = try oracleArray(testCase.member("expected"))
         #expect(returned.count == expected.count, "ordering_hold length")
         for k in expected.indices where k < returned.count {
@@ -17823,5 +17853,623 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let expected2 = try oracleArray(expected?.member("level")).map { try oracleInteger($0, as: Int64.self) }
         let actual2 = outputs.level.map { Int64($0) }
         #expect(actual2 == expected2, "tensor_graph_mlp case \(at): the output level")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_elementwise
+
+@Test func tensorGraphElementwiseMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_elementwise")
+    #expect(!cases.isEmpty, "tensor_graph_elementwise: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int32] = try oracleArray(given?.member("a")).map { try oracleInteger($0, as: Int32.self) }
+        guard input0.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input a is given \(input0.count) elements, and its shape holds 4")
+            continue
+        }
+        let input1: [Int32] = try oracleArray(given?.member("b")).map { try oracleInteger($0, as: Int32.self) }
+        guard input1.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input b is given \(input1.count) elements, and its shape holds 4")
+            continue
+        }
+        let input2: [Int32] = try oracleArray(given?.member("m")).map { try oracleInteger($0, as: Int32.self) }
+        guard input2.count == 2 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input m is given \(input2.count) elements, and its shape holds 2")
+            continue
+        }
+        let input3: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input3.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input x is given \(input3.count) elements, and its shape holds 4")
+            continue
+        }
+        let input4: [Int8] = try oracleArray(given?.member("s")).map { try oracleInteger($0, as: Int8.self) }
+        guard input4.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input s is given \(input4.count) elements, and its shape holds 4")
+            continue
+        }
+        let input5: [Int16] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int16.self) }
+        guard input5.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input w is given \(input5.count) elements, and its shape holds 4")
+            continue
+        }
+        let input6: [Bool] = try oracleArray(given?.member("p")).map { try oracleInteger($0, as: Int64.self) != 0 }
+        guard input6.count == 4 else {
+            Issue.record("tensor_graph_elementwise case \(at): the input p is given \(input6.count) elements, and its shape holds 4")
+            continue
+        }
+        let outcome = Result { try TensorGraphElementwise.tensorGraphElementwise(input0, input1, input2, input3, input4, input5, input6) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_elementwise case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_elementwise case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_elementwise case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_elementwise case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("diff")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.diff.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_elementwise case \(at): the output diff")
+        let expected1 = try oracleArray(expected?.member("hi")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.hi.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_elementwise case \(at): the output hi")
+        let expected2 = try oracleArray(expected?.member("lo")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.lo.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_elementwise case \(at): the output lo")
+        let expected3 = try oracleArray(expected?.member("quot")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.quot.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_elementwise case \(at): the output quot")
+        let expected4 = try oracleArray(expected?.member("scaled")).map { try oracleInteger($0, as: Int64.self) }
+        let actual4 = outputs.scaled.map { Int64($0) }
+        #expect(actual4 == expected4, "tensor_graph_elementwise case \(at): the output scaled")
+        let expected5 = try oracleArray(expected?.member("wrapped")).map { try oracleInteger($0, as: Int64.self) }
+        let actual5 = outputs.wrapped.map { Int64($0) }
+        #expect(actual5 == expected5, "tensor_graph_elementwise case \(at): the output wrapped")
+        let expected6 = try oracleArray(expected?.member("top")).map { try oracleInteger($0, as: Int64.self) }
+        let actual6 = outputs.top.map { Int64($0) }
+        #expect(actual6 == expected6, "tensor_graph_elementwise case \(at): the output top")
+        let expected7 = try oracleArray(expected?.member("square")).map { try oracleInteger($0, as: Int64.self) }
+        let actual7 = outputs.square.map { Int64($0) }
+        #expect(actual7 == expected7, "tensor_graph_elementwise case \(at): the output square")
+        let expected8 = try oracleArray(expected?.member("rounded")).map { try oracleInteger($0, as: Int64.self) }
+        let actual8 = outputs.rounded.map { Int64($0) }
+        #expect(actual8 == expected8, "tensor_graph_elementwise case \(at): the output rounded")
+        let expected9 = try oracleArray(expected?.member("floored")).map { try oracleInteger($0, as: Int64.self) }
+        let actual9 = outputs.floored.map { Int64($0) }
+        #expect(actual9 == expected9, "tensor_graph_elementwise case \(at): the output floored")
+        let expected10 = try oracleArray(expected?.member("left")).map { try oracleInteger($0, as: Int64.self) }
+        let actual10 = outputs.left.map { Int64($0) }
+        #expect(actual10 == expected10, "tensor_graph_elementwise case \(at): the output left")
+        let expected11 = try oracleArray(expected?.member("right")).map { try oracleInteger($0, as: Int64.self) }
+        let actual11 = outputs.right.map { Int64($0) }
+        #expect(actual11 == expected11, "tensor_graph_elementwise case \(at): the output right")
+        let expected12 = try oracleArray(expected?.member("masked")).map { try oracleInteger($0, as: Int64.self) }
+        let actual12 = outputs.masked.map { Int64($0) }
+        #expect(actual12 == expected12, "tensor_graph_elementwise case \(at): the output masked")
+        let expected13 = try oracleArray(expected?.member("ored")).map { try oracleInteger($0, as: Int64.self) }
+        let actual13 = outputs.ored.map { Int64($0) }
+        #expect(actual13 == expected13, "tensor_graph_elementwise case \(at): the output ored")
+        let expected14 = try oracleArray(expected?.member("flipped")).map { try oracleInteger($0, as: Int64.self) }
+        let actual14 = outputs.flipped.map { Int64($0) }
+        #expect(actual14 == expected14, "tensor_graph_elementwise case \(at): the output flipped")
+        let expected15 = try oracleArray(expected?.member("inverted")).map { try oracleInteger($0, as: Int64.self) }
+        let actual15 = outputs.inverted.map { Int64($0) }
+        #expect(actual15 == expected15, "tensor_graph_elementwise case \(at): the output inverted")
+        let expected16 = try oracleArray(expected?.member("zeros")).map { try oracleInteger($0, as: Int64.self) }
+        let actual16 = outputs.zeros.map { Int64($0) }
+        #expect(actual16 == expected16, "tensor_graph_elementwise case \(at): the output zeros")
+        let expected17 = try oracleArray(expected?.member("magnitude")).map { try oracleInteger($0, as: Int64.self) }
+        let actual17 = outputs.magnitude.map { Int64($0) }
+        #expect(actual17 == expected17, "tensor_graph_elementwise case \(at): the output magnitude")
+        let expected18 = try oracleArray(expected?.member("negated")).map { try oracleInteger($0, as: Int64.self) }
+        let actual18 = outputs.negated.map { Int64($0) }
+        #expect(actual18 == expected18, "tensor_graph_elementwise case \(at): the output negated")
+        let expected19 = try oracleArray(expected?.member("negated16")).map { try oracleInteger($0, as: Int64.self) }
+        let actual19 = outputs.negated16.map { Int64($0) }
+        #expect(actual19 == expected19, "tensor_graph_elementwise case \(at): the output negated16")
+        let expected20 = try oracleArray(expected?.member("eq")).map { try oracleInteger($0, as: Int64.self) }
+        let actual20 = outputs.eq.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual20 == expected20, "tensor_graph_elementwise case \(at): the output eq")
+        let expected21 = try oracleArray(expected?.member("gt")).map { try oracleInteger($0, as: Int64.self) }
+        let actual21 = outputs.gt.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual21 == expected21, "tensor_graph_elementwise case \(at): the output gt")
+        let expected22 = try oracleArray(expected?.member("ge")).map { try oracleInteger($0, as: Int64.self) }
+        let actual22 = outputs.ge.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual22 == expected22, "tensor_graph_elementwise case \(at): the output ge")
+        let expected23 = try oracleArray(expected?.member("both")).map { try oracleInteger($0, as: Int64.self) }
+        let actual23 = outputs.both.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual23 == expected23, "tensor_graph_elementwise case \(at): the output both")
+        let expected24 = try oracleArray(expected?.member("either")).map { try oracleInteger($0, as: Int64.self) }
+        let actual24 = outputs.either.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual24 == expected24, "tensor_graph_elementwise case \(at): the output either")
+        let expected25 = try oracleArray(expected?.member("one_of")).map { try oracleInteger($0, as: Int64.self) }
+        let actual25 = outputs.one_of.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual25 == expected25, "tensor_graph_elementwise case \(at): the output one_of")
+        let expected26 = try oracleArray(expected?.member("not_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual26 = outputs.not_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual26 == expected26, "tensor_graph_elementwise case \(at): the output not_p")
+        let expected27 = try oracleArray(expected?.member("picked")).map { try oracleInteger($0, as: Int64.self) }
+        let actual27 = outputs.picked.map { Int64($0) }
+        #expect(actual27 == expected27, "tensor_graph_elementwise case \(at): the output picked")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_reduce_cast
+
+@Test func tensorGraphReduceCastMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_reduce_cast")
+    #expect(!cases.isEmpty, "tensor_graph_reduce_cast: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 6 else {
+            Issue.record("tensor_graph_reduce_cast case \(at): the input x is given \(input0.count) elements, and its shape holds 6")
+            continue
+        }
+        let input1: [Int32] = try oracleArray(given?.member("s")).map { try oracleInteger($0, as: Int32.self) }
+        guard input1.count == 6 else {
+            Issue.record("tensor_graph_reduce_cast case \(at): the input s is given \(input1.count) elements, and its shape holds 6")
+            continue
+        }
+        let input2: [Int32] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int32.self) }
+        guard input2.count == 4 else {
+            Issue.record("tensor_graph_reduce_cast case \(at): the input w is given \(input2.count) elements, and its shape holds 4")
+            continue
+        }
+        let input3: [Bool] = try oracleArray(given?.member("p")).map { try oracleInteger($0, as: Int64.self) != 0 }
+        guard input3.count == 6 else {
+            Issue.record("tensor_graph_reduce_cast case \(at): the input p is given \(input3.count) elements, and its shape holds 6")
+            continue
+        }
+        let outcome = Result { try TensorGraphReduceCast.tensorGraphReduceCast(input0, input1, input2, input3) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_reduce_cast case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_reduce_cast case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_reduce_cast case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_reduce_cast case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("most")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.most.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_reduce_cast case \(at): the output most")
+        let expected1 = try oracleArray(expected?.member("least")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.least.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_reduce_cast case \(at): the output least")
+        let expected2 = try oracleArray(expected?.member("total")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.total.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_reduce_cast case \(at): the output total")
+        let expected3 = try oracleArray(expected?.member("column")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.column.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_reduce_cast case \(at): the output column")
+        let expected4 = try oracleArray(expected?.member("all_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual4 = outputs.all_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual4 == expected4, "tensor_graph_reduce_cast case \(at): the output all_p")
+        let expected5 = try oracleArray(expected?.member("any_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual5 = outputs.any_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual5 == expected5, "tensor_graph_reduce_cast case \(at): the output any_p")
+        let expected6 = try oracleArray(expected?.member("narrow")).map { try oracleInteger($0, as: Int64.self) }
+        let actual6 = outputs.narrow.map { Int64($0) }
+        #expect(actual6 == expected6, "tensor_graph_reduce_cast case \(at): the output narrow")
+        let expected7 = try oracleArray(expected?.member("flags")).map { try oracleInteger($0, as: Int64.self) }
+        let actual7 = outputs.flags.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual7 == expected7, "tensor_graph_reduce_cast case \(at): the output flags")
+        let expected8 = try oracleArray(expected?.member("narrow16")).map { try oracleInteger($0, as: Int64.self) }
+        let actual8 = outputs.narrow16.map { Int64($0) }
+        #expect(actual8 == expected8, "tensor_graph_reduce_cast case \(at): the output narrow16")
+        let expected9 = try oracleArray(expected?.member("widened")).map { try oracleInteger($0, as: Int64.self) }
+        let actual9 = outputs.widened.map { Int64($0) }
+        #expect(actual9 == expected9, "tensor_graph_reduce_cast case \(at): the output widened")
+        let expected10 = try oracleArray(expected?.member("zero_extended")).map { try oracleInteger($0, as: Int64.self) }
+        let actual10 = outputs.zero_extended.map { Int64($0) }
+        #expect(actual10 == expected10, "tensor_graph_reduce_cast case \(at): the output zero_extended")
+        let expected11 = try oracleArray(expected?.member("counted")).map { try oracleInteger($0, as: Int64.self) }
+        let actual11 = outputs.counted.map { Int64($0) }
+        #expect(actual11 == expected11, "tensor_graph_reduce_cast case \(at): the output counted")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_table
+
+@Test func tensorGraphTableMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_table")
+    #expect(!cases.isEmpty, "tensor_graph_table: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 4 else {
+            Issue.record("tensor_graph_table case \(at): the input x is given \(input0.count) elements, and its shape holds 4")
+            continue
+        }
+        let input1: [Int16] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int16.self) }
+        guard input1.count == 4 else {
+            Issue.record("tensor_graph_table case \(at): the input w is given \(input1.count) elements, and its shape holds 4")
+            continue
+        }
+        let outcome = Result { try TensorGraphTable.tensorGraphTable(input0, input1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_table case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_table case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_table case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_table case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("looked")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.looked.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_table case \(at): the output looked")
+        let expected1 = try oracleArray(expected?.member("interpolated")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.interpolated.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_table case \(at): the output interpolated")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_layout
+
+@Test func tensorGraphLayoutMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_layout")
+    #expect(!cases.isEmpty, "tensor_graph_layout: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 6 else {
+            Issue.record("tensor_graph_layout case \(at): the input x is given \(input0.count) elements, and its shape holds 6")
+            continue
+        }
+        let input1: [Bool] = try oracleArray(given?.member("p")).map { try oracleInteger($0, as: Int64.self) != 0 }
+        guard input1.count == 6 else {
+            Issue.record("tensor_graph_layout case \(at): the input p is given \(input1.count) elements, and its shape holds 6")
+            continue
+        }
+        let input2: [Int16] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int16.self) }
+        guard input2.count == 6 else {
+            Issue.record("tensor_graph_layout case \(at): the input w is given \(input2.count) elements, and its shape holds 6")
+            continue
+        }
+        let input3: [Int32] = try oracleArray(given?.member("d")).map { try oracleInteger($0, as: Int32.self) }
+        guard input3.count == 24 else {
+            Issue.record("tensor_graph_layout case \(at): the input d is given \(input3.count) elements, and its shape holds 24")
+            continue
+        }
+        let outcome = Result { try TensorGraphLayout.tensorGraphLayout(input0, input1, input2, input3) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_layout case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_layout case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_layout case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_layout case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("flipped")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.flipped.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_layout case \(at): the output flipped")
+        let expected1 = try oracleArray(expected?.member("upside")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.upside.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_layout case \(at): the output upside")
+        let expected2 = try oracleArray(expected?.member("flipped_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.flipped_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual2 == expected2, "tensor_graph_layout case \(at): the output flipped_p")
+        let expected3 = try oracleArray(expected?.member("swapped")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.swapped.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_layout case \(at): the output swapped")
+        let expected4 = try oracleArray(expected?.member("rotated")).map { try oracleInteger($0, as: Int64.self) }
+        let actual4 = outputs.rotated.map { Int64($0) }
+        #expect(actual4 == expected4, "tensor_graph_layout case \(at): the output rotated")
+        let expected5 = try oracleArray(expected?.member("cycled")).map { try oracleInteger($0, as: Int64.self) }
+        let actual5 = outputs.cycled.map { Int64($0) }
+        #expect(actual5 == expected5, "tensor_graph_layout case \(at): the output cycled")
+        let expected6 = try oracleArray(expected?.member("middle")).map { try oracleInteger($0, as: Int64.self) }
+        let actual6 = outputs.middle.map { Int64($0) }
+        #expect(actual6 == expected6, "tensor_graph_layout case \(at): the output middle")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_shape
+
+@Test func tensorGraphShapeMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_shape")
+    #expect(!cases.isEmpty, "tensor_graph_shape: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 6 else {
+            Issue.record("tensor_graph_shape case \(at): the input x is given \(input0.count) elements, and its shape holds 6")
+            continue
+        }
+        let input1: [Bool] = try oracleArray(given?.member("p")).map { try oracleInteger($0, as: Int64.self) != 0 }
+        guard input1.count == 3 else {
+            Issue.record("tensor_graph_shape case \(at): the input p is given \(input1.count) elements, and its shape holds 3")
+            continue
+        }
+        let input2: [Int16] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int16.self) }
+        guard input2.count == 4 else {
+            Issue.record("tensor_graph_shape case \(at): the input w is given \(input2.count) elements, and its shape holds 4")
+            continue
+        }
+        let input3: [Int32] = try oracleArray(given?.member("d")).map { try oracleInteger($0, as: Int32.self) }
+        guard input3.count == 12 else {
+            Issue.record("tensor_graph_shape case \(at): the input d is given \(input3.count) elements, and its shape holds 12")
+            continue
+        }
+        let outcome = Result { try TensorGraphShape.tensorGraphShape(input0, input1, input2, input3) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_shape case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_shape case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_shape case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_shape case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("sliced")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.sliced.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_shape case \(at): the output sliced")
+        let expected1 = try oracleArray(expected?.member("d_slice")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.d_slice.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_shape case \(at): the output d_slice")
+        let expected2 = try oracleArray(expected?.member("padded")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.padded.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_shape case \(at): the output padded")
+        let expected3 = try oracleArray(expected?.member("padded_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.padded_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual3 == expected3, "tensor_graph_shape case \(at): the output padded_p")
+        let expected4 = try oracleArray(expected?.member("padded_d")).map { try oracleInteger($0, as: Int64.self) }
+        let actual4 = outputs.padded_d.map { Int64($0) }
+        #expect(actual4 == expected4, "tensor_graph_shape case \(at): the output padded_d")
+        let expected5 = try oracleArray(expected?.member("tiled")).map { try oracleInteger($0, as: Int64.self) }
+        let actual5 = outputs.tiled.map { Int64($0) }
+        #expect(actual5 == expected5, "tensor_graph_shape case \(at): the output tiled")
+        let expected6 = try oracleArray(expected?.member("tiled_x")).map { try oracleInteger($0, as: Int64.self) }
+        let actual6 = outputs.tiled_x.map { Int64($0) }
+        #expect(actual6 == expected6, "tensor_graph_shape case \(at): the output tiled_x")
+        let expected7 = try oracleArray(expected?.member("joined")).map { try oracleInteger($0, as: Int64.self) }
+        let actual7 = outputs.joined.map { Int64($0) }
+        #expect(actual7 == expected7, "tensor_graph_shape case \(at): the output joined")
+        let expected8 = try oracleArray(expected?.member("stacked")).map { try oracleInteger($0, as: Int64.self) }
+        let actual8 = outputs.stacked.map { Int64($0) }
+        #expect(actual8 == expected8, "tensor_graph_shape case \(at): the output stacked")
+        let expected9 = try oracleArray(expected?.member("joined_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual9 = outputs.joined_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual9 == expected9, "tensor_graph_shape case \(at): the output joined_p")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_gather
+
+@Test func tensorGraphGatherMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_gather")
+    #expect(!cases.isEmpty, "tensor_graph_gather: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("v")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 24 else {
+            Issue.record("tensor_graph_gather case \(at): the input v is given \(input0.count) elements, and its shape holds 24")
+            continue
+        }
+        let input1: [Int32] = try oracleArray(given?.member("g")).map { try oracleInteger($0, as: Int32.self) }
+        guard input1.count == 4 else {
+            Issue.record("tensor_graph_gather case \(at): the input g is given \(input1.count) elements, and its shape holds 4")
+            continue
+        }
+        let input2: [Bool] = try oracleArray(given?.member("p")).map { try oracleInteger($0, as: Int64.self) != 0 }
+        guard input2.count == 6 else {
+            Issue.record("tensor_graph_gather case \(at): the input p is given \(input2.count) elements, and its shape holds 6")
+            continue
+        }
+        let input3: [Int32] = try oracleArray(given?.member("h")).map { try oracleInteger($0, as: Int32.self) }
+        guard input3.count == 4 else {
+            Issue.record("tensor_graph_gather case \(at): the input h is given \(input3.count) elements, and its shape holds 4")
+            continue
+        }
+        let input4: [Int16] = try oracleArray(given?.member("w")).map { try oracleInteger($0, as: Int16.self) }
+        guard input4.count == 10 else {
+            Issue.record("tensor_graph_gather case \(at): the input w is given \(input4.count) elements, and its shape holds 10")
+            continue
+        }
+        let input5: [Int16] = try oracleArray(given?.member("u")).map { try oracleInteger($0, as: Int16.self) }
+        guard input5.count == 8 else {
+            Issue.record("tensor_graph_gather case \(at): the input u is given \(input5.count) elements, and its shape holds 8")
+            continue
+        }
+        let input6: [Int32] = try oracleArray(given?.member("d")).map { try oracleInteger($0, as: Int32.self) }
+        guard input6.count == 6 else {
+            Issue.record("tensor_graph_gather case \(at): the input d is given \(input6.count) elements, and its shape holds 6")
+            continue
+        }
+        let input7: [Int32] = try oracleArray(given?.member("e")).map { try oracleInteger($0, as: Int32.self) }
+        guard input7.count == 4 else {
+            Issue.record("tensor_graph_gather case \(at): the input e is given \(input7.count) elements, and its shape holds 4")
+            continue
+        }
+        let input8: [Int32] = try oracleArray(given?.member("f")).map { try oracleInteger($0, as: Int32.self) }
+        guard input8.count == 4 else {
+            Issue.record("tensor_graph_gather case \(at): the input f is given \(input8.count) elements, and its shape holds 4")
+            continue
+        }
+        let outcome = Result { try TensorGraphGather.tensorGraphGather(input0, input1, input2, input3, input4, input5, input6, input7, input8) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_gather case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_gather case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_gather case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_gather case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("gathered")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.gathered.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_gather case \(at): the output gathered")
+        let expected1 = try oracleArray(expected?.member("gathered_p")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.gathered_p.map { $0 ? Int64(1) : Int64(0) }
+        #expect(actual1 == expected1, "tensor_graph_gather case \(at): the output gathered_p")
+        let expected2 = try oracleArray(expected?.member("scattered")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.scattered.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_gather case \(at): the output scattered")
+        let expected3 = try oracleArray(expected?.member("scattered_d")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.scattered_d.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_gather case \(at): the output scattered_d")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_pool
+
+@Test func tensorGraphPoolMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_pool")
+    #expect(!cases.isEmpty, "tensor_graph_pool: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("a")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 50 else {
+            Issue.record("tensor_graph_pool case \(at): the input a is given \(input0.count) elements, and its shape holds 50")
+            continue
+        }
+        let input1: [Int16] = try oracleArray(given?.member("b")).map { try oracleInteger($0, as: Int16.self) }
+        guard input1.count == 32 else {
+            Issue.record("tensor_graph_pool case \(at): the input b is given \(input1.count) elements, and its shape holds 32")
+            continue
+        }
+        if case .text(let fails)? = testCase.member("fails") {
+            Issue.record("tensor_graph_pool case \(at): the function checks no input, so no case fails, and the oracle states \(fails)")
+            continue
+        }
+        let outputs = TensorGraphPool.tensorGraphPool(input0, input1)
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("averaged")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.averaged.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_pool case \(at): the output averaged")
+        let expected1 = try oracleArray(expected?.member("greatest")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.greatest.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_pool case \(at): the output greatest")
+        let expected2 = try oracleArray(expected?.member("averaged_b")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.averaged_b.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_pool case \(at): the output averaged_b")
+        let expected3 = try oracleArray(expected?.member("greatest_b")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.greatest_b.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_pool case \(at): the output greatest_b")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_conv
+
+@Test func tensorGraphConvMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_conv")
+    #expect(!cases.isEmpty, "tensor_graph_conv: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("a")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 32 else {
+            Issue.record("tensor_graph_conv case \(at): the input a is given \(input0.count) elements, and its shape holds 32")
+            continue
+        }
+        let input1: [Int8] = try oracleArray(given?.member("c")).map { try oracleInteger($0, as: Int8.self) }
+        guard input1.count == 27 else {
+            Issue.record("tensor_graph_conv case \(at): the input c is given \(input1.count) elements, and its shape holds 27")
+            continue
+        }
+        if case .text(let fails)? = testCase.member("fails") {
+            Issue.record("tensor_graph_conv case \(at): the function checks no input, so no case fails, and the oracle states \(fails)")
+            continue
+        }
+        let outputs = TensorGraphConv.tensorGraphConv(input0, input1)
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("convolved")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.convolved.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_conv case \(at): the output convolved")
+        let expected1 = try oracleArray(expected?.member("strided")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.strided.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_conv case \(at): the output strided")
+        let expected2 = try oracleArray(expected?.member("depthwise")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.depthwise.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_conv case \(at): the output depthwise")
+        let expected3 = try oracleArray(expected?.member("spread")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.spread.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_conv case \(at): the output spread")
+        let expected4 = try oracleArray(expected?.member("volume")).map { try oracleInteger($0, as: Int64.self) }
+        let actual4 = outputs.volume.map { Int64($0) }
+        #expect(actual4 == expected4, "tensor_graph_conv case \(at): the output volume")
+    }}
+
+// MARK: - tensor-graph: tensor_graph_resize
+
+@Test func tensorGraphResizeMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_resize")
+    #expect(!cases.isEmpty, "tensor_graph_resize: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("a")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 24 else {
+            Issue.record("tensor_graph_resize case \(at): the input a is given \(input0.count) elements, and its shape holds 24")
+            continue
+        }
+        let input1: [Int16] = try oracleArray(given?.member("c")).map { try oracleInteger($0, as: Int16.self) }
+        guard input1.count == 20 else {
+            Issue.record("tensor_graph_resize case \(at): the input c is given \(input1.count) elements, and its shape holds 20")
+            continue
+        }
+        if case .text(let fails)? = testCase.member("fails") {
+            Issue.record("tensor_graph_resize case \(at): the function checks no input, so no case fails, and the oracle states \(fails)")
+            continue
+        }
+        let outputs = TensorGraphResize.tensorGraphResize(input0, input1)
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("near")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.near.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_resize case \(at): the output near")
+        let expected1 = try oracleArray(expected?.member("blend")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.blend.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_resize case \(at): the output blend")
+        let expected2 = try oracleArray(expected?.member("shifted")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.shifted.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_resize case \(at): the output shifted")
+        let expected3 = try oracleArray(expected?.member("shrunk")).map { try oracleInteger($0, as: Int64.self) }
+        let actual3 = outputs.shrunk.map { Int64($0) }
+        #expect(actual3 == expected3, "tensor_graph_resize case \(at): the output shrunk")
     }}
 

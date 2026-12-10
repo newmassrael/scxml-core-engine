@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 87af3565faffd92dee283405f717734f41087f294335e6ad98346c39d6675a6c
+// source-hash: 35ccf43f0c4d9d9ae82b7bfdcb21898d05cdb12b7f1daa0d541a9368117ce975
 // source: static_record_fields.scxml
 
 
@@ -1051,9 +1051,7 @@ func (p *StaticRecordFieldsPolicy) ExecuteTransitionContent(source StaticRecordF
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticRecordFieldsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

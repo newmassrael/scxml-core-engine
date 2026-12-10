@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c53a10770fea29345a46edc5abfb12347858cfc7f80db8c6310c88927956ef9d
+// source-hash: 6779468227ac3043706b848e87cd5ced3422e158e177a538cf9ea26722af15db
 // source: static_invoke_optional.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -836,8 +836,6 @@ class StaticInvokeOptionalStateMachine(
     private fun transitionContentOfRunningAt6() {
                 // SCE-MAP: static_invoke_optional.scxml:159 :: running :: _transition_6
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticInvokeOptionalEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

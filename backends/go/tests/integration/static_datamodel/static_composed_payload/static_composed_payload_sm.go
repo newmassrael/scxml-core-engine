@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 56e0de7fd43a931762031bc369322990213e47d62882faf425644d41622e8483
+// source-hash: 44644163e9f90a2fdfb003f81d0520d82f0ad64105bc406e1818b21ecc617349
 // source: static_composed_payload.scxml
 
 
@@ -1419,14 +1419,12 @@ func (p *StaticComposedPayloadPolicy) ExecuteTransitionContent(source StaticComp
 
 			}()
 		case 1:
-//line static_composed_payload.scxml:77
+//line static_composed_payload.scxml:79
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticComposedPayloadEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

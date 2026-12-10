@@ -43,7 +43,7 @@ func TextSlotRetitled(slots []sce_text_slot.TextSlotPayload) (sceValue []sce_tex
                 return sceValue, sceFailure.Err()
             }
         }
-        out = append(out, shown)
+        out = scealgorithm.Append(&sceFailure, out, 16, shown)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

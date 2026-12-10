@@ -31,7 +31,7 @@ fun mvValueDrop(values: List<MvValuePayload>, gone: MvValuePayload): com.sce.for
         val out = ArrayList<MvValuePayload>(512)
         for (v in values) {
             if (v.id != gone.id || v.field != gone.field || v.wallTime != gone.wallTime || v.counter != gone.counter || v.nodeId != gone.nodeId) {
-                out.add(v)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<MvValuePayload>(out.size, 512, v))
             }
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)

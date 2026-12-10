@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 29d8230ba8dc79073eb8a8ab3d5a7b10b3060cf2273b75660f184c711f69143a
+// source-hash: e2f4a30da0db4ac60e5e00f29a93b5d063e4dd2ec4fe4a3617f8fcb8deb7cd3a
 // source: sync_client.scxml
 
 
@@ -1474,9 +1474,7 @@ func (p *SyncClientPolicy) ExecuteTransitionContent(source SyncClientState, tran
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(SyncClientEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

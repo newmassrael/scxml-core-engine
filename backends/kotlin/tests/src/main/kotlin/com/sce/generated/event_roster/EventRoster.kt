@@ -31,12 +31,12 @@ fun eventRoster(roster: List<EventMemberPayload>, node: ULong, role: UByte): com
         val out = ArrayList<EventMemberPayload>(64)
         for (m in roster) {
             if (m.node != node) {
-                out.add(m)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<EventMemberPayload>(out.size, 64, m))
             }
         }
         if (role != 0.toUByte()) {
             var made = EventMemberPayload(node = node, role = role)
-            out.add(made)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<EventMemberPayload>(out.size, 64, made))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

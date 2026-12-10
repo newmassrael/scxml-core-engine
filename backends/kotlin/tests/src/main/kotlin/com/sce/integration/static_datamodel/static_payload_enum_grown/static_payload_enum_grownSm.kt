@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 14d897c9be408f8e2aa8b8289e8cf3808dd386abf8651c9342038e1ec7901597
+// source-hash: ebf1ffb1f2b57a014fb9f713455bb811955c48693685fe2656ffe1c0309a4c1b
 // source: static_payload_enum_grown.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -624,8 +624,6 @@ class StaticPayloadEnumGrownStateMachine(
     private fun transitionContentOfBrowsingAt2() {
                 // SCE-MAP: static_payload_enum_grown.scxml:46 :: browsing :: _transition_2
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticPayloadEnumGrownEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

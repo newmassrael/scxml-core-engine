@@ -31,12 +31,12 @@ fun recordRoster(roster: List<RecordMemberPayload>, node: ULong, role: UByte): c
         val out = ArrayList<RecordMemberPayload>(64)
         for (m in roster) {
             if (m.node != node) {
-                out.add(m)
+                out.add(com.sce.forge.runtime.SceChecked.roomFor<RecordMemberPayload>(out.size, 64, m))
             }
         }
         if (role != 0.toUByte()) {
             var made = RecordMemberPayload(node = node, role = role)
-            out.add(made)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<RecordMemberPayload>(out.size, 64, made))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9f2a635e5f7a8ddcba120bf3baf2b9e10d8691a05cd72c4a3bee287d4fa865a4
+// source-hash: e6c630a0a34ca69df523214d4648bffee5e6f790d5d70c58c96e33c8a2d11d4c
 // source: static_wire_wide.scxml
 
 
@@ -1176,9 +1176,7 @@ func (p *StaticWireWidePolicy) ExecuteTransitionContent(source StaticWireWideSta
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticWireWideEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

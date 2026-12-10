@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0dcbef3f2565dbec36e8645c696c7fcd3a6512aeed9f56bfdb9880025c6a9256
+// source-hash: a63e83991086beb4bb108210bc450c87b07640e66948ade168b34f51eaa0af46
 // source: static_record_list.scxml
 
 
@@ -760,9 +760,7 @@ public final class StaticRecordListPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vErrors, 1)); self.vErrors = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticRecordListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='errors'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vErrors = Saturating.add(self.vErrors, 1)
 
                 }
             default:

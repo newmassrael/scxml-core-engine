@@ -233,7 +233,7 @@ DocGuard(cond, data, event, conf) ==
 DocExecute(block, data, event, conf, pending) ==
     CASE block = "datamodel" -> Then([Unchanged([data EXCEPT !.level = 250]) EXCEPT !.ended = FALSE], LAMBDA DocThen1: Unchanged([DocThen1 EXCEPT !.refusals = 0]))
       [] block = "states.waiting.transitions[0]" -> Computed(data, Add("uint8", data.level, 3), LAMBDA DocGot2: Unchanged([data EXCEPT !.level = DocGot2]), <<Variant("Ev_error_2eexecution", UNIT)>>)
-      [] block = "states.waiting.transitions[2]" -> Computed(data, Add("uint32", data.refusals, 1), LAMBDA DocGot4: Unchanged([data EXCEPT !.refusals = DocGot4]), <<Variant("Ev_error_2eexecution", UNIT)>>)
+      [] block = "states.waiting.transitions[2]" -> Computed(data, SaturatingAdd("uint32", data.refusals, 1), LAMBDA DocGot4: Unchanged([data EXCEPT !.refusals = DocGot4]), <<Variant("Ev_error_2eexecution", UNIT)>>)
       [] OTHER -> Unchanged(data)
 
 \* The document calls no seam.

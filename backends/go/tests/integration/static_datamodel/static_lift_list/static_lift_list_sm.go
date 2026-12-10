@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3706b669a6db808fdb062cc7614171063db1eea88fb009b68558b0007e151e4d
+// source-hash: a1ea85b9e17eb9e32fcdcf65d38b8fcdb468c7f8a1b3a5e9d8bf92d0fae8aba1
 // source: static_lift_list.scxml
 
 
@@ -1513,9 +1513,7 @@ func (p *StaticLiftListPolicy) ExecuteTransitionContent(source StaticLiftListSta
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticLiftListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

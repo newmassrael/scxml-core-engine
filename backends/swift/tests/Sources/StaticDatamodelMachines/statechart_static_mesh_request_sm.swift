@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9d8d1f7b2aaf8d9fa856c8bdb2ec83b4e393441253f888d77e130e9e451b9639
+// source-hash: 418a262db5a9bd5d1074ab465fbc098cb2c426e8be682f1a0bb1323923de3085
 // source: statechart_static_mesh_request.scxml
 
 
@@ -694,9 +694,7 @@ public final class StatechartStaticMeshRequestPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefused, 1)); self.vRefused = sceValue } catch { engine.raise(EventWithMetadata.platformError(StatechartStaticMeshRequestEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refused'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefused = Saturating.add(self.vRefused, 1)
 
                 }
             default:

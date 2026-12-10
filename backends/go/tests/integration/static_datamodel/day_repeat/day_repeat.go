@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6aa22236ff646cb0060741dc4001f86d16fa328630088fa0391597e50c478eb2
+// source-hash: d9d1f3fa8f4eced196870d782b142189d6f02dc7a9df0b0a6157054bc8fee75b
 // source: algorithm_day_repeat.scxml
-// SCE-MAP: algorithm_day_repeat.scxml:13 :: _forge_body
+// SCE-MAP: algorithm_day_repeat.scxml:12 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -19,7 +19,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x6aa22236ff646cb0
+const SceDocumentDigest uint64 = 0xd9d1f3fa8f4eced1
 
 func DayRepeat(value uint8, count uint8) (sceValue []uint8, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -41,7 +41,7 @@ func DayRepeat(value uint8, count uint8) (sceValue []uint8, sceErr error) {
         if !sceCond1 {
             break
         }
-        out = append(out, uint8(value))
+        out = scealgorithm.Append(&sceFailure, out, 4, uint8(value))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

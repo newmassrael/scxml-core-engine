@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9d8d1f7b2aaf8d9fa856c8bdb2ec83b4e393441253f888d77e130e9e451b9639
+// source-hash: 418a262db5a9bd5d1074ab465fbc098cb2c426e8be682f1a0bb1323923de3085
 // source: statechart_static_mesh_request.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -635,9 +635,7 @@ class StatechartStaticMeshRequestStateMachine(
     private fun transitionContentOfAskingAt2() {
                 // SCE-MAP: statechart_static_mesh_request.scxml:83 :: asking :: _transition_2
 
-            if (try { vRefused = com.sce.forge.runtime.SceChecked.add(vRefused, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StatechartStaticMeshRequestEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refused'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefused = com.sce.forge.runtime.SceSaturating.add(vRefused, 1.toUInt())
     }
 
     // The content of `idle`'s own transitions, by the index the

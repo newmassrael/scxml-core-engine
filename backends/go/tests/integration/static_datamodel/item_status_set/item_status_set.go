@@ -39,12 +39,12 @@ func ItemStatusSet(items []sce_schema_item.SchemaItemPayload, id uint32, status 
         if sceCond2 := e.Id == id; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            out = append(out, moved)
+            out = scealgorithm.Append(&sceFailure, out, 4, moved)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
         } else {
-            out = append(out, e)
+            out = scealgorithm.Append(&sceFailure, out, 4, e)
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6aa22236ff646cb0060741dc4001f86d16fa328630088fa0391597e50c478eb2
+// source-hash: d9d1f3fa8f4eced196870d782b142189d6f02dc7a9df0b0a6157054bc8fee75b
 // source: algorithm_day_repeat.scxml
-// SCE-MAP: algorithm_day_repeat.scxml:13 :: _forge_body
+// SCE-MAP: algorithm_day_repeat.scxml:12 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -21,9 +21,9 @@ package com.sce.generated.day_repeat
 import com.sce.forge.runtime.SceListBuf
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x6aa22236ff646cb0uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xd9d1f3fa8f4eced1uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_6aa22236ff646cb0: ULong = 0x6aa22236ff646cb0uL
+const val SCE_DOCUMENT_DIGEST_d9d1f3fa8f4eced1: ULong = 0xd9d1f3fa8f4eced1uL
 
 fun dayRepeat(value: UByte, count: UByte): com.sce.forge.runtime.AlgorithmResult<UByteArray> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
@@ -32,7 +32,7 @@ fun dayRepeat(value: UByte, count: UByte): com.sce.forge.runtime.AlgorithmResult
         val out = SceListBuf(4)
         var i: UByte = 0.toUByte()
         while (i < count) {
-            out.add(value)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<UByte>(out.size, 4, value))
             i = (i.toUInt() + 1.toUInt()).toUByte()
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out.toUByteArray())

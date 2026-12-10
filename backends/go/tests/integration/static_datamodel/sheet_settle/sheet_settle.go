@@ -111,15 +111,15 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                 }
             }
         }
-        rowAt = append(rowAt, int64(qr))
+        rowAt = scealgorithm.Append(&sceFailure, rowAt, 256, int64(qr))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        colAt = append(colAt, int64(qc))
+        colAt = scealgorithm.Append(&sceFailure, colAt, 256, int64(qc))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        hidden = append(hidden, bool(qgone))
+        hidden = scealgorithm.Append(&sceFailure, hidden, 256, bool(qgone))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -438,43 +438,43 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                 }
             }
         }
-        opOf = append(opOf, uint8(c.Op))
+        opOf = scealgorithm.Append(&sceFailure, opOf, 256, uint8(c.Op))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        litA = append(litA, int64(func() int64 { if c.Op == 0 { return c.Value }; return c.AVal }()))
+        litA = scealgorithm.Append(&sceFailure, litA, 256, int64(func() int64 { if c.Op == 0 { return c.Value }; return c.AVal }()))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        litB = append(litB, int64(c.BVal))
+        litB = scealgorithm.Append(&sceFailure, litB, 256, int64(c.BVal))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        readA = append(readA, int64(holdA))
+        readA = scealgorithm.Append(&sceFailure, readA, 256, int64(holdA))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        readB = append(readB, int64(holdB))
+        readB = scealgorithm.Append(&sceFailure, readB, 256, int64(holdB))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        fixed = append(fixed, uint8(fault))
+        fixed = scealgorithm.Append(&sceFailure, fixed, 256, uint8(fault))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        need0 = append(need0, uint64(w0))
+        need0 = scealgorithm.Append(&sceFailure, need0, 256, uint64(w0))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        need1 = append(need1, uint64(w1))
+        need1 = scealgorithm.Append(&sceFailure, need1, 256, uint64(w1))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        need2 = append(need2, uint64(w2))
+        need2 = scealgorithm.Append(&sceFailure, need2, 256, uint64(w2))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        need3 = append(need3, uint64(w3))
+        need3 = scealgorithm.Append(&sceFailure, need3, 256, uint64(w3))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -539,7 +539,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
             if sceCond3 := mine & own == 0 && n0 & done0 == n0 && scealgorithm.At(&sceFailure, need1[:], int64(at)) & done1 == scealgorithm.At(&sceFailure, need1[:], int64(at)) && scealgorithm.At(&sceFailure, need2[:], int64(at)) & done2 == scealgorithm.At(&sceFailure, need2[:], int64(at)) && scealgorithm.At(&sceFailure, need3[:], int64(at)) & done3 == scealgorithm.At(&sceFailure, need3[:], int64(at)); sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
-                order = append(order, int64(at))
+                order = scealgorithm.Append(&sceFailure, order, 256, int64(at))
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -872,15 +872,15 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                 }
             }
         }
-        trail = append(trail, int64(k))
+        trail = scealgorithm.Append(&sceFailure, trail, 768, int64(k))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        trail = append(trail, int64(v))
+        trail = scealgorithm.Append(&sceFailure, trail, 768, int64(v))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        trail = append(trail, int64(f))
+        trail = scealgorithm.Append(&sceFailure, trail, 768, int64(f))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

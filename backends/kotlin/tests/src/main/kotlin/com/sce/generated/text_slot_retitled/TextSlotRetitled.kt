@@ -34,7 +34,7 @@ fun textSlotRetitled(slots: List<TextSlotPayload>): com.sce.forge.runtime.Algori
             if (s.text == "") {
                 shown = shown.copy(text = "untitled")
             }
-            out.add(shown)
+            out.add(com.sce.forge.runtime.SceChecked.roomFor<TextSlotPayload>(out.size, 16, shown))
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

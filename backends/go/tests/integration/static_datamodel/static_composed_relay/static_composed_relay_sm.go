@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: de3cafd3e88bf0ba5a02844e2bf1ba2264c77c201553dce586fe0f79972dccb7
+// source-hash: 0678d9fe490e4fababa4a791adda4648d528c6e75c6ea5b5e2b70f44b237e1cb
 // source: static_composed_relay.scxml
 
 
@@ -1320,9 +1320,7 @@ func (p *StaticComposedRelayPolicy) ExecuteTransitionContent(source StaticCompos
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticComposedRelayEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 41b59af5497cf320c165819fb31df74e5a97f821086c9d344ae17ad5397c5405
+// source-hash: 70ba1fcfd0abdc62482c6238342ca9a909600e9d554eaa1ea491ef979cff2bbe
 // source: sce:std/merge/rga_insert.scxml
 // SCE-MAP: rga_insert.scxml:25 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_RgaInsert_41b59af5497cf320 {}
+public enum SceDocumentDigest_RgaInsert_70ba1fcfd0abdc62 {}
 
 public enum RgaInsert {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x41b59af5497cf320
+    public static let sceDocumentDigest: UInt64 = 0x70ba1fcfd0abdc62
 
     public static func rgaInsert(_ nodes: [RgaNodePayload], _ node: RgaNodePayload) throws(AlgorithmError) -> [RgaNodePayload] {
         var out: [RgaNodePayload] = []
@@ -37,33 +37,33 @@ public enum RgaInsert {
         }
         if held {
             for same in nodes {
-                out.append(same)
+                try Checked.append(&out, 256, same)
             }
             return out
         }
         var phase: UInt8 = node.after == 0 ? 1 : 0
         for n in nodes {
             if phase == 0 {
-                out.append(n)
+                try Checked.append(&out, 256, n)
                 if n.key == node.after {
                     phase = 1
                 }
             } else {
                 if phase == 1 {
                     if n.key > node.key {
-                        out.append(n)
+                        try Checked.append(&out, 256, n)
                     } else {
-                        out.append(node)
-                        out.append(n)
+                        try Checked.append(&out, 256, node)
+                        try Checked.append(&out, 256, n)
                         phase = 2
                     }
                 } else {
-                    out.append(n)
+                    try Checked.append(&out, 256, n)
                 }
             }
         }
         if phase != 2 {
-            out.append(node)
+            try Checked.append(&out, 256, node)
         }
         return out
     }

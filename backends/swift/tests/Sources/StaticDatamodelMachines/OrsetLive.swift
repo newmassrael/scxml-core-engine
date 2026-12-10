@@ -37,7 +37,7 @@ public enum OrsetLive {
                 }
             }
             if !removed {
-                out.append(x)
+                try Checked.append(&out, 1024, x)
             }
         }
         return out

@@ -56,7 +56,7 @@ fun registerValues(values: List<MvValuePayload>, id: ULong, field: ULong): com.s
             if (chosen) {
                 for (w in values) {
                     if (w.id == id && w.field == field && w.wallTime == bestWall && w.counter == bestCounter && w.nodeId == bestNode) {
-                        out.add(w)
+                        out.add(com.sce.forge.runtime.SceChecked.roomFor<MvValuePayload>(out.size, 512, w))
                     }
                 }
                 started = true

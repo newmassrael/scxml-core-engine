@@ -34,7 +34,7 @@ public enum AlgorithmListBelow {
         out.reserveCapacity(4)
         for x in xs {
             if x < limit {
-                out.append(x)
+                try Checked.append(&out, 4, x)
             }
         }
         return out

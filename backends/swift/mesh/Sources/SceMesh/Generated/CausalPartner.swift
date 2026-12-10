@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 34c5035ff4721200cdf3edd2f5fee12af490f1860cae1f2d5adf8a3936ee3b5b
+// source-hash: 852358e194881561d81ace61378bc6c7127c9cd02c1b52003cb858a223a42d81
 // source: causal_partner.scxml
-// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+// SCE-MAP: causal_partner.scxml:33 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalPartner_34c5035ff4721200 {}
+public enum SceDocumentDigest_CausalPartner_852358e194881561 {}
 
 public enum CausalPartner {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x34c5035ff4721200
+    public static let sceDocumentDigest: UInt64 = 0x852358e194881561
 
     public static func causalPartner(_ members: [EnvelopeIdPayload], _ own: EnvelopeIdPayload, _ last: EnvelopeIdPayload) -> [EnvelopeIdPayload] {
         var hasAfter: Bool = false
@@ -50,10 +50,11 @@ public enum CausalPartner {
         if hasAfter {
             let next: EnvelopeIdPayload = EnvelopeIdPayload(hi: afterHi, lo: afterLo)
             out.append(next)
-        }
-        if !hasAfter && hasLeast {
-            let first: EnvelopeIdPayload = EnvelopeIdPayload(hi: leastHi, lo: leastLo)
-            out.append(first)
+        } else {
+            if hasLeast {
+                let first: EnvelopeIdPayload = EnvelopeIdPayload(hi: leastHi, lo: leastLo)
+                out.append(first)
+            }
         }
         return out
     }

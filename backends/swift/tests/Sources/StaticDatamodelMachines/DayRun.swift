@@ -31,7 +31,7 @@ public enum DayRun {
         out.reserveCapacity(8)
         var i: UInt8 = 0
         while i < count {
-            out.append((try Checked.add(first, i)))
+            try Checked.append(&out, 8, (try Checked.add(first, i)))
             i = i + 1
         }
         return out

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0b43653e9d621d6e7ba1d6e1eb6c3dffc514c7ad35a7db8875d6394705164daa
+// source-hash: e060b411a3066b1a87aa07e70f1ba93508e8c3e6ec5b6a6bd640f8699a36d56d
 // source: static_send_params.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -710,8 +710,6 @@ class StaticSendParamsStateMachine(
     private fun transitionContentOfIdleAt4() {
                 // SCE-MAP: static_send_params.scxml:62 :: idle :: _transition_4
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

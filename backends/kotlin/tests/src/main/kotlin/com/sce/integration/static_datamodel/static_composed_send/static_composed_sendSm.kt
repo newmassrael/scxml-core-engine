@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b317ed26a080e71dd836d95820ba444ddb64cc86f2d00129b21b6ad397e8ff4f
+// source-hash: 684bdae116afe90234dfde1095e44a57ec2f343dea600d3709974dcd78b53419
 // source: static_composed_send.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -924,8 +924,6 @@ class StaticComposedSendStateMachine(
     private fun transitionContentOfIdleAt4() {
                 // SCE-MAP: static_composed_send.scxml:135 :: idle :: _transition_4
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticComposedSendEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

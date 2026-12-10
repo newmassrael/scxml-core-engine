@@ -42,12 +42,12 @@ public enum DedupAdmit {
         var i: UInt32 = 0
         for kept in window {
             if i >= skip {
-                out.append(kept)
+                try Checked.append(&out, 256, kept)
             }
             i = (try Checked.add(i, 1))
         }
         if !held {
-            out.append(id)
+            try Checked.append(&out, 256, id)
         }
         return out
     }

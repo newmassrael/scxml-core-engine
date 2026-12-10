@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9b09d720f8ed39b0be2f8793a9d593564af2d43d369f7adb85c7cc08eeb4dc1b
+// source-hash: 8893790a6c06512ab639fdaf97dc5bbcf47378a4a508e6e5543640e7646a4ece
 // source: static_real.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -599,8 +599,6 @@ class StaticRealStateMachine(
     private fun transitionContentOfLowAt5() {
                 // SCE-MAP: static_real.scxml:53 :: low :: _transition_5
 
-            if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticRealEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }
 }

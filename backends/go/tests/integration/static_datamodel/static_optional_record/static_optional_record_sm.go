@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d486c94fb82e5aba55730885159bb714d8a9905e05f692cebabde264a9d22195
+// source-hash: 46177f435dfe62653aef0038c4cad2018d3cc6e9b0a71e5d7fd3de100a94e8be
 // source: static_optional_record.scxml
 
 
@@ -1446,9 +1446,7 @@ func (p *StaticOptionalRecordPolicy) ExecuteTransitionContent(source StaticOptio
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vErrors, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticOptionalRecordEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='errors'>: an integer operation overflowed or failed")); return true }; p.vErrors = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vErrors = scealgorithm.SaturatingAddUint32(p.vErrors, 1)
 
 			}()
 		}

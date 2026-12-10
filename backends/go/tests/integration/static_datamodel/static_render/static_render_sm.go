@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b883d1570e41c8486c2da9ec27c6f1f303f703308339d2290f7848764517561a
+// source-hash: b191f96d9cd8ec745718e5c92b3f33d3ea68f5e56155030151a630d5ddafbd79
 // source: static_render.scxml
 
 
@@ -1156,9 +1156,7 @@ func (p *StaticRenderPolicy) ExecuteTransitionContent(source StaticRenderState, 
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticRenderEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}
