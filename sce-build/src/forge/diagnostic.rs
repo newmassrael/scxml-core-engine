@@ -3686,6 +3686,13 @@ pub enum DiagnosticCode {
     /// (docs/adr/0146, D1).
     #[serde(rename = "formal/tool-out-of-memory")]
     FormalToolOutOfMemory,
+    /// A formal judge whose tool a clock ended before it decided: the judge's
+    /// wall-clock guard ended its run, or a clock of the tool's own ended a
+    /// back end on an obligation no count of work bounds. How long a run takes
+    /// is the machine's, never the proof's, so nothing is judged
+    /// (docs/adr/0217, D3).
+    #[serde(rename = "formal/tool-undecided")]
+    FormalToolUndecided,
     /// A document with a construct that has no translation into its model
     /// over Appendix D, which `sce-codegen model` refuses by name and writes
     /// no model of (docs/adr/0115, D7).
@@ -5515,6 +5522,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalVerdict,
         FormalToolUnavailable,
         FormalToolOutOfMemory,
+        FormalToolUndecided,
         FormalNoTranslation,
         FormalIsolation,
         FormalPropertyRefused,
@@ -5947,6 +5955,7 @@ impl DiagnosticCode {
             FormalDeclaration | FormalVerdict | FormalToolUnavailable | FormalToolOutOfMemory => {
                 Some("ADR 0146 D1")
             }
+            FormalToolUndecided => Some("ADR 0217 D3"),
             // ── The view kind (docs/adr/0151) ───────────────────
             ViewExpressionMayFail | ViewAggregateMayOverflow => Some("ADR 0151 D1"),
             ViewResultKeyNotUnique | ViewBoundWithoutOrder => Some("ADR 0151 D2"),
@@ -7597,6 +7606,7 @@ impl DiagnosticCode {
             | FormalVerdict
             | FormalToolUnavailable
             | FormalToolOutOfMemory
+            | FormalToolUndecided
             | FormalNoTranslation
             | FormalIsolation
             | FormalPropertyRefused
@@ -8444,6 +8454,7 @@ impl DiagnosticCode {
             FormalVerdict => "formal/verdict",
             FormalToolUnavailable => "formal/tool-unavailable",
             FormalToolOutOfMemory => "formal/tool-out-of-memory",
+            FormalToolUndecided => "formal/tool-undecided",
             FormalNoTranslation => "formal/no-translation",
             FormalIsolation => "formal/isolation",
             FormalPropertyRefused => "formal/property-refused",
@@ -26108,6 +26119,14 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:58884e64ff7b97f5","code":"formal/tool-out-of-memory","stage":"formal","spec":"ADR 0146 D1","message":"TLC ran out of the memory the judge gave it (2458 megabytes of heap, 1229 off the heap), so the run judged nothing: give the judge more with --memory","actual":"-Xmx2458m -XX:MaxDirectMemorySize=1229m"}"#,
             ),
             (
+                "formal/tool-undecided",
+                FormalError::Undecided {
+                    manifest: "docs/formal/models.json".into(),
+                    undecided: vec!["MProof: the guard ended tlapm after 14400 seconds, before it finished, so nothing of it is decided".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:093c9567fd8129cf","code":"formal/tool-undecided","stage":"formal","spec":"ADR 0217 D3","message":"docs/formal/models.json: 1 thing(s) a clock ended undecided, which is no verdict: MProof: the guard ended tlapm after 14400 seconds, before it finished, so nothing of it is decided","actual":"docs/formal/models.json"}"#,
+            ),
+            (
                 "formal/no-translation",
                 FormalError::NoTranslation {
                     document: "test.scxml".into(),
@@ -27793,6 +27812,7 @@ mod tests {
             | FormalIsolation
             | FormalToolUnavailable
             | FormalToolOutOfMemory
+            | FormalToolUndecided
             // The repair is a document without the constructs the refusal names,
             // or a translation of them in the generator: no candidate list.
             | FormalNoTranslation
@@ -28900,6 +28920,7 @@ mod tests {
                 | CliDiagramUnavailable | CliDiagramDoesNotFit | CliProfileUnusable
                 | FormalDeclaration | FormalVerdict | FormalToolUnavailable
                 | FormalToolOutOfMemory
+                | FormalToolUndecided
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
                 | FormalNoPaths
                 | FormalProofUnsound | FormalProofIncomplete
@@ -30196,6 +30217,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | FormalIsolation
             | FormalToolUnavailable
             | FormalToolOutOfMemory
+            | FormalToolUndecided
             // `sce-codegen model` reads a statechart, and its record names every
             // construct it refuses with the place of each in the text, in one
             // record: no single node's anchors are its to carry.

@@ -432,6 +432,8 @@ pub(crate) struct Ran {
     pub(crate) status: Option<i32>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
+    /// Whether the guard on its wall clock ended it ([`run_guarded`]).
+    pub(crate) guarded: bool,
 }
 
 /// Run `program` with `args`, its data and that of every process it starts
@@ -446,6 +448,20 @@ pub(crate) fn run_bounded(
     megabytes: u64,
     prepare: impl FnOnce(&mut std::process::Command),
 ) -> Result<Ran, FormalError> {
+    run_guarded(tool, program, args, megabytes, None, prepare)
+}
+
+/// Run `program` as [`run_bounded`] does, and end it, with every process it
+/// started, where it runs past `guard` ([`ending::output_within`]); the run
+/// says whether the guard ended it.
+pub(crate) fn run_guarded(
+    tool: &str,
+    program: &std::path::Path,
+    args: &[String],
+    megabytes: u64,
+    guard: Option<std::time::Duration>,
+    prepare: impl FnOnce(&mut std::process::Command),
+) -> Result<Ran, FormalError> {
     let kilobytes = megabytes.saturating_mul(1024);
     let mut command = std::process::Command::new("/bin/sh");
     command
@@ -457,12 +473,13 @@ pub(crate) fn run_bounded(
         .args(args)
         .stdin(std::process::Stdio::null());
     prepare(&mut command);
-    let output = ending::output(&mut command, &|_line: &str| {}).map_err(|e| {
-        FormalError::ToolUnavailable {
-            tool: tool.to_string(),
-            detail: format!("cannot run {}: {e}", program.display()),
-        }
-    })?;
+    let (output, guarded) =
+        ending::output_within(&mut command, &|_line: &str| {}, guard).map_err(|e| {
+            FormalError::ToolUnavailable {
+                tool: tool.to_string(),
+                detail: format!("cannot run {}: {e}", program.display()),
+            }
+        })?;
     match output.status.code() {
         Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
             tool: "a bound on memory".to_string(),
@@ -480,6 +497,7 @@ pub(crate) fn run_bounded(
             status,
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            guarded,
         }),
     }
 }

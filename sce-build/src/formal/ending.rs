@@ -187,28 +187,81 @@ impl Drop for Spawned {
 /// its outputs read whole, its process held ([`spawn`]); `line` is given each
 /// line of either output as it is printed.
 pub(crate) fn output(command: &mut Command, line: &(dyn Fn(&str) + Sync)) -> io::Result<Output> {
+    output_within(command, line, None).map(|(output, _)| output)
+}
+
+/// Run `command` as [`output`] does, and where it runs past `guard`, end its
+/// group with SIGKILL; with whether the guard ended it: it ran past the guard
+/// and SIGKILL is what ended it, so a run that ended of itself as the guard
+/// came is not taken for one the guard ended.
+pub(crate) fn output_within(
+    command: &mut Command,
+    line: &(dyn Fn(&str) + Sync),
+    guard: Option<Duration>,
+) -> io::Result<(Output, bool)> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut spawned = spawn(command)?;
+    let leader = spawned.child().id();
     let printed = spawned.child().stdout.take();
     let reported = spawned.child().stderr.take();
-    let (stdout, stderr) = std::thread::scope(|scope| {
+    let (read, watched) = std::sync::mpsc::channel::<()>();
+    let (stdout, stderr, fired) = std::thread::scope(|scope| {
+        let watching = guard.map(|guard| {
+            scope.spawn(move || match watched.recv_timeout(guard) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    end_group(leader);
+                    true
+                }
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => false,
+            })
+        });
         let errors = scope.spawn(move || read_lines(reported, line));
         let stdout = read_lines(printed, line);
         let stderr = errors
             .join()
             .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
-        (stdout, stderr)
+        drop(read);
+        let fired = watching.is_some_and(|watching| {
+            watching
+                .join()
+                .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+        });
+        (stdout, stderr, fired)
     });
     let (stdout, stderr) = (stdout?, stderr?);
     let status = spawned.child().wait()?;
-    Ok(Output {
-        status,
-        stdout,
-        stderr,
-    })
+    Ok((
+        Output {
+            status,
+            stdout,
+            stderr,
+        },
+        fired && killed(&status),
+    ))
+}
+
+/// End the group `leader` leads at once, where a guard on its run has passed.
+fn end_group(leader: u32) {
+    #[cfg(unix)]
+    signal_group(leader, rustix::process::Signal::KILL);
+    #[cfg(not(unix))]
+    let _ = leader;
+}
+
+/// Whether SIGKILL ended the process `status` is of.
+#[cfg(unix)]
+fn killed(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(signal_hook::consts::SIGKILL)
+}
+
+/// No guard ends a process where no group is signalled.
+#[cfg(not(unix))]
+fn killed(_status: &std::process::ExitStatus) -> bool {
+    false
 }
 
 /// Everything `from` gives until it ends, each line given to `line` as it is
@@ -661,6 +714,35 @@ pub(crate) mod tests {
         );
         assert!(!stdout.contains("formal: TLC run"), "{stdout}");
         assert_eq!(run_dir_of(process), None, "the run's directory is left");
+    }
+
+    /// Turns red if a run past its guard is not ended, or is not said to be,
+    /// if a run that ends of itself within its guard is said to be ended by
+    /// it, or if what a run printed before its guard ended it is lost.
+    #[test]
+    fn a_guard_ends_a_run_past_it_and_no_other() {
+        let started = std::time::Instant::now();
+        let (ran, guarded) = output_within(
+            Command::new("/bin/sh").args(["-c", "echo begun; sleep 600"]),
+            &|_line: &str| {},
+            Some(Duration::from_millis(300)),
+        )
+        .expect("the run");
+        assert!(guarded, "the guard did not end the run: {:?}", ran.status);
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the run outlived its guard"
+        );
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "begun\n");
+        let (ran, guarded) = output_within(
+            Command::new("/bin/sh").args(["-c", "echo done"]),
+            &|_line: &str| {},
+            Some(Duration::from_secs(600)),
+        )
+        .expect("the run");
+        assert!(!guarded);
+        assert!(ran.status.success());
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "done\n");
     }
 
     /// Turns red if a directory a judge left whose process is gone is kept,

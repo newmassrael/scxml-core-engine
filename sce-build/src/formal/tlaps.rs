@@ -41,12 +41,26 @@
 //! ([`read_output`], [`super::toolchain::TlapsOutput`]); no other code reads
 //! it, so a release that prints another form is a new pin and a new reader,
 //! and nothing else.
+//!
+//! No clock decides an obligation (docs/adr/0217). z3 is bounded by its
+//! count of work (its `rlimit`), which a proof declares in tlapm's own
+//! syntax, `SMTT("rN")` (`USE` for every obligation of a module, `BY` for
+//! one step), and which an obligation that declares none is given by the
+//! judge ([`DEFAULT_RLIMIT`]) on the command line of tlapm's solver
+//! ([`solver_command`]); the count z3 spent on each obligation is read back
+//! and reported beside its bound. The default
+//! methods are the two whose every run ends by a bound of its own
+//! ([`DEFAULT_METHODS`]); tlapm's own timeouts are stretched past the judge's
+//! wall-clock guard ([`stretch`]), which ends a run that never ends. A run the
+//! guard ended, and an obligation a clock ended, are undecided (tool), never a
+//! failure of a proof.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,11 +72,58 @@ use super::tla_lex;
 use super::tlaps_skeleton::{self, Skeleton};
 use super::tlc;
 use super::toolchain::{self, TlapsOutput, TlapsPin};
-use super::{run_bounded, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
+use super::{run_guarded, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
 
 /// The version of this reading of tlapm's output, a part of every key: a
 /// reader that reads the same output otherwise is another key.
-pub const READER: &str = "1";
+pub const READER: &str = "2";
+
+/// The resource units of z3 one unit of a budget `rN` stands for: tlapm's own
+/// (`Method.rlimit_base` of the pinned source), so the judge's default reads
+/// as the `SMTT("rN")` a proof declares.
+pub const RLIMIT_UNIT: u64 = 3_000_000;
+
+/// The most resource units z3 counts to: its `rlimit` is an unsigned 32-bit
+/// integer, and 0 is no bound.
+pub const RLIMIT_MAX: u64 = 0xFFFF_FFFF;
+
+/// The bound of z3's work, in units of [`RLIMIT_UNIT`], on each obligation
+/// whose proof declares none (`SMTT("rN")`) (docs/adr/0217, D2).
+pub const DEFAULT_RLIMIT: u64 = 10;
+
+/// The methods an obligation whose proof names none is given, in order
+/// (tlapm's `--method`): the SMT solver, bounded by its `rlimit`, then Zenon,
+/// bounded by its count of steps and the size of its heap. Isabelle, whose
+/// tactics no count bounds, is tried only where a proof names it
+/// (docs/adr/0217, D4).
+pub const DEFAULT_METHODS: &str = "smt,zenon";
+
+/// The options tlapm runs z3 with at the pin (`Params.z3`), which the
+/// judge's solver command keeps ([`solver_command`]).
+pub const Z3_OPTIONS: &str = "-smt2 -v:0 AUTO_CONFIG=false smt.MBQI=true";
+
+/// The wall-clock guard on one run of tlapm where `--guard` names none, in
+/// seconds: far past what a module's proof takes, so that it ends a run that
+/// never ends and no other (docs/adr/0217, D3).
+pub const DEFAULT_GUARD_SECONDS: u64 = 4 * 60 * 60;
+
+/// The most seconds `--guard` may name: a week.
+pub const MOST_GUARD_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// The shortest timeout, in seconds, a proof is taken to name
+/// (`SMTT(0.01)`): tlapm's timeouts are stretched so that even it outlasts
+/// the guard ([`stretch`]).
+const SHORTEST_TIMEOUT_HUNDREDTHS: u64 = 1;
+
+/// Why tlapm says a back end gave up where a clock ended it: its timeout of
+/// the back end (`Timeout`, printed `timeout`) and its own timeout of the
+/// obligation's processing before any back end (`internal timeout`), both
+/// of the pinned source.
+const CLOCK_REASONS: [&str; 2] = ["timeout", "internal timeout"];
+
+/// The directory, inside a run's own, the solver command writes what z3 said
+/// of each obligation into ([`solver_command`]).
+const MEASURED_DIR: &str = "rlimit";
 
 /// The fewest megabytes of data a tlapm process, and each back end it starts,
 /// may be given: Isabelle's heap of TLA+ alone needs most of it.
@@ -189,6 +250,18 @@ pub struct Options<'a> {
     pub record: bool,
     /// Write each skeleton into this directory and prove nothing.
     pub emit_skeleton: Option<&'a Path>,
+    /// The wall clock a tlapm process may run on before the judge ends it.
+    pub guard: Duration,
+}
+
+/// The wall-clock guard `--guard` names: a count of seconds from 1 to
+/// [`MOST_GUARD_SECONDS`].
+pub fn guard_spec(text: &str) -> Result<Duration, String> {
+    text.parse::<u64>()
+        .ok()
+        .filter(|seconds| (1..=MOST_GUARD_SECONDS).contains(seconds))
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("{text:?} is no count of seconds from 1 to {MOST_GUARD_SECONDS}"))
 }
 
 /// The status of one obligation, as tlapm last reported it.
@@ -202,12 +275,43 @@ pub struct Obligation {
     /// Why a back end gave up, where tlapm said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The bound of z3's work on it, in z3's resource units, where the
+    /// judge's solver command ran z3 on it ([`solver_command`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rlimit: Option<u64>,
+    /// The work z3 spent on it, its `:rlimit-count`, where z3 said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rlimit_count: Option<u64>,
 }
 
 impl Obligation {
     /// Whether it was proved: by a back end, or as trivial.
     pub fn proved(&self) -> bool {
         matches!(self.status.as_str(), "proved" | "trivial")
+    }
+
+    /// Whether a clock ended it unproved: a back end tlapm's timeout ended,
+    /// or the processing tlapm's own watchdog ended before any back end. How
+    /// long a step takes is the machine's, so it is undecided, never refuted
+    /// (docs/adr/0217, D3).
+    pub fn clock_ended(&self) -> bool {
+        !self.proved()
+            && self
+                .reason
+                .as_deref()
+                .is_some_and(|why| CLOCK_REASONS.contains(&why))
+    }
+
+    /// Whether every back end it was given failed it, and no clock ended it:
+    /// a failure the proof, and not the machine, decided.
+    pub fn refuted(&self) -> bool {
+        self.status == "failed" && !self.clock_ended()
+    }
+
+    /// What z3 spent on it against its bound, where z3 said both.
+    fn work(&self) -> Option<String> {
+        let (count, bound) = (self.rlimit_count?, self.rlimit?);
+        Some(format!("z3's rlimit-count {count} of its rlimit {bound}"))
     }
 
     /// Whether tlapm finished with it: proved, or failed by every back end it
@@ -243,6 +347,23 @@ pub struct Reading {
     pub summarized: bool,
     pub status: Option<i32>,
     pub out_of_memory: bool,
+    /// The seconds of the guard that ended a run of the module, where one
+    /// ended it: nothing of the module is decided.
+    pub guarded: Option<u64>,
+}
+
+/// Where obligation `line` of `module`, whose text is `text`, is: the module,
+/// the theorem and the step.
+fn place(module: &str, text: &str, line: usize) -> String {
+    let place = tla_lex::place_of(text, line);
+    let mut at = module.to_string();
+    if let Some(theorem) = &place.theorem {
+        at = format!("{at}, theorem {theorem}");
+    }
+    if let Some(step) = &place.step {
+        at = format!("{at}, step {}", step.trim_end_matches('.'));
+    }
+    at
 }
 
 impl Reading {
@@ -257,6 +378,58 @@ impl Reading {
             .values()
             .filter(|o| o.status == "failed")
             .count() as u64
+    }
+
+    /// The obligations every back end failed and no clock ended
+    /// ([`Obligation::refuted`]).
+    pub fn refuted(&self) -> u64 {
+        self.obligations.values().filter(|o| o.refuted()).count() as u64
+    }
+
+    /// What a clock left undecided of `module`, whose text is `text`, each as
+    /// one line: the whole module where the guard ended its run, else each
+    /// obligation a clock of tlapm's ended.
+    pub fn undecided(&self, module: &str, text: &str) -> Vec<String> {
+        if let Some(seconds) = self.guarded {
+            return vec![format!(
+                "{module}: the guard ended tlapm after {seconds} seconds, before it finished, so \
+                 nothing of it is decided"
+            )];
+        }
+        self.obligations
+            .values()
+            .filter(|o| o.clock_ended())
+            .map(|o| {
+                format!(
+                    "{} (line {}): {} ({}): a clock ended it, so it is undecided",
+                    place(module, text, o.line),
+                    o.line,
+                    o.status,
+                    o.reason.as_deref().unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
+    /// The proved obligation z3 came nearest its bound on, as the work it
+    /// spent against its bound and the line: the margin by which the module
+    /// is decided. An obligation z3 spent its whole bound on was proved by
+    /// another back end, and is no margin of z3's.
+    pub fn margin(&self) -> Option<String> {
+        self.obligations
+            .values()
+            .filter(|o| o.proved())
+            .filter_map(|o| Some((o.rlimit_count?, o.rlimit?, o.line)))
+            .filter(|(count, bound, _)| count < bound)
+            .max_by(|(a, x, _), (b, y, _)| {
+                (u128::from(*a) * u128::from(*y)).cmp(&(u128::from(*b) * u128::from(*x)))
+            })
+            .map(|(count, bound, line)| {
+                format!(
+                    "z3's most work {count} of {bound} ({}%, line {line})",
+                    u128::from(count) * 100 / u128::from(bound)
+                )
+            })
     }
 
     /// Whether tlapm reported the status of as many obligations as it
@@ -283,8 +456,14 @@ impl Reading {
     }
 
     /// What is not proved in `module`, whose text is `text`, each as one
-    /// line naming the module, the theorem and the step.
+    /// line naming the module, the theorem and the step. What a clock left
+    /// undecided is no failure ([`Self::undecided`]): a run the guard ended
+    /// has none, and an obligation a clock ended is not one.
     pub fn failures(&self, module: &str, text: &str) -> Vec<String> {
+        if self.guarded.is_some() {
+            return Vec::new();
+        }
+        let clocked = self.obligations.values().any(Obligation::clock_ended);
         let mut found: Vec<String> = self
             .errors
             .iter()
@@ -307,7 +486,9 @@ impl Reading {
                 )),
                 Some(_) => {}
             }
-            if self.status != Some(0) {
+            // tlapm leaves with a status other than 0 where an obligation
+            // failed; where a clock ended one, the status says nothing more.
+            if self.status != Some(0) && !clocked {
                 let how = match self.status {
                     Some(status) => format!("with status {status}"),
                     None => "on a signal".to_string(),
@@ -316,23 +497,25 @@ impl Reading {
             }
         }
         found.extend(self.gaps.iter().map(|gap| format!("{module}: {gap}")));
-        for obligation in self.obligations.values().filter(|o| !o.proved()) {
-            let place = tla_lex::place_of(text, obligation.line);
-            let mut at = module.to_string();
-            if let Some(theorem) = &place.theorem {
-                at = format!("{at}, theorem {theorem}");
-            }
-            if let Some(step) = &place.step {
-                at = format!("{at}, step {}", step.trim_end_matches('.'));
-            }
+        for obligation in self
+            .obligations
+            .values()
+            .filter(|o| !o.proved() && !o.clock_ended())
+        {
             let reason = obligation
                 .reason
                 .as_deref()
                 .map(|why| format!(" ({why})"))
                 .unwrap_or_default();
+            let work = obligation
+                .work()
+                .map(|work| format!("; {work}"))
+                .unwrap_or_default();
             found.push(format!(
-                "{at} (line {}): {}{reason}",
-                obligation.line, obligation.status
+                "{} (line {}): {}{reason}{work}",
+                place(module, text, obligation.line),
+                obligation.line,
+                obligation.status
             ));
         }
         found
@@ -463,6 +646,8 @@ fn take_block(reading: &mut Reading, fields: &[(String, String)]) {
                     line,
                     status: field("status").unwrap_or_default().to_string(),
                     reason,
+                    rlimit: None,
+                    rlimit_count: None,
                 },
             );
         }
@@ -481,6 +666,100 @@ fn take_block(reading: &mut Reading, fields: &[(String, String)]) {
 #[serde(deny_unknown_fields)]
 struct Discharged {
     obligations: Vec<Obligation>,
+}
+
+/// The z3 tlapm's build carries, beside the program `tool` (`bin/tlaps` of
+/// the place it is installed in): `lib/tlapm/backends/bin/z3`, where tlapm
+/// finds its back ends at the pin. A solver command tlapm is given is run
+/// with no search path of tlapm's, so it names z3 by this path.
+fn bundled_z3(tool: &Path) -> Result<PathBuf, FormalError> {
+    let z3 = tool
+        .parent()
+        .and_then(Path::parent)
+        .map(|place| place.join("lib/tlapm/backends/bin/z3"))
+        .filter(|z3| z3.is_file());
+    z3.ok_or_else(|| FormalError::ToolUnavailable {
+        tool: "TLAPS".to_string(),
+        detail: format!(
+            "no z3 beside {} in lib/tlapm/backends/bin: sce-codegen formal install",
+            tool.display()
+        ),
+    })
+}
+
+/// `text` quoted for `/bin/sh`, as one word whatever it holds.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The command tlapm runs as its SMT solver (its `--solver`), which
+/// `/bin/sh` runs with `$file` naming the obligation's file, and tlapm
+/// sends its standard output to the file it reads the answer of. z3, at
+/// `z3`, is run with the options tlapm runs it with ([`Z3_OPTIONS`]), bounded
+/// by `units` of [`RLIMIT_UNIT`] unless the obligation names its own bound
+/// (tlapm writes `(set-option :rlimit N)` into the file for `SMTT("rN")`, and
+/// that bound is then the one z3 is given), and asked for its statistics
+/// (`-st`). The bound and what z3 said are written into `measured`, in a
+/// file named by the obligation's number (`;; Proof obligation #N`, which
+/// tlapm writes as the toolbox numbers it), and what z3 said is given to
+/// tlapm; z3's status is the command's.
+fn solver_command(z3: &Path, units: u64, measured: &Path) -> String {
+    let bound = units.saturating_mul(RLIMIT_UNIT).clamp(1, RLIMIT_MAX);
+    let z3 = quoted(&z3.to_string_lossy());
+    let measured = quoted(&measured.to_string_lossy());
+    format!(
+        "{{ n=$(sed -n 's/^;; Proof obligation #\\([0-9][0-9]*\\)$/\\1/p' \"$file\" | head -n 1); \
+         [ -n \"$n\" ] || n=unnumbered; \
+         b=$(sed -n 's/^(set-option :rlimit \\([0-9][0-9]*\\))$/\\1/p' \"$file\" | tail -n 1); \
+         [ -n \"$b\" ] || b={bound}; \
+         {z3} {Z3_OPTIONS} rlimit=\"$b\" -st \"$file\" >\"$file.z3\"; s=$?; \
+         {{ echo \"rlimit $b\"; cat \"$file.z3\"; }} >>{measured}/\"$n\"; \
+         cat \"$file.z3\"; rm -f \"$file.z3\"; (exit $s); }}"
+    )
+}
+
+/// The factor tlapm stretches each of its timeouts by (`--stretch`): so far
+/// that the shortest timeout a proof may name outlasts `guard`, so no clock
+/// of tlapm's ends a back end before the guard ends the run.
+fn stretch(guard: Duration) -> String {
+    guard
+        .as_secs()
+        .max(1)
+        .saturating_mul(100 / SHORTEST_TIMEOUT_HUNDREDTHS)
+        .to_string()
+}
+
+/// The bound of z3's work and the work it spent, as the solver command wrote
+/// them of one obligation ([`solver_command`]): the last bound written, and
+/// the `:rlimit-count` of z3's statistics after it.
+fn read_measured(text: &str) -> (Option<u64>, Option<u64>) {
+    let (mut bound, mut count) = (None, None);
+    for line in text.lines() {
+        if let Some(written) = line.trim().strip_prefix("rlimit ") {
+            bound = written.trim().parse().ok();
+            count = None;
+            continue;
+        }
+        let words: Vec<&str> = line
+            .split_whitespace()
+            .map(|word| word.trim_matches(['(', ')']))
+            .collect();
+        if let Some(at) = words.iter().position(|word| *word == ":rlimit-count") {
+            count = words.get(at + 1).and_then(|n| n.parse().ok());
+        }
+    }
+    (bound, count)
+}
+
+/// Give each obligation of `reading` the bound and the work the solver
+/// command wrote of it into `measured`, where it ran z3 on it.
+fn measure(reading: &mut Reading, measured: &Path) {
+    for obligation in reading.obligations.values_mut() {
+        let Ok(text) = std::fs::read_to_string(measured.join(obligation.id.to_string())) else {
+            continue;
+        };
+        (obligation.rlimit, obligation.rlimit_count) = read_measured(&text);
+    }
 }
 
 /// A reading of a module whose every obligation was proved, kept as a record.
@@ -516,12 +795,15 @@ struct Job {
     key: Key,
 }
 
-/// A run of tlapm, its pin and where it is.
+/// A run of tlapm, its pin and where it is, the z3 its solver command runs,
+/// and the guard on each process's wall clock.
 struct Prover<'a> {
     tool: &'a Path,
+    z3: &'a Path,
     pin: &'a TlapsPin,
     formal: &'a Path,
     budget: Budget,
+    guard: Duration,
 }
 
 /// A module's reading, with the whole of what tlapm printed of it, or why
@@ -530,12 +812,19 @@ type Proved = Result<(Reading, String), FormalError>;
 
 impl Prover<'_> {
     /// Run the tool with `args` in `dir`, its data, and that of every
-    /// process it starts, bounded by the budget's megabytes
-    /// ([`run_bounded`]).
+    /// process it starts, bounded by the budget's megabytes, and its wall
+    /// clock by the guard ([`run_guarded`]).
     fn bounded(&self, dir: &Path, args: &[String]) -> Result<Ran, FormalError> {
-        run_bounded("TLAPS", self.tool, args, self.budget.megabytes, |command| {
-            command.current_dir(dir);
-        })
+        run_guarded(
+            "TLAPS",
+            self.tool,
+            args,
+            self.budget.megabytes,
+            Some(self.guard),
+            |command| {
+                command.current_dir(dir);
+            },
+        )
     }
 
     /// Run tlapm on one module, in a directory of its own staged with the
@@ -549,8 +838,19 @@ impl Prover<'_> {
         let mut asked: Vec<String> = runs.summary.iter().map(|a| a.to_string()).collect();
         asked.push(file.clone());
         let summarized = self.bounded(dir.path(), &asked)?;
+        let measured = dir.path().join(MEASURED_DIR);
+        std::fs::create_dir(&measured).map_err(|e| FormalError::ToolUnavailable {
+            tool: "TLAPS".to_string(),
+            detail: format!("cannot make {}: {e}", measured.display()),
+        })?;
         let mut asked: Vec<String> = runs.proving.iter().map(|a| a.to_string()).collect();
         asked.extend([
+            "--method".to_string(),
+            DEFAULT_METHODS.to_string(),
+            "--stretch".to_string(),
+            stretch(self.guard),
+            "--solver".to_string(),
+            solver_command(self.z3, DEFAULT_RLIMIT, &measured),
             "--threads".to_string(),
             self.budget.threads.to_string(),
             file,
@@ -558,7 +858,7 @@ impl Prover<'_> {
         let proved = self.bounded(dir.path(), &asked)?;
         let messages = format!("{}\n{}", proved.stderr, proved.stdout);
         let summary_text = format!("{}\n{}", summarized.stdout, summarized.stderr);
-        let reading = read_output(
+        let mut reading = read_output(
             self.pin.output,
             &Printed {
                 summary: &summary_text,
@@ -566,6 +866,10 @@ impl Prover<'_> {
                 status: proved.status,
             },
         );
+        measure(&mut reading, &measured);
+        if summarized.guarded || proved.guarded {
+            reading.guarded = Some(self.guard.as_secs());
+        }
         if reading.out_of_memory {
             return Err(FormalError::OutOfMemory {
                 tool: "tlapm".to_string(),
@@ -581,7 +885,9 @@ impl Prover<'_> {
 /// The key of `module` as `library` holds it and every module it reads:
 /// the tool, `built` (the digest of every input its build read), the form its
 /// output is read in, this reader, the options of the proving run, the
-/// module's text and the text of each module it reads, by name.
+/// methods, z3's options and the bound of its work on an obligation whose
+/// proof declares none, the module's text and the text of each module it
+/// reads, by name. The guard is not: it decides nothing a record keeps.
 fn key_of(
     pin: &TlapsPin,
     built: &str,
@@ -598,6 +904,9 @@ fn key_of(
         .field("reader", READER.as_bytes())
         .field("summary", runs.summary.join(" ").as_bytes())
         .field("proving", runs.proving.join(" ").as_bytes())
+        .field("methods", DEFAULT_METHODS.as_bytes())
+        .field("solver", format!("{Z3_OPTIONS} -st").as_bytes())
+        .field("rlimit", DEFAULT_RLIMIT.to_string().as_bytes())
         .field("module", module.as_bytes());
     let mut read: Vec<String> = tla_lex::closure(module, &library.read);
     read.sort();
@@ -754,6 +1063,7 @@ pub fn check(
 
     let pins = toolchain::pinned();
     let tool = toolchain::admitted_tlaps(&pins.tlaps)?;
+    let z3 = bundled_z3(&tool)?;
     let built = pins.tlaps_build().digest();
     let store = match Store::local() {
         Ok(store) => Some(store),
@@ -837,6 +1147,10 @@ pub fn check(
         budget.threads,
         budget.megabytes
     ));
+    (report.out)(&format!(
+        "methods {DEFAULT_METHODS}, z3 bounded by its rlimit, a guard of {} seconds on each run",
+        options.guard.as_secs()
+    ));
     let mut readings: Vec<Option<(Reading, bool)>> = jobs
         .iter()
         .map(|job| {
@@ -852,9 +1166,11 @@ pub fn check(
         .collect();
     let prover = Prover {
         tool: &tool,
+        z3: &z3,
         pin: &pins.tlaps,
         formal,
         budget,
+        guard: options.guard,
     };
     let next = AtomicUsize::new(0);
     let finished: Mutex<BTreeMap<usize, Proved>> = Mutex::new(BTreeMap::new());
@@ -903,19 +1219,34 @@ pub fn check(
         readings[at] = Some((reading, false));
     }
 
-    // D4, after tlapm runs.
+    // D4, after tlapm runs; what a clock ended is undecided (docs/adr/0217,
+    // D3), never a failure.
     let mut incomplete: Vec<String> = Vec::new();
+    let mut undecided: Vec<String> = Vec::new();
     for (job, done) in jobs.iter().zip(&readings) {
         let Some((reading, cached)) = done else {
             continue;
         };
         let failures = reading.failures(&job.module, &job.text);
-        if failures.is_empty() {
+        let unsettled = reading.undecided(&job.module, &job.text);
+        if failures.is_empty() && unsettled.is_empty() {
             let from = if *cached { " (cached)" } else { "" };
+            let margin = reading
+                .margin()
+                .map(|margin| format!(", {margin}"))
+                .unwrap_or_default();
             (report.out)(&format!(
-                "ok   {}: {} obligation(s) proved{from}",
+                "ok   {}: {} obligation(s) proved{margin}{from}",
                 job.label,
                 reading.proved()
+            ));
+            continue;
+        }
+        if failures.is_empty() {
+            (report.out)(&format!(
+                "??   {}: {} undecided",
+                job.label,
+                unsettled.len()
             ));
         } else {
             (report.out)(&format!(
@@ -924,9 +1255,9 @@ pub fn check(
                 job.label,
                 failures.len()
             ));
-            for failure in &failures {
-                (report.detail)(&format!("     {failure}"));
-            }
+        }
+        for line in failures.iter().chain(&unsettled) {
+            (report.detail)(&format!("     {line}"));
         }
     }
     let mut verdicts: Vec<String> = Vec::new();
@@ -936,12 +1267,14 @@ pub fn check(
         let theorem = judging.theorem;
         let mut proved = 0u64;
         let mut whole_failures = Vec::new();
+        let mut whole_undecided = Vec::new();
         for at in &judging.whole_jobs {
             let Some(read) = reading(at) else { continue };
             proved += read.proved();
             whole_failures.extend(read.failures(&jobs[*at].module, &jobs[*at].text));
+            whole_undecided.extend(read.undecided(&jobs[*at].module, &jobs[*at].text));
         }
-        if whole_failures.is_empty() {
+        if whole_failures.is_empty() && whole_undecided.is_empty() {
             if options.record {
                 recorded.push((theorem.module.clone(), proved));
             } else if theorem.recorded_obligations() != Some(proved) {
@@ -961,14 +1294,30 @@ pub fn check(
             }
         }
         incomplete.extend(whole_failures);
-        let without: Vec<&Reading> = judging.without_jobs.iter().filter_map(reading).collect();
-        let finished = without.iter().all(|read| read.finished());
-        let unproved: u64 = without.iter().map(|read| read.failed()).sum();
+        undecided.extend(whole_undecided);
+        // The run without the part shows the part is needed by an obligation
+        // the proof, and not a clock, failed; a run the guard ended is
+        // undecided, and is no run that did not finish.
+        let without: Vec<(&Job, &Reading)> = judging
+            .without_jobs
+            .iter()
+            .filter_map(|at| reading(at).map(|read| (&jobs[*at], read)))
+            .collect();
+        let finished = without
+            .iter()
+            .all(|(_, read)| read.guarded.is_some() || read.finished());
+        let unproved: u64 = without.iter().map(|(_, read)| read.refuted()).sum();
+        let unsettled: Vec<String> = without
+            .iter()
+            .flat_map(|(job, read)| read.undecided(&job.label, &job.text))
+            .collect();
         if !finished {
             verdicts.push(format!(
                 "{}: the run without {} did not finish, so it shows nothing",
                 theorem.module, theorem.without
             ));
+        } else if unproved == 0 && !unsettled.is_empty() {
+            undecided.extend(unsettled);
         } else if unproved == 0 {
             verdicts.push(format!(
                 "{}: with {} taken out of {} every obligation is still proved, so the proof \
@@ -1007,6 +1356,15 @@ pub fn check(
             manifest: shown.clone(),
             runs: judged.len() * 2,
             failures: verdicts,
+        });
+    }
+    if !undecided.is_empty() {
+        for line in &undecided {
+            (report.out)(&format!("??   {line}"));
+        }
+        return Err(FormalError::Undecided {
+            manifest: shown.clone(),
+            undecided,
         });
     }
     (report.out)("every theorem is proved");
@@ -1187,8 +1545,14 @@ mod tests {
     }
 
     /// Three obligations: the first proved after being reported to be
-    /// proved, the second failed, the third trivial; and a warning.
+    /// proved, the second in the status `second`, failed by Zenon, which
+    /// gave the reason `false`, the third trivial; and a warning.
     fn messages(second: &str) -> String {
+        messages_with(second, "false")
+    }
+
+    /// The obligations of [`messages`], the second's reason `reason`.
+    fn messages_with(second: &str, reason: &str) -> String {
         [
             block(&[("type", "obligationsnumber"), ("count", "3")]),
             block(&[
@@ -1212,7 +1576,7 @@ mod tests {
                 ("loc", "6:1:7:12"),
                 ("status", second),
                 ("prover", "zenon"),
-                ("reason", "timeout"),
+                ("reason", reason),
             ]),
             block(&[
                 ("type", "obligation"),
@@ -1262,14 +1626,239 @@ mod tests {
         assert!(reading.complete(), "a failure is a finished obligation");
         assert_eq!(reading.proved(), 2);
         assert_eq!(reading.failed(), 1);
-        assert_eq!(reading.obligations[&2].reason.as_deref(), Some("timeout"));
+        assert_eq!(reading.obligations[&2].reason.as_deref(), Some("false"));
         assert_eq!(
             reading.failures("MutexProofStepAcquire", STEP),
             vec![
-                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed (timeout)"
+                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed (false)"
                     .to_string()
             ]
         );
+        assert_eq!(reading.refuted(), 1);
+        assert_eq!(
+            reading.undecided("MutexProofStepAcquire", STEP),
+            Vec::<String>::new()
+        );
+    }
+
+    /// Turns red if an obligation a clock ended (tlapm's timeout of a back
+    /// end, or its own of the processing) is read as a failure of the proof,
+    /// if the status tlapm leaves with on it is, or if it is not named as
+    /// undecided; and if a failure no clock decided is not still a failure,
+    /// with tlapm's status beside it (docs/adr/0217, D3).
+    #[test]
+    fn an_obligation_a_clock_ended_is_undecided_and_no_failure() {
+        for reason in ["timeout", "internal timeout"] {
+            let reading = read(SUMMARY, &messages_with("failed", reason), Some(1));
+            assert!(reading.finished(), "{reason}");
+            assert_eq!(reading.failed(), 1, "{reason}");
+            assert_eq!(reading.refuted(), 0, "{reason}");
+            assert_eq!(
+                reading.failures("MutexProofStepAcquire", STEP),
+                Vec::<String>::new(),
+                "{reason}"
+            );
+            assert_eq!(
+                reading.undecided("MutexProofStepAcquire", STEP),
+                vec![format!(
+                    "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed \
+                     ({reason}): a clock ended it, so it is undecided"
+                )]
+            );
+        }
+        let reading = read(SUMMARY, &messages("failed"), Some(1));
+        assert_eq!(
+            reading.failures("M", STEP),
+            vec![
+                "M: tlapm ended with status 1".to_string(),
+                "M, theorem StepAcquire, step <1>2 (line 6): failed (false)".to_string()
+            ]
+        );
+        assert_eq!(reading.undecided("M", STEP), Vec::<String>::new());
+        let proved = read(SUMMARY, &messages_with("proved", "timeout"), Some(0));
+        assert_eq!(proved.undecided("M", STEP), Vec::<String>::new());
+    }
+
+    /// Turns red if a run the guard ended is read as failing anything, or
+    /// what it printed before the end is judged: nothing of it is decided.
+    #[test]
+    fn a_run_the_guard_ended_is_undecided_whole() {
+        let mut reading = read(SUMMARY, &messages("failed"), None);
+        reading.guarded = Some(600);
+        assert_eq!(reading.failures("M", STEP), Vec::<String>::new());
+        assert_eq!(
+            reading.undecided("M", STEP),
+            vec![
+                "M: the guard ended tlapm after 600 seconds, before it finished, so nothing of it \
+                 is decided"
+                    .to_string()
+            ]
+        );
+    }
+
+    /// Turns red if z3's bound or its count of work is read of another line
+    /// than the last written of the obligation, or a count is taken of an
+    /// attempt before the last.
+    #[test]
+    fn the_bound_and_the_work_of_z3_are_read_of_its_last_attempt() {
+        let written = "rlimit 30000000\nunknown\n(:added-eqs 5\n :rlimit-count 30000123\n \
+                       :time 1.00)\nrlimit 30000000\nunsat\n(:rlimit-count 27816998\n \
+                       :time 44.10)\n";
+        assert_eq!(read_measured(written), (Some(30_000_000), Some(27_816_998)));
+        assert_eq!(read_measured("rlimit 9\n"), (Some(9), None));
+        assert_eq!(
+            read_measured("rlimit 9\nunsat\n(:time 0.01\n :rlimit-count 7)\n"),
+            (Some(9), Some(7))
+        );
+        assert_eq!(read_measured(""), (None, None));
+    }
+
+    /// Turns red if what the solver command wrote of an obligation is not
+    /// given to it by its number, if a failure loses the work z3 spent, or if
+    /// the margin is not the proved obligation z3 came nearest its bound on
+    /// (one z3 spent its whole bound on was proved by another back end).
+    #[test]
+    fn the_work_z3_spent_is_given_to_each_obligation_and_its_margin_reported() {
+        let dir = WorkDir::new("test-tlaps-measured").expect("a working directory");
+        std::fs::write(
+            dir.path().join("1"),
+            "rlimit 30000000\nunsat\n(:rlimit-count 27816998\n :time 44.10)\n",
+        )
+        .expect("written");
+        std::fs::write(
+            dir.path().join("2"),
+            "rlimit 30000000\nunknown\n(:rlimit-count 30000004)\n",
+        )
+        .expect("written");
+        let mut reading = read(SUMMARY, &messages("failed"), Some(1));
+        measure(&mut reading, dir.path());
+        assert_eq!(reading.obligations[&1].rlimit, Some(30_000_000));
+        assert_eq!(reading.obligations[&1].rlimit_count, Some(27_816_998));
+        assert_eq!(
+            reading.obligations[&3].rlimit, None,
+            "a trivial one is not sent to z3"
+        );
+        let failures = reading.failures("M", STEP);
+        assert!(
+            failures.contains(
+                &"M, theorem StepAcquire, step <1>2 (line 6): failed (false); z3's rlimit-count \
+                  30000004 of its rlimit 30000000"
+                    .to_string()
+            ),
+            "{failures:#?}"
+        );
+        assert_eq!(
+            reading.margin().as_deref(),
+            Some("z3's most work 27816998 of 30000000 (92%, line 4)")
+        );
+        let mut by_zenon = read(SUMMARY, &messages("proved"), Some(0));
+        measure(&mut by_zenon, dir.path());
+        assert_eq!(
+            by_zenon.margin().as_deref(),
+            Some("z3's most work 27816998 of 30000000 (92%, line 4)"),
+            "obligation 2, which z3 spent its whole bound on, is no margin of z3's"
+        );
+        let unmeasured = read(SUMMARY, &messages("proved"), Some(0));
+        assert_eq!(unmeasured.margin(), None);
+    }
+
+    /// Turns red if the judge's solver command does not run z3 with the
+    /// module's bound, or with the obligation's own where tlapm wrote one,
+    /// loses z3's answer or its status on the way to tlapm, or does not write
+    /// the bound and z3's statistics where the judge reads them, by the
+    /// obligation's number; or if a path is not quoted as one word.
+    #[cfg(unix)]
+    #[test]
+    fn the_solver_command_bounds_z3_and_writes_what_it_spent() {
+        use std::os::unix::fs::PermissionsExt;
+        let binary = std::env::current_exe().expect("the test binary");
+        // Beside the test binary: a temporary directory may be mounted where
+        // nothing is run from it.
+        let dir = WorkDir::new_in(
+            binary.parent().expect("the test binary's directory"),
+            "test-tlaps-solver",
+        )
+        .expect("a working directory");
+        let z3 = dir.path().join("it's z3");
+        let args = dir.path().join("args");
+        std::fs::write(
+            &z3,
+            format!(
+                "#!/bin/sh\necho \"$*\" > {}\necho unsat\necho '(:rlimit-count 42'\n\
+                 echo ' :time 0.01)'\nexit \"${{Z3_STATUS:-0}}\"\n",
+                quoted(&args.to_string_lossy())
+            ),
+        )
+        .expect("the stand-in for z3 is written");
+        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755))
+            .expect("made executable");
+        let measured = dir.path().join(MEASURED_DIR);
+        std::fs::create_dir(&measured).expect("made");
+        let command = solver_command(&z3, 10, &measured);
+        assert!(command.contains("/it'\\''s z3'"), "{command}");
+        let run = |obligation: &str, status: &str| {
+            let file = dir.path().join("obligation.smt");
+            std::fs::write(&file, obligation).expect("written");
+            let out = dir.path().join("out");
+            let ran = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!(
+                    "file={}; {command} >{}",
+                    quoted(&file.to_string_lossy()),
+                    quoted(&out.to_string_lossy())
+                ))
+                .env("Z3_STATUS", status)
+                .status()
+                .expect("the shell runs");
+            (
+                ran.code(),
+                std::fs::read_to_string(&out).expect("the answer"),
+                std::fs::read_to_string(&args).expect("z3's arguments"),
+            )
+        };
+        let answer = "unsat\n(:rlimit-count 42\n :time 0.01)\n";
+        let (status, out, given) = run(
+            ";; Proof obligation #7\n;; Generated from M.tla\n(set-option :rlimit 6000000)\n",
+            "0",
+        );
+        assert_eq!(status, Some(0));
+        assert_eq!(out, answer);
+        assert!(given.contains("rlimit=6000000 -st"), "{given}");
+        assert!(given.starts_with(Z3_OPTIONS), "{given}");
+        assert_eq!(
+            std::fs::read_to_string(measured.join("7")).expect("what z3 spent on 7"),
+            format!("rlimit 6000000\n{answer}")
+        );
+        let (status, out, given) = run(";; Proof obligation #8\n(assert true)\n", "3");
+        assert_eq!(status, Some(3), "z3's status is the command's");
+        assert_eq!(out, answer);
+        assert!(given.contains("rlimit=30000000 -st"), "{given}");
+        assert_eq!(
+            read_measured(&std::fs::read_to_string(measured.join("8")).expect("8")),
+            (Some(30_000_000), Some(42))
+        );
+        assert!(
+            solver_command(&z3, RLIMIT_MAX / RLIMIT_UNIT + 1, &measured).contains("b=4294967295;")
+        );
+    }
+
+    /// Turns red if --guard takes what is no count of seconds, none, or more
+    /// than a week, or if tlapm's timeouts are stretched so little that the
+    /// shortest a proof may name ends before the guard.
+    #[test]
+    fn the_guard_is_read_as_given_and_outlasts_every_timeout_of_tlapm() {
+        assert_eq!(guard_spec("14400"), Ok(Duration::from_secs(14400)));
+        assert_eq!(
+            guard_spec("604800"),
+            Ok(Duration::from_secs(MOST_GUARD_SECONDS))
+        );
+        for refused in ["0", "604801", "4h", ""] {
+            assert!(guard_spec(refused).is_err(), "{refused}");
+        }
+        assert_eq!(stretch(Duration::from_secs(14400)), "1440000");
+        let shortest = SHORTEST_TIMEOUT_HUNDREDTHS as f64 / 100.0;
+        let factor: f64 = stretch(Duration::from_secs(3)).parse().expect("a number");
+        assert!(shortest * factor >= 3.0);
     }
 
     /// Turns red if an obligation tlapm did not finish (a status of no

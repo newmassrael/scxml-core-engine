@@ -37,4 +37,5 @@ done
 
 sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
     the_theorems_fixture_is_proved_and_needs_its_part \
-    every_printed_skeleton_is_parsed_by_sany
+    every_printed_skeleton_is_parsed_by_sany \
+    the_work_z3_spends_is_reported_and_is_the_same_on_every_run

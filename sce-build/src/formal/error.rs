@@ -55,6 +55,23 @@ pub enum FormalError {
     )]
     OutOfMemory { tool: String, limit: MemoryLimit },
 
+    /// A tool ended without deciding (`formal/tool-undecided`;
+    /// docs/adr/0217, D3): the judge's wall-clock guard ended its run, or a
+    /// clock of its own ended a back end on an obligation that no count of
+    /// work bounds. How long a run takes is a property of the machine it ran
+    /// on, never of the proof, so neither is a verdict about the manifest.
+    /// `undecided` names each module or obligation, with the clock that ended
+    /// it.
+    #[error(
+        "{manifest}: {} thing(s) a clock ended undecided, which is no verdict: {}",
+        undecided.len(),
+        undecided.join("; ")
+    )]
+    Undecided {
+        manifest: String,
+        undecided: Vec<String>,
+    },
+
     /// A commit changes what a formal check says beside what the check judges,
     /// or without naming its reason (`formal/isolation`; docs/adr/0115, D11).
     /// `range` is the ranges judged, and `commits` names each refused commit
@@ -256,9 +273,9 @@ impl ToDiagnostics for FormalError {
             | FormalError::ScheduleNotABehaviour { .. }
             | FormalError::SeamHarnessIncomplete { .. }
             | FormalError::Allowlist { .. } => Self::EXIT_ANSWER_NO,
-            FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
-                Self::EXIT_TOOL_UNAVAILABLE
-            }
+            FormalError::ToolUnavailable { .. }
+            | FormalError::OutOfMemory { .. }
+            | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
             FormalError::NoTranslation { .. } => Self::EXIT_NO_TRANSLATION,
         }
     }
@@ -299,6 +316,14 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalToolOutOfMemory,
                 vec![tool.clone()],
                 Some(limit.arguments()),
+            ),
+            FormalError::Undecided {
+                manifest,
+                undecided,
+            } => (
+                DiagnosticCode::FormalToolUndecided,
+                undecided.clone(),
+                Some(manifest.clone()),
             ),
             FormalError::NoTranslation { document, refusals } => (
                 DiagnosticCode::FormalNoTranslation,
