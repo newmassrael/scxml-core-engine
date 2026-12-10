@@ -407,12 +407,16 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The proofs manifest the operator names.
     ("src/formal/tlaps.rs", Why::Operator, &[("check", 1)]),
     // The standard modules of the pinned Apalache, which a proof of a module that extends
-    // them is given.
+    // them is given, and the z3 the pinned TLAPS bundles beside its tlapm, which the judge
+    // runs each obligation's SMT with (docs/adr/0217, D2).
     (
         "src/formal/tlaps.rs",
         Why::Installation,
-        &[("apalache_modules", 1)],
+        &[("apalache_modules", 1), ("bundled_z3", 1)],
     ),
+    // What z3 spent on each obligation, which the solver command the judge gives tlapm
+    // writes into a directory of the judge's own run (docs/adr/0217, D2).
+    ("src/formal/tlaps.rs", Why::Output, &[("measure", 1)]),
     // The configurations the inductive runs of the operator's manifest name, beside it.
     ("src/formal/inductive.rs", Why::Operator, &[("declared", 1)]),
     // The configuration each Houdini entry of the operator's manifest names, beside it.
