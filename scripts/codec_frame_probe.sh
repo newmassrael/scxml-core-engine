@@ -47,6 +47,22 @@
 # index failure, once a control that indexes a slice
 # (`sce_codec_frame_control_index`) has shown the reading finds that call.
 #
+# No root may reach a panic at all (docs/adr/0219, D5). A stop of the runtime
+# for a fact no type states (a proven index read, a counted walk, a walked
+# run's write) panics only where debug assertions are on, and the probe is
+# built for release, so every root the script reads is followed for a call of
+# any panic entry point and refused where it finds one: the decodes, the
+# encodes, the writes of a gated list, the projections, and an algorithm
+# (`sce_codec_frame_algorithm_bytes_equal`, the committed
+# `algorithm_bytes_equal` golden staged as the codecs are), whose loop reads
+# two indexes the interval analysis proved in range. The same control shows
+# that reading finds a panic where there is one.
+#
+# A proven read is one body for each element type, called from every read
+# (docs/adr/0219, D4): the algorithm's root must reach
+# `sce_forge_runtime::algorithm::proven::value_at` as a call, so a build that
+# copies the read into each caller again is refused.
+#
 # The disassembler is binutils for ARM (`arm-none-eabi-objdump`) when the
 # machine has it, else LLVM's `llvm-objdump` from the `llvm-tools` the Rust
 # release is declared with, and the symbol reader the `nm` beside it (`arm-none-eabi-nm`,
@@ -54,9 +70,10 @@
 #
 # Usage (from the repository root):
 #   scripts/codec_frame_probe.sh            measure the goldens of the tree, and
-#                                           refuse a frame that holds a list or
-#                                           a projection that reaches a bounds
-#                                           check
+#                                           refuse a frame that holds a list, a
+#                                           projection that reaches a bounds
+#                                           check, a root that reaches a panic,
+#                                           or a proven read copied in place
 #   scripts/codec_frame_probe.sh --at REV   measure the goldens committed at REV
 #                                           and print what it finds without
 #                                           refusing (the shape an earlier
@@ -93,6 +110,11 @@ CODECS=(
     codec_zenoh_put
     codec_zenoh_reply
     codec_zenoh_response
+)
+# The algorithm goldens the probe's modules name: one whose body reads proven
+# indexes, for the reach of a panic and the call of the proven read.
+ALGORITHMS=(
+    algorithm_bytes_equal
 )
 # Each entry point as `<shape>:<operation>`, read from the probe's
 # `sce_codec_frame_<shape>_<operation>` and held to its
@@ -141,6 +163,20 @@ REFUSED=(
     --refuse-callee '^core::panicking::panic_bounds_check'
     --refuse-callee '^core::slice::index::\w*fail'
 )
+# Every panic entry point the release names (docs/adr/0219, D5): the panics of
+# `core`, a slice's index failures, an `unwrap` or an `expect` of nothing, a
+# cell borrowed twice, and the handler a panic ends in.
+PANICS=(
+    --refuse-callee '^core::panicking::'
+    --refuse-callee '^core::slice::index::\w*fail'
+    --refuse-callee '^core::option::(?:unwrap|expect)_failed'
+    --refuse-callee '^core::result::unwrap_failed'
+    --refuse-callee '^core::cell::panic_'
+    --refuse-callee '^rust_begin_unwind$'
+)
+# The algorithm's root, and the out-of-line proven read it must call.
+ALGORITHM_ROOT=sce_codec_frame_algorithm_bytes_equal
+PROVEN_READ='^sce_forge_runtime::algorithm::proven::value_at\b'
 
 AT=""
 while (( $# > 0 )); do
@@ -162,7 +198,7 @@ while (( $# > 0 )); do
 done
 
 # The goldens, from the tree or from the revision asked for.
-for codec in "${CODECS[@]}"; do
+for codec in "${CODECS[@]}" "${ALGORITHMS[@]}"; do
     if [[ -n "$AT" ]]; then
         git show "$AT:tests/forge/expected/$codec.rs" >"$PROBE/src/$codec.rs" \
             || { echo "codec_frame_probe: $codec.rs is not committed at $AT" >&2; exit 2; }
@@ -278,6 +314,16 @@ if (( control_rc != 4 )); then
     cat "$WORK/control.err" >&2
     exit 1
 fi
+# ... and as a call of a panic, by the patterns every root is read with.
+control_rc=0
+python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
+    --root sce_codec_frame_control_index --min-functions 3 "${PANICS[@]}" \
+    >"$WORK/control_panic.report" 2>"$WORK/control_panic.err" || control_rc=$?
+if (( control_rc != 4 )); then
+    echo "codec_frame_probe: the control's index is not read as a panic (exit $control_rc): the reading of the roots for a panic is blind" >&2
+    cat "$WORK/control_panic.err" >&2
+    exit 1
+fi
 
 panicking=0
 for shape in "${PROJECTIONS[@]}"; do
@@ -303,9 +349,63 @@ for shape in "${PROJECTIONS[@]}"; do
     esac
 done
 
-if (( refused || panicking )); then
+# No root reaches a panic (docs/adr/0219, D5).
+PANIC_ROOTS=()
+for entry in "${ENTRIES[@]}"; do
+    PANIC_ROOTS+=("sce_codec_frame_${entry%%:*}_${entry#*:}")
+done
+for shape in "${PROJECTIONS[@]}"; do
+    PANIC_ROOTS+=("sce_codec_frame_${shape}_try_into_owned")
+done
+PANIC_ROOTS+=("$ALGORITHM_ROOT")
+reaching=0
+for root in "${PANIC_ROOTS[@]}"; do
+    rc=0
+    python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
+        --root "$root" --min-functions 3 "${WALKED[@]}" "${PANICS[@]}" \
+        >"$WORK/$root.panic.report" 2>"$WORK/$root.panic.err" || rc=$?
+    case "$rc" in
+        0)
+            printf '  %-44s reaches no panic\n' "$root"
+            ;;
+        4)
+            printf '  [no-panic] %s reaches a panic:\n' "$root" >&2
+            cat "$WORK/$root.panic.err" >&2
+            reaching=1
+            ;;
+        *)
+            echo "codec_frame_probe: $root: the calls could not be read for a panic:" >&2
+            cat "$WORK/$root.panic.err" >&2
+            exit 1
+            ;;
+    esac
+done
+
+# The proven read is a call of its one body (docs/adr/0219, D4): the
+# algorithm's root reaches it, so a refusal of it is found (exit 4).
+rc=0
+python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
+    --root "$ALGORITHM_ROOT" --min-functions 3 --refuse-callee "$PROVEN_READ" \
+    >"$WORK/proven_read.report" 2>"$WORK/proven_read.err" || rc=$?
+copied=0
+case "$rc" in
+    4)
+        printf '  %-44s calls the proven read out of line\n' "$ALGORITHM_ROOT"
+        ;;
+    0)
+        echo "  [proven-read] $ALGORITHM_ROOT reaches no call of the proven read: it is copied where it is read" >&2
+        copied=1
+        ;;
+    *)
+        echo "codec_frame_probe: $ALGORITHM_ROOT: the calls could not be read for the proven read:" >&2
+        cat "$WORK/proven_read.err" >&2
+        exit 1
+        ;;
+esac
+
+if (( refused || panicking || reaching || copied )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: at $AT a frame holds a whole list or a projection reaches a bounds check (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic or a proven read is copied (recorded)"
         exit 0
     fi
     if (( refused )); then
@@ -314,7 +414,14 @@ if (( refused || panicking )); then
     if (( panicking )); then
         echo "codec_frame_probe: an owned projection reaches a bounds check; a list's walk by value drops what it did not reach with no index" >&2
     fi
+    if (( reaching )); then
+        echo "codec_frame_probe: a root reaches a panic; a stop of the runtime panics only where debug assertions are on (docs/adr/0219, D2)" >&2
+    fi
+    if (( copied )); then
+        echo "codec_frame_probe: the proven read is copied into its caller; it is one out-of-line body for each element type (docs/adr/0219, D4)" >&2
+    fi
     exit 1
 fi
 echo "codec_frame_probe: no frame of the four decodes, the two encodes and the writes of a gated list holds a whole list"
 echo "codec_frame_probe: no owned projection reaches a bounds check"
+echo "codec_frame_probe: no root reaches a panic, and the proven read is one call"

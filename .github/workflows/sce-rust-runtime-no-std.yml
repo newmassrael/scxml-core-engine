@@ -35,9 +35,11 @@ name: sce-rust-runtime no_std MCU target build
 # `tests/integration/static_class/` (docs/adr/0168), so those documents trigger it.
 #
 # It also reads the stack frame of four codecs' lent `decode_into`, and of a
-# reply's encode, on thumbv7em, and the calls two owned projections reach
-# (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`):
-# the committed goldens it reads, the runtime and the probe trigger it.
+# reply's encode, on thumbv7em, the calls two owned projections reach, and
+# whether any of them or an algorithm's proven reads reach a panic
+# (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`,
+# docs/adr/0219): the committed goldens it reads, the runtime and the probe
+# trigger it.
 #
 # It also runs the runtime's tests with `std` and without `http-send`, which read the
 # tables they share with the other engines (`tests/json_text/`, `tests/durations/`,
@@ -81,6 +83,7 @@ on:
       - 'tests/forge/expected/codec_zenoh_put.rs'
       - 'tests/forge/expected/codec_zenoh_reply.rs'
       - 'tests/forge/expected/codec_zenoh_response.rs'
+      - 'tests/forge/expected/algorithm_bytes_equal.rs'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
@@ -155,6 +158,7 @@ on:
       - 'tests/forge/expected/codec_zenoh_put.rs'
       - 'tests/forge/expected/codec_zenoh_reply.rs'
       - 'tests/forge/expected/codec_zenoh_response.rs'
+      - 'tests/forge/expected/algorithm_bytes_equal.rs'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
