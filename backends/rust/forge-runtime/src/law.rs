@@ -23,9 +23,10 @@
 //! from that judgement, so the entries are not decoded a second time.
 //!
 //! What a codec's source interface returns is the walk of such a list. It runs
-//! the automaton again as it is walked, and panics where an entry breaks the law,
-//! as [`crate::bounded::CountedEntries`] does where the entries are more or fewer
-//! than it counted: a
+//! the automaton again as it is walked, and stops the program where an entry
+//! breaks the law, as [`crate::bounded::CountedEntries`] does where the entries
+//! are more or fewer than it counted, through the runtime's one stop
+//! (docs/adr/0219, D2), a panic only where debug assertions are on: a
 //! source whose entries say otherwise on a second read has broken what an
 //! accessor is (docs/adr/0061 §3).
 
@@ -454,9 +455,9 @@ impl<L: Default + Follows<A>, A: Law> Default for Lawful<L, A> {
         let start = list.start_of_first();
         match Self::new(start, list) {
             Some(lawful) => lawful,
-            None => {
-                panic!("the default entries of a list do not follow its law (docs/adr/0065 §6 R8)")
-            }
+            None => crate::stop::broken(
+                "the default entries of a list do not follow its law (docs/adr/0065 §6 R8)",
+            ),
         }
     }
 }
@@ -597,9 +598,11 @@ impl<I: Iterator<Item = E>, A: LawOver<E>, E> Iterator for LawfulWalk<I, A, E> {
 
 impl<I: ExactSizeIterator<Item = E>, A: LawOver<E>, E> ExactSizeIterator for LawfulWalk<I, A, E> {}
 
-/// A source's entries said otherwise on their walk than when the list was made.
+/// A source's entries said otherwise on their walk than when the list was
+/// made: the runtime's one stop (docs/adr/0219, D2).
+#[inline(always)]
 fn law_broken() -> ! {
-    panic!("a list's entries changed between its law and its walk (docs/adr/0061 §3)")
+    crate::stop::broken("a list's entries changed between its law and its walk (docs/adr/0061 §3)")
 }
 
 /// Project each entry of a decoded list into an owned list of the profile `L`,
@@ -916,6 +919,8 @@ mod tests {
         assert!(second.start());
     }
 
+    // The stop panics where debug assertions are on (docs/adr/0219, D2).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "between its law and its walk")]
     fn a_walk_whose_entries_say_otherwise_panics() {

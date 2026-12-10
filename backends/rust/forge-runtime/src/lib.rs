@@ -100,6 +100,9 @@ pub mod reader;
 // A sequence of frames read one record at a time, and the hook a chain's entries
 // are shown to as they are read (docs/adr/0130), re-exported from [`codec`].
 pub mod records;
+// The one stop of a fact the runtime's types cannot state, a panic only where
+// debug assertions are on (docs/adr/0219, D2).
+mod stop;
 pub mod storage;
 // A codec read and written by one interpreter over the table of its value's
 // layout (docs/adr/0180), and a chain's rule as data, whose vocabulary is

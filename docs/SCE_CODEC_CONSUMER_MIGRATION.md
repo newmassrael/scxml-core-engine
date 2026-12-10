@@ -7668,3 +7668,19 @@ Landing: the commit that adds this section. No generated tree moves.
   answer for such a machine. A consumer that matches the enum exhaustively adds the arm.
 - **`Pool::values`** gives the `sce_rust_mesh::values::PublishedValues` a server reads the changelogs from and is
   told of their changes by.
+## A runtime stop is no panic in a release build (ADR 0219)
+
+Landing: the commit that adds this section. No generated tree moves for this part.
+
+- **Nothing stops compiling.** Each stop of the Rust runtime for a fact no type states panics only where debug
+  assertions are on. The stops are the proven index read, the proven append, the proven division and remainder, a
+  counted or lawful walk that breaks its count or its law, a walked run that hands other bytes than its length, and
+  `Measured::write_into` with a window or a source that changed. A build without debug assertions aborts the
+  process with `std` and halts in place without it, so a release image reaches no panic from the runtime. A
+  consumer whose panic handler recorded such a stop in a release image no longer reaches the handler from it. A test
+  that expects the stop's panic runs with debug assertions.
+- **`proven::div` and `proven::rem` take any `CheckedInt`.** They no longer ask `T` for `core::ops::Div` or
+  `core::ops::Rem`, and they compute the checked quotient, so a zero divisor or `MIN / -1` takes the stop and not
+  the operator's panic.
+- **A proven read is one call.** `proven::at` and `proven::at_ref` call one out-of-line read for each element type,
+  where each read used to be a copy of the test and the load. An image that counts inlined copies finds one body.
