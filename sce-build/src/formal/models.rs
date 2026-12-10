@@ -3400,6 +3400,74 @@ mod tests {
         ));
     }
 
+    /// An import of `module`, as [`imports::resolve`] gives it: one model
+    /// with the part `Bound`, its text brought (docs/adr/0220).
+    fn imported_model(module: &str) -> Imported {
+        Imported {
+            imports: vec![imports::Resolved {
+                manifest: "../service/models.json".to_string(),
+                models: vec![serde_json::from_value(
+                    json!({"module": module, "parts": {"Bound": "TRUE"}}),
+                )
+                .expect("a model")],
+                files: BTreeMap::from([(
+                    format!("{module}.tla"),
+                    format!("---- MODULE {module} ----\n====\n"),
+                )]),
+                digest: "a".repeat(64),
+                recorded: Some("a".repeat(64)),
+            }],
+        }
+    }
+
+    /// The fixture's manifest with M promising to refine `Svc`, a module
+    /// it imports: its holding run checks the promise and its other run
+    /// breaks it.
+    fn refining_an_import(f: &Fixture) -> Value {
+        let mut manifest = f.manifest();
+        manifest["models"][0]["promise"] = json!("Refines");
+        manifest["models"][0]["refines"] = json!("Svc");
+        manifest["models"][0]["runs"][1]["promise"] = json!("broken");
+        manifest["imports"] = json!([{
+            "manifest": "../service/models.json", "modules": ["Svc"], "sha256": "a".repeat(64),
+        }]);
+        f.append("M.cfg", "PROPERTIES\n    Refines\n");
+        manifest
+    }
+
+    /// docs/adr/0220, D2: what a model refines may be a module the manifest
+    /// imports. Turns red if the judge asks that it be declared beside the
+    /// manifest, or takes it where it is not imported.
+    #[test]
+    fn a_promise_that_refines_an_imported_module_is_clean() {
+        let f = Fixture::new();
+        let manifest = refining_an_import(&f);
+        assert_eq!(
+            f.declared_importing(&manifest, &imported_model("Svc")),
+            Vec::<String>::new()
+        );
+        assert!(f.finds(
+            &manifest,
+            "M: refines Svc, which the manifest does not declare or import"
+        ));
+    }
+
+    /// docs/adr/0211, D14, over an import (docs/adr/0220, D2): a holding run
+    /// gives no part of an imported model it refines another value than the
+    /// one its own manifest keeps it in by. Turns red if the parts of an
+    /// imported model are not read.
+    #[test]
+    fn a_holding_run_that_takes_a_part_out_of_an_imported_model_is_found() {
+        let f = Fixture::new();
+        f.write("M.cfg", &[("Part", "TRUE"), ("Bound", "FALSE")]);
+        let manifest = refining_an_import(&f);
+        let found = f.declared_importing(&manifest, &imported_model("Svc"));
+        assert_eq!(
+            found,
+            ["M.cfg: holds, with ['Bound'] taken out of Svc, which M refines"]
+        );
+    }
+
     /// docs/adr/0211, D14: what is refined may be a model with runs of its
     /// own. Turns red if the judge asks that it be abstract.
     #[test]
