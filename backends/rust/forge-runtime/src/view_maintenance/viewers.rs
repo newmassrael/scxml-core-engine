@@ -20,6 +20,7 @@
 //! lives, so no hold is taken for a later table's, and the crate keeps no
 //! global state to number its tables by.
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use core::fmt;
@@ -126,18 +127,19 @@ impl Viewers {
     /// time, which costs one evaluation of what it may read. Refused, the table
     /// as it was, where the viewer is not kept and `max_viewers` are.
     pub fn hold<V>(&mut self, viewer: Atom) -> Result<(ViewHold<V>, bool), ViewersFull> {
-        let first = match self.holds.get_mut(&viewer) {
-            Some(count) => {
-                *count += 1;
+        let kept = self.holds.len();
+        let first = match self.holds.entry(viewer.clone()) {
+            Entry::Occupied(mut count) => {
+                *count.get_mut() += 1;
                 false
             }
-            None if self.holds.len() >= self.max_viewers => {
+            Entry::Vacant(_) if kept >= self.max_viewers => {
                 return Err(ViewersFull {
                     max_viewers: self.max_viewers,
                 })
             }
-            None => {
-                self.holds.insert(viewer.clone(), 1);
+            Entry::Vacant(count) => {
+                count.insert(1);
                 true
             }
         };
