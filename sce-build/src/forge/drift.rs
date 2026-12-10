@@ -599,6 +599,18 @@ impl InputClosure {
         &self.seeds
     }
 
+    /// Every entry [`digest`](Self::digest) folds, in the order it folds
+    /// them: the key the entry is named by and the sha256 of its bytes. A key
+    /// is a file's path from the anchor, a standard document's library name,
+    /// or the canonical key `deploy.yaml`, the limits or the platform class
+    /// are folded under. What `sce-codegen source-hash` prints of the closure
+    /// (docs/adr/0218), so a reader sees which entry moved a digest.
+    pub fn members(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
+        self.entries
+            .iter()
+            .map(|(key, digest)| (key.as_path(), digest))
+    }
+
     /// Whether a document contributed, and not only `deploy.yaml` or the
     /// limits. A set form over a directory that holds no document has
     /// nothing to describe, and is refused by its caller.
