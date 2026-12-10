@@ -1381,7 +1381,13 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
    The walk goes on past an `<invoke>` it does not count, so a loop beside one is refused all the same.
 2. **The defect it found.** A handler of `error.execution` that counts its refusals by `+ 1` fails at the count's
    largest value and raises the event it takes, again each time it is taken: 89 documents of the tree held one, and
-   each now counts by `saturatingAdd`, which raises nothing.
+   each now counts by `saturatingAdd`, which raises nothing. That the statement fails alike each time does not bound
+   the loop, it is what makes it endless: the handler runs on the data it failed on and fails again, and the error is
+   taken from the internal queue before the macrostep can end. Two more were found when the branches that held them
+   were put together (`static_deployed_ledger.scxml` and C11's `static_seeded_list_call.scxml`), and count alike.
+   A site is read as raising only its own error: one that fails to compute raises `error.execution`, a `<send>`
+   either error of a send, so a handler of `error.communication` that counts by `+ 1` raises `error.execution` and
+   no loop.
 3. **Not judged, and named.** A construct the bound does not count leaves the state not judged: the machine is not
    refused for it, and `sce-codegen formal obligations` writes each statechart's `state_bound` (`proven` with its
    depth, `unbounded`, or `not-judged` with its cause), its listing a line `not judged: bounded (ADR 0169 D2.4)`
@@ -1411,7 +1417,8 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
 6. **Tests.** `sce-build/tests/a_machine_whose_state_has_no_bound_is_refused.rs` (a handler that counts by `+ 1`
    refused on every lane, the same by `saturatingAdd` generated); the tests of `internal_queue_bound.rs` (each loop
    refused, a chain through a condition, an eventless cycle and an `<invoke>` not judged, a loop beside an
-   `<invoke>` refused, a sce-static handler read as every lane reads it); the state bound of the tests of
+   `<invoke>` refused, a sce-static handler read as every lane reads it, a site raising its own error alone), and
+   no statechart of the static data model's fixtures holding a loop; the state bound of the tests of
    `sce-build/src/formal/obligations.rs`, the schema's causes held to the bound's; and
    `a_budget_over_a_macrostep_of_no_length_is_refused`, whose machine with no budget is now refused by its loop.
 
