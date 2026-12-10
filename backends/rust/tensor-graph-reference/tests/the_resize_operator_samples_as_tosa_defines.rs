@@ -403,30 +403,46 @@ fn every_element_a_resize_computes_is_within_its_bounds() {
         .collect();
     let shape = [1, 3, 4, 2];
     let domain = Bounds::within(ty(DType::I8, &shape), intervals).expect("a domain");
-    let cases: [([i64; 4], [i64; 2], [i64; 2], ResizeMode, [usize; 4]); 3] = [
-        (
-            [4, 2, 4, 2],
-            [-3, -1],
-            [1, 1],
-            ResizeMode::NearestNeighbor,
-            [1, 7, 8, 2],
-        ),
-        (
-            [2, 1, 3, 2],
-            [0, 0],
-            [0, 1],
-            ResizeMode::Bilinear,
-            [1, 5, 6, 2],
-        ),
-        (
-            [3, 2, 3, 2],
-            [-1, -1],
-            [1, 0],
-            ResizeMode::Bilinear,
-            [1, 5, 6, 2],
-        ),
+    /// One resize the bounds are held to: its attributes, its mode and the
+    /// shape it writes.
+    struct Case {
+        scale: [i64; 4],
+        offset: [i64; 2],
+        border: [i64; 2],
+        mode: ResizeMode,
+        output: [usize; 4],
+    }
+    let cases = [
+        Case {
+            scale: [4, 2, 4, 2],
+            offset: [-3, -1],
+            border: [1, 1],
+            mode: ResizeMode::NearestNeighbor,
+            output: [1, 7, 8, 2],
+        },
+        Case {
+            scale: [2, 1, 3, 2],
+            offset: [0, 0],
+            border: [0, 1],
+            mode: ResizeMode::Bilinear,
+            output: [1, 5, 6, 2],
+        },
+        Case {
+            scale: [3, 2, 3, 2],
+            offset: [-1, -1],
+            border: [1, 0],
+            mode: ResizeMode::Bilinear,
+            output: [1, 5, 6, 2],
+        },
     ];
-    for (scale, offset, border, mode, output) in cases {
+    for Case {
+        scale,
+        offset,
+        border,
+        mode,
+        output,
+    } in cases
+    {
         let (scale, offset, border) = (list(&scale), list(&offset), list(&border));
         let held =
             bounds::resize(&domain, &scale, &offset, &border, mode, &output).expect("bounds");

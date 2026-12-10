@@ -450,8 +450,9 @@ pub fn read_executors(path: &Path) -> Result<Executors, FormalError> {
 /// What a judge finds under an obligation's key.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found {
-    /// A judgment an executor attests, read as evidence.
-    Admitted(Judgment),
+    /// A judgment an executor attests, read as evidence. Boxed: a judgment
+    /// is many times the size of the reason a void record carries.
+    Admitted(Box<Judgment>),
     /// A record revoked, and why: the obligation has none.
     Void(String),
 }
@@ -551,7 +552,7 @@ pub fn admit(shown: &str, text: &str, key: &str, trust: &Executors) -> Result<Fo
             executor.reason.as_deref().unwrap_or_default()
         )));
     }
-    Ok(Found::Admitted(judgment))
+    Ok(Found::Admitted(Box::new(judgment)))
 }
 
 /// Where the record of `key` is kept in the integrator's namespace of
@@ -865,7 +866,7 @@ mod tests {
         let text = serde_json::to_string(&envelope).expect("JSON");
         assert_eq!(
             admit("r.json", &text, KEY, &trust()).expect("admitted"),
-            Found::Admitted(written.clone())
+            Found::Admitted(Box::new(written.clone()))
         );
         let mut changed = written.clone();
         changed.counts.insert("states".to_string(), 5);

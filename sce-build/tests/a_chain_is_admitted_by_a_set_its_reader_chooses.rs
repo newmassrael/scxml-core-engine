@@ -1301,7 +1301,9 @@ fn a_set_states_the_bodies_it_reads_by_codecs_of_their_own() {
         ADMITS,
         r#"<sce:known id="0x1" mandatory="true" body="zint_body"/>"#,
     ));
-    let bodies: Vec<(&str, Vec<(&str, u64, &str)>)> = m
+    /// A body a set reads: the chain, the identity and the codec it reads by.
+    type Body<'a> = (&'a str, u64, &'a str);
+    let bodies: Vec<(&str, Vec<Body<'_>>)> = m
         .admission_sets
         .iter()
         .map(|set| {

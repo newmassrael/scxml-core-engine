@@ -802,7 +802,7 @@ mod tests {
         tuples.push(tuple(("project", 10), "viewer", ("person", 7), ""));
         relations.apply(&[], &tuples, &mut work);
         let nested = tuple(("group", 1), "member", ("group", 2), "member");
-        let changes = relations.apply(&[nested.clone()], &[], &mut work);
+        let changes = relations.apply(core::slice::from_ref(&nested), &[], &mut work);
         // Ann leaves group 1; she still views 10 and 11 directly and by parent.
         assert!(changes.contains(&PairChange {
             relation: MEMBER,
@@ -854,7 +854,7 @@ mod tests {
         let mut work = ViewWork::default();
         relations.apply(&[], &board(), &mut work);
         let ban = tuple(("project", 11), "banned", ("person", 7), "");
-        let changes = relations.apply(&[], &[ban.clone()], &mut work);
+        let changes = relations.apply(&[], core::slice::from_ref(&ban), &mut work);
         assert!(!relations.holds(VIEWER, &Atom::Integer(11), &person(7)));
         assert!(changes.contains(&PairChange {
             relation: VIEWER,
@@ -893,7 +893,7 @@ mod tests {
             }
             relations.apply(&[], &tuples, &mut work);
             let before = work;
-            relations.apply(&[deleted.clone()], &[], &mut work);
+            relations.apply(core::slice::from_ref(&deleted), &[], &mut work);
             work.since(before)
         };
         assert_eq!(cost(0), cost(200));

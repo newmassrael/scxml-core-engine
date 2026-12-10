@@ -1637,15 +1637,17 @@ fn pad<'m>(
             .map(|(&lead, &step)| (-lead, step)),
     )?;
     let mut within = Vec::new();
-    for (dimension, (pair, &input_extent)) in padding.chunks_exact(2).zip(input.shape).enumerate() {
-        let lead = usize::try_from(pair[0]).map_err(|_| "a padding below 0".to_string())?;
-        if pair[0] == 0 && pair[1] == 0 {
+    let (pairs, _) = padding.as_chunks::<2>();
+    for (dimension, (&[before, after], &input_extent)) in pairs.iter().zip(input.shape).enumerate()
+    {
+        let lead = usize::try_from(before).map_err(|_| "a padding below 0".to_string())?;
+        if before == 0 && after == 0 {
             continue;
         }
         within.push(Within {
             index: coordinate(shape, size, dimension),
             least: (lead > 0).then_some(lead),
-            below: (pair[1] > 0).then_some(lead + input_extent),
+            below: (after > 0).then_some(lead + input_extent),
         });
     }
     let reads = BTreeSet::from([read]);

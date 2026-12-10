@@ -433,7 +433,7 @@ mod tests {
         let text = serde_json::to_string(&first).expect("JSON");
         match attestation::admit("record", &text, KEY, &trust).expect("an attested record") {
             Found::Admitted(read) => {
-                assert_eq!(read, made(4));
+                assert_eq!(*read, made(4));
                 assert_eq!(read.verdict, Verdict::Refuted);
             }
             Found::Void(why) => panic!("void: {why}"),
