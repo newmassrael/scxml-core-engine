@@ -53,7 +53,9 @@
    which no operation leaves 64 bits; each result fits the type it is
    written to, but where the operation keeps its low bits, which `wrap`
    takes as the two's complement of the type. #}
-{% macro wrap(held, v) %}((({{ v }}) and {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held]) xor {"i8": "128L", "i16": "32768L", "i32": "2147483648L"}[held]) - {"i8": "128L", "i16": "32768L", "i32": "2147483648L"}[held]{% endmacro %}
+{% macro mask(held) %}{{ {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held] }}{% endmacro %}
+{% macro half(held) %}{{ {"i8": "128L", "i16": "32768L", "i32": "2147483648L"}[held] }}{% endmacro %}
+{% macro wrap(held, v) %}((({{ v }}) and {{ mask(held) }}) xor {{ half(held) }}) - {{ half(held) }}{% endmacro %}
 {% macro elementwise(o, held) %}{% set n = o.name %}
 {%- if n == "sub" %}sce_a - sce_b
 {%- elif n == "maximum" %}if (sce_a > sce_b) sce_a else sce_b
@@ -69,8 +71,8 @@
 {%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
 {%- elif n == "mul" %}sce_a * sce_b
 {%- elif n == "arithmetic-right-shift" %}(sce_a shr sce_b.toInt()){% if o.round %} + (if (sce_b > 0L) (sce_a shr (sce_b - 1L).toInt()) and 1L else 0L){% endif %}
-{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a and " ~ {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held] ~ ") shl sce_b.toInt()") }}
-{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a and " ~ {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held] ~ ") shr sce_b.toInt()") }}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a and " ~ mask(held) ~ ") shl sce_b.toInt()") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a and " ~ mask(held) ~ ") shr sce_b.toInt()") }}
 {%- elif n == "equal" %}sce_a == sce_b
 {%- elif n == "greater" %}sce_a > sce_b
 {%- elif n == "greater-equal" %}sce_a >= sce_b

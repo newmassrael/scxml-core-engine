@@ -47,7 +47,9 @@
    which no operation leaves 64 bits, into `sce_r`; each result fits the
    type it is written to, but where the operation keeps its low bits, which
    `wrap` takes as the two's complement of the type. #}
-{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
+{% macro mask(held) %}{{ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] }}{% endmacro %}
+{% macro half(held) %}{{ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held] }}{% endmacro %}
+{% macro wrap(held, v) %}((({{ v }}) & {{ mask(held) }}) ^ {{ half(held) }}) - {{ half(held) }}{% endmacro %}
 {% macro clip(v, least, most) %}
 		if {{ v }} < {{ least }} {
 			{{ v }} = {{ least }}
@@ -168,9 +170,9 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 		}
 {% endif %}
 {% elif n == "logical-left-shift" %}
-		sce_r := {{ wrap(s.held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[s.held] ~ ") << sce_b") }}
+		sce_r := {{ wrap(s.held, "(sce_a & " ~ mask(s.held) ~ ") << sce_b") }}
 {% elif n == "logical-right-shift" %}
-		sce_r := {{ wrap(s.held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[s.held] ~ ") >> sce_b") }}
+		sce_r := {{ wrap(s.held, "(sce_a & " ~ mask(s.held) ~ ") >> sce_b") }}
 {% elif n == "equal" %}
 		sce_r := sce_a == sce_b
 {% elif n == "greater" %}

@@ -1046,6 +1046,55 @@ fn a_read_before_its_inputs_first_element_is_printed_by_every_lane() {
     assert!(unit.contains(" - 3]"), "{unit}");
 }
 
+/// What a template looks up by an element type, its mask and its half among
+/// them, is the value it finds, never the table it looks in: every lane
+/// writes every graph of the numerical harness with no table of types, and no
+/// lookup of one by `held`, left in its text. Red if a macro writes such a
+/// table outside `{{ }}`, as each lane's `wrap` did, which no compiler of
+/// the lane reads.
+#[test]
+fn no_lane_writes_a_table_of_types_into_a_graph() {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let leaked = [
+        r#"{"bool":"#,
+        r#"{"i8":"#,
+        r#"{"i16":"#,
+        r#"{"i32":"#,
+        r#"{"i64":"#,
+        "}[held]",
+        "}[s.held]",
+    ];
+    for graph in [
+        MLP,
+        ELEMENTWISE,
+        REDUCE_CAST,
+        TABLE,
+        LAYOUT,
+        SHAPE,
+        GATHER,
+        POOL,
+        CONV,
+        RESIZE,
+    ] {
+        let path = resource_dir().join(format!("{graph}.scxml"));
+        for language in codegen_matrix::TENSOR_GRAPH_BACKENDS.iter().copied() {
+            let output = sce_build::compile_forge_file(&path, language, &[], &options)
+                .unwrap_or_else(|e| panic!("{language:?} does not write {graph}: {e}"));
+            for (name, code) in &output.files {
+                for text in leaked {
+                    assert!(
+                        !code.contains(text),
+                        "{language:?} writes `{text}` into {graph} ({name:?}):\n{code}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A graph whose inputs take every value of their types is one function of
 /// arrays that cannot fail, and needs no runtime.
 #[test]
