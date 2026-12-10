@@ -132,7 +132,7 @@ FROM base
 ARG SWIFT_RELEASE
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
     mkdir -p /opt/swift \
-    && tar -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
+    && tar --no-same-owner -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
     && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null
 
 ENV PATH=/opt/swift/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
