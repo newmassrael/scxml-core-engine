@@ -289,6 +289,20 @@ fn documents() -> Vec<(&'static str, String)> {
                 r#"    <sce:return expr="stamped(page, stamp + 1)"/>"#,
             ),
         ),
+        (
+            "page_held_whole",
+            algorithm(
+                "page_held_whole",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:var name="held" type="optional&lt;record:Page&gt;" init="page"/>
+    <sce:if cond="held !== null">
+      <sce:return expr="held.value.count"/>
+    </sce:if>
+    <sce:return expr="0"/>"#,
+            ),
+        ),
     ]
 }
 
@@ -557,6 +571,27 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
     let text = c11("page_first_count");
     holds(&text, "sce_optional_record_WidePagePayload_t first;\n");
     holds(&text, "page_picked(page, &first);\n");
+    // Every other lane takes the value the call answers into the local.
+    let rust = generated("page_first_count", Language::Rust)
+        .unwrap_or_else(|why| panic!("Rust takes the call's optional record: {why}"));
+    holds(&rust, "page_picked(");
+}
+
+/// An optional record local starts absent or takes whole the optional record a
+/// call answers; a record put into it by name is written where the algorithm
+/// runs, never at its declaration, on every lane. Pinned by the `<sce:var>`
+/// arm of `narrowing::AlgorithmWalk::statement`
+/// (`sce-build/src/forge/narrowing.rs`).
+#[test]
+fn an_optional_record_local_takes_no_record_by_name_where_it_is_declared() {
+    for language in [Language::C11, Language::Rust] {
+        let why = generated("page_held_whole", language)
+            .expect_err("an optional record local starts absent or takes a call");
+        assert!(
+            why.contains("the initial value `page`") && why.contains("which starts absent"),
+            "{language:?}: the refusal names the initial value: {why}"
+        );
+    }
 }
 
 /// A call whose optional record is written where a place stands cannot stand

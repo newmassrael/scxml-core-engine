@@ -957,17 +957,20 @@ impl AlgorithmWalk<'_, '_> {
             } => {
                 // An optional record starts absent: a record is built by its
                 // `<sce:set>`s, which a local of this type has none of
-                // (docs/adr/0055, step 9).
+                // (docs/adr/0055, step 9). Or it takes whole the optional record
+                // the call of an algorithm answers, which the call writes where
+                // the local stands (docs/adr/0175, D11).
                 if sce_type
                     .optional_elem()
                     .is_some_and(|elem| elem.record_alias().is_some())
                     && !crate::forge::static_datamodel::is_null_literal(init)
+                    && !answers_an_optional_record(init, self.ctx)
                 {
                     let refusal = crate::forge::error::ExprError::UnsupportedConstruct {
                         construct: format!(
                             "the initial value `{}` of a local of type {}, which starts absent \
-                             (`init=\"null\"`): a record is put into it by name where the \
-                             algorithm runs",
+                             (`init=\"null\"`) or takes the optional record a call answers: \
+                             a record is put into it by name where the algorithm runs",
                             init.trim(),
                             sce_type.as_attr()
                         ),
@@ -1357,6 +1360,16 @@ impl AlgorithmWalk<'_, '_> {
         judge_narrowed_use(expr, &ctx, expected)
             .map_err(|refusal| ExpressionSite::new(expr, spelling).place(refusal))
     }
+}
+
+/// Whether `init` is the whole call of an algorithm that answers an optional
+/// record: the one value besides `null` an optional record local takes where
+/// it is declared (docs/adr/0175, D11). The schema the call answers is held to
+/// the local's by `optional_record_call`, as an assignment of the call is.
+fn answers_an_optional_record(init: &str, ctx: &TypeCtx<'_>) -> bool {
+    crate::forge::expr::whole_call_callee(init).is_some()
+        && crate::forge::expr::infer_expr_type(init, ctx)
+            .is_ok_and(|ty| ty == InferredType::Optional(OptionalElem::Record))
 }
 
 #[cfg(test)]
