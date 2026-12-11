@@ -25,7 +25,7 @@
 (*   BoundInBytes   a text's bound counts its UTF-8 bytes, else its code   *)
 (*                  points                                                 *)
 (***************************************************************************)
-EXTENDS Integers, Sequences, FiniteSets, Iteration, Apalache, Variants
+EXTENDS Integers, Sequences, FiniteSets, Iteration, Variants
 
 CONSTANTS
     \* @type: Bool;
