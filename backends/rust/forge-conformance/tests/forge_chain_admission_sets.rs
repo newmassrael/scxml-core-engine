@@ -140,7 +140,7 @@ const TARGET_UNMARKED: &[u8] = &[0x24, 0x03];
 const QOS: &[u8] = &[0x21, 0x05];
 
 /// A QoS entry marked mandatory, where its identity states it is not: an
-/// unknown mandatory entry.
+/// unknown mandatory entry, whose identity, whole, is 0x31.
 const QOS_MANDATORY: &[u8] = &[0x21 | MANDATORY, 0x05];
 
 /// The entries laid one after the other, the flag that another follows set on
@@ -657,7 +657,8 @@ struct MarkedVector {
 /// Turns red where `resolve_chain_admission` of `generator.rs` leaves the
 /// mark out of the identity's span or `AdmissionSpans::whole` out of the
 /// identity, where `ChainAdmit::identity` of the runtime's `chain.rs` clears
-/// it, or where `kept_fields` of `rust_view.rs` keeps an entry by the
+/// it or `ChainAdmit::admit` names a refused entry without the mark it bore,
+/// or where `kept_fields` of `rust_view.rs` keeps an entry by the
 /// identity as `<sce:known id>` states it rather than whole.
 #[test]
 fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
@@ -682,9 +683,9 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
         MarkedVector {
             note: "a QoS entry marked mandatory: an unknown mandatory entry",
             entries: &[QOS_MANDATORY, TARGET],
-            document: refused(0x21, true, Refusal::UnknownMandatory),
+            document: refused(0x31, true, Refusal::UnknownMandatory),
             lenient: read(&[0x34, 0x41]),
-            strict: refused(0x21, true, Refusal::UnknownMandatory),
+            strict: refused(0x31, true, Refusal::UnknownMandatory),
             kept: Some(0x24 | MANDATORY),
         },
         MarkedVector {
