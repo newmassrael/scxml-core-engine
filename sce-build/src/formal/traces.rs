@@ -4222,7 +4222,7 @@ mod tests {
         let (file, text) = &validated.extra[1];
         assert_eq!(file, "MTraceWitness.tla");
         for held in [
-            "\nEXTENDS MTrace\n",
+            "\nEXTENDS MTrace, Apalache\n",
             "\\* @type: Seq({traceCursor: Int, x: $pair});\n",
             "    [traceCursor |-> 1, x |-> <<0, \"a\">>],\n    \
              [traceCursor |-> 2, x |-> <<1, \"b\">>],\n    \

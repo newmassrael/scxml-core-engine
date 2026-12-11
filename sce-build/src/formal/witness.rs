@@ -169,8 +169,10 @@ pub fn module(
 \* and not kept. Apalache decides that each step TLC took is a step of
 \* TraceNext between the two states TLC printed, and chooses no state of its
 \* own (the validation of a violation witness: Beyer, Dangl, Dietsch,
-\* Heizmann and Stahlbauer, FSE 2015).
-EXTENDS {trace_module}
+\* Heizmann and Stahlbauer, FSE 2015). A function is written by Apalache's
+\* SetAsFun, so the module extends Apalache's module: the semantics reads no
+\* module of Apalache's but Variants, and a witness is Apalache's to read.
+EXTENDS {trace_module}, Apalache
 
 VARIABLE
     \* the place, from 1, of the state of the behaviour the module is at
@@ -284,10 +286,11 @@ mod tests {
     /// state before the trace module's predicates are evaluated. Turns red if
     /// a state is left out or written otherwise than Apalache reads it, if a
     /// variable is not held to the state at the place or the next one, if
-    /// the place does not start at 1 and advance by one, or if the trace
+    /// the place does not start at 1 and advance by one, if the trace
     /// module's `TraceInit` or `TraceNext` is not taken, or is taken after
     /// the states are given, where a state would be Apalache's assignment of
-    /// a variable the model assigns (an `UNCHANGED` among them).
+    /// a variable the model assigns (an `UNCHANGED` among them), or if the
+    /// module does not extend Apalache's, whose `SetAsFun` writes a function.
     #[test]
     fn a_witness_holds_the_run_to_each_state_tlc_printed() {
         let behaviour = ending(vec![
@@ -298,7 +301,7 @@ mod tests {
         assert_eq!(name, "MTraceWitness");
         for held in [
             "---- MODULE MTraceWitness ----\n",
-            "\nEXTENDS MTrace\n",
+            "\nEXTENDS MTrace, Apalache\n",
             "    \\* @type: Int;\n    witnessAt\n",
             "\\* @type: Seq({n: Int, e: $ev});\nWitnessStates == <<\n    \
              [n |-> 0, e |-> Variant(\"Go\", UNIT)],\n    \
