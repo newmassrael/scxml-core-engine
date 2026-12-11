@@ -58,6 +58,14 @@
  * which the type describes to it through the layout it is started with
  * (`sce_map_layout_t`).
  *
+ * A function that takes a key by type takes a key as narrow as a word, a number, a `bool`
+ * or a value of an enum, as it is. The type of a key as wide as its bound, a text, a byte
+ * string or a record, is declared by the macro of its shape that says `WIDE_KEY`
+ * (`SCE_MAP_WIDE_KEY_DECLARE`, `SCE_MAP_NESTED_WIDE_KEY_DECLARE`,
+ * `SCE_MAP_HOLDING_WIDE_KEY_DECLARE`, `SCE_SET_WIDE_KEY_DECLARE`), whose functions take a
+ * pointer to the key, lent for the call (docs/adr/0175, D11), so that no copy of the key's
+ * bound stands in the frame of the caller or of the function.
+ *
  * A map may hold a map or a set as its value (docs/adr/0108, D12), declared with
  * `SCE_MAP_NESTED_DECLARE`: each such value is a started map, written where it stands
  * (`sce_map_value_mut`, `prefix##_put_entry`) and never copied through a frame, and the
@@ -1424,8 +1432,9 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * its core, the runs it was lent and the value a read at an absent key gives, and no slot,
  * its slots `prefix##_lent_slot_t` in the host's run, each keeping its generation (D2). Each
  * is walked in the order of the comparison `BEFORE` (docs/adr/0207, D1), or, for NULL, in
- * the order its keys were first put. */
-#define SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                   \
+ * the order its keys were first put. Each function that takes a key by type takes it as
+ * `KEY_PARAM` and reaches its bytes at `KEY_AT`. */
+#define SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                                \
     SCE_STATIC_ASSERT((B) >= 1u && (B) <= 0x7fffffffu, "a map's bound is at least 1 and twice it 32 bits");            \
     typedef struct {                                                                                                   \
         sce_map_links_t links;                                                                                         \
@@ -1487,11 +1496,11 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
     static inline V *prefix##_value_mut(prefix##_t *map, const void *key, sce_map_feed_fn feed) {                      \
         return (V *)sce_map_value_mut(map, key, feed);                                                                 \
     }                                                                                                                  \
-    static inline sce_map_remove_outcome_t prefix##_remove(prefix##_t *map, K key) {                                   \
-        return sce_map_remove(map, &key, NULL);                                                                        \
+    static inline sce_map_remove_outcome_t prefix##_remove(prefix##_t *map, KEY_PARAM) {                               \
+        return sce_map_remove(map, KEY_AT, NULL);                                                                      \
     }                                                                                                                  \
-    static inline sce_map_remove_outcome_t prefix##_lent_remove(prefix##_lent_t *map, K key) {                         \
-        return sce_map_remove(map, &key, NULL);                                                                        \
+    static inline sce_map_remove_outcome_t prefix##_lent_remove(prefix##_lent_t *map, KEY_PARAM) {                     \
+        return sce_map_remove(map, KEY_AT, NULL);                                                                      \
     }                                                                                                                  \
     static inline prefix##_view_t prefix##_view(const prefix##_t *map) {                                               \
         prefix##_view_t view;                                                                                          \
@@ -1548,33 +1557,44 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * absent key takes its place by the comparison, and no other operation calls it (D4). A
  * `BEFORE` of NULL is the order the keys were first put. */
 #define SCE_MAP_ORDERED_DECLARE(prefix, K, V, B, FEED, BEFORE)                                                         \
-    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                       \
+    SCE_MAP_ORDERED_DECLARE_(prefix, K, V, B, FEED, BEFORE, K key, &key)
+
+/* `SCE_MAP_ORDERED_DECLARE` of a key as wide as its bound, a text, a byte string or a record,
+ * which each function that takes a key by type takes by a pointer to it, lent for the call
+ * (docs/adr/0175, D11). A `BEFORE` of NULL is the order the keys were first put. */
+#define SCE_MAP_WIDE_KEY_DECLARE(prefix, K, V, B, FEED, BEFORE)                                                        \
+    SCE_MAP_ORDERED_DECLARE_(prefix, K, V, B, FEED, BEFORE, const K *key, key)
+
+/* What `SCE_MAP_ORDERED_DECLARE` and `SCE_MAP_WIDE_KEY_DECLARE` declare, each function that
+ * takes a key by type taking it as `KEY_PARAM` and reaching its bytes at `KEY_AT`. */
+#define SCE_MAP_ORDERED_DECLARE_(prefix, K, V, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                     \
+    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                                    \
     SCE_MAP_LENT_INIT_(prefix, (void)0)                                                                                \
     static inline void prefix##_start(prefix##_t *map, sce_map_seed_t seed) {                                          \
         sce_map_start(map, prefix##_layout(), seed);                                                                   \
     }                                                                                                                  \
-    static inline sce_map_put_outcome_t prefix##_put(prefix##_t *map, K key, V value) {                                \
-        return sce_map_put(map, &key, sizeof(K), &value, sizeof(V));                                                   \
+    static inline sce_map_put_outcome_t prefix##_put(prefix##_t *map, KEY_PARAM, V value) {                            \
+        return sce_map_put(map, KEY_AT, sizeof(K), &value, sizeof(V));                                                 \
     }                                                                                                                  \
     /* `sce_map_put_entry` of a key of `K`: the zero value of the key, to be written in place,                         \
      * or NULL when the map is full. */                                                                                \
-    static inline V *prefix##_put_entry(prefix##_t *map, K key, sce_map_put_outcome_t *outcome) {                      \
-        return (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                                  \
+    static inline V *prefix##_put_entry(prefix##_t *map, KEY_PARAM, sce_map_put_outcome_t *outcome) {                  \
+        return (V *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                                                \
     }                                                                                                                  \
     /* `sce_map_assign` of a map of this type: what a map of maps of this type takes a value by. */                    \
     static inline void prefix##_assign(prefix##_t *to, const prefix##_t *from) {                                       \
         sce_map_assign(to, from);                                                                                      \
     }                                                                                                                  \
-    static inline sce_map_put_outcome_t prefix##_lent_put(prefix##_lent_t *map, K key, V value) {                      \
-        return sce_map_put(map, &key, sizeof(K), &value, sizeof(V));                                                   \
+    static inline sce_map_put_outcome_t prefix##_lent_put(prefix##_lent_t *map, KEY_PARAM, V value) {                  \
+        return sce_map_put(map, KEY_AT, sizeof(K), &value, sizeof(V));                                                 \
     }                                                                                                                  \
     /* `sce_map_put_slot` of a key of `K` and a value of `V`. */                                                       \
-    static inline sce_map_put_outcome_t prefix##_lent_put_slot(prefix##_lent_t *map, K key, V value,                   \
+    static inline sce_map_put_outcome_t prefix##_lent_put_slot(prefix##_lent_t *map, KEY_PARAM, V value,               \
                                                                sce_map_slot_t *slot) {                                 \
-        return sce_map_put_slot(map, &key, sizeof(K), &value, sizeof(V), slot);                                        \
+        return sce_map_put_slot(map, KEY_AT, sizeof(K), &value, sizeof(V), slot);                                      \
     }                                                                                                                  \
-    static inline V *prefix##_lent_put_entry(prefix##_lent_t *map, K key, sce_map_put_outcome_t *outcome) {            \
-        return (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                                  \
+    static inline V *prefix##_lent_put_entry(prefix##_lent_t *map, KEY_PARAM, sce_map_put_outcome_t *outcome) {        \
+        return (V *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                                                \
     }
 
 /* The type `prefix##_t` of a map of at most `B` entries, each a key of `K` and a value of
@@ -1595,7 +1615,17 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * keys (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map of other values; the
  * order of each value is its own type's. */
 #define SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, BEFORE)                                              \
-    SCE_MAP_TYPE_(prefix, K, INNER##_t, B, FEED, BEFORE)                                                               \
+    SCE_MAP_NESTED_ORDERED_DECLARE_(prefix, K, INNER, B, FEED, BEFORE, K key, &key)
+
+/* `SCE_MAP_NESTED_ORDERED_DECLARE` of a key as wide as its bound, taken by a pointer to it,
+ * as `SCE_MAP_WIDE_KEY_DECLARE` takes one. */
+#define SCE_MAP_NESTED_WIDE_KEY_DECLARE(prefix, K, INNER, B, FEED, BEFORE)                                             \
+    SCE_MAP_NESTED_ORDERED_DECLARE_(prefix, K, INNER, B, FEED, BEFORE, const K *key, key)
+
+/* What `SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_MAP_NESTED_WIDE_KEY_DECLARE` declare, a key
+ * taken as `KEY_PARAM` and reached at `KEY_AT`. */
+#define SCE_MAP_NESTED_ORDERED_DECLARE_(prefix, K, INNER, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                          \
+    SCE_MAP_TYPE_(prefix, K, INNER##_t, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                            \
     SCE_MAP_LENT_INIT_(prefix, INNER##_start(&map->absent, sce_map_seed_of_inner(seed)))                               \
     /* The empty map, the value a read at an absent key gives started empty under the seed                             \
      * drawn from `seed`. */                                                                                           \
@@ -1605,16 +1635,17 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
     }                                                                                                                  \
     /* `sce_map_put_entry` of a key of `K`: the value of the key started empty under the seed                          \
      * drawn from the map's, to be written in place, or NULL when the map is full. */                                  \
-    static inline INNER##_t *prefix##_put_entry(prefix##_t *map, K key, sce_map_put_outcome_t *outcome) {              \
-        INNER##_t *value = (INNER##_t *)sce_map_put_entry(map, &key, sizeof(K), outcome);                              \
+    static inline INNER##_t *prefix##_put_entry(prefix##_t *map, KEY_PARAM, sce_map_put_outcome_t *outcome) {          \
+        INNER##_t *value = (INNER##_t *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                            \
         if (value != NULL) {                                                                                           \
             INNER##_start(value, sce_map_seed_of_inner(map->core.seed));                                               \
         }                                                                                                              \
         return value;                                                                                                  \
     }                                                                                                                  \
     /* `prefix##_put_entry` of the lent map of this type. */                                                           \
-    static inline INNER##_t *prefix##_lent_put_entry(prefix##_lent_t *map, K key, sce_map_put_outcome_t *outcome) {    \
-        INNER##_t *value = (INNER##_t *)sce_map_put_entry(map, &key, sizeof(K), outcome);                              \
+    static inline INNER##_t *prefix##_lent_put_entry(prefix##_lent_t *map, KEY_PARAM,                                  \
+                                                     sce_map_put_outcome_t *outcome) {                                 \
+        INNER##_t *value = (INNER##_t *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                            \
         if (value != NULL) {                                                                                           \
             INNER##_start(value, sce_map_seed_of_inner(map->core.seed));                                               \
         }                                                                                                              \
@@ -1660,7 +1691,17 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * keys (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map of other values; the
  * order of each map and set a record holds is its own type's. */
 #define SCE_MAP_HOLDING_ORDERED_DECLARE(prefix, K, V, B, FEED, START, BEFORE)                                          \
-    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                       \
+    SCE_MAP_HOLDING_ORDERED_DECLARE_(prefix, K, V, B, FEED, START, BEFORE, K key, &key)
+
+/* `SCE_MAP_HOLDING_ORDERED_DECLARE` of a key as wide as its bound, taken by a pointer to it,
+ * as `SCE_MAP_WIDE_KEY_DECLARE` takes one. */
+#define SCE_MAP_HOLDING_WIDE_KEY_DECLARE(prefix, K, V, B, FEED, START, BEFORE)                                         \
+    SCE_MAP_HOLDING_ORDERED_DECLARE_(prefix, K, V, B, FEED, START, BEFORE, const K *key, key)
+
+/* What `SCE_MAP_HOLDING_ORDERED_DECLARE` and `SCE_MAP_HOLDING_WIDE_KEY_DECLARE` declare, a key
+ * taken as `KEY_PARAM` and reached at `KEY_AT`. */
+#define SCE_MAP_HOLDING_ORDERED_DECLARE_(prefix, K, V, B, FEED, START, BEFORE, KEY_PARAM, KEY_AT)                      \
+    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                                    \
     SCE_MAP_LENT_INIT_(prefix, START(&map->absent, sce_map_seed_of_inner(seed)))                                       \
     /* The empty map, each map of the record a read at an absent key gives started empty under                         \
      * a seed drawn from `seed`. */                                                                                    \
@@ -1671,16 +1712,16 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
     /* `sce_map_put_entry` of a key of `K`: the record of the key zero but for its maps, each                          \
      * started empty under a seed drawn from the map's, to be written in place, or NULL when the                       \
      * map is full. */                                                                                                 \
-    static inline V *prefix##_put_entry(prefix##_t *map, K key, sce_map_put_outcome_t *outcome) {                      \
-        V *value = (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                              \
+    static inline V *prefix##_put_entry(prefix##_t *map, KEY_PARAM, sce_map_put_outcome_t *outcome) {                  \
+        V *value = (V *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                                            \
         if (value != NULL) {                                                                                           \
             START(value, sce_map_seed_of_inner(map->core.seed));                                                       \
         }                                                                                                              \
         return value;                                                                                                  \
     }                                                                                                                  \
     /* `prefix##_put_entry` of the lent map of this type. */                                                           \
-    static inline V *prefix##_lent_put_entry(prefix##_lent_t *map, K key, sce_map_put_outcome_t *outcome) {            \
-        V *value = (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                              \
+    static inline V *prefix##_lent_put_entry(prefix##_lent_t *map, KEY_PARAM, sce_map_put_outcome_t *outcome) {        \
+        V *value = (V *)sce_map_put_entry(map, KEY_AT, sizeof(K), outcome);                                            \
         if (value != NULL) {                                                                                           \
             START(value, sce_map_seed_of_inner(map->core.seed));                                                       \
         }                                                                                                              \
@@ -1699,6 +1740,16 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
 /* `SCE_SET_DECLARE` of a set walked in the order of the comparison `BEFORE` of its keys
  * (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map. */
 #define SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, BEFORE)                                                            \
+    SCE_SET_ORDERED_DECLARE_(prefix, K, B, FEED, BEFORE, K key, &key)
+
+/* `SCE_SET_ORDERED_DECLARE` of a key as wide as its bound, taken by a pointer to it, as
+ * `SCE_MAP_WIDE_KEY_DECLARE` takes one. */
+#define SCE_SET_WIDE_KEY_DECLARE(prefix, K, B, FEED, BEFORE)                                                           \
+    SCE_SET_ORDERED_DECLARE_(prefix, K, B, FEED, BEFORE, const K *key, key)
+
+/* What `SCE_SET_ORDERED_DECLARE` and `SCE_SET_WIDE_KEY_DECLARE` declare, a key taken as
+ * `KEY_PARAM` and reached at `KEY_AT`. */
+#define SCE_SET_ORDERED_DECLARE_(prefix, K, B, FEED, BEFORE, KEY_PARAM, KEY_AT)                                        \
     SCE_STATIC_ASSERT((B) >= 1u && (B) <= 0x7fffffffu, "a set's bound is at least 1 and twice it 32 bits");            \
     typedef struct {                                                                                                   \
         sce_map_links_t links;                                                                                         \
@@ -1753,21 +1804,22 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
     static inline void prefix##_assign(prefix##_t *to, const prefix##_t *from) {                                       \
         sce_map_assign(to, from);                                                                                      \
     }                                                                                                                  \
-    static inline sce_map_put_outcome_t prefix##_put(prefix##_t *map, K key) {                                         \
-        return sce_map_put(map, &key, sizeof(K), NULL, 0u);                                                            \
+    static inline sce_map_put_outcome_t prefix##_put(prefix##_t *map, KEY_PARAM) {                                     \
+        return sce_map_put(map, KEY_AT, sizeof(K), NULL, 0u);                                                          \
     }                                                                                                                  \
-    static inline sce_map_remove_outcome_t prefix##_remove(prefix##_t *map, K key) {                                   \
-        return sce_map_remove(map, &key, NULL);                                                                        \
+    static inline sce_map_remove_outcome_t prefix##_remove(prefix##_t *map, KEY_PARAM) {                               \
+        return sce_map_remove(map, KEY_AT, NULL);                                                                      \
     }                                                                                                                  \
-    static inline sce_map_put_outcome_t prefix##_lent_put(prefix##_lent_t *map, K key) {                               \
-        return sce_map_put(map, &key, sizeof(K), NULL, 0u);                                                            \
+    static inline sce_map_put_outcome_t prefix##_lent_put(prefix##_lent_t *map, KEY_PARAM) {                           \
+        return sce_map_put(map, KEY_AT, sizeof(K), NULL, 0u);                                                          \
     }                                                                                                                  \
     /* `sce_map_put_slot` of a key of `K`. */                                                                          \
-    static inline sce_map_put_outcome_t prefix##_lent_put_slot(prefix##_lent_t *map, K key, sce_map_slot_t *slot) {    \
-        return sce_map_put_slot(map, &key, sizeof(K), NULL, 0u, slot);                                                 \
+    static inline sce_map_put_outcome_t prefix##_lent_put_slot(prefix##_lent_t *map, KEY_PARAM,                        \
+                                                               sce_map_slot_t *slot) {                                 \
+        return sce_map_put_slot(map, KEY_AT, sizeof(K), NULL, 0u, slot);                                               \
     }                                                                                                                  \
-    static inline sce_map_remove_outcome_t prefix##_lent_remove(prefix##_lent_t *map, K key) {                         \
-        return sce_map_remove(map, &key, NULL);                                                                        \
+    static inline sce_map_remove_outcome_t prefix##_lent_remove(prefix##_lent_t *map, KEY_PARAM) {                     \
+        return sce_map_remove(map, KEY_AT, NULL);                                                                      \
     }                                                                                                                  \
     static inline prefix##_view_t prefix##_view(const prefix##_t *map) {                                               \
         prefix##_view_t view;                                                                                          \

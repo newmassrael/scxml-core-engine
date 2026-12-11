@@ -134,6 +134,13 @@ SCE_MAP_NESTED_ORDERED_DECLARE(sorted_peers_map, uint8_t, sorted_peer_set, 3u, s
 SCE_MAP_HOLDING_ORDERED_DECLARE(sorted_hat_map, uint16_t, hat_t, 3u, sce_map_key_uint16, hat_start_maps,
                                 uint16_descending)
 
+// docs/adr/0175, D11: the types of keys as wide as their bounds, whose functions take a pointer
+// to the key, in each shape a map is declared in.
+SCE_MAP_WIDE_KEY_DECLARE(lent_key_map, sce_static_string_8_t, uint8_t, 4u, sce_map_key_text, NULL)
+SCE_SET_WIDE_KEY_DECLARE(lent_key_set, sce_static_string_8_t, 3u, sce_map_key_text, text_ascending)
+SCE_MAP_NESTED_WIDE_KEY_DECLARE(lent_key_peers_map, pair_t, peer_set, 2u, pair_map_key, NULL)
+SCE_MAP_HOLDING_WIDE_KEY_DECLARE(lent_key_hat_map, pair_t, hat_t, 2u, pair_map_key, hat_start_maps, NULL)
+
 static int failures = 0;
 
 static void expect(bool holds, const char *what) {
@@ -1794,6 +1801,70 @@ static void a_search_made_once_answers_what_a_search_made_each_time_answers(void
     expect(kept, "a search made once answers what a search made each time answers, in every storage");
 }
 
+// docs/adr/0175, D11: a map whose type takes its key by a pointer to it finds, replaces and
+// removes the key a map that takes it by value would, in every shape, and keeps nothing of the
+// pointer: the key the caller lent is written over after the put and the map still holds what
+// it was put.
+static void a_wide_key_lent_by_a_pointer_is_held_as_a_key_by_value_is(void) {
+    static lent_key_map_t map;
+    static lent_key_set_t set;
+    static lent_key_peers_map_t peers;
+    static lent_key_hat_map_t hats;
+    lent_key_map_start(&map, SEED);
+    lent_key_set_start(&set, SEED);
+    lent_key_peers_map_start(&peers, SEED);
+    lent_key_hat_map_start(&hats, SEED);
+    sce_static_string_8_t key = word8("red");
+    expect(lent_key_map_put(&map, &key, 1u) == SCE_MAP_PUT_INSERTED, "red is inserted");
+    key = word8("blue");
+    expect(lent_key_map_put(&map, &key, 2u) == SCE_MAP_PUT_INSERTED, "blue is inserted");
+    key = word8("red");
+    expect(lent_key_map_put(&map, &key, 3u) == SCE_MAP_PUT_REPLACED, "red again is replaced");
+    key = word8("green");
+    sce_map_put_outcome_t outcome = SCE_MAP_PUT_FULL;
+    uint8_t *entry = lent_key_map_put_entry(&map, &key, &outcome);
+    expect(entry != NULL && *entry == 0u && outcome == SCE_MAP_PUT_INSERTED, "green is put as its zero value");
+    if (entry != NULL) {
+        *entry = 4u;
+    }
+    key = word8("stale");
+    const sce_map_found_t red = sce_map_lookup(&map, SCE_MAP_KEY_TEXT("red"), sce_map_key_text_at);
+    const sce_map_found_t green = sce_map_lookup(&map, SCE_MAP_KEY_TEXT("green"), sce_map_key_text_at);
+    expect(red.found && *(const uint8_t *)red.value == 3u, "red holds 3 after the lent key is written over");
+    expect(green.found && *(const uint8_t *)green.value == 4u, "green holds what was written in place");
+    key = word8("blue");
+    expect(lent_key_map_remove(&map, &key) == SCE_MAP_REMOVE_REMOVED, "blue is removed");
+    expect(lent_key_map_remove(&map, &key) == SCE_MAP_REMOVE_ABSENT, "blue again is absent");
+    expect(sce_map_count(&map) == 2u, "red and green are held");
+
+    key = word8("b");
+    expect(lent_key_set_put(&set, &key) == SCE_MAP_PUT_INSERTED, "b is put into the set");
+    key = word8("a");
+    expect(lent_key_set_put(&set, &key) == SCE_MAP_PUT_INSERTED, "a is put into the set");
+    expect(lent_key_set_put(&set, &key) == SCE_MAP_PUT_REPLACED, "a again is held already");
+    const uint32_t first = sce_map_first(&set);
+    expect(first != SCE_MAP_NO_ENTRY &&
+               strcmp(((const sce_static_string_8_t *)sce_map_key_at(&set, first))->data, "a") == 0,
+           "the set is walked in the order of its comparison");
+    expect(lent_key_set_remove(&set, &key) == SCE_MAP_REMOVE_REMOVED && sce_map_count(&set) == 1u,
+           "a is removed from the set");
+
+    const pair_t one = {1u, 0u};
+    peer_set_t *inner = lent_key_peers_map_put_entry(&peers, &one, &outcome);
+    expect(inner != NULL && outcome == SCE_MAP_PUT_INSERTED && sce_map_count(inner) == 0u,
+           "the set at a record key is started empty");
+    if (inner != NULL) {
+        expect(peer_set_put(inner, 7u) == SCE_MAP_PUT_INSERTED, "the inner set takes 7");
+    }
+    expect(sce_map_holds(&peers, &one, NULL) && lent_key_peers_map_remove(&peers, &one) == SCE_MAP_REMOVE_REMOVED,
+           "the record key is found and removed");
+
+    hat_t *hat = lent_key_hat_map_put_entry(&hats, &one, &outcome);
+    expect(hat != NULL && outcome == SCE_MAP_PUT_INSERTED && hat->peers.core.layout == peer_set_layout(),
+           "the record at a record key holds started maps");
+    expect(lent_key_hat_map_remove(&hats, &one) == SCE_MAP_REMOVE_REMOVED, "the record key is removed");
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -1828,6 +1899,7 @@ int main(void) {
     an_ordered_map_of_records_that_hold_maps_orders_and_starts_them();
     a_lent_ordered_map_keeps_its_positions_past_a_retired_slot();
     a_search_made_once_answers_what_a_search_made_each_time_answers();
+    a_wide_key_lent_by_a_pointer_is_held_as_a_key_by_value_is();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
