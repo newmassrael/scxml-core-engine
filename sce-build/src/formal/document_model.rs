@@ -6038,7 +6038,7 @@ impl<'m> Writer<'m> {
                         CHILD_HANDED,
                     ),
                     (info.common.autoforward, CHILD_FORWARDED),
-                    (!info.finalize_content.trim().is_empty(), CHILD_FINALIZED),
+                    (info.finalizes(), CHILD_FINALIZED),
                     (
                         self.children.iter().any(|child| child.id == base.invoke_id),
                         CHILD_TWICE,
@@ -21253,7 +21253,7 @@ topology:
     /// it did not read as a document of this data model, an id two
     /// `<invoke>`s write, and any `<finalize>` of this data model, so those
     /// three are made here on a parsed document. Turns red if any of them is
-    /// held as a child.
+    /// held as a child, or a `<finalize>` is read by its script text alone.
     #[test]
     fn each_part_of_an_invoke_the_composition_does_not_hold_is_refused_by_name() {
         let invoke = r#"<invoke id="kid" type="scxml" src="child.scxml"/>"#;
@@ -21321,6 +21321,26 @@ topology:
         assert!(
             refuses(&found, Construct::ChildInvoke(CHILD_FINALIZED)),
             "{CHILD_FINALIZED}: {found:#?}"
+        );
+        // A body that holds an element its script has no statement for has an
+        // empty script, and is a `<finalize>` all the same.
+        let mut raising = static_fixture(INVOKER);
+        if let Invoke::Scxml(info) = &mut raising
+            .states
+            .get_mut("busy")
+            .expect("the state busy")
+            .invokes[0]
+        {
+            info.finalize_actions.push(crate::model::Action {
+                action_type: "raise".to_string(),
+                event: "back".to_string(),
+                ..crate::model::Action::default()
+            });
+        }
+        let found = refused(&raising, composing());
+        assert!(
+            refuses(&found, Construct::ChildInvoke(CHILD_FINALIZED)),
+            "{CHILD_FINALIZED}, a body with no script: {found:#?}"
         );
     }
 

@@ -1142,7 +1142,7 @@ impl<'m> Flows<'m> {
         }
         let (texts, namelist, autoforward): (Vec<&str>, &str, bool) = match invoke {
             Invoke::Scxml(info) => {
-                if !info.finalize_content.trim().is_empty() {
+                if info.finalizes() {
                     self.refuse(
                         format!("the <finalize> of {statement}"),
                         base.source_location.clone(),
@@ -1465,6 +1465,31 @@ mod tests {
         flows.block(std::slice::from_ref(&script), &[], &ctx());
         let (what, _) = flows.refused.expect("a script is refused");
         assert_eq!(what, "the statement 'script' in the <onentry> of state 's'");
+    }
+
+    /// An `<invoke>` whose `<finalize>` does anything is refused by name, a
+    /// body whose script is empty included: one that raises has no script,
+    /// and is a body all the same. Red if the invoke is read by the script text
+    /// of its `<finalize>` alone.
+    #[test]
+    fn an_invoke_whose_finalize_raises_is_refused_by_name() {
+        let model = SCXMLModel::default();
+        let mut flows = Flows::new(&model);
+        let mut info = crate::model::ScxmlInvokeInfo {
+            finalize_actions: vec![Action {
+                action_type: "raise".to_string(),
+                event: "back".to_string(),
+                ..Action::default()
+            }],
+            ..crate::model::ScxmlInvokeInfo::default()
+        };
+        info.common.base.invoke_id = "kid".to_string();
+        flows.invoke("s", &Invoke::Scxml(info));
+        let (what, _) = flows.refused.expect("the finalize is refused");
+        assert_eq!(
+            what,
+            "the <finalize> of the <invoke> 'kid' of state 's', which starts a session"
+        );
     }
 
     /// A read of the event's data is a read of the field under each
