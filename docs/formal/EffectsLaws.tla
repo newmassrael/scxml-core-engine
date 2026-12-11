@@ -106,8 +106,9 @@ MadeOf(n, t) == [mark |-> n, delay |-> t]
 \* made as one to a queue is, in the one list of the sends pending, and is
 \* told apart by the output it tells when due; and a delay is read
 \* as a whole number of units no more than a horizon, of seconds and of
-\* milliseconds, its case, its spaces and the digits of a fraction past
-\* the third as every lane reads them, and as none past the horizon; the
+\* milliseconds, its case and its spaces as every lane reads them, to the
+\* microsecond, so as none where it is no whole number of units, a part of
+\* a millisecond included, and as none past the horizon; the
 \* delay a clock reads of a mark is that of the last send made under it,
 \* and none of a mark no send was made under; and a delay's whole
 \* milliseconds drop the part of one, and are one past a cap beyond it.
@@ -185,8 +186,9 @@ TimerContract ==
        /\ DelayIn(<<49, 46, 53, 115>>, 1000, 5) = -1
        /\ DelayIn(<<49, 46, 53, 115>>, 500, 5) = 3
        /\ DelayIn(<<46, 53, 115>>, 500, 5) = 1
-       /\ DelayIn(<<49, 46, 53, 109, 115>>, 1, 5) = 1
-       /\ DelayIn(<<49, 46, 50, 51, 52, 53, 115>>, 1, 2000) = 1234
+       /\ DelayIn(<<49, 46, 53, 109, 115>>, 1, 5) = -1
+       /\ DelayIn(<<49, 46, 50, 51, 52, 53, 115>>, 1, 2000) = -1
+       /\ DelayIn(<<49, 46, 50, 51, 52, 115>>, 1, 2000) = 1234
        /\ DelayIn(<<32, 50, 83, 32>>, 1000, 5) = 2
        /\ DelayIn(<<50, 77, 83>>, 1, 5) = 2
        /\ DelayIn(Nines \o <<115>>, 1000, 3) = -1
