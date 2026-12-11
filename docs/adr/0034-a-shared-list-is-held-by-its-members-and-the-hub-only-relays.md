@@ -1,6 +1,8 @@
 # ADR 0034 - A shared list is held by its members, and the hub only relays
 
-- Status: Proposed (decisions taken 2026-10-17; Accepted when stage 2 lands)
+- Status: Accepted (2026-10-17), with stage 3 (`c08bf25b633`), as section "Status of the plan" says. The decisions
+  were taken on 2026-10-17 on the owner's word of that day, which asked for the design that is longest-lived and
+  correct for production and left the choices to be made (section "Decisions").
 - Date: 2026-10-17
 - Scope: the shared to-do list and every list built like it (`todo_peer`), `sce-rust-trust`,
   the Mesh endpoint seams, a relay service, the host features that carry keys
