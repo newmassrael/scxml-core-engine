@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: eaf463f4dc2a359dc396a3520e8aa0bdef2ab1f4a9d78a42f2f30cf0bc44d930
+// source-hash: e6f70588fde713b95402b00df08f62ed7f8ca5ca9c6f67f685dbc636b49b1de2
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -3275,6 +3275,34 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleArray(testCase.member("expected")).map { try oracleInteger($0, as: Int32.self) }
         #expect(returned == expected, "algorithm_list_call_whole")
+    }}
+
+// MARK: - algorithm: algorithm_code_bits
+
+@Test func algorithmCodeBitsMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_code_bits") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { try oracleText($0) }
+        let arg1 = try oracleArray(args[1]).map { try oracleText($0) }
+        let outcome = Result { try AlgorithmCodeBits.algorithmCodeBits(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_code_bits")
+            case .failure(let error):
+                Issue.record("algorithm_code_bits: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_code_bits: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_code_bits: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleArray(testCase.member("expected")).map { try oracleInteger($0, as: UInt64.self) }
+        #expect(returned == expected, "algorithm_code_bits")
     }}
 
 // MARK: - algorithm: algorithm_crc16
