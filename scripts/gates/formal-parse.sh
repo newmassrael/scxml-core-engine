@@ -9,8 +9,11 @@
 # run of that gate reads it: the modules beside the manifest and the semantics
 # the judge carries, staged together, each read alone with the pinned Java
 # runtime and the pinned TLC, and the pinned Apalache's standard modules beside
-# them where a module extends one. Then the modules the properties judge writes
-# of each pair of documents of sce-build/tests/fixtures/formal_properties that
+# them where a module extends one. A lemma module of a theorem is not read
+# here: no run of TLC reads it, it extends the library of the TLAPS that proves
+# it, which TLC's SANY does not hold, and formal-theorems reads it with that
+# library (docs/adr/0179, D2). Then the modules the properties judge writes of
+# each pair of documents of sce-build/tests/fixtures/formal_properties that
 # formal-models runs it on, read the same way. No run is made.
 #
 # The judges are `sce-codegen formal models --units parse` (docs/adr/0146) and

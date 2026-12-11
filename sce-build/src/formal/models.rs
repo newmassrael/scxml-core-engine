@@ -1786,7 +1786,8 @@ pub enum Units {
     /// the manifest, since no search of this judgement measures one.
     Symbolic,
     /// No run: every module a run over the manifest's directory reads, read
-    /// by SANY alone (`parse_modules`). A module SANY refuses is one every
+    /// by SANY alone (`parse_modules`), and no lemma module of a theorem,
+    /// which the judge of theorems reads. A module SANY refuses is one every
     /// run that reads it answers [`tlc::SANY_REFUSED`] for, and reading them
     /// all takes seconds where the runs take minutes, so a push judges it
     /// where only hosted CI judges the runs.
@@ -2231,26 +2232,20 @@ pub(crate) fn read_roots(
 /// many at once as the judge was given workers, each given an equal share of
 /// its memory. A module imported is read by the judgement of the manifest it
 /// is taken from (docs/adr/0220, D2), and here only as a module of this one
-/// reads it. Each module's line goes to `report`; a module SANY refuses is a
-/// failure of the judgement of `manifest`.
+/// reads it; a lemma module of a theorem, one of `lemmas`, is read by the
+/// judge of theorems ([`read_alone`]). Each module's line goes to `report`;
+/// a module SANY refuses is a failure of the judgement of `manifest`.
 fn parse_modules(
     (formal, imported): (&Path, &[(String, String)]),
     manifest: &str,
+    lemmas: &BTreeSet<String>,
     tools: tlc::Tools<'_>,
     resources: tlc::Resources,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let work = WorkDir::new("sany")?;
     stage_modules(formal, work.path(), imported, Reader::Checker)?;
-    let modules: Vec<String> = files_with(work.path(), "tla")
-        .iter()
-        .filter(|path| {
-            path.file_name()
-                .is_none_or(|name| !imported.iter().any(|(file, _)| name == file.as_str()))
-        })
-        .filter_map(|path| path.file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .collect();
+    let modules = read_alone(&files_with(work.path(), "tla"), imported, lemmas);
     let at_once = readers(resources, modules.len());
     let memory = memory_share(resources, at_once);
     let answers = read_at_once(&modules, at_once, |module| {
@@ -2265,6 +2260,31 @@ fn parse_modules(
     }
     (report.out)("SANY reads every module");
     Ok(())
+}
+
+/// The modules a reading by SANY alone reads among `staged`, the modules
+/// staged for it, by their names: each but a module the manifest imports,
+/// which the judgement of the manifest it is taken from reads (docs/adr/0220,
+/// D2), and a lemma module of a theorem, one of `lemmas`. No run of TLC reads
+/// a lemma module: it is written in the proof language over the library of the
+/// TLAPS that proves it (`TLAPS`, `NaturalsInduction`), which the SANY of TLC
+/// does not hold, and the judge of theorems reads it with that library, every
+/// obligation of it proved (docs/adr/0179, D2 and D4).
+fn read_alone(
+    staged: &[PathBuf],
+    imported: &[(String, String)],
+    lemmas: &BTreeSet<String>,
+) -> Vec<String> {
+    staged
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .is_none_or(|name| !imported.iter().any(|(file, _)| name == file.as_str()))
+        })
+        .filter_map(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|module| !lemmas.contains(module))
+        .collect()
 }
 
 /// How many virtual machines of SANY read `count` modules at once with
@@ -2449,6 +2469,7 @@ pub fn check(
         return parse_modules(
             (formal, &imported.files()),
             &shown,
+            &theorems::lemma_modules(&manifest),
             admitted.tools(),
             options.resources,
             report,
@@ -4951,6 +4972,33 @@ mod tests {
     fn a_judgement_of_the_modules_takes_no_run() {
         assert!(!Units::Parse.takes_runs());
         assert!(!Units::Parse.takes_symbolic());
+    }
+
+    /// Turns red if a reading by SANY alone reads a lemma module of a theorem,
+    /// which extends the library of TLAPS the SANY of TLC does not hold, or a
+    /// module the manifest imports, or leaves out a module a run reads, the
+    /// assumptions module of a theorem among them.
+    #[test]
+    fn a_reading_by_sany_alone_leaves_out_the_lemma_modules_and_the_imported() {
+        let staged: Vec<PathBuf> = [
+            "Model.tla",
+            "ModelAssumptions.tla",
+            "ModelLemmas.tla",
+            "Service.tla",
+        ]
+        .iter()
+        .map(|name| Path::new("work").join(name))
+        .collect();
+        let imported = [("Service.tla".to_string(), String::new())];
+        let lemmas = BTreeSet::from(["ModelLemmas".to_string()]);
+        assert_eq!(
+            read_alone(&staged, &imported, &lemmas),
+            ["Model", "ModelAssumptions"]
+        );
+        assert_eq!(
+            read_alone(&staged, &[], &BTreeSet::new()),
+            ["Model", "ModelAssumptions", "ModelLemmas", "Service"]
+        );
     }
 
     /// Turns red if a module read at once with others is left unread, read

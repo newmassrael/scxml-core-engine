@@ -814,7 +814,9 @@ the declaration and no other unit; it takes no `--shard` or `--only`. A lane tha
 again only the units whose key moved, and a name no unit of the judgement has is refused as `formal/declaration`.
 
 `--units parse` makes no run: every module beside the manifest and every module of the semantics the judge carries is
-read by SANY alone, the parser TLC reads a model with, in a process of its own, as many at once as `--workers` says. A
+read by SANY alone, the parser TLC reads a model with, in a process of its own, as many at once as `--workers` says,
+but a lemma module of a theorem: no run of TLC reads one, it extends the library of the TLAPS that proves it
+(`TLAPS`, `NaturalsInduction`), which TLC's SANY does not hold, and `formal theorems` reads it with that library. A
 module SANY refuses is one every run that reads it answers 150 for, "SANY refused a module, so TLC checked nothing";
 SANY ends 0 after a semantic error, so its report, not its status, says so. Reading all of `docs/formal` takes seconds
 where the runs take minutes, so the gate `formal-parse` judges it on every push that changes a module or the judge,

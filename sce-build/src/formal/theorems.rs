@@ -888,6 +888,19 @@ fn model_value(value: &str) -> Option<String> {
     None
 }
 
+/// The lemma modules the theorems of `manifest` declare, each once. A lemma
+/// module is written in the proof language over the library of the TLAPS that
+/// proves it (`TLAPS`, `NaturalsInduction`), and no run of TLC reads it: the
+/// judge of theorems reads it with that library (docs/adr/0179, D2).
+pub fn lemma_modules(manifest: &Manifest) -> BTreeSet<String> {
+    manifest
+        .models
+        .iter()
+        .flat_map(|model| &model.theorems)
+        .flat_map(|theorem| theorem.lemmas.iter().cloned())
+        .collect()
+}
+
 /// What is wrong with the theorems of `manifest`, each as one line. The
 /// count of obligations is not read here: the judge of models reads no proof,
 /// and the judge of theorems asks for it ([`super::tlaps`]). The subset of a
@@ -1697,6 +1710,22 @@ mod tests {
             declared_modules(&manifest(vec![theorem()])),
             BTreeSet::from(["MutexAssumptions".to_string()])
         );
+    }
+
+    /// Turns red if the lemma modules of a manifest's theorems are not each
+    /// named once, or a theorem's assumptions module is named among them.
+    #[test]
+    fn the_lemma_modules_are_those_the_theorems_declare() {
+        let mut first = theorem();
+        first["lemmas"] = json!(["MutexLemmas", "OrderLemmas"]);
+        let mut second = theorem();
+        second["module"] = json!("MutexProofAgain");
+        second["lemmas"] = json!(["MutexLemmas"]);
+        assert_eq!(
+            lemma_modules(&manifest(vec![first, second])),
+            BTreeSet::from(["MutexLemmas".to_string(), "OrderLemmas".to_string()])
+        );
+        assert_eq!(lemma_modules(&manifest(vec![theorem()])), BTreeSet::new());
     }
 
     /// Turns red if an action or a part the model does not define, or an
