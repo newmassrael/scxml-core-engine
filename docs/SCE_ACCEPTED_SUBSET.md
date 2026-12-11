@@ -8894,6 +8894,30 @@ holds all of this, the text of a schema's field among it
 (`a_name_moves_the_bound_of_a_codec_field_and_the_size_read_from_it`), and that the
 repository's own bounds that share a name write one number.
 
+**A codec bound the crate that compiles the tree fixes** (docs/adr/0222). A
+positional codec may declare a named bound of a byte string or a text fixed not by
+the generation but by the crate that compiles the generated tree:
+`<sce:build-limit name="schema_max"/>`, a child of the codec's root, once per name,
+and each `tail` or `length-ref` byte string or text whose `sce:max-size` names it
+(`schema_max=255`, the number its default) is bounded by the constant
+`super::limits::SCHEMA_MAX` of a module `limits` the crate holds beside the tree's
+modules. The codec's module writes each default in `pub mod build_limits`, which a
+`limits` takes by a glob `pub use`. A value from 1 to what the field's length field
+carries, at most `u32::MAX`, is accepted, and a build that gives another does not
+compile, its message naming the limit, the field and the codec. Every analysis
+judges the largest value the crate may give, so the encode's totality, the decode's
+refusal, the storage and the largest frame hold at every value; every decode
+compares the length in `u64` with the constant and refuses a length past it
+(`LengthOutOfRange`), and what needs the frame's size as a number at generation (a
+codec that holds it, a length that counts it, a broadcast log's slot) is refused.
+Refused as `validation/attribute-rule-violated` on the element: a name that is not a
+limit's, declared twice, named by no such field, named by a `max-count` or a
+`max-depth`, named with two defaults, or with a default past the length field. Only
+Rust lowers it; C11, C++, Kotlin, Go, Swift and Python refuse the codec as
+`generate/unsupported-feature`, naming the field and the limit
+(`a_build_limit_is_refused_by_name_on_every_other_backend`). One tree compiled at
+the default and at `4294967295` is held by `forge_conformance.rs`.
+
 **A bound is read by its name** (docs/adr/0050). An expression of a `sce-static`
 statechart or of an algorithm reads the number a build gives a bound as
 `_x.limits.<name>` (`_x` is the system variable SCXML reserves for what a platform

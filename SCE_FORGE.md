@@ -1118,6 +1118,33 @@ is written once, with its default, and moved per deployment:
 <!-- 1024 bytes as written; sce-codegen --limit frame=262148 builds it at 262148 -->
 ```
 
+**A bound the crate that compiles the tree fixes** (docs/adr/0222). Where one generated tree is compiled into
+crates that need different numbers, a positional codec declares the limit with `<sce:build-limit name="..."/>`, a
+child of its root, once per name: each `tail` or `length-ref` byte string or text whose `sce:max-size` names it
+is then bounded by the constant `super::limits::<NAME>` (the name in upper case) of a module `limits` the crate
+holds beside the tree's modules, the number after `=` its default. The codec's module writes the defaults in
+`pub mod build_limits`, so a `limits` that keeps them is `pub use super::<codec>::build_limits::*;` and one that
+moves a limit states its constant beside the glob. The crate may give a value from 1 to what the field's length
+field carries, at most `u32::MAX`; a build that gives another does not compile, the limit, the field and the codec
+named. Every decode compares the length it reads with the constant in `u64`, before converting it, and refuses a
+length past it as `LengthOutOfRange`; storage without a deployment capacity is held at the constant, and the
+codec's `MAX_ENCODED_BYTES` adds it. Every analysis proves its facts at the largest value the crate may give, so
+they hold at every value; what needs the codec's largest frame as a number (a codec that holds it, a length that
+counts it, a broadcast log's slot) is refused by name. The name is a limit's name (a lower-case letter, then
+lower-case letters, digits and `_`), named by at least one such field, never by a `max-count` or a `max-depth`,
+and every field that names it writes one default. Rust lowers it; every other backend refuses the codec as
+`generate/unsupported-feature`, naming the field and the limit. A tree that declares no limit is unchanged.
+
+```xml
+<sce:build-limit name="schema_max"/>
+<datamodel>
+  <sce:field id="schema_len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+  <sce:field id="schema" sce:type="string" sce:byte="2" sce:bit-size="length-ref"
+             sce:length-field="schema_len" sce:max-size="schema_max=255"/>
+</datamodel>
+<!-- a crate's limits.rs: pub const SCHEMA_MAX: usize = 4_294_967_295; -->
+```
+
 **Where a fixed field's bits lie** (docs/adr/0095). A field of `sce:bit-size` `N` at `sce:byte` `B` with
 `sce:bit-offset` `O` (0 when absent) and byte order `E` (its `sce:endian`, else the codec's
 `sce:default-endian`, else big; `native` reads as big) spans the `W = ⌈(O + N) / 8⌉` bytes from `B` on. Those
