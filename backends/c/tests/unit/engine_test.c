@@ -29,7 +29,7 @@ static int failures = 0;
     } while (0)
 
 /* What a hook was called for, written in the log as the code plus the id. */
-enum { ENTER = 100, ENTER_BY_DEFAULT = 200, EXIT = 300, CONTENT = 400, HISTORY_DEFAULT = 500, GUARD = 600 };
+enum { ENTER = 100, ENTER_BY_DEFAULT = 200, EXIT = 300, CONTENT = 400, HISTORY_DEFAULT = 500, GUARD = 600, TAKE = 700 };
 
 /* A machine of the tests: its run store and the log of its hooks. */
 typedef struct recorder {
@@ -71,8 +71,21 @@ static void execute_history_default_content(void *machine, sce_history_id_t hist
     note((recorder_t *)machine, HISTORY_DEFAULT + (int)history);
 }
 
+static void take_transition(void *machine, sce_transition_id_t transition) {
+    note((recorder_t *)machine, TAKE + (int)transition);
+}
+
 static const sce_behaviour_ops_t OPS = {
     NULL, guard_holds, NULL, exit_state, execute_transition_content, enter_state, execute_history_default_content};
+
+/* The hooks of a test component, which takes a branch before its exits. */
+static const sce_behaviour_ops_t TAKING_OPS = {NULL,
+                                               guard_holds,
+                                               take_transition,
+                                               exit_state,
+                                               execute_transition_content,
+                                               enter_state,
+                                               execute_history_default_content};
 
 static sce_behaviour_t behaviour_of(recorder_t *recorder) {
     memset(recorder, 0, sizeof(*recorder));
@@ -246,6 +259,23 @@ static void general_walk_takes_a_transition_in_each_region(void) {
     CHECK(entered.current == D, "the current state is %u, not d", (unsigned)entered.current);
     CHECK(sce_engine_is_in_final_state(&GENERAL, R1, recorder.configuration), "r1 is not in a final state");
     CHECK(sce_engine_is_in_final_state(&GENERAL, P, recorder.configuration), "p is not in a final state");
+}
+
+/* A test component's take (docs/SCE_TEST_PROFILE.md, section 4.4) runs for
+   every selected transition, in selection order, before the first exit; the
+   exits, the content and the entries follow as for a statechart. */
+static void a_microstep_takes_every_transition_before_its_first_exit(void) {
+    recorder_t recorder;
+    sce_behaviour_t behaviour = behaviour_of(&recorder);
+    behaviour.ops = &TAKING_OPS;
+    const int configuration[] = {P, R1, A, R2, C};
+    recorder.configuration[0] = bits(5u, configuration);
+    sce_transition_id_t selected[4];
+    uint16_t count;
+    (void)step(&GENERAL, &behaviour, EVENT_E, selected, &count);
+    CHECK(count == 2u, "the selection is %u transitions", (unsigned)count);
+    const int log[] = {GUARD + 1, GUARD + 3, TAKE + 1, TAKE + 3, EXIT + C, EXIT + A, CONTENT + 1, ENTER + B, ENTER + D};
+    expect_log(&recorder, log, 9u, "the microstep of a test component on e");
 }
 
 /* Two transitions whose exit sets meet: the later one, whose source does not
@@ -456,6 +486,7 @@ static void row_walk_selects_nothing_from_no_configuration(void) {
 int main(void) {
     general_walk_enters_the_initial_configuration_in_document_order();
     general_walk_takes_a_transition_in_each_region();
+    a_microstep_takes_every_transition_before_its_first_exit();
     general_walk_preempts_the_later_conflicting_transition();
     general_walk_restores_what_a_history_recorded();
     general_walk_runs_a_history_default_after_its_parent();

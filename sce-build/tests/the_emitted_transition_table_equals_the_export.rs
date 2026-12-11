@@ -1725,6 +1725,8 @@ fn build_and_run_c(gcc: &Path, work: &Path, out: &Path, program: &str, what: &st
         .arg(out)
         .arg(&main_path)
         .arg(out.join(format!("{STEM}_sm.c")))
+        // docs/adr/0224: the one engine every C11 machine runs on.
+        .args(common::c_engine::engine_sources())
         .arg("-o")
         .arg(&binary);
     run_ok(compile, "gcc over the generated machine and the check");

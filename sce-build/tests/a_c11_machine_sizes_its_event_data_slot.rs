@@ -14,6 +14,8 @@
 //! value at its longest spelling (a text of `B` bytes at `2 + 6B`, a `uint8` at
 //! 3, a `uint32` at 10), and a comma between each two members.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -946,6 +948,8 @@ int main(void) {
         .arg("-I")
         .arg(dir.path())
         .arg(dir.path().join("probe_sm.c"))
+        // docs/adr/0224: the one engine every C11 machine runs on.
+        .args(common::c_engine::engine_sources())
         .arg(&driver)
         .arg("-o")
         .arg(&bin)

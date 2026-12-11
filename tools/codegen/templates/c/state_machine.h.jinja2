@@ -357,14 +357,15 @@ extern "C" {
 #endif
 
 /* ── W3C SCXML 3.3: State enumeration ─────────────────────────────── */
-{# State enum values double as bit indices in the configuration bitmap
-   (see SM struct below). The sentinel `_STATE_COUNT` is the first value
-   past the last real state and is the array dimension for any future
-   per-state codegen-time table; today it gates the 32-state bitmap
-   width via SCE_STATIC_ASSERT at the bottom of this header.             #}
+{# docs/adr/0224: a state's enumerator is its id in the tables the engine
+   reads (`sce/engine/tables.h`), its position in document order, so a
+   state's value is the bit the configuration bitmap holds it at and the
+   number the engine names it by. The sentinel `_STATE_COUNT` is the first
+   value past the last real state; it gates the 32-state bitmap width via
+   SCE_STATIC_ASSERT at the bottom of this header.                       #}
 enum {{ csym_prefix }}{{ model.name }}_state_e {
-    {% for state_name in model.states | sort %}
-    {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_name | to_c11_upper_ident }},
+    {% for state in engine.states %}
+    {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state.id | to_c11_upper_ident }},
     {% endfor %}
     {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT
 };
@@ -447,19 +448,20 @@ typedef enum {{ csym_prefix }}{{ model.name }}_start_status_e {{ csym_prefix }}{
 {% if model.has_history_states %}
 /* ── W3C SCXML 3.10: History pseudo-state enumeration ─────────────── */
 {# A <history> is not a state — it is never in a configuration — so it is
-   numbered apart from the state enum, and a target list names one by this
-   enumerator (see `_macros/c_entry_target.jinja2`); the entry procedures
-   dereference it to what it recorded, or to its default. `_HIST_NONE` is
-   the entry set's "no default history content owed" marker. Mirrors the
-   per-history `history_<id>: Option<Vec<State>>` shape used by the Rust
-   backend. #}
+   numbered apart from the state enum; the engine's entry procedures
+   dereference a target that names one to what it recorded, or to its
+   default. `_HIST_NONE` is the marker of no history. docs/adr/0224: a history's enumerator is its id
+   in the engine's tables plus one, which indexes the policy's records
+   (`history_records`, `history_recorded`) less one. #}
 enum {{ csym_prefix }}{{ model.name }}_history_e {
     {{ csym_prefix | upper }}{{ model.name | upper }}_HIST_NONE,
-    {% for hid, _ in model.history_states | dictsort %}
-    {{ csym_prefix | upper }}{{ model.name | upper }}_HIST_{{ hid | to_c11_upper_ident }},
+    {% for history in engine.histories %}
+    {{ csym_prefix | upper }}{{ model.name | upper }}_HIST_{{ history.id | to_c11_upper_ident }},
     {% endfor %}
 };
 typedef enum {{ csym_prefix }}{{ model.name }}_history_e {{ csym_prefix }}{{ model.name }}_history_t;
+/* How many <history> elements the document has: the length of the records. */
+#define {{ csym_prefix | upper }}{{ model.name | upper }}_HIST_COUNT {{ engine.histories | length }}u
 
 {% endif %}
 /* ── W3C SCXML 3.12: Event enumeration ────────────────────────────── */
@@ -472,7 +474,7 @@ typedef enum {{ csym_prefix }}{{ model.name }}_history_e {{ csym_prefix }}{{ mod
    the zero literal). #}
 enum {{ csym_prefix }}{{ model.name }}_event_e {
     {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_NONE{{ "," if model.events }}
-    {% for event_name in model.events | sort %}
+    {% for event_name in engine.events %}
     {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ event_name | to_c11_upper_ident }}{{ "," if not loop.last }}
     {% endfor %}
 };
@@ -855,27 +857,6 @@ typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
 {{ event_members('    char data[' ~ data_slot.name ~ '];', '    ' ~ event_payload_type ~ ' payload;') }}
 } {{ csym_prefix }}{{ model.name }}_queued_event_t;
 {% endif %}
-
-/* ── Appendix D: one transition of the optimal enabled transition set ─── */
-{# Appendix D's EnabledTransition, as the C11 microstep (c/microstep.jinja2)
-   carries it: the transition is named by its source and its index among the
-   source's own transitions, which is the key both its target list
-   (`transition_targets`) and its content (`execute_transition_actions`) are
-   looked up by. The struct is fixture-local rather than runtime-shared
-   because state_t is per-fixture.
-
-   Fields are written by:
-     - first_enabled_transition: (source, index, is_internal)
-     - remove_conflicting_transitions: exit_set, against the configuration
-       it judges — which `exit_states` then exits, unchanged, because
-       nothing runs between selection and the microstep
-   #}
-typedef struct {{ csym_prefix }}{{ model.name }}_transition_info {
-    {{ csym_prefix }}{{ model.name }}_state_t source;       /* W3C 3.13: source state of transition */
-    uint16_t index;                        /* W3C 3.13: index among the source's own transitions */
-    bool is_internal;                      /* W3C 3.13: type="internal" (analyzer.rs has already collapsed not-proper-descendant cases to external) */
-    uint32_t exit_set;                     /* §scxml-D-computeExitSet: the states this transition exits */
-} {{ csym_prefix }}{{ model.name }}_transition_info_t;
 
 /* ── Internal/external event queues — circular buffer ─────────────── */
 {% set queue_depth = (csym_prefix | upper) ~ (model.name | upper) ~ '_EVENT_QUEUE_DEPTH' %}
@@ -1420,8 +1401,8 @@ typedef struct {{ csym_prefix }}{{ model.name }}_policy {
     /* SCE Accepted Subset §2.15: the atomic state the machine last stood in,
        which a saved state names beside the configuration — in a document with
        a <parallel> the configuration alone does not say which region the last
-       transition entered. Set where states are entered (`settle_current_state`)
-       and by a restore. */
+       transition entered. Set where states are entered (the engine's
+       `sce_entered_t::current`) and by a restore. */
     {{ csym_prefix }}{{ model.name }}_state_t current_state;
 {% endif %}
 {% if model.has_history_states %}
@@ -1432,10 +1413,11 @@ typedef struct {{ csym_prefix }}{{ model.name }}_policy {
        producing a default-target replay where W3C 3.10 mandates restore.
        Mirrors cpp `HistoryHelper`'s `std::optional<std::vector<State>>`
        shape (the optional's emptiness IS the not-yet-recorded marker). #}
-    {% for hid, info in model.history_states | dictsort %}
-    uint32_t history_{{ hid }}_snapshot;     /* {{ info.type }} snapshot of <history id="{{ hid }}"> children */
-    bool history_{{ hid }}_recorded;
-    {% endfor %}
+    {# docs/adr/0224: the records are the engine's run store (`sce_run_store_t`),
+       by the history's id in its tables, the enumerator less one; each
+       history's record is one word, the machine's configuration being one. #}
+    uint32_t history_records[{{ csym_prefix | upper }}{{ model.name | upper }}_HIST_COUNT];
+    bool history_recorded[{{ csym_prefix | upper }}{{ model.name | upper }}_HIST_COUNT];
 {% endif %}
 {% for field in static_fields %}
     {# SCE Accepted Subset §2.15: under `datamodel="sce-static"` a variable is a

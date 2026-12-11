@@ -641,7 +641,7 @@ fun g(items: List<Int>) {
     /// line after it continue one chain — the C11 shape of an `<elseif>`. A
     /// statement goes on until its `;`: a bare `return` whose value is on the
     /// lines after it (C11's `event_is_error`), the `{` of an `if` written on
-    /// the line after its condition (C11's `first_enabled_transition`), and
+    /// the line after its condition (a C11 guard that can fail), and
     /// an initializer whose braces span lines (C++'s `TransitionInfo{`) are
     /// one statement each.
     #[test]

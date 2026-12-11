@@ -63,6 +63,10 @@
               # machine that calls a seam).
               "backends/rust/seam-conformance/documents/**",
               "backends/c/runtime/include/**",
+              # The one engine every C11 machine runs on, which the C
+              # runtime's header tier links (docs/adr/0224), so the build
+              # compiles it wherever it links that tier.
+              "backends/c/runtime/engine/**",
               "backends/c/forge-runtime/include/**",
               # The recorded runs of the C++ lane, which
               # static_datamodel_trace_port_cpp_test holds its traced

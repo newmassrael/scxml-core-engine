@@ -13,7 +13,8 @@
                     transitions (c/compiled_walk.jinja2)
      walk.api       what the host's doors are named after the machine's name:
                     empty for the tables' walk, `_compiled` for the printed one
-     walk.selected  the type of one transition of the walk's selection
+     walk.selected  the type of one transition of the walk's selection, whose
+                    source the walk's `selected_source` answers
      walk.capacity  the most transitions one selection holds
 
    Everything else the loop reads (the queues, the scheduler, the budget, the
@@ -532,7 +533,7 @@ SCE_SM_FN static void {{ walk.fn }}check_eventless_transitions({{ csym_prefix }}
                keeps its configuration in a bitmap rather than a scalar, and
                the source is the more useful answer anyway: it is a state on
                the cycle that could not settle. */
-            record_truncated_macrostep(sm, enabled[0].source);
+            record_truncated_macrostep(sm, {{ walk.fn }}selected_source(enabled[0]));
             return;
         }
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT

@@ -24,7 +24,7 @@
    own what Appendix D does beside the content: the late binding of a state's
    data, the deferral and the cancel of its invocations, a `<final>`'s done
    events and `<donedata>`. A guard is written by the `guard_condition` the
-   tables' `first_enabled_transition` asks. What the walk prints of its own is
+   tables' `guard_holds` asks. What the walk prints of its own is
    what the tables' walk computes at run time: which transition a state's
    cell enables, and which states it exits and enters in which order.
 
@@ -53,6 +53,11 @@ typedef struct {{ _t }}_compiled_selected {
     uint16_t index;
     uint16_t transition;
 } {{ _t }}_compiled_selected_t;
+
+/* The state a selected transition leaves, which a truncated macrostep names. */
+SCE_SM_FN static SCE_C_UNUSED {{ _t }}_state_t compiled_selected_source({{ _t }}_compiled_selected_t transition) {
+    return transition.source;
+}
 
 /* The most transitions one selection enables: the most atomic states one
    configuration holds, each of which enables one transition at most. */
@@ -290,8 +295,8 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_microstep({{ _t }}_t *sm, const {{ _
     /* §scxml-D-exitStates, <history id="{{ history.id }}">: what it records as
        its parent is exited (§scxml-3.10.2). */
     if ((exiting & {{ state_mask([history.parent], _u) }}) != 0u) {
-        sm->policy.history_{{ history.id }}_snapshot = before & {{ state_mask(history.records, _u) }};
-        sm->policy.history_{{ history.id }}_recorded = true;
+        sm->policy.history_records[{{ _u }}_HIST_{{ history.id | to_c11_upper_ident }} - 1u] = before & {{ state_mask(history.records, _u) }};
+        sm->policy.history_recorded[{{ _u }}_HIST_{{ history.id | to_c11_upper_ident }} - 1u] = true;
     }
 {% endfor %}
     compiled_exit(sm, exiting);
@@ -324,8 +329,9 @@ SCE_SM_FN static SCE_C_UNUSED void compiled_microstep({{ _t }}_t *sm, const {{ _
             /* §scxml-D-addDescendantStatesToEnter, <history id="{{ history.id }}">:
                what it recorded below its parent and what the transition enters
                above it, or its default with nothing recorded. */
-            if (sm->policy.history_{{ history.id }}_recorded && sm->policy.history_{{ history.id }}_snapshot != 0u) {
-                const uint32_t record = sm->policy.history_{{ history.id }}_snapshot;
+            if (sm->policy.history_recorded[{{ _u }}_HIST_{{ history.id | to_c11_upper_ident }} - 1u] &&
+                sm->policy.history_records[{{ _u }}_HIST_{{ history.id | to_c11_upper_ident }} - 1u] != 0u) {
+                const uint32_t record = sm->policy.history_records[{{ _u }}_HIST_{{ history.id | to_c11_upper_ident }} - 1u];
                 (void)record;
 {% for step in history.restore %}
                 if ((record & {{ state_mask(step.when, _u) }}) != 0u) {
@@ -407,6 +413,11 @@ typedef struct {{ _t }}_compiled_selected {
     uint16_t index;
     uint16_t effect;
 } {{ _t }}_compiled_selected_t;
+
+/* The state a selected transition leaves, which a truncated macrostep names. */
+SCE_SM_FN static SCE_C_UNUSED {{ _t }}_state_t compiled_selected_source({{ _t }}_compiled_selected_t transition) {
+    return transition.source;
+}
 
 /* The most transitions one selection enables: a configuration of rows holds
    one atomic state, which enables one transition at most. */

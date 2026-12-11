@@ -40,9 +40,11 @@ cmake_minimum_required(VERSION 3.16)
 #     — the text, log and index contracts the codecs, the map and the test
 #     vectors name.
 #
-# Tier 1 is header-only with no link dependency and no POSIX in its
-# public headers, so linking it costs a bare-metal consumer an include
-# path and nothing else — the freestanding policy above holds. It is a
+# Tier 1 is header-only but for the one engine every C11 machine runs on
+# (`sce_c_engine`, docs/adr/0224), a freestanding static library from which a
+# consumer that runs no machine links nothing, and has no POSIX in its public
+# headers, so linking it costs a bare-metal consumer an include path and
+# the engine its machines call — the freestanding policy above holds. It is a
 # target of the main project, so this directory is that project's too.
 if(NOT TARGET sce_c_runtime)
     message(FATAL_ERROR

@@ -239,6 +239,9 @@ on:
       - 'backends/c/runtime/seams/**'
       # The runtime's text unit, the real seams a suite links a machine with.
       - 'backends/c/runtime/text/real_text.c'
+      # The one engine every C11 machine runs on, which the suites that link a
+      # machine into a program compile beside it.
+      - 'backends/c/runtime/engine/**'
       # The C11 runtime's headers, whose includes a suite walks from every
       # machine's core.
       - 'backends/c/runtime/include/**'
@@ -502,6 +505,9 @@ on:
       - 'backends/c/runtime/seams/**'
       # The runtime's text unit, the real seams a suite links a machine with.
       - 'backends/c/runtime/text/real_text.c'
+      # The one engine every C11 machine runs on, which the suites that link a
+      # machine into a program compile beside it.
+      - 'backends/c/runtime/engine/**'
       # The C11 runtime's headers, whose includes a suite walks from every
       # machine's core.
       - 'backends/c/runtime/include/**'

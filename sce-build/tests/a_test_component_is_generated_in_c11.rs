@@ -103,6 +103,21 @@ fn text(name: &str) -> String {
     text_at(&runtime_dir().join(format!("{name}.scxml")))
 }
 
+/// The rows the engine reads in `code`, a machine's C11 text: what enables
+/// each transition is named there by the events' enumerators.
+fn tables(code: &str) -> &str {
+    let start = at(
+        code,
+        "docs/adr/0224: the document, as the one engine reads it",
+    );
+    let end = start
+        + at(
+            &code[start..],
+            "static const sce_document_tables_t k_engine_tables",
+        );
+    &code[start..end]
+}
+
 /// Where `needle` first stands in `haystack`, which holds it.
 fn at(haystack: &str, needle: &str) -> usize {
     haystack
@@ -361,7 +376,10 @@ fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
         receive < timeout,
         "the branches are tried in document order"
     );
-    assert!(asker.contains("if (event == ASKER_EVENT_SCE_TEST_SNAPSHOT)"));
+    assert!(
+        tables(&asker).contains("ASKER_EVENT_SCE_TEST_SNAPSHOT"),
+        "the branches are taken on the snapshot event:\n{asker}"
+    );
     let matcher = at(
         &asker,
         "SCE_SM_FN static bool asker_test_matches_1(const void *value, const void *closure) {\n    \
@@ -382,7 +400,7 @@ fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
     let coordinator = text("coordinator");
     assert!(coordinator.contains("sce_test_context_done(&sm->test_context, \"answerer\")"));
     assert!(
-        !coordinator.contains("if (event == COORDINATOR_EVENT_DONE_INVOKE_ANSWERER)"),
+        !tables(&coordinator).contains("COORDINATOR_EVENT_DONE_INVOKE_ANSWERER"),
         "a done branch is read from the snapshot, not from a completion"
     );
     assert!(coordinator.contains(
@@ -466,8 +484,10 @@ fn a_branch_with_a_cond_is_guarded_by_the_cond_and_then_its_match() {
 }
 
 /// P4 step 1, §4.4, §12.3: taking a branch is the machine's `take_transition`,
-/// which its microstep runs for each selected transition before it exits any
-/// state (`take_transitions`), and never in the content: it removes what the
+/// which it hands the engine as its take hook, which the engine runs for each
+/// selected transition before it exits any state (held by
+/// `a_microstep_takes_every_transition_before_its_first_exit`,
+/// backends/c/tests/unit/engine_test.c), and never in the content: it removes what the
 /// branch matched and tells the runtime it took a branch. A receive branch
 /// whose content reads the message removes it into a message of its own, takes
 /// it as its template's record by the record's name, and copies each field
@@ -480,12 +500,15 @@ fn taking_a_branch_runs_before_the_exits_and_its_content_after() {
     let asker = text("asker");
     let take = at(&asker, "static void take_transition(");
     let content_fn = at(&asker, "static void execute_transition_actions(");
-    let microstep = at(&asker, "static void microstep(");
-    let taken = at(&asker, "take_transitions(sm, transitions, count);");
-    let exited = at(&asker, "exit_states(sm, transitions, count);");
+    let hook = at(
+        &asker,
+        "SCE_SM_FN static void engine_take_transition(void *machine, sce_transition_id_t \
+         transition) {",
+    );
+    let handed = at(&asker, "    engine_take_transition,\n");
     assert!(
-        microstep < taken && taken < exited,
-        "the microstep takes its transitions before it exits anything"
+        take < hook && hook < handed,
+        "the machine hands the engine its take as the hook the engine runs before any exit"
     );
     let read = at(
         &asker,

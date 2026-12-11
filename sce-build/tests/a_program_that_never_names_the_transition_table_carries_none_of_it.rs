@@ -233,6 +233,8 @@ fn build_c(cc: &Path, work: &Path, out: &Path, name: &str, program: &str) -> Pat
         .arg(out)
         .arg(&main)
         .arg(out.join(format!("{STEM}_sm.c")))
+        // docs/adr/0224: the one engine every C11 machine runs on.
+        .args(common::c_engine::engine_sources())
         .arg("-o")
         .arg(&image);
     run_ok(

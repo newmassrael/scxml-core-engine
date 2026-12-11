@@ -14,6 +14,8 @@
 //! linked with the host's seams, which are the lines the tests that read a
 //! machine's log read.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -157,6 +159,8 @@ int main(void) {
         .arg("-I")
         .arg(dir.path())
         .arg(dir.path().join("seam_log_sm.c"))
+        // docs/adr/0224: the one engine every C11 machine runs on.
+        .args(common::c_engine::engine_sources())
         .arg(repo_root().join("backends/c/runtime/posix/log.c"))
         // docs/adr/0110, D2: the machine states `real`, and the text unit
         // defines the real seams its core hands a real to.

@@ -490,6 +490,10 @@
 #include "{{ d.resolved_path or d.href }}"
 {%- endfor %}
 
+/* docs/adr/0224: the one engine every C11 machine of a program runs on
+   (the library `sce_c_engine`), and the rows it reads. */
+#include <sce/engine/engine.h>
+
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
 /* W3C SCXML 6.4: invoke lifecycle includes — sce/invoke.h supplies
    types + static inline helpers (declared in `_sm.h` for struct
@@ -3531,100 +3535,46 @@ SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_configuration_rejection_
     }
 }
 
+{% include 'c/engine_tables.jinja2' %}
+
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_is_final_state({{ csym_prefix }}{{ model.name }}_state_t s) {
-    switch (s) {
-    {% for state_id, state in model.states | dictsort %}
-    {% if state.is_final %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        return true;
-    {% endif %}
-    {% endfor %}
-    default:
-        return false;
-    }
+    return (unsigned)s < (unsigned){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT &&
+           sce_tables_is_final(&k_engine_tables, (sce_state_id_t)s);
 }
 
-/* W3C SCXML 3.3: Parent state mapping. `*has_parent` distinguishes "root
-   state, no parent" from "self-parent" (which never occurs in well-formed
-   SCXML but the contract is still explicit so callers do not need a
-   sentinel value baked into the State enum). */
+/* W3C SCXML 3.3: Parent state mapping, read off the engine's rows.
+   `*has_parent` distinguishes "root state, no parent" from "self-parent"
+   (which never occurs in well-formed SCXML but the contract is still explicit
+   so callers do not need a sentinel value baked into the State enum). */
 SCE_SM_FN static SCE_C_UNUSED {{ csym_prefix }}{{ model.name }}_state_t state_get_parent({{ csym_prefix }}{{ model.name }}_state_t s, bool *has_parent) {
-    *has_parent = true;
-    switch (s) {
-    {% for state_id, state in model.states | dictsort %}
-    {% if state.parent %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        return {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state.parent | to_c11_upper_ident }};
-    {% endif %}
-    {% endfor %}
-    default:
-        *has_parent = false;
-        return s;
-    }
+    const sce_state_id_t parent = sce_tables_parent(&k_engine_tables, (sce_state_id_t)s);
+    *has_parent = parent != SCE_ENGINE_ABSENT;
+    return *has_parent ? ({{ csym_prefix }}{{ model.name }}_state_t)parent : s;
 }
 
-/* W3C SCXML 3.3: Compound-state predicate (true if state has an
-   `initial` attribute or non-empty `<initial>` child). */
+/* W3C SCXML 3.3: whether a state has child states — a compound state or a
+   <parallel>, every state the parser gives an `initial`. */
 SCE_SM_FN static SCE_C_UNUSED bool state_is_compound({{ csym_prefix }}{{ model.name }}_state_t s) {
-    switch (s) {
-    {% for state_id, state in model.states | dictsort %}
-    {% if state.initial %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        return true;
-    {% endif %}
-    {% endfor %}
-    default:
-        return false;
-    }
+    return !sce_tables_is_atomic(&k_engine_tables, (sce_state_id_t)s);
 }
 
 /* W3C SCXML 3.4: <parallel> predicate. Entry into a parallel state
-   activates every region child simultaneously (mirrors cpp
-   StateRegistry::isParallel + the parallel-entry branch in
-   HierarchicalStateHelper::buildEntryChain). */
+   activates every region child simultaneously. */
 SCE_SM_FN static SCE_C_UNUSED bool state_is_parallel({{ csym_prefix }}{{ model.name }}_state_t s) {
-    switch (s) {
-    {% for state_id, state in model.states | dictsort %}
-    {% if state.is_parallel %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        return true;
-    {% endif %}
-    {% endfor %}
-    default:
-        return false;
-    }
+    return sce_tables_is_parallel(&k_engine_tables, (sce_state_id_t)s);
 }
 
 /* ── W3C SCXML 3.2: Configuration bitmap helpers ──────────────────── */
-{# Each state's enum value doubles as a bit index in `sm->active`. Entry
-   sets parent ancestors AND the leaf bit (mirrors cpp activeStates_ which
-   holds compound states alongside their leaves). Mirrors of cpp
-   StaticExecutionEngine::activeStates_ helpers — bitmap operations are
-   inlined (no helper-class dispatch). #}
+{# Each state's enum value doubles as a bit index in `sm->active`, which the
+   engine reads as its configuration (docs/adr/0224). Entry sets parent
+   ancestors AND the leaf bit (mirrors cpp activeStates_ which holds compound
+   states alongside their leaves). #}
 SCE_SM_FN static SCE_C_UNUSED uint32_t state_bit({{ csym_prefix }}{{ model.name }}_state_t s) {
     return (uint32_t)1u << (uint32_t)s;
 }
 
 SCE_SM_FN static SCE_C_UNUSED bool config_in(uint32_t active, {{ csym_prefix }}{{ model.name }}_state_t s) {
     return (active & state_bit(s)) != 0u;
-}
-
-/* W3C SCXML 3.2: descendant test via parent walk-up. Used by the exit
-   chain to identify the active subtree under a transition's source. */
-SCE_SM_FN static SCE_C_UNUSED bool is_descendant_of({{ csym_prefix }}{{ model.name }}_state_t child,
-                                         {{ csym_prefix }}{{ model.name }}_state_t ancestor) {
-    {{ csym_prefix }}{{ model.name }}_state_t cur = child;
-    while (true) {
-        bool has_parent;
-        {{ csym_prefix }}{{ model.name }}_state_t parent = state_get_parent(cur, &has_parent);
-        if (!has_parent) {
-            return false;
-        }
-        if (parent == ancestor) {
-            return true;
-        }
-        cur = parent;
-    }
 }
 
 /* W3C SCXML 3.11 — is this set of states a CONFIGURATION of the
@@ -3694,8 +3644,8 @@ SCE_SM_FN {{ csym_prefix }}{{ model.name }}_configuration_rejection_t {{ csym_pr
         if (state_is_parallel(s)) {
             /* W3C SCXML 3.4: EVERY region, because they are "simultaneously
                active when the parent element is active". The regions are the
-               document's children of `s` — the same set `k_child_states`
-               holds for the entry procedures. */
+               document's children of `s` — the same set `state_children`
+               reads off the engine's rows. */
             size_t regions = 0u;
             for (uint32_t r = 0u; r < (uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT; ++r) {
                 bool region_has_parent = false;
@@ -3729,7 +3679,7 @@ SCE_SM_FN {{ csym_prefix }}{{ model.name }}_configuration_rejection_t {{ csym_pr
 
 /* W3C SCXML 3.7: codegen-time bitmask of every TOP-LEVEL <final> state —
    the states whose entry ends the run and is recorded as its terminal state
-   (`enter_states`, and `_init_at` for a restored configuration), which is
+   (the engine's `ended_in`, and `_init_at` for a restored configuration), which is
    what `{{ csym_prefix }}{{ model.name }}_is_in_final_state` answers from. Only a
    final whose parent is the SCXML root is the spec's "machine completion"
    criterion. Compound `<final>` states (those with
@@ -4302,7 +4252,7 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
     {% if state.on_exit_blocks or has_scxml_invoke_exit or has_hybrid_invoke_exit or has_unsupported_invoke_exit %}
     case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}: {
         {# §scxml-D-exitStates: onexit first, then cancelInvoke for every kind
-           of invocation, then configuration.delete(s) (`exit_states` does
+           of invocation, then configuration.delete(s) (the engine does
            that after this returns). #}
         {% for block in state.on_exit_blocks %}
         /* W3C SCXML 3.9: onexit block {{ loop.index }}/{{ state.on_exit_blocks | length }},
@@ -4390,8 +4340,8 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
 {# W3C SCXML 3.13: one transition's executable content, keyed by its source
    state and its index among that state's transitions. Mirrors the C++
    `executeTransitionActions` switch-on-source-state → switch-on-index
-   pattern in `process_transition.jinja2`. The microstep's
-   `execute_transition_content` calls it once per selected transition,
+   pattern in `process_transition.jinja2`. The engine's microstep
+   calls it once per selected transition that has content,
    after every exit and before any entry (§scxml-D-microstepProcedure).
 
    When no transition in the SM carries a body, the entire dispatch
@@ -4399,7 +4349,7 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
    fixtures. A transition carries a body when the document wrote content. #}
 {% if model.test_component %}
 /* docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1), §12.3: a branch of the test
-   component is taken before the microstep exits any state (`take_transitions`,
+   component is taken before the microstep exits any state (`engine_take_transition`,
    c/microstep.jinja2): it removes what it matched from the round's snapshot,
    writes its record in the test log, and holds a message its content reads in
    the payload channel's member of its record's event (`Transition::native_take`).
@@ -4567,183 +4517,81 @@ SCE_SM_FN static void execute_history_default_content({{ csym_prefix }}{{ model.
 }
 {% endif %}
 
-/* ── W3C SCXML 3.13: Transition processing ────────────────────────── */
-{# Mirrors the C++ `tryTransitionInState` switch-on-source-state pattern.
-   Guarded transitions evaluate `cond` against the Lua datamodel inline
-   (no helper/event_matching split — jinja2-inline contract). Wildcard `event="*"`
-   matches every event except the eventless sentinel `EVENT_NONE`
-   (eventless transitions have no `event` attribute and are checked via
-   `check_eventless_transitions` with `EVENT_NONE` — wildcard must NOT
-   pick up that pass, otherwise it would loop forever). Transitions
-   are walked in document order; first match wins (W3C 3.13).            #}
-{% macro emit_transition_match_check(trans) %}
-{% if not trans.event %}
-        if (event == {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_NONE)
-{% elif trans.matches_any_event %}
-        {# W3C SCXML 3.12.1: the descriptor matches every event — the bare
-           `*` the clause defines, or `.*`, whose token prefix is empty and
-           so is a prefix of every name. WHICH spellings those are is not
-           decided here: `matches_any_event` is stamped by
-           analyzer.rs::stamp_wildcard_descriptors from event_descriptor.rs,
-           the one definition of what a descriptor matches. This branch
-           spelled its own list instead, and the list had grown `_*` — a
-           spelling event_descriptor.rs reduces to the literal token it is
-           written as — so this backend took the transition on every event
-           where the other six took it on none.
-           It collapses to "match every non-NONE event": eventless
-           transitions are dispatched separately via EVENT_NONE so the
-           wildcard must NOT pick them up, otherwise check_eventless_transitions
-           would loop forever. Codegen-time enumeration of all model events
-           would also be correct here but would scale linearly with
-           model.events; the EVENT_NONE inequality is O(1) regardless. #}
-        if (event != {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_NONE)
-{% elif not trans.prefix_matching_events %}
-        {# An empty list means none of the model's events satisfy the
-           descriptor (e.g. `<transition event="never.*"/>` with no matching
-           raise/send) — a legal document, not a defect, and one the
-           transition simply cannot be taken from.
-           ⚠ `not`, not `| length == 0`: the IR leaves an empty list out of the
-           serialised transition (`skip_serializing_if = "Vec::is_empty"`), so
-           the field is undefined here, and measuring the length of an undefined
-           value is a render error — the backend refused the document. The
-           Kotlin template asks `is defined` for the same reason. #}
-        if (0)
-{% elif trans.prefix_matching_events | length == 1 %}
-        if (event == {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ trans.prefix_matching_events[0] | to_c11_upper_ident }})
-{% else %}
-        {# W3C SCXML 5.9.3: descriptor expansion — covers (a) single-token
-           prefix matching (`event="foo"` matches `foo` and `foo.zoo` but
-           NOT `foos` because token boundary requires `.`), (b) space-
-           separated multi-token (`event="foo bar"` matches every event
-           covered by either token), (c) prefix-suffix wildcard
-           (`event="foo.*"` matches every event starting with `foo.`).
-           cpp/rust emit a runtime `matchesEventDescriptor` call into a
-           shared helper here (process_transition.jinja2:546-549,
-           rust/state_machine.rs.jinja2:694-697); C11 inlines the list
-           at codegen time (inline-only). The set is
-           computed by analyzer.rs::build_prefix_matching using the same
-           algorithm as EventMatchingHelper.h. #}
-        if ({% for ev in trans.prefix_matching_events %}event == {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ ev | to_c11_upper_ident }}{{ ' || ' if not loop.last }}{% endfor %})
-{% endif %}
-{% endmacro %}
-
-{# W3C SCXML 3.13: Per-match transition body. Records the source state
-   (`check_state` — for the ancestor walk of selection the matching state
-   may be an ancestor of the active atomic state) plus the transition's
-   index among its source's own transitions, which is what
-   `transition_targets` and `execute_transition_actions` key on.
-   `is_internal` follows `type` after analyzer.rs has already collapsed
-   not-proper-descendant `internal` markers down to `external` (the spec
-   correction in W3C SCXML 3.13). The exit set is left to
-   `remove_conflicting_transitions`, which computes it against the
-   configuration it judges. #}
-{% macro emit_transition_body(trans) %}
-            out->source = check_state;
-            out->index = (uint16_t){{ trans.transition_index }}u;
-            out->is_internal = {{ 'true' if trans.type == 'internal' else 'false' }};
-            out->exit_set = 0u;
-            return true;  /* W3C 3.13: the first enabled transition in document order */
-{% endmacro %}
-
-/* ── W3C SCXML Appendix D: the transition a state enables ─────────── */
-
-/* The one place a guard is evaluated: `check_state`'s first transition, in
-   document order, that `event` enables and whose guard holds — for
-   `_EVENT_NONE`, its first eventless transition whose guard holds. Mirrors
-   the Go runtime's `Run.FirstEnabledTransition`; `select_transitions` in
-   c/microstep.jinja2 is its only caller.
-
-   `(void)sm` and `(void)event` keep the helper warning-free for documents
-   whose transitions read neither. */
-SCE_SM_FN static bool first_enabled_transition({{ csym_prefix }}{{ model.name }}_t *sm,
-                                               {{ csym_prefix }}{{ model.name }}_state_t check_state,
-                                               {{ csym_prefix }}{{ model.name }}_event_t event,
-                                               {{ csym_prefix }}{{ model.name }}_transition_info_t *out) {
+/* ── W3C SCXML 3.13: the guard of a transition ─────────────────────── */
+{# docs/adr/0127, 0224: which event enables a transition is the engine's
+   selection rows (`k_engine_selection`, `k_engine_candidates`), read for
+   every machine alike; what is the machine's own is the guard, asked here of
+   a written transition the event enables, in the order the state's
+   transitions are written, until one holds — so a guard runs exactly where
+   Appendix D's selection runs it, and only there. #}
+{% set guarded = namespace(any=false) %}
+{% for written in engine.written %}{% set trans = model.states[written.source].transitions[written.index] %}{% if trans.cond or trans.native_guard %}{% set guarded.any = true %}{% endif %}{% endfor %}
+{% if guarded.any %}
+SCE_SM_FN static bool guard_holds(void *machine, sce_transition_id_t transition) {
+    {{ csym_prefix }}{{ model.name }}_t *const sm = ({{ csym_prefix }}{{ model.name }}_t *)machine;
     (void)sm;
-    (void)event;
-    (void)out;
-    switch (check_state) {
-    {% for state_id, state in model.states | dictsort %}
-    {% if state.transitions %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        {% for trans in state.transitions %}
-        {{ emit_transition_match_check(trans) }} {
-        {# A guard lowered with no `cond` written is a branch of a test
-           component's match on the round's snapshot (docs/SCE_TEST_PROFILE.md
-           §12.3), which takes the native arm below. #}
-        {% if trans.cond or trans.native_guard %}
+    switch (transition) {
+    {% for written in engine.written %}
+    {% set trans = model.states[written.source].transitions[written.index] %}
+    {# A guard lowered with no `cond` written is a branch of a test
+       component's match on the round's snapshot (docs/SCE_TEST_PROFILE.md
+       §12.3), which takes the native arm below. #}
+    {% if trans.cond or trans.native_guard %}
+    case {{ written.id }}u: { /* {{ written.source }}, transition {{ written.index }} */
         {% set native_guard_expr = trans.native_guard %}
         {% if trans.is_pure_in_predicate %}
-            /* W3C SCXML 3.13 + 5.9.2: cond="{{ trans.cond }}" pure
-               In() predicate — native C lower via `to_in_predicate_c11`
-               filter (mirrors cpp `parser::convert_in_to_cpp` of `this->
-               isStateActive("...")`). Routes In('xx') → `<machine>_in_state(
-               sm, <MACHINE>_STATE_<XX>)` so the chunk is compiler-checked
-               instead of runtime-resolved through a lua trampoline (inline
-               inline-only lock-in). The filter also unblocks pure-In conds
-               in fixtures that don't otherwise need script-engine. */
-            if ({{ trans.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
-                {{ emit_transition_body(trans) }}
-            }
+        /* W3C SCXML 3.13 + 5.9.2: cond="{{ trans.cond }}" pure In()
+           predicate, lowered to the machine's own enumerator test by
+           `to_in_predicate_c11` so the compiler checks it and no script
+           engine is needed. */
+        if ({{ trans.cond | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {
+            return true;
+        }
+        return false;
         {% elif native_guard_expr %}
 {% if trans.native_take %}
-            /* docs/SCE_TEST_PROFILE.md §12.3: a branch of the test component,
-               guarded by its cond and then its match on the round's snapshot,
-               which the cond, asked first, keeps from being asked when it is
-               false (P2). */
+        /* docs/SCE_TEST_PROFILE.md §12.3: a branch of the test component,
+           guarded by its cond and then its match on the round's snapshot,
+           which the cond, asked first, keeps from being asked when it is
+           false (P2). */
 {% else %}
-            /* W3C SCXML 3.13 + NL→IR Item C1 Path A:
-               cond="{{ trans.cond }}" reads a typed
-               `_event.data.<field>` of an EventSchema-imported event —
-               lowered to a native tagged-union comparison (no script
-               engine, MCU-clean). The tag check guards against an event
-               delivered without a typed payload (`_PAYLOAD_NONE`); the
-               field comparison is `expr.rs::transpile_typed` over the
-               data of the event being processed (`sm->event_data`,
-               docs/adr/0124, D1), owned or lent alike.
-
-               A `sce-static` machine's guard (SCE Accepted Subset §2.15) is
-               lowered here too, and `In("…")` in it is the machine's own
-               enumerator test. One that can fail is the head of this `if`: it
-               evaluates the guard, and a guard that could not be evaluated is
-               false and raises `error.execution` (§scxml-5.9.1). */
+        /* W3C SCXML 3.13 + NL->IR Item C1 Path A: cond="{{ trans.cond }}"
+           reads a typed `_event.data.<field>` of an EventSchema-imported
+           event, lowered to a native tagged-union comparison over the data
+           of the event being processed (`sm->event_data`, docs/adr/0124,
+           D1). A `sce-static` machine's guard (SCE Accepted Subset §2.15)
+           is lowered here too. One that can fail is the head of an `if`:
+           it evaluates the guard, and a guard that could not be evaluated
+           is false and raises `error.execution` (§scxml-5.9.1). */
 {% endif %}
 {% if trans.native_guard_fails %}
-            {{ native_guard_expr | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }} {
+        {{ native_guard_expr | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }} {
 {% else %}
-            if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
+        if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
 {% endif %}
-                {{ emit_transition_body(trans) }}
-            }
-        {% elif model.needs_script_engine %}
-            /* W3C SCXML 3.13: cond="{{ trans.cond }}" (lua eval) */
-            bool _trans_pass;
-{{ se.lua_eval_guard(trans.cond, '_trans_pass') }}
-            if (_trans_pass) {
-                {{ emit_transition_body(trans) }}
-            }
-        {% else %}
-            /* W3C SCXML 3.13: cond="{{ trans.cond }}" decided at
-               build time (mirrors cpp process_transition.jinja2
-               else-branch — the C compiler dead-code-eliminates an
-               `if (false)` arm). */
-            if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
-                {{ emit_transition_body(trans) }}
-            }
-        {% endif %}
-        {% else %}
-            {{ emit_transition_body(trans) }}
-        {% endif %}
+            return true;
         }
-        {% endfor %}
-        break;
+        return false;
+        {% elif model.needs_script_engine %}
+        /* W3C SCXML 3.13: cond="{{ trans.cond }}" (lua eval) */
+        bool _trans_pass;
+{{ se.lua_eval_guard(trans.cond, '_trans_pass') }}
+        return _trans_pass;
+        {% else %}
+        /* W3C SCXML 3.13: cond="{{ trans.cond }}" decided at build time. */
+        if ({{ guards.guard_condition(trans, csym_prefix ~ model.name, model.history_states | list) }}) {
+            return true;
+        }
+        return false;
+        {% endif %}
+    }
     {% endif %}
     {% endfor %}
     default:
-        break;
+        return true;
     }
-    return false;
 }
+{% endif %}
 
 {{ sce_map.source_marker(model.source_location, "c", symbol_artifact=sce_artifact.machine) }}
 {% include 'c/microstep.jinja2' %}
@@ -6011,7 +5859,7 @@ SCE_SM_FN static bool is_refused_host_invoke_completion(const {{ csym_prefix }}{
 SCE_SM_FN static void take_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt);
 SCE_SM_FN static void settle_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, bool claimed);
 {% endif %}
-{% set tables_walk = {'fn': '', 'api': '', 'selected': csym_prefix ~ model.name ~ '_transition_info_t', 'capacity': csym_prefix | upper ~ model.name | upper ~ '_MAX_SELECTED'} %}
+{% set tables_walk = {'fn': '', 'api': '', 'selected': 'sce_transition_id_t', 'capacity': csym_prefix | upper ~ model.name | upper ~ '_MAX_SELECTED'} %}
 {% with walk = tables_walk %}
 {% include 'c/main_event_loop.jinja2' %}
 {% endwith %}
@@ -6483,8 +6331,8 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_stand_in(
        document order, which is the one it holds when it holds no <parallel>.
        A host that knows better (a restore of a saved state) says so after. */
     for (uint32_t k = 0u; k < (uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT; ++k) {
-        const {{ csym_prefix }}{{ model.name }}_state_t s = k_document_order[k];
-        if ((sm->active & state_bit(s)) != 0u && k_child_states[s] == 0u) {
+        const {{ csym_prefix }}{{ model.name }}_state_t s = ({{ csym_prefix }}{{ model.name }}_state_t)k;
+        if ((sm->active & state_bit(s)) != 0u && state_children(s) == 0u) {
             sm->policy.current_state = s;
             break;
         }
@@ -6566,7 +6414,7 @@ SCE_SM_FN bool {{ _t }}_bind_session_id({{ _t }}_t *sm, const char *parent_id, c
    leaves out; these hand it the routines above, so a restored machine is built, queued and
    stood in its configuration by the code a started one is (the header says what each does). */
 SCE_SM_FN uint32_t {{ _t }}_core_state_children({{ _t }}_state_t s) {
-    return k_child_states[s];
+    return state_children(s);
 }
 
 SCE_SM_FN uint32_t {{ _t }}_core_state_bit({{ _t }}_state_t s) {
@@ -6586,7 +6434,8 @@ SCE_SM_FN {{ _t }}_state_t {{ _t }}_core_state_parent({{ _t }}_state_t s, bool *
 }
 
 SCE_SM_FN {{ _t }}_state_t {{ _t }}_core_state_in_document_order(uint32_t k) {
-    return k_document_order[k];
+    /* docs/adr/0224: a state's enumerator is its position in document order. */
+    return ({{ _t }}_state_t)k;
 }
 
 SCE_SM_FN bool {{ _t }}_core_arrive(const char *name, size_t len, {{ _t }}_event_t *out, char *arrival) {

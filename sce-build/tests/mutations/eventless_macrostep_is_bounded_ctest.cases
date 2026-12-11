@@ -172,10 +172,10 @@ PY
 
 mutation_case "the c11 machine takes the microstep past the ceiling anyway" <<'PY'
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """            record_truncated_macrostep(sm, enabled[0].source);
+     """            record_truncated_macrostep(sm, {{ walk.fn }}selected_source(enabled[0]));
             return;
         }""",
-     """            record_truncated_macrostep(sm, enabled[0].source);
+     """            record_truncated_macrostep(sm, {{ walk.fn }}selected_source(enabled[0]));
         }""")
 PY
 

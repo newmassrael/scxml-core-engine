@@ -1,0 +1,142 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#
+   docs/adr/0224: the document as the one C11 engine reads it — the rows of
+   `sce/engine/tables.h`, written from `engine`, the context
+   `c11_engine_tables` (sce-build/src/generator.rs) computes from the same
+   function the Rust machine's tables are computed from. The engine itself is
+   the library `sce_c_engine`, compiled once for every machine of a program;
+   what this machine adds to a program is these constants and its behaviour.
+
+   Included from state_machine.c.jinja2 before the first function that asks
+   the document's structure, which every such function reads off these rows:
+   a state's enumerator is its id in them (state_machine.h.jinja2).
+#}
+{% set _t = csym_prefix ~ model.name %}
+{% set _u = csym_prefix | upper ~ model.name | upper %}
+/* ════════════════════════════════════════════════════════════════════════
+   docs/adr/0224: the document, as the one engine reads it
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* One row for each state, by its enumerator, which is its position in
+   document order. */
+static const sce_state_row_t k_engine_states[{{ _u }}_STATE_COUNT] = {
+{% for state in engine.states %}
+    {{ state.row }}, /* {{ state.id }} */
+{% endfor %}
+};
+{% if engine.histories %}
+
+/* One row for each <history>, by its enumerator less one. */
+static const sce_history_row_t k_engine_histories[{{ _u }}_HIST_COUNT] = {
+{% for history in engine.histories %}
+    {{ history.row }}, /* {{ history.id }} */
+{% endfor %}
+};
+{% endif %}
+
+/* One row for each transition: the written ones, by source in document order
+   and within a source in the order they are written, then each compound
+   state's initial transition, each <history>'s default transition and the
+   document's own initial transition. */
+static const sce_transition_row_t k_engine_transitions[{{ engine.transitions | length }}] = {
+{% for transition in engine.transitions %}
+    {{ transition.row }}, /* {{ loop.index0 }}: {{ transition.origin }} */
+{% endfor %}
+};
+{% if engine.targets %}
+
+/* The targets of each transition that names more than one, its count first. */
+static const sce_target_t k_engine_targets[{{ engine.targets | length }}] = {
+    {{ engine.targets | join(', ') }}
+};
+{% endif %}
+{% if engine.entry_rows %}
+
+/* docs/adr/0125: each transition's entry path, by the position of its list in
+   the paths below, or none. */
+static const uint16_t k_engine_entry_rows[{{ engine.entry_rows | length }}] = {
+    {{ engine.entry_rows | join(', ') }}
+};
+{% if engine.entry_paths %}
+static const uint16_t k_engine_entry_paths[{{ engine.entry_paths | length }}] = {
+    {{ engine.entry_paths | join(', ') }}
+};
+{% endif %}
+{% endif %}
+{% if engine.selection %}
+
+/* docs/adr/0127: what enables each written transition, by the values of this
+   machine's event enumerators; `_EVENT_NONE` selects the eventless ones. */
+static const uint16_t k_engine_first_written[{{ engine.selection.first_written | length }}] = {
+    {{ engine.selection.first_written | join(', ') }}
+};
+static const uint16_t k_engine_triggers[{{ engine.selection.triggers | length }}] = {
+    {{ engine.selection.triggers | join(', ') }}
+};
+{% if engine.selection.trigger_events %}
+static const uint16_t k_engine_trigger_events[{{ engine.selection.trigger_events | length }}] = {
+    {{ engine.selection.trigger_events | join(', ') }}
+};
+{% endif %}
+static const sce_selection_rows_t k_engine_selection = {
+    k_engine_first_written,
+    k_engine_triggers,
+    {{ 'k_engine_trigger_events' if engine.selection.trigger_events else 'NULL' }},
+};
+{% endif %}
+{% if engine.candidates %}
+
+/* docs/adr/0135: the transitions each atomic state's events enable, in the
+   order the selection tries them. */
+static const uint16_t k_engine_first_cell[{{ engine.candidates.first_cell | length }}] = {
+    {{ engine.candidates.first_cell | join(', ') }}
+};
+{% if engine.candidates.cells %}
+static const sce_candidate_cell_t k_engine_cells[{{ engine.candidates.cells | length }}] = {
+    {{ engine.candidates.cells | join(', ') }}
+};
+static const uint16_t k_engine_candidate_lists[{{ engine.candidates.candidates | length }}] = {
+    {{ engine.candidates.candidates | join(', ') }}
+};
+{% endif %}
+static const sce_candidate_rows_t k_engine_candidates = {
+    k_engine_first_cell,
+    {{ 'k_engine_cells' if engine.candidates.cells else 'NULL' }},
+    {{ 'k_engine_candidate_lists' if engine.candidates.cells else 'NULL' }},
+};
+{% endif %}
+
+/* The machine's tables, which the engine reads for it and for every other
+   machine of the program alike. */
+static const sce_document_tables_t k_engine_tables = {
+    k_engine_states,
+    {{ 'k_engine_histories' if engine.histories else 'NULL' }},
+    k_engine_transitions,
+    {{ 'k_engine_targets' if engine.targets else 'NULL' }},
+    (uint16_t){{ engine.states | length }}u,
+    (uint16_t){{ engine.histories | length }}u,
+    (uint16_t){{ engine.transitions | length }}u,
+    (sce_transition_id_t){{ engine.initial }}u,
+    (sce_event_id_t){{ _u }}_EVENT_NONE,
+    &{{ engine.walk }},
+    {{ 'k_engine_entry_rows' if engine.entry_rows else 'NULL' }},
+    {{ 'k_engine_entry_paths' if engine.entry_paths else 'NULL' }},
+    {{ '&sce_engine_history' if engine.history else 'NULL' }},
+    {{ '&sce_engine_parallel' if engine.parallel else 'NULL' }},
+    {{ '&k_engine_selection' if engine.selection else 'NULL' }},
+    {{ '&k_engine_candidates' if engine.candidates else 'NULL' }},
+};
+
+/* The child states of `s`, as a set of the configuration's bits: the states of
+   its subtree whose parent it is. */
+SCE_SM_FN static SCE_C_UNUSED uint32_t state_children({{ _t }}_state_t s) {
+    uint32_t children = 0u;
+    const uint32_t last = (uint32_t)sce_tables_last_descendant(&k_engine_tables, (sce_state_id_t)s);
+    for (uint32_t c = (uint32_t)s + 1u; c <= last; ++c) {
+        if (sce_tables_parent(&k_engine_tables, (sce_state_id_t)c) == (sce_state_id_t)s) {
+            children |= (uint32_t)1u << c;
+        }
+    }
+    return children;
+}

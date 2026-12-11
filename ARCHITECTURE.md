@@ -164,11 +164,12 @@ sce_runtime       (STATIC, full interpreter — umbrella target)
 
 ### C11 Backend Layering
 
-The C11 backend mirrors the 4-tier shape with a small adaptation. Generated C11 state machines carry the runtime engine inline (per `c11_design_decisions.md` T3 inline-only lock-in), so the "tier 4" slot holds platform-specific implementations rather than a runtime-engine library. Consumers compose tiers like cpp.
+The C11 backend mirrors the 4-tier shape with a small adaptation. Every generated C11 machine of a program runs on one engine, the library `sce_c_engine` (docs/adr/0224): Appendix D's procedures over the same rows the Rust runtime reads (`sce/engine/tables.h`, `sce/engine/engine.h`), compiled once, freestanding and allocation-free, which the header tier links, so a machine's own file holds only its tables, its behaviour (the hooks the engine calls: a guard, a state's onentry and onexit, a transition's content) and its doors. It replaces the engine each machine used to carry inline, which printed the same procedures into every machine. The "tier 4" slot holds platform-specific implementations. Consumers compose tiers like cpp.
 
 | C11 Tier | Library | Kind | Contents |
 |----------|---------|------|----------|
-| Tier 1 (Core) | `sce_c_runtime` | INTERFACE | Public headers (`sce/clock.h`, `sce/dom.h`, `sce/http_client.h`, `sce/lua_dom_binding.h`); no .c sources, no external link |
+| Tier 1 (Core) | `sce_c_runtime` | INTERFACE | Public headers (`sce/clock.h`, `sce/dom.h`, `sce/http_client.h`, `sce/lua_dom_binding.h`, `sce/engine/*.h`); links the engine below and nothing external |
+| Tier 1 (Engine) | `sce_c_engine` | STATIC | The one engine every machine runs on (`engine/*.c`, docs/adr/0224): one unit per walk and per feature, so an image links only the units its tables name; freestanding, no allocation |
 | Tier 2 (Base) | `sce_c_base` | STATIC | Freestanding-C helpers — DOM parser (`base/dom.c`); links only against `libc` |
 | Tier 3 (Scripting) | `sce_c_scripting` | STATIC, optional | Lua-bound bridges over `sce_c_base` + platform impl; gated by `SCE_ENABLE_LUA` |
 | Tier 4 (Platform) | `sce_c_runtime_posix` | STATIC, optional | POSIX reference impl (`posix/clock.c`, `posix/http_client.c`); gated by `SCE_C_RUNTIME_POSIX` (default ON for host) |

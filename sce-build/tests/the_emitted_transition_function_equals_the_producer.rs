@@ -1999,6 +1999,8 @@ fn the_c_machine_and_the_c_function_agree_on_every_pair() {
             .arg(&out)
             .arg(&program)
             .arg(out.join(format!("{stem}_sm.c")))
+            // docs/adr/0224: the one engine every C11 machine runs on.
+            .args(common::c_engine::engine_sources())
             .arg("-o")
             .arg(&binary);
         run_ok(

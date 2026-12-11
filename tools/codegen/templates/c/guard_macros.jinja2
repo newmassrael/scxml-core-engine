@@ -7,7 +7,7 @@
    a value decided at build time.
 
    One macro for both places a C11 machine evaluates such a guard:
-   `first_enabled_transition` (state_machine.c.jinja2), which the microstep over
+   `guard_holds` (state_machine.c.jinja2), which the engine's selection over
    the machine's tables asks, and the guard functions of a machine printed as
    its own transitions (compiled_machine.c.jinja2, docs/adr/0168, step 8), so
    the two forms cannot take a transition under two answers. A guard that can

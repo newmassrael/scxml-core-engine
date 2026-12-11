@@ -437,8 +437,8 @@ SCE_SM_FN static bool {{ _t }}_saved_history_get(const {{ _t }}_t *sm, size_t in
     switch (index) {
 {% for hid, info in model.history_states | dictsort(case_sensitive=true) %}
     case {{ loop.index0 }}u:
-        *bits = sm->policy.history_{{ hid }}_snapshot;
-        return sm->policy.history_{{ hid }}_recorded && sm->policy.history_{{ hid }}_snapshot != 0u;
+        *bits = sm->policy.history_records[{{ _u }}_HIST_{{ hid | to_c11_upper_ident }} - 1u];
+        return sm->policy.history_recorded[{{ _u }}_HIST_{{ hid | to_c11_upper_ident }} - 1u] && *bits != 0u;
 {% endfor %}
     default:
         return false;
@@ -449,8 +449,8 @@ SCE_SM_FN static void {{ _t }}_saved_history_set({{ _t }}_t *sm, size_t index, u
     switch (index) {
 {% for hid, info in model.history_states | dictsort(case_sensitive=true) %}
     case {{ loop.index0 }}u:
-        sm->policy.history_{{ hid }}_snapshot = bits;
-        sm->policy.history_{{ hid }}_recorded = true;
+        sm->policy.history_records[{{ _u }}_HIST_{{ hid | to_c11_upper_ident }} - 1u] = bits;
+        sm->policy.history_recorded[{{ _u }}_HIST_{{ hid | to_c11_upper_ident }} - 1u] = true;
         break;
 {% endfor %}
     default:

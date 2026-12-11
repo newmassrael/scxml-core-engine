@@ -3285,6 +3285,305 @@ fn rust_candidate_rows(
     }))
 }
 
+/// The positions of `lists` in a pool that holds each distinct list once, its
+/// length first, after the entries already in `pool`: for each list its
+/// position, or `None` for an empty list, which no row names. Each entry is
+/// written by `entry`. The pools of a C11 machine's tables (docs/adr/0224).
+fn c11_pooled_lists<T: Ord + Clone>(
+    lists: &[Vec<T>],
+    pool: &mut Vec<String>,
+    entry: impl Fn(&T) -> String,
+) -> Vec<Option<usize>> {
+    let mut positions: std::collections::BTreeMap<Vec<T>, usize> =
+        std::collections::BTreeMap::new();
+    lists
+        .iter()
+        .map(|list| {
+            if list.is_empty() {
+                return None;
+            }
+            Some(*positions.entry(list.clone()).or_insert_with(|| {
+                let position = pool.len();
+                pool.push(list.len().to_string());
+                pool.extend(list.iter().map(&entry));
+                position
+            }))
+        })
+        .collect()
+}
+
+/// Refuse a pool of a C11 machine's tables whose positions do not fit the
+/// 14-bit field a row names them by (docs/adr/0067, 0224).
+fn c11_pool_fits(pool: &[String], what: &str) -> Result<(), GenerateError> {
+    if pool.len() > crate::document_tables::MAX_IDS {
+        return Err(GenerateError::unsupported(format!(
+            "the document's {what} need {} entries in their pool, and a C11 machine's tables \
+             hold at most {} (docs/adr/0224)",
+            pool.len(),
+            crate::document_tables::MAX_IDS
+        )));
+    }
+    Ok(())
+}
+
+/// What a C11 machine's template writes its tables from (docs/adr/0224): the
+/// rows [`crate::document_tables::DocumentTables::of`] computes for `model`,
+/// the rows the Rust machine's tables hold ([`rust_tables`]), spelled as the C
+/// engine's initializers (`sce/engine/tables.h`), with the sizes of the
+/// workspace a call of the engine works in from `bounds`.
+///
+/// The machine's enumerations are declared from these lists, so a state's
+/// enumerator is its `StateId`, a `<history>`'s is its `HistoryId` plus one
+/// (`_HIST_NONE` is 0), and an event's is its number in
+/// [`rust_numbered_events`] plus one (`_EVENT_NONE`, the null event, is 0).
+/// The selection rows and the candidate rows are made from the Rust machine's
+/// lists and numbered so, each event written as the enumerator the header
+/// declares for it: `event_prefix` (`<PREFIX><MACHINE>_EVENT_`), then its name.
+fn c11_engine_tables(
+    model: &SCXMLModel,
+    bounds: &crate::microstep_bounds::MicrostepBounds,
+    event_prefix: &str,
+) -> Result<serde_json::Value, GenerateError> {
+    use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOrigin};
+
+    let tables = DocumentTables::of(model).map_err(|refusal| {
+        GenerateError::unsupported(format!("the C11 machine's tables: {refusal}"))
+    })?;
+    let events = rust_numbered_events(model);
+    // The C machine numbers `_EVENT_NONE` 0 and each named event one past its
+    // number in the list, so the null event, numbered after the last, is 0.
+    let null = u16::try_from(events.len()).map_err(|_| {
+        GenerateError::unsupported(format!(
+            "the document names {} events, and a C11 machine's tables number at most {} \
+             (docs/adr/0224)",
+            events.len(),
+            u16::MAX
+        ))
+    })?;
+    let c_event = |event: u16| if event == null { 0 } else { event + 1 };
+    // An event stands in the rows as the machine's enumerator for it, its C
+    // number, so the compiler holds each row to the enumeration the header
+    // declares.
+    let enumerator = |event: u16| match event.checked_sub(1) {
+        None => format!("{event_prefix}NONE"),
+        Some(named) => format!(
+            "{event_prefix}{}",
+            filters::to_c11_upper_ident(events[usize::from(named)].into())
+        ),
+    };
+    let id = |number: Option<u16>| {
+        number.map_or_else(|| "SCE_ENGINE_ABSENT".to_string(), |n| n.to_string())
+    };
+
+    let states: Vec<serde_json::Value> = tables
+        .states
+        .iter()
+        .map(|row| {
+            let kind = match row.kind {
+                StateKind::Atomic => "SCE_STATE_KIND_ATOMIC",
+                StateKind::Compound => "SCE_STATE_KIND_COMPOUND",
+                StateKind::Parallel => "SCE_STATE_KIND_PARALLEL",
+                StateKind::Final => "SCE_STATE_KIND_FINAL",
+            };
+            serde_json::json!({
+                "id": row.id,
+                "row": format!(
+                    "SCE_STATE_ROW({}, {kind}, {}, {})",
+                    id(row.parent),
+                    row.last_descendant,
+                    id(row.initial)
+                ),
+            })
+        })
+        .collect();
+    let histories: Vec<serde_json::Value> = tables
+        .histories
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "id": row.id,
+                "row": format!(
+                    "SCE_HISTORY_ROW({}, {}, {})",
+                    row.parent,
+                    row.default,
+                    u8::from(row.deep)
+                ),
+            })
+        })
+        .collect();
+    let c_target = |target: &TargetRef| match *target {
+        TargetRef::State(state) => format!("SCE_TARGET_STATE({state})"),
+        TargetRef::History(history) => format!("SCE_TARGET_HISTORY({history})"),
+    };
+    // A row holds its only target itself, and the pool the lists of the
+    // transitions with more than one, each its length first (docs/adr/0067).
+    let mut pool: Vec<String> = Vec::new();
+    let mut written: Vec<serde_json::Value> = Vec::new();
+    let mut transitions: Vec<serde_json::Value> = Vec::with_capacity(tables.transitions.len());
+    for (number, row) in tables.transitions.iter().enumerate() {
+        let row_targets = &tables.targets[row.targets.range()];
+        let targets = match row_targets {
+            [] => "SCE_TARGET_NONE".to_string(),
+            [only] => c_target(only),
+            _ => {
+                let position = pool.len();
+                pool.push(format!("SCE_TARGET_COUNT({})", row_targets.len()));
+                pool.extend(row_targets.iter().map(c_target));
+                format!("SCE_TARGET_LIST({position})")
+            }
+        };
+        let source_id = row
+            .source
+            .map(|source| tables.states[usize::from(source)].id.as_str());
+        let origin = match (row.origin, source_id) {
+            (TransitionOrigin::Written { index_in_source }, Some(source)) => {
+                written.push(serde_json::json!({
+                    "id": number,
+                    "source": source,
+                    "index": index_in_source,
+                }));
+                format!("{source}, transition {index_in_source}")
+            }
+            (TransitionOrigin::Initial, Some(source)) => format!("{source}, initial"),
+            (TransitionOrigin::HistoryDefault(history), _) => {
+                format!("{}, default", tables.histories[usize::from(history)].id)
+            }
+            _ => "the document's initial transition".to_string(),
+        };
+        transitions.push(serde_json::json!({
+            "origin": origin,
+            "row": format!(
+                "SCE_TRANSITION_ROW({}, {targets}, {}, {})",
+                id(row.source),
+                u8::from(row.internal),
+                u8::from(row.has_content)
+            ),
+        }));
+    }
+    c11_pool_fits(&pool, "transitions with more than one target")?;
+
+    // The row walk's entry rows (docs/adr/0125), each distinct path once.
+    let entry_paths = tables.entry_paths();
+    let row_walk = entry_paths.is_some();
+    let mut entry_pool: Vec<String> = Vec::new();
+    let entry_rows: Vec<String> = match &entry_paths {
+        Some(paths) => {
+            let steps: Vec<Vec<(u16, bool)>> = paths
+                .iter()
+                .map(|path| {
+                    path.iter()
+                        .map(|step| (step.state, step.by_default))
+                        .collect()
+                })
+                .collect();
+            c11_pooled_lists(&steps, &mut entry_pool, |&(state, by_default)| {
+                format!("SCE_ENTRY_STEP({state}, {})", u8::from(by_default))
+            })
+            .into_iter()
+            .map(|position| position.map_or_else(|| id(None), |p| p.to_string()))
+            .collect()
+        }
+        None => Vec::new(),
+    };
+    c11_pool_fits(&entry_pool, "entry paths")?;
+
+    // What enables each written transition (docs/adr/0127), asked of the names
+    // the machine numbers, renumbered as the machine numbers its events.
+    let names: Vec<String> = events
+        .iter()
+        .map(|event| filters::event_wire_name((*event).to_string()))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let selection = tables.selection(model, &names).map_err(|refusal| {
+        GenerateError::unsupported(format!("the C11 machine's selection rows: {refusal}"))
+    })?;
+    let walk = if row_walk {
+        "sce_engine_row_walk"
+    } else {
+        "sce_engine_general_walk"
+    };
+    let (selection_rows, candidate_rows) = if row_walk {
+        // The row walk's candidate rows (docs/adr/0135): each atomic state's
+        // cells in ascending order of the C machine's numbers.
+        let mut first_cell: Vec<usize> = Vec::with_capacity(tables.states.len() + 1);
+        let mut cells: Vec<(u16, Vec<u16>)> = Vec::new();
+        for state_cells in tables.candidates(&selection, null) {
+            first_cell.push(cells.len());
+            let mut renumbered: Vec<(u16, Vec<u16>)> = state_cells
+                .into_iter()
+                .map(|cell| (c_event(cell.event), cell.candidates))
+                .collect();
+            renumbered.sort_by_key(|(event, _)| *event);
+            cells.extend(renumbered);
+        }
+        first_cell.push(cells.len());
+        let lists: Vec<Vec<u16>> = cells.iter().map(|(_, list)| list.clone()).collect();
+        let mut candidate_pool: Vec<String> = Vec::new();
+        let positions = c11_pooled_lists(&lists, &mut candidate_pool, u16::to_string);
+        let cells: Vec<String> = cells
+            .iter()
+            .zip(positions)
+            .map(|((event, _), position)| {
+                format!("{{{}, {}u}}", enumerator(*event), position.unwrap_or(0))
+            })
+            .collect();
+        c11_pool_fits(&cells, "selection cells")?;
+        c11_pool_fits(&candidate_pool, "candidate lists")?;
+        (
+            serde_json::Value::Null,
+            serde_json::json!({
+                "first_cell": first_cell,
+                "cells": cells,
+                "candidates": candidate_pool,
+            }),
+        )
+    } else {
+        let triggers: Vec<Vec<u16>> = selection
+            .triggers
+            .iter()
+            .map(|list| {
+                let mut renumbered: Vec<u16> = list.iter().copied().map(c_event).collect();
+                renumbered.sort_unstable();
+                renumbered
+            })
+            .collect();
+        let mut trigger_pool: Vec<String> = Vec::new();
+        let rows: Vec<String> =
+            c11_pooled_lists(&triggers, &mut trigger_pool, |&event| enumerator(event))
+                .into_iter()
+                .map(|position| position.map_or_else(|| id(None), |p| p.to_string()))
+                .collect();
+        c11_pool_fits(&trigger_pool, "events that enable the transitions")?;
+        (
+            serde_json::json!({
+                "first_written": selection.first_written,
+                "triggers": rows,
+                "trigger_events": trigger_pool,
+            }),
+            serde_json::Value::Null,
+        )
+    };
+
+    Ok(serde_json::json!({
+        "states": states,
+        "histories": histories,
+        "transitions": transitions,
+        "targets": pool,
+        "initial": tables.initial,
+        "history": tables.uses_history(),
+        "parallel": tables.uses_parallel(),
+        "walk": walk,
+        "entry_rows": entry_rows,
+        "entry_paths": entry_pool,
+        "selection": selection_rows,
+        "candidates": candidate_rows,
+        "events": events,
+        "written": written,
+        "max_walk": bounds.entry_walk.max(1),
+        "max_history_defaults": bounds.history_defaults.max(1),
+    }))
+}
+
 /// The machine of a document of the compiled class as the Rust template prints
 /// it beside `Engine<P>` (docs/adr/0159): the plan of its effects
 /// ([`EffectPlan`](crate::effect_plan::EffectPlan)), made from the tables
@@ -6445,6 +6744,17 @@ fn render_c11(
     // function that derives it, so the two backends cannot disagree on how many
     // transitions a selection holds.
     let microstep_bounds = crate::microstep_bounds::MicrostepBounds::of(&model_lowered);
+    // docs/adr/0224: the rows the one engine reads, from the model the
+    // templates render, which also number the machine's enumerations.
+    let engine = minijinja::Value::from_serialize(c11_engine_tables(
+        &model_lowered,
+        &microstep_bounds,
+        &format!(
+            "{}{}_EVENT_",
+            csym_prefix.to_uppercase(),
+            model_lowered.name.to_uppercase()
+        ),
+    )?);
     // What the machine needs linked, decided once, from the model the
     // templates render: they include each requirement's interface because
     // this set names it, and the output states the same set to the build.
@@ -6495,6 +6805,7 @@ fn render_c11(
         license_config => &license_val,
         runtime_requires => &runtime_requires,
         max_enabled => microstep_bounds.enabled,
+        engine => &engine,
         event_payload_type => &payload.type_name,
         event_payload_active => payload.active,
         event_data_type => &payload.data_type,
@@ -6580,6 +6891,7 @@ fn render_c11(
         base_path => &base_path,
         license_config => &license_val,
         runtime_requires => &runtime_requires,
+        engine => &engine,
         answer_schemas => answer_schemas_context(model, Language::C11),
         event_payload_defs => &payload.defs,
         event_payload_type => &payload.type_name,
@@ -9111,8 +9423,8 @@ mod tests {
             "python raises"
         );
 
-        // C11's transition dispatch reads `prefix_matching_events`, which the
-        // analyzer populates; the CLI runs it, `parse()` alone does not.
+        // A C11 machine is generated from an analyzed model, as the CLI
+        // hands it one; `parse()` alone does not analyze.
         let mut c11_model = parse(UNSUPPORTED_INVOKE_SCXML);
         crate::analyzer::analyze(&mut c11_model, "unsupported_invoke.scxml");
         let c11 = generate_c11(&c11_model, &base, "fixture", None).expect("c11");
@@ -11908,6 +12220,200 @@ mod tests {
         );
     }
 
+    /// docs/adr/0224: a C11 machine's tables are the rows `DocumentTables::of`
+    /// computes, the Rust machine's, spelled as the C engine's initializers. A
+    /// flat document is served by the row walk: its entry rows, each distinct
+    /// path once in the pool, its length first, and its candidate rows, each
+    /// event the machine's enumerator for it, each state's cells in ascending
+    /// order of the enumerators' values (`_EVENT_NONE` 0, each named event one
+    /// past its number in `rust_numbered_events`). Red if a row's spelling,
+    /// the order of the cells or the pooling moves.
+    #[test]
+    fn c11_engine_tables_spell_the_rows_and_number_the_events_from_one() {
+        let model = SCXMLParser::new()
+            .parse_string(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle">
+  <state id="idle"><transition event="go" target="busy"/></state>
+  <state id="busy">
+    <transition event="back" target="idle"/>
+    <transition event="stay"/>
+  </state>
+</scxml>"#,
+                "c11_engine_tables",
+            )
+            .expect("parse");
+        let mut bounds = crate::microstep_bounds::MicrostepBounds::of(&model);
+        bounds.entry_walk = 40;
+        let tables = c11_engine_tables(&model, &bounds, "M_EVENT_").expect("tables");
+        assert_eq!(
+            tables["states"],
+            serde_json::json!([
+                {"id": "idle", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0, SCE_ENGINE_ABSENT)"},
+                {"id": "busy", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 1, SCE_ENGINE_ABSENT)"}
+            ])
+        );
+        let rows: Vec<&serde_json::Value> = tables["transitions"]
+            .as_array()
+            .expect("transitions")
+            .iter()
+            .map(|transition| &transition["row"])
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "SCE_TRANSITION_ROW(0, SCE_TARGET_STATE(1), 0, 0)",
+                "SCE_TRANSITION_ROW(1, SCE_TARGET_STATE(0), 0, 0)",
+                "SCE_TRANSITION_ROW(1, SCE_TARGET_NONE, 0, 0)",
+                "SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT, SCE_TARGET_STATE(0), 0, 0)"
+            ]
+        );
+        assert_eq!(tables["transitions"][2]["origin"], "busy, transition 1");
+        assert_eq!(
+            tables["written"],
+            serde_json::json!([
+                {"id": 0, "source": "idle", "index": 0},
+                {"id": 1, "source": "busy", "index": 0},
+                {"id": 2, "source": "busy", "index": 1}
+            ])
+        );
+        assert_eq!(tables["initial"], 3);
+        assert_eq!(tables["targets"], serde_json::json!([]));
+        assert_eq!(tables["walk"], "sce_engine_row_walk");
+        assert_eq!(
+            tables["entry_rows"],
+            serde_json::json!(["0", "2", "SCE_ENGINE_ABSENT", "2"])
+        );
+        assert_eq!(
+            tables["entry_paths"],
+            serde_json::json!(["1", "SCE_ENTRY_STEP(1, 0)", "1", "SCE_ENTRY_STEP(0, 0)"])
+        );
+        // `back` is 1, `go` 2 and `stay` 3; `idle` answers `go` and `busy`
+        // `back` and `stay`.
+        assert_eq!(tables["events"], serde_json::json!(["back", "go", "stay"]));
+        assert!(tables["selection"].is_null(), "{}", tables["selection"]);
+        let candidates = &tables["candidates"];
+        assert_eq!(candidates["first_cell"], serde_json::json!([0, 1, 3]));
+        assert_eq!(
+            candidates["cells"],
+            serde_json::json!([
+                "{M_EVENT_GO, 0u}",
+                "{M_EVENT_BACK, 2u}",
+                "{M_EVENT_STAY, 4u}"
+            ])
+        );
+        assert_eq!(
+            candidates["candidates"],
+            serde_json::json!(["1", "0", "1", "1", "1", "2"])
+        );
+        assert_eq!(tables["max_walk"], 40, "the sizes are the bounds given");
+        assert_eq!(tables["history"], false);
+        assert_eq!(tables["parallel"], false);
+    }
+
+    /// docs/adr/0224: a document with a `<parallel>` and a `<history>` is
+    /// served by the general walk: a transition with two targets holds a list
+    /// of the pool, the history's row names its parent and its default
+    /// transition, and the selection rows name each event by the machine's
+    /// enumerator for it, so an eventless transition answers `_EVENT_NONE`.
+    /// Red if the null event stops being `_EVENT_NONE` or a list stops being
+    /// pooled.
+    #[test]
+    fn c11_engine_tables_of_the_general_walk_pool_lists_and_select_eventless_by_zero() {
+        let model = SCXMLParser::new()
+            .parse_string(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p">
+  <parallel id="p">
+    <history id="h"><transition target="a"/></history>
+    <state id="a">
+      <transition event="go" target="a b"/>
+      <transition target="a"/>
+    </state>
+    <state id="b"/>
+  </parallel>
+</scxml>"#,
+                "c11_engine_tables_general",
+            )
+            .expect("parse");
+        let bounds = crate::microstep_bounds::MicrostepBounds::of(&model);
+        let tables = c11_engine_tables(&model, &bounds, "M_EVENT_").expect("tables");
+        assert_eq!(tables["walk"], "sce_engine_general_walk");
+        assert_eq!(tables["history"], true);
+        assert_eq!(tables["parallel"], true);
+        assert_eq!(
+            tables["states"][0]["row"],
+            "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_PARALLEL, 2, SCE_ENGINE_ABSENT)"
+        );
+        assert_eq!(
+            tables["histories"],
+            serde_json::json!([{"id": "h", "row": "SCE_HISTORY_ROW(0, 2, 0)"}])
+        );
+        assert_eq!(
+            tables["transitions"][0]["row"],
+            "SCE_TRANSITION_ROW(1, SCE_TARGET_LIST(0), 0, 0)"
+        );
+        assert_eq!(tables["transitions"][2]["origin"], "h, default");
+        assert_eq!(
+            tables["targets"],
+            serde_json::json!([
+                "SCE_TARGET_COUNT(2)",
+                "SCE_TARGET_STATE(1)",
+                "SCE_TARGET_STATE(2)"
+            ])
+        );
+        assert_eq!(tables["entry_rows"], serde_json::json!([]));
+        assert!(tables["candidates"].is_null(), "{}", tables["candidates"]);
+        let selection = &tables["selection"];
+        assert_eq!(selection["first_written"], serde_json::json!([0, 0, 2, 2]));
+        assert_eq!(
+            selection["triggers"],
+            serde_json::json!(["0", "2", "SCE_ENGINE_ABSENT", "SCE_ENGINE_ABSENT"])
+        );
+        // `go` is 1, and the eventless transition answers the null event, 0.
+        assert_eq!(
+            selection["trigger_events"],
+            serde_json::json!(["1", "M_EVENT_GO", "1", "M_EVENT_NONE"])
+        );
+    }
+
+    /// docs/adr/0224: a C11 machine declares its states in document order, so
+    /// a state's enumerator is the id the engine reads it by; it includes the
+    /// engine, writes its tables for it and answers its guards in
+    /// `guard_holds`, by the transition's id, in place of a selection of its
+    /// own. Red if the header goes back to sorting its states, or the source
+    /// to a microstep of its own.
+    #[test]
+    fn c11_machine_declares_its_states_in_document_order_and_runs_on_the_engine() {
+        let (header, source) = c11_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="zeta" datamodel="null">
+  <state id="zeta"><transition event="go" cond="In('zeta')" target="alpha"/></state>
+  <state id="alpha"/>
+</scxml>"#,
+        );
+        let states = &header[header.find("_state_e {").expect("the state enum")..];
+        let zeta = states.find("BRAKE_STATE_ZETA,").expect("zeta is declared");
+        let alpha = states
+            .find("BRAKE_STATE_ALPHA,")
+            .expect("alpha is declared");
+        assert!(zeta < alpha, "the states in document order:\n{header}");
+        for written in [
+            "#include <sce/engine/engine.h>",
+            "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0, SCE_ENGINE_ABSENT), /* zeta */",
+            "static const sce_document_tables_t k_engine_tables = {",
+            "&sce_engine_row_walk,",
+            "{BRAKE_EVENT_GO, 0u}",
+            "SCE_SM_FN static bool guard_holds(void *machine, sce_transition_id_t transition) {",
+            "case 0u: { /* zeta, transition 0 */",
+            "static const sce_behaviour_ops_t k_engine_ops = {",
+            "sce_engine_microstep(&k_engine_tables, &behaviour, transitions, (uint16_t)count, &workspace)",
+        ] {
+            assert!(source.contains(written), "`{written}` in:\n{source}");
+        }
+        assert!(
+            !source.contains("first_enabled_transition("),
+            "a machine selects through the engine, not a selection of its own"
+        );
+    }
+
     /// A document whose content is host calls alone, with no eventless
     /// transition and its one `<final>` a child of the `<scxml>`: the compiled
     /// class of the C11 backend (docs/adr/0168, step 8).
@@ -12327,8 +12833,8 @@ mod tests {
         for defined in [
             "static void compiled_run_main_event_loop(brake_t *sm)",
             "compiled_conflict(out[k].transition, candidate.transition) == BRAKE_COMPILED_KEPT_WINS",
-            "sm->policy.history_h_snapshot = before & ",
-            "sm->policy.history_h_recorded = true;",
+            "sm->policy.history_records[BRAKE_HIST_H - 1u] = before & ",
+            "sm->policy.history_recorded[BRAKE_HIST_H - 1u] = true;",
             "execute_history_default_content(sm, BRAKE_HIST_H);",
             "compiled_exit(sm, sm->active);",
             "case BRAKE_EVENT_GO:",

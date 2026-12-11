@@ -7,6 +7,9 @@
 - Date: 2026-11-20
 - Amended by: ADR 0154 (2026-12-05): D3's set gains a lent map, `lent_map_any_above`, weighed as the program that
   drives it is, as the codec is.
+- Amended by: ADR 0224 (2026-12-11): a machine's objects no longer hold its engine; D3 weighs the one engine every
+  machine links (`sce_c_engine`) once, holds one machine's share of an image to its inline figure within a stated
+  growth, and links a pair of machines to show a second costs its own objects alone.
 - Amends, once landed (each amended document gains an "Amended by: ADR 0110" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15, a paragraph "What a C11 machine's core links" (the document had no C11
     section of its own): what a machine's core may include and what each hosted unit is (D1, D2);

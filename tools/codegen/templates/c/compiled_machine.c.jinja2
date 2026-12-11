@@ -15,7 +15,7 @@
    Included at the end of state_machine.c.jinja2, after every function of the
    tables' machine, and read in its context: each state's content is written by
    the `emit_action` that writes the tables' hooks, a guard by the
-   `guard_condition` the tables' `first_enabled_transition` asks, and a host's
+   `guard_condition` the tables' `guard_holds` asks, and a host's
    act table is judged by the `host_actions_accepted` every start of the tables'
    machine calls, so the two forms cannot run two different statements, take a
    transition under two answers or start under two judgements. The class runs

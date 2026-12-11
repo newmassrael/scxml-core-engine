@@ -26,6 +26,8 @@
 // itself, which the `w3c-c11` lane exercises through fixtures that read
 // `_sessionid` from documents.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -132,6 +134,8 @@ fn run_driver(tag: &str, driver: &str) -> Option<String> {
         .arg(out_dir.join("driver"))
         .arg(out_dir.join("driver.c"))
         .arg(out_dir.join("sessions_sm.c"))
+        // docs/adr/0224: the one engine every C11 machine runs on.
+        .args(common::c_engine::engine_sources())
         .output()
         .expect("invoke C compiler");
     assert!(

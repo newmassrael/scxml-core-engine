@@ -3,78 +3,35 @@
 {#
    W3C SCXML Appendix D's microstep for the C11 machine — which transitions an
    event selects, which of them survive preemption, which states they exit and
-   in which order, the order their content runs in, which states they enter.
+   in which order, the order their content runs in, which states they enter —
+   run by the one engine every C11 machine of a program shares (docs/adr/0224):
+   the library `sce_c_engine` (backends/c/runtime/engine), the C twin of the
+   Rust runtime's helpers/microstep.rs, procedure for procedure, over the same
+   rows (c/engine_tables.jinja2).
 
-   Transcribed rather than paraphrased, one function per procedure and under
-   the appendix's names, so a reader can hold it against the specification line
-   by line and against the other engines' transcriptions: the Go runtime's
-   backends/go/runtime/microstep.go, which this file follows function for
-   function, the Rust runtime's helpers/microstep.rs, the Python runtime's
-   sce_runtime/microstep.py and the C++ engines' core/MicrostepAlgorithms.h.
-
-   What differs from those is the profile, not the algorithm. The C11 backend
-   carries its engine inline (ARCHITECTURE.md "C11 Backend Layering"), so this
-   is emitted into every machine rather than linked from a runtime. It has no
-   allocator, so every set the appendix names is a `uint32_t` bitmap over the
-   state enumeration — the same representation as the configuration, which
-   the header bounds at 32 states — and every ORDER the appendix names is read
-   off `k_document_order`, because the enumeration is alphabetical and a bitmap
-   has no order of its own. The document's structure is codegen-time tables.
+   What this file prints is what is the machine's own: the hooks the engine
+   calls for a state's onentry and onexit, a transition's content, a
+   <history>'s default content and a test component's take (`k_engine_ops`,
+   with `guard_holds` in state_machine.c.jinja2), the run store the engine
+   reads and writes (the configuration `sm->active` and the histories'
+   records), the workspace a call works in, sized by the document, and the
+   doors the main event loop calls (`select_transitions`, `microstep`,
+   `enter_initial_configuration`, `exit_interpreter`), which tell the
+   trace port and the transition observer what the engine did.
 
    Included from state_machine.c.jinja2 after the executable-content
-   dispatchers it drives (`execute_entry_actions`, `execute_exit_actions`,
-   `execute_transition_actions`, `execute_initial_transition_content`,
-   `execute_history_default_content`) and after `first_enabled_transition`,
-   the one place a guard is evaluated.
+   dispatchers it hands the engine (`execute_entry_actions`,
+   `execute_exit_actions`, `execute_transition_actions`,
+   `execute_initial_transition_content`, `execute_history_default_content`)
+   and after `guard_holds`, the one place a guard is evaluated.
 #}
-{%- import '_macros/c_entry_target.jinja2' as et %}
 {% set _t = csym_prefix ~ model.name %}
 {% set _u = csym_prefix | upper ~ model.name | upper %}
+{% set guarded = namespace(any=false) %}
+{% for written in engine.written %}{% set trans = model.states[written.source].transitions[written.index] %}{% if trans.cond or trans.native_guard %}{% set guarded.any = true %}{% endif %}{% endfor %}
 /* ════════════════════════════════════════════════════════════════════════
-   W3C SCXML Appendix D: the document, as the microstep reads it
+   W3C SCXML Appendix D: the microstep, run by the one engine (docs/adr/0224)
    ════════════════════════════════════════════════════════════════════════ */
-
-/* §scxml-D-getChildStates, per state: its <state>, <parallel> and <final>
-   children, as a bitmap. Zero for an atomic state. */
-static const uint32_t k_child_states[{{ _u }}_STATE_COUNT] = {
-{% for state_id, state in model.states | dictsort %}
-    [{{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}] = (uint32_t)0u{% for child in state.children %} | ((uint32_t)1u << (uint32_t){{ _u }}_STATE_{{ child | to_c11_upper_ident }}){% endfor %},
-{% endfor %}
-};
-
-/* Every state strictly below each state, as a bitmap — Appendix D's
-   isDescendant asked of a whole set at once. */
-static const uint32_t k_descendant_states[{{ _u }}_STATE_COUNT] = {
-{% for state_id, state in model.states | dictsort %}
-    [{{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}] = (uint32_t)0u
-{%- for other_id, other in model.states | dictsort %}
-{%- set walk = namespace(cur=other.parent, hit=false) %}
-{%- for _ in range(model.states | length) %}
-{%- if walk.cur and not walk.hit %}
-{%- if walk.cur == state_id %}{% set walk.hit = true %}{% else %}{% set walk.cur = model.states[walk.cur].parent %}{% endif %}
-{%- endif %}
-{%- endfor %}
-{%- if walk.hit %} | ((uint32_t)1u << (uint32_t){{ _u }}_STATE_{{ other_id | to_c11_upper_ident }}){% endif %}
-{%- endfor %},
-{% endfor %}
-};
-
-/* The states in DOCUMENT order, which is also Appendix D's entryOrder; read
-   backwards it is exitOrder. The C twin of `get_document_order` (Rust / Go /
-   Kotlin / Python): no engine can recover that order from its configuration
-   store, and this one least of all — the configuration is a bitmap over the
-   state enumeration, which is emitted in ALPHABETICAL order. Sorted by the
-   parser's own ranks, so nothing assumes they are contiguous. */
-static const {{ _t }}_state_t k_document_order[{{ _u }}_STATE_COUNT] = {
-{% for state in model.states.values() | sort(attribute='document_order') %}
-    {{ _u }}_STATE_{{ state.id | to_c11_upper_ident }},
-{% endfor %}
-};
-
-/* Every <final> element, and every atomic state — a state with no child
-   states, which a <final> always is. */
-#define {{ _u }}_FINAL_STATES ((uint32_t)0u{% for state_id, state in model.states | dictsort %}{% if state.is_final %} | ((uint32_t)1u << (uint32_t){{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}){% endif %}{% endfor %})
-#define {{ _u }}_ATOMIC_STATES ((uint32_t)0u{% for state_id, state in model.states | dictsort %}{% if not state.children %} | ((uint32_t)1u << (uint32_t){{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}){% endif %}{% endfor %})
 
 /* The most transitions one microstep can take: selection contributes at most
    one per active atomic state, and a configuration holds only the atomic
@@ -83,23 +40,6 @@ static const {{ _t }}_state_t k_document_order[{{ _u }}_STATE_COUNT] = {
    can overflow. The generator derives it once for every backend
    (`MicrostepBounds`), the Rust policy's `MAX_ENABLED` among them. */
 #define {{ _u }}_MAX_SELECTED {{ max_enabled }}u
-
-/* One token of a target list, as `c_entry_target.jinja2` encodes it: a state
-   below `_STATE_COUNT`, a <history> at `_STATE_COUNT` plus its enumerator. */
-SCE_STATIC_ASSERT((unsigned){{ _u }}_STATE_COUNT + {{ model.history_states | length }}u < 256u,
-                  "a target token is one byte: states plus histories must fit in it");
-
-SCE_SM_FN static SCE_C_UNUSED bool target_is_history(uint8_t token) {
-    return (uint32_t)token >= (uint32_t){{ _u }}_STATE_COUNT;
-}
-
-SCE_SM_FN static SCE_C_UNUSED {{ _t }}_state_t target_state(uint8_t token) {
-    return ({{ _t }}_state_t)token;
-}
-
-SCE_SM_FN static SCE_C_UNUSED uint8_t state_target({{ _t }}_state_t s) {
-    return (uint8_t)s;
-}
 
 #if {{ _u }}_TRACE_PORT
 /* ════════════════════════════════════════════════════════════════════════
@@ -140,8 +80,9 @@ SCE_SM_FN static SCE_C_UNUSED void trace_port_end({{ _t }}_t *sm) {
     if (sm->trace.step.kind == SCE_TRACE_STOP) {
         sce_trace_outcome(&sm->trace, sm->has_terminal_state ? {{ _t }}_state_name(sm->terminal_state) : NULL);
     } else {
+        /* docs/adr/0224: the enumeration is document order. */
         for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-            const {{ _t }}_state_t s = k_document_order[k];
+            const {{ _t }}_state_t s = ({{ _t }}_state_t)k;
             if ((sm->active & state_bit(s)) != 0u) {
                 sce_trace_configuration(&sm->trace, {{ _t }}_state_name(s));
             }
@@ -195,589 +136,217 @@ SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_data({{ _t }}_t *sm, 
 {% endif %}
 #endif
 
-/* Appendix D's isCompoundState: a <state> with child states. A <parallel> is
-   not one — `state_is_compound` answers true for it too, because the parser
-   gives every parent an `initial` — and with the <scxml> element this is the
-   set findLCCA chooses a domain from. */
-SCE_SM_FN static SCE_C_UNUSED bool is_compound_state({{ _t }}_state_t s) {
-    return k_child_states[s] != 0u && !state_is_parallel(s);
+/* ════════════════════════════════════════════════════════════════════════
+   What the engine asks of this machine
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* §scxml-D-exitStates, of one state: onexit and the cancel of its invocations,
+   which `execute_exit_actions` owns; the engine removes it from the
+   configuration after. */
+SCE_SM_FN static void engine_exit_state(void *machine, sce_state_id_t state) {
+    {{ _t }}_t *const sm = ({{ _t }}_t *)machine;
+    const {{ _t }}_state_t s = ({{ _t }}_state_t)state;
+#if {{ _u }}_TRACE_PORT
+    /* docs/adr/0115, D4: the step being told exits it, in this order. */
+    sce_trace_exited(&sm->trace, {{ _t }}_state_name(s));
+#endif
+    execute_exit_actions(sm, s);
 }
 
-SCE_SM_FN static SCE_C_UNUSED bool is_atomic_state({{ _t }}_state_t s) {
-    return k_child_states[s] == 0u;
-}
-
-/* §scxml-3.13: each transition's target list, as written, by source state and
-   the transition's index among its source's own transitions. */
-{% for state_id, state in model.states | dictsort %}
-{% set state_index = loop.index0 %}
-{% for trans in state.transitions %}
-{% if trans.targets %}
-static const uint8_t k_transition_targets_{{ state_index }}_{{ trans.transition_index }}[] = {{ et.entry_targets(trans.targets, model.history_states, _u) }};
-{% endif %}
-{% endfor %}
-{% endfor %}
-
-/* The target list of `source`'s transition `index`; zero, and `*out` NULL,
-   for a targetless one. */
-SCE_SM_FN static SCE_C_UNUSED uint8_t transition_targets({{ _t }}_state_t source, uint16_t index,
-                                                          const uint8_t **out) {
-    (void)index;
-    *out = NULL;
-    switch (source) {
-{% for state_id, state in model.states | dictsort %}
-{% set state_index = loop.index0 %}
-{% if state.transitions | selectattr('targets') | list %}
-    case {{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        switch (index) {
-{% for trans in state.transitions %}
-{% if trans.targets %}
-        case {{ trans.transition_index }}u:
-            *out = k_transition_targets_{{ state_index }}_{{ trans.transition_index }};
-            return (uint8_t){{ trans.targets | length }}u;
-{% endif %}
-{% endfor %}
-        default:
-            return 0u;
-        }
-{% endif %}
-{% endfor %}
-    default:
-        return 0u;
+/* §scxml-D-enterStates, of one state the engine has added to the
+   configuration: onentry — with the late-binding datamodel, the deferred
+   invocations and, for a <final>, the done events, which
+   `execute_entry_actions` owns — then the initial transition's content if
+   and only if this state's initial state is being entered by default. */
+SCE_SM_FN static void engine_enter_state(void *machine, sce_state_id_t state, bool is_default_entry) {
+    {{ _t }}_t *const sm = ({{ _t }}_t *)machine;
+    const {{ _t }}_state_t s = ({{ _t }}_state_t)state;
+#if {{ _u }}_TRACE_PORT
+    /* docs/adr/0115, D4: the step being told enters it, in this order. */
+    sce_trace_entered(&sm->trace, {{ _t }}_state_name(s));
+#endif
+    execute_entry_actions(sm, s);
+    if (is_default_entry) {
+        execute_initial_transition_content(sm, s);
     }
 }
 
-/* §scxml-3.3.2: each compound state's default initial state(s) — the target
-   of its `initial` attribute or <initial> element, as written, and its first
-   child state in document order when the document names none. */
-{% for state_id, state in model.states | dictsort %}
-{% if state.initial_targets %}
-static const uint8_t k_initial_targets_{{ loop.index0 }}[] = {{ et.entry_targets(state.initial_targets, model.history_states, _u) }};
+/* §scxml-D-executeTransitionContent, of one transition: its content, keyed by
+   its source and its position there. */
+SCE_SM_FN static void engine_execute_transition_content(void *machine, sce_transition_id_t transition) {
+    sce_state_id_t source;
+    const uint16_t index = sce_tables_position_in_source(&k_engine_tables, transition, &source);
+    execute_transition_actions(({{ _t }}_t *)machine, ({{ _t }}_state_t)source, index);
+}
+{% if engine.histories %}
+
+/* §scxml-D-enterStates: a <history>'s default content, once its parent is
+   entered. A history's enumerator is its id plus one. */
+SCE_SM_FN static void engine_execute_history_default_content(void *machine, sce_history_id_t history) {
+    execute_history_default_content(({{ _t }}_t *)machine, ({{ _t }}_history_t)((uint32_t)history + 1u));
+}
 {% endif %}
-{% endfor %}
+{% if model.test_component %}
 
-SCE_SM_FN static SCE_C_UNUSED uint8_t initial_targets({{ _t }}_state_t s, const uint8_t **out) {
-    *out = NULL;
-    switch (s) {
-{% for state_id, state in model.states | dictsort %}
-{% if state.initial_targets %}
-    case {{ _u }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        *out = k_initial_targets_{{ loop.index0 }};
-        return (uint8_t){{ state.initial_targets | length }}u;
-{% endif %}
-{% endfor %}
-    default:
-        return 0u;
-    }
-}
-
-/* §scxml-3.2: the target of the document's own initial transition, as
-   written — the first child state when `<scxml initial>` is absent. */
-static const uint8_t k_document_initial_targets[] = {{ et.entry_targets(model.initial_targets, model.history_states, _u) }};
-{% if model.has_history_states %}
-
-/* §scxml-3.10.2: each <history>'s default transition target, as written —
-   its default stored state configuration. */
-{% for hid, info in model.history_states | dictsort %}
-static const uint8_t k_history_default_targets_{{ loop.index0 }}[] = {{ et.entry_targets(info.default_targets, model.history_states, _u) }};
-{% endfor %}
-
-SCE_SM_FN static SCE_C_UNUSED {{ _t }}_history_t target_history(uint8_t token) {
-    return ({{ _t }}_history_t)((uint32_t)token - (uint32_t){{ _u }}_STATE_COUNT);
-}
-
-/* §scxml-3.10: the state a <history> is declared in. */
-SCE_SM_FN static SCE_C_UNUSED {{ _t }}_state_t history_parent({{ _t }}_history_t h) {
-    switch (h) {
-{% for hid, info in model.history_states | dictsort %}
-    case {{ _u }}_HIST_{{ hid | to_c11_upper_ident }}:
-        return {{ _u }}_STATE_{{ info.parent | to_c11_upper_ident }};
-{% endfor %}
-    default:
-        return ({{ _t }}_state_t)0;
-    }
-}
-
-SCE_SM_FN static SCE_C_UNUSED uint8_t history_default_targets({{ _t }}_history_t h, const uint8_t **out) {
-    *out = NULL;
-    switch (h) {
-{% for hid, info in model.history_states | dictsort %}
-    case {{ _u }}_HIST_{{ hid | to_c11_upper_ident }}:
-        *out = k_history_default_targets_{{ loop.index0 }};
-        return (uint8_t){{ info.default_targets | length }}u;
-{% endfor %}
-    default:
-        return 0u;
-    }
-}
-
-/* §scxml-D-exitStates' historyValue: what the history recorded when its
-   parent was last exited, and false before that ever happened. */
-SCE_SM_FN static SCE_C_UNUSED bool history_value(const {{ _t }}_t *sm, {{ _t }}_history_t h, uint32_t *out) {
-    *out = 0u;
-    switch (h) {
-{% for hid, info in model.history_states | dictsort %}
-    case {{ _u }}_HIST_{{ hid | to_c11_upper_ident }}:
-        *out = sm->policy.history_{{ hid }}_snapshot;
-        return sm->policy.history_{{ hid }}_recorded;
-{% endfor %}
-    default:
-        return false;
-    }
+/* docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1): each of the microstep's
+   transitions, in the order they were selected, is taken before the exit set
+   is exited — a branch of a test component removes what it matched from the
+   round's snapshot at step 1, and its exits, content and entries are step 2.
+   Appendix D has no such step, and a statechart's microstep has none. */
+SCE_SM_FN static void engine_take_transition(void *machine, sce_transition_id_t transition) {
+    sce_state_id_t source;
+    const uint16_t index = sce_tables_position_in_source(&k_engine_tables, transition, &source);
+    take_transition(({{ _t }}_t *)machine, ({{ _t }}_state_t)source, index);
 }
 {% endif %}
 
-/* Appendix D's EntryTransition: what the entry procedures need of a
-   transition — its source, whether it is internal, its targets as written.
-   The document's initial transition has no source (the <scxml> element). */
-typedef struct {{ _t }}_entry_transition {
-    bool has_source;
-    {{ _t }}_state_t source;
-    bool is_internal;
-    const uint8_t *targets;
-    uint8_t target_count;
-} {{ _t }}_entry_transition_t;
+static const sce_behaviour_ops_t k_engine_ops = {
+    NULL,
+    {{ 'guard_holds' if guarded.any else 'NULL' }},
+    {{ 'engine_take_transition' if model.test_component else 'NULL' }},
+    engine_exit_state,
+    engine_execute_transition_content,
+    engine_enter_state,
+    {{ 'engine_execute_history_default_content' if engine.histories else 'NULL' }},
+};
 
-/* The entry set: Appendix D's statesToEnter, statesForDefaultEntry and
-   defaultHistoryContent. */
-typedef struct {{ _t }}_entry_set {
-    uint32_t states_to_enter;
-    uint32_t states_for_default_entry;
-{% if model.has_history_states %}
-    /* By the history's parent; `_HIST_NONE` where no content is owed. */
-    {{ _t }}_history_t default_history_content[{{ _u }}_STATE_COUNT];
+/* The machine as the engine sees it: its hooks, and its run store — the
+   configuration bitmap, one word, and each <history>'s record, by its
+   enumerator less one. */
+SCE_SM_FN static sce_behaviour_t engine_behaviour({{ _t }}_t *sm) {
+    sce_behaviour_t behaviour;
+    behaviour.ops = &k_engine_ops;
+    behaviour.machine = sm;
+    behaviour.store.configuration = &sm->active;
+{% if engine.histories %}
+    behaviour.store.records = sm->policy.history_records;
+    behaviour.store.recorded = sm->policy.history_recorded;
+{% else %}
+    behaviour.store.records = NULL;
+    behaviour.store.recorded = NULL;
 {% endif %}
-} {{ _t }}_entry_set_t;
+    behaviour.store.words = 1u;
+    return behaviour;
+}
 
-SCE_SM_FN static {{ _t }}_entry_transition_t entry_transition_of(const {{ _t }}_transition_info_t *t) {
-    {{ _t }}_entry_transition_t out;
-    out.has_source = true;
-    out.source = t->source;
-    out.is_internal = t->is_internal;
-    out.target_count = transition_targets(t->source, t->index, &out.targets);
-    return out;
+/* The buffers one call of the engine works in, sized by the document
+   (`MicrostepBounds`): the sets of states, the walk stack of the entry
+   procedures and the history default contents a microstep owes. A call holds
+   nothing in them past its return, so each door declares its own. */
+typedef struct {{ _t }}_engine_space {
+    sce_state_word_t sets[SCE_ENGINE_STATE_SETS];
+    sce_walk_step_t walk[{{ engine.max_walk }}];
+    sce_history_default_t history_defaults[{{ engine.max_history_defaults }}];
+} {{ _t }}_engine_space_t;
+
+SCE_SM_FN static sce_workspace_t engine_workspace({{ _t }}_engine_space_t *space) {
+    sce_workspace_t workspace;
+    workspace.sets = space->sets;
+    workspace.walk = space->walk;
+    workspace.history_defaults = space->history_defaults;
+    workspace.walk_capacity = (uint16_t){{ engine.max_walk }}u;
+    workspace.history_defaults_capacity = (uint16_t){{ engine.max_history_defaults }}u;
+    return workspace;
+}
+
+/* What an entry left the machine to record: the top-level <final> it ended
+   in, which the engine reads off the tables (a fact the machine keeps rather
+   than a reading of the configuration){% if static_saved_shape %}, and the
+   atomic state it now stands in (SCE Accepted Subset §2.15: the state a saved
+   state names beside the configuration, which in a document with a
+   <parallel> the configuration alone does not say){% endif %}. */
+SCE_SM_FN static void engine_settle({{ _t }}_t *sm, sce_entered_t entered) {
+    if (entered.ended_in != SCE_ENGINE_ABSENT) {
+        sm->terminal_state = ({{ _t }}_state_t)entered.ended_in;
+        sm->has_terminal_state = true;
+    }
+{% if static_saved_shape %}
+    if (entered.current != SCE_ENGINE_ABSENT) {
+        sm->policy.current_state = ({{ _t }}_state_t)entered.current;
+    }
+{% endif %}
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   Domains and exit sets
+   The doors the main event loop calls
    ════════════════════════════════════════════════════════════════════════ */
-
-/* §scxml-D-getEffectiveTargetStates, over a target list: the states it
-   stands for, histories dereferenced — to what each recorded or, before its
-   parent was ever exited, to its default. The domain, and so the exit set, is
-   a question about these. */
-SCE_SM_FN static uint32_t effective_target_states(const {{ _t }}_t *sm, const uint8_t *targets, uint8_t count) {
-    (void)sm;
-    uint32_t effective = 0u;
-    for (uint8_t i = 0u; i < count; ++i) {
-        const uint8_t token = targets[i];
-{% if model.has_history_states %}
-        if (target_is_history(token)) {
-            const {{ _t }}_history_t h = target_history(token);
-            uint32_t recorded;
-            if (history_value(sm, h, &recorded) && recorded != 0u) {
-                effective |= recorded;
-            } else {
-                /* A default may name histories itself, hence the recursion.
-                   It is bounded by the document: a history's default lies
-                   inside its parent. */
-                const uint8_t *defaults;
-                const uint8_t n = history_default_targets(h, &defaults);
-                effective |= effective_target_states(sm, defaults, n);
-            }
-            continue;
-        }
-{% endif %}
-        effective |= state_bit(target_state(token));
-    }
-    return effective;
-}
-
-/* §scxml-D-findLCCA over [head] + tail: the first proper ancestor of head that
-   is a compound state — or the <scxml> element, reported as false — and
-   contains every state of tail. Asked of the source and EVERY target at once:
-   combining pairwise answers can only widen the domain. A <parallel> is never
-   a domain; the filter is isCompoundStateOrScxmlElement. */
-SCE_SM_FN static bool find_lcca({{ _t }}_state_t head, uint32_t tail, {{ _t }}_state_t *out) {
-    {{ _t }}_state_t current = head;
-    for (uint32_t depth = 0u; depth < (uint32_t){{ _u }}_STATE_COUNT; ++depth) {
-        bool has_parent;
-        const {{ _t }}_state_t ancestor = state_get_parent(current, &has_parent);
-        if (!has_parent) {
-            return false;
-        }
-        if (is_compound_state(ancestor) && (tail & ~k_descendant_states[ancestor]) == 0u) {
-            *out = ancestor;
-            return true;
-        }
-        current = ancestor;
-    }
-    return false;
-}
-
-/* §scxml-D-getTransitionDomain, for a transition that has targets, over its
-   EFFECTIVE targets. Reports the domain, and false when it is the <scxml>
-   element — always so for the document's initial transition. */
-SCE_SM_FN static bool transition_domain(const {{ _t }}_entry_transition_t *t, uint32_t effective,
-                                        {{ _t }}_state_t *out) {
-    if (!t->has_source) {
-        return false;
-    }
-    /* §scxml-D-getTransitionDomain: an internal transition whose targets all
-       lie below a compound source has the SOURCE as its domain, so the source
-       stays active and only its active descendants are exited. */
-    if (t->is_internal && is_compound_state(t->source)
-        && (effective & ~k_descendant_states[t->source]) == 0u) {
-        *out = t->source;
-        return true;
-    }
-    return find_lcca(t->source, effective, out);
-}
-
-/* §scxml-D-computeExitSet, for one transition: the active proper descendants
-   of its domain. The appendix guards the whole computation with `if
-   t.target`, so a transition without one exits nothing at all and can
-   therefore never be preempted. */
-SCE_SM_FN static uint32_t compute_exit_set(const {{ _t }}_t *sm, const {{ _t }}_transition_info_t *t,
-                                           uint32_t configuration) {
-    const {{ _t }}_entry_transition_t entry = entry_transition_of(t);
-    if (entry.target_count == 0u) {
-        return 0u;
-    }
-    const uint32_t effective = effective_target_states(sm, entry.targets, entry.target_count);
-    {{ _t }}_state_t domain;
-    if (!transition_domain(&entry, effective, &domain)) {
-        /* The <scxml> element: every active state is below it, the sibling
-           regions of an enclosing <parallel> included. */
-        return configuration;
-    }
-    return configuration & k_descendant_states[domain];
-}
-
-/* ════════════════════════════════════════════════════════════════════════
-   Selection
-   ════════════════════════════════════════════════════════════════════════ */
-
-/* §scxml-D-removeConflictingTransitions. Two transitions conflict when their
-   exit sets intersect, and the one whose source is a descendant of the
-   other's wins; otherwise the one selected first does. Each survivor keeps
-   the exit set it was judged by in `exit_set`, which is exactly what
-   `exit_states` would compute again: nothing runs between selection and the
-   microstep, so the configuration and every history are the same. */
-SCE_SM_FN static uint8_t remove_conflicting_transitions(const {{ _t }}_t *sm, {{ _t }}_transition_info_t *enabled,
-                                                        uint8_t count, uint32_t configuration) {
-    {{ _t }}_transition_info_t filtered[{{ _u }}_MAX_SELECTED];
-    uint8_t filtered_count = 0u;
-    for (uint8_t k = 0u; k < count; ++k) {
-        {{ _t }}_transition_info_t t1 = enabled[k];
-        t1.exit_set = compute_exit_set(sm, &t1, configuration);
-
-        /* §scxml-D-removeConflictingTransitions: t1 is preempted by any kept
-           transition it conflicts with whose source it does not descend from.
-           A transition that exits nothing — a targetless one — conflicts with
-           nothing and can never be preempted. */
-        bool preempted = false;
-        for (uint8_t i = 0u; i < filtered_count; ++i) {
-            if ((t1.exit_set & filtered[i].exit_set) != 0u
-                && !is_descendant_of(t1.source, filtered[i].source)) {
-                preempted = true;
-                break;
-            }
-        }
-        if (preempted) {
-            continue;
-        }
-        /* Not preempted means every kept transition t1 conflicts with has a
-           source t1 descends from: the appendix removes exactly those. */
-        uint8_t kept = 0u;
-        for (uint8_t i = 0u; i < filtered_count; ++i) {
-            if ((t1.exit_set & filtered[i].exit_set) == 0u) {
-                filtered[kept++] = filtered[i];
-            }
-        }
-        filtered[kept++] = t1;
-        filtered_count = kept;
-    }
-    for (uint8_t i = 0u; i < filtered_count; ++i) {
-        enabled[i] = filtered[i];
-    }
-    return filtered_count;
-}
 
 /* §scxml-D-selectTransitions, or §scxml-D-selectEventlessTransitions when
-   `event` is `_EVENT_NONE`: the optimal enabled transition set, in selection
-   order. Returns whether it is non-empty.
+   `event` is `_EVENT_NONE`: the optimal enabled transition set, in
+   selection order. Returns whether it is non-empty.
 
    `out` holds `_MAX_SELECTED` entries, the most atomic states one
    configuration holds: each contributes at most one transition, so the set
    cannot outgrow it and nothing is ever dropped. */
-SCE_SM_FN static bool select_transitions({{ _t }}_t *sm, {{ _t }}_event_t event,
-                                         {{ _t }}_transition_info_t *out, uint8_t *out_count) {
-    uint8_t count = 0u;
-    for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-        const {{ _t }}_state_t atomic = k_document_order[k];
-        if (!config_in(sm->active, atomic) || !is_atomic_state(atomic)) {
-            continue;
-        }
-        /* §scxml-D-selectTransitions: the atomic state first, then its proper
-           ancestors, and the first enabled transition in document order ends
-           the walk for this atomic state. The set is ORDERED and a set: two
-           atomic states under one ancestor both reach its transition, and it
-           is one transition, taken once. With `_EVENT_NONE` this is
-           §scxml-D-selectEventlessTransitions, the same walk over transitions
-           that have no event. */
-        {{ _t }}_state_t current = atomic;
-        bool has_current = true;
-        while (has_current) {
-            {{ _t }}_transition_info_t found;
-            if (first_enabled_transition(sm, current, event, &found)) {
-                bool seen = false;
-                for (uint8_t i = 0u; i < count; ++i) {
-                    if (out[i].source == found.source && out[i].index == found.index) {
-                        seen = true;
-                        break;
-                    }
-                }
-                if (!seen) {
-                    out[count++] = found;
-                }
-                break;
-            }
-            current = state_get_parent(current, &has_current);
-        }
-    }
-    count = remove_conflicting_transitions(sm, out, count, sm->active);
-    *out_count = count;
-    sm->transition_taken = count > 0u;
-    return count > 0u;
+SCE_SM_FN static bool select_transitions({{ _t }}_t *sm, {{ _t }}_event_t event, sce_transition_id_t *out,
+                                         uint8_t *out_count) {
+    {{ _t }}_engine_space_t space;
+    const sce_workspace_t workspace = engine_workspace(&space);
+    sce_behaviour_t behaviour = engine_behaviour(sm);
+    sce_transition_list_t enabled;
+    enabled.items = out;
+    enabled.count = 0u;
+    enabled.capacity = (uint16_t){{ _u }}_MAX_SELECTED;
+    sce_engine_select_transitions(&k_engine_tables, &behaviour, (sce_event_id_t)event, &enabled, &workspace);
+    *out_count = (uint8_t)enabled.count;
+    sm->transition_taken = enabled.count > 0u;
+    return enabled.count > 0u;
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   The entry set
-   ════════════════════════════════════════════════════════════════════════ */
-
-SCE_SM_FN static void add_descendant_states_to_enter({{ _t }}_t *sm, uint8_t token, {{ _t }}_entry_set_t *entry);
-
-/* §scxml-3.4: every child of an active <parallel> is active, so a region
-   nothing on the set descends into is entered by default. */
-SCE_SM_FN static void add_region_defaults({{ _t }}_t *sm, {{ _t }}_state_t parallel, {{ _t }}_entry_set_t *entry) {
-    for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-        const {{ _t }}_state_t child = k_document_order[k];
-        if ((k_child_states[parallel] & state_bit(child)) == 0u) {
-            continue;
-        }
-        if ((entry->states_to_enter & k_descendant_states[child]) == 0u) {
-            add_descendant_states_to_enter(sm, state_target(child), entry);
-        }
-    }
+/* The state a selected transition leaves, which a truncated macrostep names. */
+SCE_SM_FN static {{ _t }}_state_t selected_source(sce_transition_id_t transition) {
+    return ({{ _t }}_state_t)sce_tables_source(&k_engine_tables, transition);
 }
 
-/* §scxml-D-addAncestorStatesToEnter, as docs/adr/0191 amends it: the proper
-   ancestors of `token` up to, not including, `ancestor` (`has_ancestor`
-   false: up to the <scxml> element) that are not active, filling in the
-   regions of every <parallel> among them. `sm->active` is the configuration
-   exitStates left, empty as the machine starts.
-
-   §scxml-D-getProperAncestors gives the empty set when `ancestor` is not
-   above the target, and a <history> sits in its parent, so the parent is its
-   first proper ancestor. */
-SCE_SM_FN static void add_ancestor_states_to_enter({{ _t }}_t *sm, uint8_t token, {{ _t }}_state_t ancestor,
-                                                   bool has_ancestor, {{ _t }}_entry_set_t *entry) {
-    {{ _t }}_state_t chain[{{ _u }}_STATE_COUNT];
-    uint32_t depth = 0u;
-    {{ _t }}_state_t current;
-    bool has_current;
-{% if model.has_history_states %}
-    if (target_is_history(token)) {
-        current = history_parent(target_history(token));
-        has_current = true;
-    } else {
-        current = state_get_parent(target_state(token), &has_current);
-    }
-{% else %}
-    current = state_get_parent(target_state(token), &has_current);
-{% endif %}
-    while (depth < (uint32_t){{ _u }}_STATE_COUNT) {
-        if (!has_current) {
-            if (has_ancestor) {
-                return;
-            }
-            break;
-        }
-        if (has_ancestor && current == ancestor) {
-            break;
-        }
-        chain[depth++] = current;
-        current = state_get_parent(current, &has_current);
-    }
-    for (uint32_t i = 0u; i < depth; ++i) {
-        /* docs/adr/0191, D2: an active state is no state to enter, nor a
-           <parallel> whose regions to fill again. */
-        if (config_in(sm->active, chain[i])) {
-            continue;
-        }
-        /* §scxml-D-addAncestorStatesToEnter: an ancestor is entered WITHOUT
-           its default initial state — the set already holds the descendant it
-           leads to. A <parallel> still gives its other regions their
-           defaults, because all of them are entered. */
-        entry->states_to_enter |= state_bit(chain[i]);
-        if (state_is_parallel(chain[i])) {
-            add_region_defaults(sm, chain[i], entry);
-        }
-    }
-}
-
-/* §scxml-D-addDescendantStatesToEnter: `token` and every descendant entering
-   it enters — a history's recorded or default configuration, a compound
-   state's initial state(s), every region of a <parallel> not already on the
-   set. */
-SCE_SM_FN static void add_descendant_states_to_enter({{ _t }}_t *sm, uint8_t token, {{ _t }}_entry_set_t *entry) {
-{% if model.has_history_states %}
-    if (target_is_history(token)) {
-        const {{ _t }}_history_t h = target_history(token);
-        const {{ _t }}_state_t parent = history_parent(h);
-        uint32_t recorded;
-        /* §scxml-3.10: a transition to a history behaves as a transition to
-           the configuration it stored, or — before its parent was ever
-           visited — to its default stored configuration. */
-        if (history_value(sm, h, &recorded) && recorded != 0u) {
-            /* §scxml-D-addDescendantStatesToEnter: a history that has recorded
-               a configuration enters it, and the ancestors between it and the
-               history's parent — a deep history records atomic states, which
-               need not be children. */
-            for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-                if ((recorded & state_bit(k_document_order[k])) != 0u) {
-                    add_descendant_states_to_enter(sm, state_target(k_document_order[k]), entry);
-                }
-            }
-            for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-                if ((recorded & state_bit(k_document_order[k])) != 0u) {
-                    add_ancestor_states_to_enter(sm, state_target(k_document_order[k]), parent, true, entry);
-                }
-            }
-            return;
-        }
-        /* §scxml-D-addDescendantStatesToEnter: nothing recorded yet, so the
-           default transition is taken, and its content is owed once the
-           parent has been entered — keyed by the parent, a later history of
-           the same parent replacing it. */
-        entry->default_history_content[parent] = h;
-        const uint8_t *defaults;
-        const uint8_t n = history_default_targets(h, &defaults);
-        for (uint8_t i = 0u; i < n; ++i) {
-            add_descendant_states_to_enter(sm, defaults[i], entry);
-        }
-        for (uint8_t i = 0u; i < n; ++i) {
-            add_ancestor_states_to_enter(sm, defaults[i], parent, true, entry);
-        }
+/* §scxml-D-microstepProcedure: every exit, then every transition's content,
+   then every entry — for the whole set at once, which is what lets the
+   regions of a <parallel> each take their own transition in one step. */
+SCE_SM_FN static void microstep({{ _t }}_t *sm, const sce_transition_id_t *transitions, uint8_t count) {
+    if (count == 0u) {
         return;
     }
-{% endif %}
-    const {{ _t }}_state_t state = target_state(token);
-    entry->states_to_enter |= state_bit(state);
-    if (is_compound_state(state)) {
-        /* §scxml-D-addDescendantStatesToEnter: a compound state entered as a
-           target is entered by DEFAULT — the one condition under which its
-           initial transition's content runs. Its initial transition names the
-           child or children it enters (§scxml-3.3), possibly several and
-           possibly deep (§scxml-3.6). */
-        entry->states_for_default_entry |= state_bit(state);
-        const uint8_t *initial;
-        const uint8_t n = initial_targets(state, &initial);
-        for (uint8_t i = 0u; i < n; ++i) {
-            add_descendant_states_to_enter(sm, initial[i], entry);
-        }
-        for (uint8_t i = 0u; i < n; ++i) {
-            add_ancestor_states_to_enter(sm, initial[i], state, true, entry);
-        }
-    } else if (state_is_parallel(state)) {
-        add_region_defaults(sm, state, entry);
-    }
-}
-
-/* §scxml-D-computeEntrySet, as docs/adr/0191 amends it. `transitions` are
-   the microstep's, in the order they were selected; a transition without
-   targets enters nothing. */
-SCE_SM_FN static void compute_entry_set({{ _t }}_t *sm, const {{ _t }}_entry_transition_t *transitions, uint8_t count,
-                                        {{ _t }}_entry_set_t *entry) {
-    entry->states_to_enter = 0u;
-    entry->states_for_default_entry = 0u;
-{% if model.has_history_states %}
-    for (uint32_t s = 0u; s < (uint32_t){{ _u }}_STATE_COUNT; ++s) {
-        entry->default_history_content[s] = {{ _u }}_HIST_NONE;
-    }
-{% endif %}
-    for (uint8_t t = 0u; t < count; ++t) {
-        const {{ _t }}_entry_transition_t *transition = &transitions[t];
-        /* §scxml-D-computeEntrySet: first every target with its default
-           descendants, then the ancestors that are not active. The order
-           matters for a target SET: the regions of a <parallel> that another
-           target already descends into must be seen as taken before the
-           ancestor walk fills the rest with defaults. */
-        for (uint8_t i = 0u; i < transition->target_count; ++i) {
-            add_descendant_states_to_enter(sm, transition->targets[i], entry);
-        }
-        /* docs/adr/0191, D2: the ancestors not active, up to the <scxml>
-           element, are those below the domain exitStates exited below; the
-           domain computed again here would read a history exitStates has just
-           recorded. */
-        const uint32_t effective = effective_target_states(sm, transition->targets, transition->target_count);
-        for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-            if ((effective & state_bit(k_document_order[k])) != 0u) {
-                add_ancestor_states_to_enter(sm, state_target(k_document_order[k]), ({{ _t }}_state_t)0, false, entry);
-            }
-        }
-    }
-}
-
-/* ════════════════════════════════════════════════════════════════════════
-   The microstep
-   ════════════════════════════════════════════════════════════════════════ */
-
-/* §scxml-D-exitStates: the union of the transitions' exit sets, exited in
-   exitOrder — descendants before their ancestors and reverse document order
-   among the rest, which together are exactly reverse document order. Every
-   history is recorded from the configuration as it stood BEFORE the first
-   exit. */
-SCE_SM_FN static void exit_states({{ _t }}_t *sm, const {{ _t }}_transition_info_t *transitions, uint8_t count) {
-    uint32_t states_to_exit = 0u;
-    for (uint8_t i = 0u; i < count; ++i) {
-        states_to_exit |= transitions[i].exit_set;
-    }
-{% if model.has_history_states %}
-    const uint32_t configuration = sm->active;
-{% for hid, info in model.history_states | dictsort %}
-{% set parent_enum = _u ~ '_STATE_' ~ (info.parent | to_c11_upper_ident) %}
-    if ((states_to_exit & state_bit({{ parent_enum }})) != 0u) {
-{% if info.type == 'deep' %}
-        /* §scxml-D-exitStates, <history id="{{ hid }}" type="deep">: the
-           active atomic states below its parent, recorded before the
-           transition exits the parent (§scxml-3.10.2). */
-        sm->policy.history_{{ hid }}_snapshot = configuration & k_descendant_states[{{ parent_enum }}] & {{ _u }}_ATOMIC_STATES;
-{% else %}
-        /* §scxml-D-exitStates, <history id="{{ hid }}" type="shallow">: its
-           parent's immediately active children, recorded before the
-           transition exits the parent (§scxml-3.10.2). */
-        sm->policy.history_{{ hid }}_snapshot = configuration & k_child_states[{{ parent_enum }}];
-{% endif %}
-        sm->policy.history_{{ hid }}_recorded = true;
-    }
-{% endfor %}
-{% endif %}
-    for (uint32_t k = (uint32_t){{ _u }}_STATE_COUNT; k > 0u; --k) {
-        const {{ _t }}_state_t s = k_document_order[k - 1u];
-        if ((states_to_exit & state_bit(s)) == 0u) {
-            continue;
-        }
-        /* §scxml-D-exitStates: onexit, cancel its invocations, then out of
-           the configuration. */
 #if {{ _u }}_TRACE_PORT
-        /* docs/adr/0115, D4: the step being told exits it, in this order. */
-        sce_trace_exited(&sm->trace, {{ _t }}_state_name(s));
-#endif
-        execute_exit_actions(sm, s);
-        sm->active &= ~state_bit(s);
+    /* docs/adr/0115, D4: the rows the step being told takes, in selection
+       order, by the same pairs the transition observer is told. */
+    for (uint8_t i = 0u; i < count; ++i) {
+        sce_state_id_t source;
+        const uint16_t index = sce_tables_position_in_source(&k_engine_tables, transitions[i], &source);
+        sce_trace_fired(&sm->trace, {{ _t }}_state_name(({{ _t }}_state_t)source), (uint32_t)index);
     }
+#endif
+#if {{ _u }}_TRANSITION_OBSERVER
+    /* docs/adr/0089: the selected set, before the first exit, each transition
+       once and in selection order, as the Python engine tells it. */
+    for (uint8_t i = 0u; i < count; ++i) {
+        sce_state_id_t source;
+        const uint16_t index = sce_tables_position_in_source(&k_engine_tables, transitions[i], &source);
+        {{ _t }}_observe_transition(sm, ({{ _t }}_state_t)source, (uint32_t)index);
+    }
+#endif
+    {{ _t }}_engine_space_t space;
+    const sce_workspace_t workspace = engine_workspace(&space);
+    sce_behaviour_t behaviour = engine_behaviour(sm);
+    engine_settle(sm, sce_engine_microstep(&k_engine_tables, &behaviour, transitions, (uint16_t)count, &workspace));
+    /* The source a truncated macrostep names: a state on the chain that
+       could not settle. */
+    sm->policy.last_transition_source_state = selected_source(transitions[count - 1u]);
+}
+
+/* §scxml-D-interpret: `enterStates([doc.initial or doc.initialState])` — the
+   document's initial transition, which has no source. */
+SCE_SM_FN static void enter_initial_configuration({{ _t }}_t *sm) {
+#if {{ _u }}_TRACE_PORT
+    /* docs/adr/0115, D4: the entry into the initial configuration is the run's
+       first step. */
+    sce_trace_begin(&sm->trace, SCE_TRACE_START, NULL);
+#endif
+    {{ _t }}_engine_space_t space;
+    const sce_workspace_t workspace = engine_workspace(&space);
+    sce_behaviour_t behaviour = engine_behaviour(sm);
+    engine_settle(sm, sce_engine_enter_initial_configuration(&k_engine_tables, &behaviour, &workspace));
+#if {{ _u }}_TRACE_PORT
+    trace_port_end(sm);
+#endif
 }
 
 /* §scxml-D-exitInterpreter: exit every state still in the configuration, in
@@ -796,262 +365,17 @@ SCE_SM_FN static void exit_interpreter({{ _t }}_t *sm) {
         sce_trace_begin(&sm->trace, SCE_TRACE_STOP, NULL);
     }
 #endif
-    for (uint32_t k = (uint32_t){{ _u }}_STATE_COUNT; k > 0u; --k) {
-        const {{ _t }}_state_t s = k_document_order[k - 1u];
-        if ((sm->active & state_bit(s)) == 0u) {
-            continue;
-        }
-#if {{ _u }}_TRACE_PORT
-        sce_trace_exited(&sm->trace, {{ _t }}_state_name(s));
-#endif
-        execute_exit_actions(sm, s);
-        sm->active &= ~state_bit(s);
-    }
+    sce_behaviour_t behaviour = engine_behaviour(sm);
+    sce_engine_exit_interpreter(&behaviour);
     sm->is_running = false;
 #if {{ _u }}_TRACE_PORT
     trace_port_end(sm);
 #endif
 }
 
-{% if model.test_component %}
-/* docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1): each of the microstep's
-   transitions, in the order they were selected, is taken before the exit set
-   is exited — a branch of a test component removes what it matched from the
-   round's snapshot at step 1, and its exits, content and entries are step 2.
-   Appendix D has no such step, and a statechart's microstep has none. */
-SCE_SM_FN static void take_transitions({{ _t }}_t *sm, const {{ _t }}_transition_info_t *transitions,
-                                       uint8_t count) {
-    for (uint8_t i = 0u; i < count; ++i) {
-        take_transition(sm, transitions[i].source, transitions[i].index);
-    }
-}
-
-{% endif %}
-/* §scxml-D-executeTransitionContent: in the order the transitions were
-   selected, which is not their sources' document order once an ancestor's
-   transition is reached from a later region. */
-SCE_SM_FN static void execute_transition_content({{ _t }}_t *sm, const {{ _t }}_transition_info_t *transitions,
-                                                 uint8_t count) {
-    for (uint8_t i = 0u; i < count; ++i) {
-        execute_transition_actions(sm, transitions[i].source, transitions[i].index);
-    }
-}
-
-{% if static_saved_shape %}
-{% set _has_parallel = (model.states.values() | selectattr('is_parallel') | list | length) > 0 %}
-/* SCE Accepted Subset §2.15: the atomic state the machine last stood in, which
-   a saved state names beside the configuration. The configuration of a
-   document with a <parallel> does not say which of its regions the last
-   transition entered, and this backend keeps its configuration as a bitmap
-   with no single current state, so the machine keeps the one the other
-   engines name (`settleCurrentState`): the first state the last transition
-   with a target names, dereferenced, then down through the configuration to an
-   atomic state. */
-{% if _has_parallel %}
-SCE_SM_FN static bool first_effective_target(const {{ _t }}_t *sm, const uint8_t *targets, uint8_t count,
-                                             {{ _t }}_state_t *out) {
-    for (uint8_t i = 0u; i < count; ++i) {
-        const uint8_t token = targets[i];
-{% if model.has_history_states %}
-        if (target_is_history(token)) {
-            const {{ _t }}_history_t h = target_history(token);
-            uint32_t recorded;
-            if (history_value(sm, h, &recorded) && recorded != 0u) {
-                for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-                    if ((recorded & state_bit(k_document_order[k])) != 0u) {
-                        *out = k_document_order[k];
-                        return true;
-                    }
-                }
-            } else {
-                const uint8_t *defaults;
-                const uint8_t n = history_default_targets(h, &defaults);
-                if (first_effective_target(sm, defaults, n, out)) {
-                    return true;
-                }
-            }
-            continue;
-        }
-{% endif %}
-        (void)sm;
-        *out = target_state(token);
-        return true;
-    }
-    return false;
-}
-
-SCE_SM_FN static {{ _t }}_state_t descend_to_leaf(const {{ _t }}_t *sm, {{ _t }}_state_t s) {
-    for (uint32_t depth = 0u; depth < (uint32_t){{ _u }}_STATE_COUNT; ++depth) {
-        if (k_child_states[s] == 0u) {
-            return s;
-        }
-        bool found = false;
-        for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT && !found; ++k) {
-            const {{ _t }}_state_t child = k_document_order[k];
-            if ((k_child_states[s] & sm->active & state_bit(child)) != 0u) {
-                s = child;
-                found = true;
-            }
-        }
-        if (!found) {
-            return s;
-        }
-    }
-    return s;
-}
-{% endif %}
-SCE_SM_FN static void settle_current_state({{ _t }}_t *sm, const {{ _t }}_entry_transition_t *transitions, uint8_t count,
-                                           uint32_t entered) {
-    if (entered == 0u) {
-        return;
-    }
-{% if _has_parallel %}
-    for (uint8_t i = count; i-- > 0u;) {
-        {{ _t }}_state_t first;
-        if (first_effective_target(sm, transitions[i].targets, transitions[i].target_count, &first)) {
-            sm->policy.current_state = descend_to_leaf(sm, first);
-            return;
-        }
-    }
-{% else %}
-    /* No <parallel>: the configuration is one chain, and the entry set ends on
-       its atomic state. */
-    (void)transitions;
-    (void)count;
-    for (uint32_t k = (uint32_t){{ _u }}_STATE_COUNT; k-- > 0u;) {
-        if ((entered & state_bit(k_document_order[k])) != 0u) {
-            sm->policy.current_state = k_document_order[k];
-            return;
-        }
-    }
-{% endif %}
-}
-
-{% endif %}
-/* §scxml-D-enterStates. Also the whole of the appendix's entry into the
-   initial configuration (§scxml-D-interpret): hand it the document's initial
-   transition, whose source is the <scxml> element. */
-SCE_SM_FN static void enter_states({{ _t }}_t *sm, const {{ _t }}_entry_transition_t *transitions, uint8_t count) {
-    {{ _t }}_entry_set_t entry;
-    compute_entry_set(sm, transitions, count, &entry);
-    /* §scxml-D-enterStates: states are entered in entryOrder — ancestors
-       before descendants, document order between the rest, which is exactly
-       document order, because that is a pre-order walk. */
-    for (uint32_t k = 0u; k < (uint32_t){{ _u }}_STATE_COUNT; ++k) {
-        const {{ _t }}_state_t s = k_document_order[k];
-        if ((entry.states_to_enter & state_bit(s)) == 0u) {
-            continue;
-        }
-        /* §scxml-D-enterStates: into the configuration, then onentry — with
-           the late-binding datamodel, the deferred invocations and, for a
-           <final>, the done events, which `execute_entry_actions` owns — then
-           the initial transition's content if and only if this state's
-           initial state is being entered by default, then a history's
-           default content owed to it. */
-        sm->active |= state_bit(s);
-#if {{ _u }}_TRACE_PORT
-        /* docs/adr/0115, D4: the step being told enters it, in this order. */
-        sce_trace_entered(&sm->trace, {{ _t }}_state_name(s));
-#endif
-        execute_entry_actions(sm, s);
-        /* §scxml-D-enterStates: a <final> whose parent is the <scxml> element
-           ends the run, and entering one records it as the run's terminal
-           state — a fact the machine keeps rather than a reading of the
-           configuration. */
-        if ((state_bit(s) & {{ _u }}_FINAL_MASK) != 0u) {
-            sm->terminal_state = s;
-            sm->has_terminal_state = true;
-        }
-        if ((entry.states_for_default_entry & state_bit(s)) != 0u) {
-            execute_initial_transition_content(sm, s);
-        }
-{% if model.has_history_states %}
-        if (entry.default_history_content[s] != {{ _u }}_HIST_NONE) {
-            execute_history_default_content(sm, entry.default_history_content[s]);
-        }
-{% endif %}
-    }
-{% if static_saved_shape %}
-    settle_current_state(sm, transitions, count, entry.states_to_enter);
-{% endif %}
-}
-
-/* §scxml-D-microstepProcedure: every exit, then every transition's content,
-   then every entry — for the whole set at once, which is what lets the
-   regions of a <parallel> each take their own transition in one step. */
-SCE_SM_FN static void microstep({{ _t }}_t *sm, const {{ _t }}_transition_info_t *transitions, uint8_t count) {
-    if (count == 0u) {
-        return;
-    }
-#if {{ _u }}_TRACE_PORT
-    /* docs/adr/0115, D4: the rows the step being told takes, in selection
-       order, by the same pairs the transition observer is told. */
-    for (uint8_t i = 0u; i < count; ++i) {
-        sce_trace_fired(&sm->trace, {{ _t }}_state_name(transitions[i].source), (uint32_t)transitions[i].index);
-    }
-#endif
-#if {{ _u }}_TRANSITION_OBSERVER
-    /* docs/adr/0089: the selected set, before the first exit, each transition
-       once and in selection order, as the Python engine tells it. */
-    for (uint8_t i = 0u; i < count; ++i) {
-        {{ _t }}_observe_transition(sm, transitions[i].source, (uint32_t)transitions[i].index);
-    }
-#endif
-{% if model.test_component %}
-    take_transitions(sm, transitions, count);
-{% endif %}
-    exit_states(sm, transitions, count);
-    execute_transition_content(sm, transitions, count);
-    {{ _t }}_entry_transition_t entering[{{ _u }}_MAX_SELECTED];
-    for (uint8_t i = 0u; i < count; ++i) {
-        entering[i] = entry_transition_of(&transitions[i]);
-    }
-    enter_states(sm, entering, count);
-    /* The source a truncated macrostep names: a state on the chain that
-       could not settle. */
-    sm->policy.last_transition_source_state = transitions[count - 1u].source;
-}
-
-/* §scxml-D-interpret: `enterStates([doc.initial or doc.initialState])` — the
-   document's initial transition, which has no source. */
-SCE_SM_FN static void enter_initial_configuration({{ _t }}_t *sm) {
-    {{ _t }}_entry_transition_t initial;
-    initial.has_source = false;
-    initial.source = ({{ _t }}_state_t)0;
-    initial.is_internal = false;
-    initial.targets = k_document_initial_targets;
-    initial.target_count = (uint8_t){{ model.initial_targets | length }}u;
-#if {{ _u }}_TRACE_PORT
-    /* docs/adr/0115, D4: the entry into the initial configuration is the run's
-       first step. */
-    sce_trace_begin(&sm->trace, SCE_TRACE_START, NULL);
-#endif
-    enter_states(sm, &initial, 1u);
-#if {{ _u }}_TRACE_PORT
-    trace_port_end(sm);
-#endif
-}
-
-/* ════════════════════════════════════════════════════════════════════════
-   Predicates
-   ════════════════════════════════════════════════════════════════════════ */
-
 /* §scxml-D-isInFinalState: a compound state is in a final state when one of
-   its <final> children is active; a <parallel> when EVERY one of its child
-   states is — asked recursively, so a region that is itself a <parallel>
-   counts only once all of ITS regions do. Nothing else ever is. */
+   its <final> children is active; a <parallel> when every one of its child
+   states is. Nothing else ever is. */
 SCE_SM_FN static SCE_C_UNUSED bool is_in_final_state_of(const {{ _t }}_t *sm, {{ _t }}_state_t s) {
-    if (is_compound_state(s)) {
-        return (sm->active & k_child_states[s] & {{ _u }}_FINAL_STATES) != 0u;
-    }
-    if (state_is_parallel(s)) {
-        for (uint32_t c = 0u; c < (uint32_t){{ _u }}_STATE_COUNT; ++c) {
-            if ((k_child_states[s] & ((uint32_t)1u << c)) != 0u
-                && !is_in_final_state_of(sm, ({{ _t }}_state_t)c)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    return false;
+    return sce_engine_is_in_final_state(&k_engine_tables, (sce_state_id_t)s, &sm->active);
 }
