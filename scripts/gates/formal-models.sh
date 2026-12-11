@@ -844,7 +844,9 @@ fi
 # names one property of several, the Houdini fixture's fixed point and its
 # record, each printed form of `tla_print` read by TLC as the formula it
 # means, the one graph of the turnstile's states, which decides each check
-# as a run of TLC that makes it alone does, the deployment verdicts' run
+# as a run of TLC that makes it alone does, each verdict of a judgement of
+# the turnstile, which is TLC's of its check alone with the same account and
+# scenario of a violation, the deployment verdicts' run
 # without discarding stale frames, whose lines come back as the documents',
 # the labelled graph the judge's writer writes into the pipe the judge
 # reads, which is the graph TLC writes whole of the module, state for
@@ -867,6 +869,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
         a_unit_named_is_the_only_unit_judged
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
+        formal::verdicts::tests::each_verdict_of_a_judgement_is_tlcs_of_its_check_alone \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \
         formal::tlc::tests::the_labelled_graph_is_the_graph_tlc_writes_whole \
         formal::tlc::tests::the_graph_labelled_by_the_step_is_the_graph_of_the_module \

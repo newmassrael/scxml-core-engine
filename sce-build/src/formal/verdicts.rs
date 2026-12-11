@@ -3670,6 +3670,123 @@ mod tests {
         }
     }
 
+    /// docs/adr/0115, D15, "One search for many checks" and "Each progress
+    /// check a search of its own": the judgement of each of the turnstile's
+    /// properties documents says of every guarantee, and of every macrostep
+    /// ending, what a run of TLC that makes that check alone says, a
+    /// violation with the same account and scenario: an invariant the one
+    /// graph decided is what the run of it alone answers, one the graph found
+    /// broken shows the behaviour of that run, and each temporal property is
+    /// a run of its own. A guarantee judged vacuous holds alone, and so does
+    /// the part made stronger it is vacuous by. Turns red if a verdict
+    /// decided over the graph differs from TLC's of its check alone, if a
+    /// violation shows another run than TLC's of its check alone, or if a
+    /// temporal property is answered otherwise than by its run alone. The
+    /// gate formal-models runs it by name with `--ignored`, where the pinned
+    /// tools are (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn each_verdict_of_a_judgement_is_tlcs_of_its_check_alone() {
+        let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())
+            .expect("the pinned TLC: sce-codegen formal install");
+        let resources = tlc::Resources {
+            workers: std::num::NonZeroUsize::MIN,
+            memory: tlc::Memory::of_total(4096),
+        };
+        for properties in [
+            "turnstile_properties.scxml",
+            "turnstile_broken_properties.scxml",
+            "turnstile_vacuous_properties.scxml",
+        ] {
+            let documents = turnstile_documents(properties);
+            let written = crate::formal::properties::write(&documents).expect("a module");
+            let mut out = |_: &str| {};
+            let mut detail = |_: &str| {};
+            let judged = judge_written(
+                &documents,
+                &written,
+                resources,
+                Asked::default(),
+                &mut Report {
+                    out: &mut out,
+                    detail: &mut detail,
+                },
+            )
+            .expect("the judgement is made");
+            let stage = WorkDir::new("properties").expect("a working directory");
+            stage_modules(stage.path(), &written).expect("the modules are staged");
+            let runner = Runner {
+                tools: admitted.tools(),
+                sources: stage.path(),
+                written: &written,
+                resources,
+            };
+            let questions = questions(&written);
+            let states = runner.states(&questions.states).expect("the run is made");
+            let holding = runner.bounds_of(&questions.bounds, &states).holding;
+            let ends = runner.property(MACROSTEPS_END).expect("the run is made");
+            assert_eq!(
+                timeless(&judged.macrosteps),
+                timeless(
+                    &runner.read_scenario(classify(&ends, tlc::LIVENESS, &holding), &ends.output)
+                ),
+                "{properties}: every macrostep ends"
+            );
+            assert_eq!(
+                judged.verdicts.len(),
+                written.guarantees.len(),
+                "{properties}"
+            );
+            for (guarantee, verdict) in written.guarantees.iter().zip(&judged.verdicts) {
+                let (alone, _) = runner
+                    .alone(guarantee.judged, &guarantee.operator, &holding, true)
+                    .expect("the run is made");
+                match &verdict.verdict {
+                    Verdict::Vacuous { part, .. } => {
+                        assert!(alone.holds(), "{properties}: {}: {alone:?}", guarantee.req);
+                        let stronger = guarantee
+                            .strengthened
+                            .iter()
+                            .find(|stronger| &stronger.part == part)
+                            .expect("the part made stronger");
+                        let (stronger_alone, _) = runner
+                            .alone(guarantee.judged, &stronger.operator, &holding, false)
+                            .expect("the run is made");
+                        assert!(
+                            stronger_alone.holds(),
+                            "{properties}: {} made stronger at {part}: {stronger_alone:?}",
+                            guarantee.req
+                        );
+                    }
+                    other => assert_eq!(
+                        timeless(other),
+                        timeless(&alone),
+                        "{properties}: {}",
+                        guarantee.req
+                    ),
+                }
+            }
+        }
+    }
+
+    /// `verdict` without the line TLC ends its account with, which tells when
+    /// the run ended and so differs from one run of the same check to the
+    /// next: the rest of the account, the counts of the states among it, and
+    /// the scenario are the run's.
+    fn timeless(verdict: &Verdict) -> Verdict {
+        match verdict {
+            Verdict::Violated { run, scenario } => Verdict::Violated {
+                run: run
+                    .lines()
+                    .filter(|line| !line.starts_with("Finished in"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                scenario: scenario.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+
     /// Turns red if a judgement of the modules alone leaves out a root a run
     /// of the judge names: the properties module, or the module that carries
     /// every check of the states the one graph decides, staged for its run

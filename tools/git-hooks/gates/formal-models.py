@@ -64,6 +64,7 @@
         ],
         "sce-build/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",
+            "each_verdict_of_a_judgement_is_tlcs_of_its_check_alone",
         ],
         "sce-build/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
