@@ -6,6 +6,8 @@
 - Date: 2026-11-03
 - Amended (2026-12-09): §7, a C11 algorithm's working lists (SCE_FORGE.md §4.12, v2) are held in a
   `<symbol>_work_t` its caller hands after the destination, and no longer in the function's frame.
+- Amended (2026-12-11): §8, a list a body holds and does not return is a working list in a body that returns no
+  buffer too, and a C11 caller holds the work of each algorithm it calls.
 - Amends:
   - SCE_FORGE.md §4.12, whose byte-buffer-build and bounded-list tables give C11 a "by-value
     `<symbol>_result_t`" and Rust a `Result<SceOwnedList<T, N>, _>` return.
@@ -205,9 +207,59 @@ live only during the call, so their storage is the caller's for that call alone:
 Held by `a_c11_working_list_is_held_in_the_work_its_caller_hands` and
 `a_c11_algorithm_with_no_working_list_takes_no_work`
 (`sce-build/tests/an_algorithm_builds_working_lists_beside_its_output.rs`), and by
-`c11_a_calls_working_lists_are_a_union_apart_from_its_destination` (`sce-build/src/forge/static_lowering.rs`). Only
-Rust lowers a call of one algorithm from another's body that returns a list, a text or a byte string, so no C11
-body hands a work of its own on; a C11 lowering of such a call would hand the callee's work from its caller's.
+`c11_a_calls_working_lists_are_a_union_apart_from_its_destination` (`sce-build/src/forge/static_lowering.rs`). A
+C11 body that calls an algorithm that holds work hands that work from its own, as §8 says.
+
+### 8. A list the body does not return is a working list, beside an output or beside none
+
+*Amended 2026-12-11.* Byte-buffer-build v2 kept a body's output in the caller's destination (§1) and held every
+other list of the body as a working list (§7), but it refused any buffer in a body whose signature returns none: a
+working list's overflow left through the channel the output's does, and without an output Rust and C11 had none. A
+consumer's algorithm needs exactly such a list: it walks a list of licenses, takes each license's codes whole from
+one algorithm into a list local, lends that local to another algorithm, and returns an enum.
+
+**Decision.** A list local is an ordinary bounded local, whatever the signature returns:
+
+- It is declared with its bound, built by `<sce:append>` or taken whole from a call that returns a list (§3's commit
+  on success), and read as an argument, by `<sce:foreach>`, by index and by `len`.
+- The destination of §1 is the buffer the signature returns, and only that buffer; the rules of the output bind it
+  alone. Every other list is a working list, held as §7 holds one. A byte or a text buffer is still only ever the
+  output, refused at its `name` in a body that does not return its type, and a `<sce:return>` of a working list in a
+  body that returns none is refused at its `expr` (`validation/incompatible-attributes`).
+- Its appends are held to its bound as every list's are (SCE_FORGE.md §4.12): in a body that declares no `may-fail`
+  each is proven within the bound or the algorithm is refused at it (`algorithm/append-past-capacity`), and Rust
+  reads it through `proven::appended` and C11 stops at `SCE_UNREACHED()` on the branch the proof leaves unreached,
+  so neither hands a failure on; in one that declares `may-fail` each is checked where it runs and fails
+  `capacity-exceeded` through the return, as every failure of the body does.
+- A C11 body that writes into no destination takes its `<symbol>_work_t *sce_work_` after the parameters that take
+  a value, its maps' storage among them, and before the place its value is written through and its failure record:
+  `F(in..., [maps,] &work[, &out][, &failure])`, which its `_take` takes and hands on. One that returns a map takes
+  it after the map's destination, `F(in..., &map, &work, &failure)`, as one that returns a list takes it after the
+  list's.
+- A C11 body that calls an algorithm that holds work, by an expression or with `<sce:call>`, holds that work as a
+  member `struct { <callee>_work_t work; } sce_call_<alias>;` of its own work, and hands
+  `&sce_work_->sce_call_<alias>.work` after the call's arguments and its maps' storage; the calls of one algorithm
+  are never live at once, so they share it. Such a body holds work although it builds no list. Whether an algorithm
+  holds work is therefore a fixed point over the algorithms its calls reach (`static_imports::holds_work`), as
+  whether it takes a map seed is (docs/adr/0108, D8), and that one answer is what an algorithm's import, a
+  statechart's callee and the conformance harness read.
+- A machine holds the work of an algorithm it calls by its own name that writes into no destination as it holds a
+  list call's, a member `work_<symbol>` of the union `call_work` of its `scratch`, and hands it after the
+  arguments; an adapter holds it as the member `work` of its storage whatever the algorithm returns, and hands it
+  after the arguments, or after `r` where the algorithm writes a list or a map there. The conformance harness and an
+  algorithm's test vectors hold it in static storage and hand it after the arguments.
+
+**What does not change.** No signature of an accepted document changes: an algorithm that holds work only by this
+section was refused before, and so was every caller of one. A body that builds working lists beside its output keeps
+§7's order.
+
+**What holds it.** `sce-build/tests/an_algorithm_reads_a_list_it_does_not_return.rs` (the whole take and the lending,
+compiled and run on Rust; the list held on every algorithm backend; the proof at the list's bound; the work a C11
+caller holds for the algorithm it calls, two calls deep; both refusals),
+`sce-build/tests/a_c11_machine_hands_an_algorithm_the_work_it_holds.rs` (a machine's call by name and through an
+adapter), the row `probe_return_working_list` of
+`sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs`, and `algorithm_list_local_distinct`
+in the numerical conformance harness.
 
 ## Order of work
 
