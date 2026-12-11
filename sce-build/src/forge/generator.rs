@@ -13135,13 +13135,14 @@ pub(crate) fn codec_largest_written_bytes(
 
 /// [`codec_largest_written_bytes`] of a codec some of whose byte strings and
 /// texts the build that compiles the tree bounds (docs/adr/0222): the frame as
-/// that build states it ([`crate::forge::codec_size::largest_frame_bytes_at_build`]),
-/// each codec `m` holds answered by its import's number, by the one formula.
-pub(crate) fn codec_largest_written_bytes_at_build(
+/// that build states it, a term of those limits
+/// ([`crate::forge::codec_size::largest_frame_term_at_build`]), each codec `m`
+/// holds answered by its import's number, by the one formula.
+pub(crate) fn codec_largest_written_term_at_build(
     m: &CodecModel,
     imports: &[ImportContext],
-) -> Result<crate::forge::codec_size::SizeAtBuild, crate::forge::codec_size::Unbounded> {
-    crate::forge::codec_size::largest_frame_bytes_at_build(
+) -> Result<crate::forge::term::Term, crate::forge::codec_size::Unbounded> {
+    crate::forge::codec_size::largest_frame_term_at_build(
         m,
         crate::forge::codec_size::Measure::WRITTEN,
         &mut |alias: &str| {
@@ -13154,19 +13155,32 @@ pub(crate) fn codec_largest_written_bytes_at_build(
 }
 
 /// The Rust `usize` expression of a frame the build that compiles the tree
-/// sizes (docs/adr/0222): its bytes, plus the constant of each limit as many
-/// times as the frame counts it, each sum saturating, so a target whose
-/// `usize` holds no such frame states the largest `usize` and never a wrapped,
-/// smaller one. `None` where the bytes no limit moves are past what every
-/// target's size type states ([`crate::forge::model::frame_bytes_fit_every_target`]).
-fn rust_frame_at_build(size: &crate::forge::codec_size::SizeAtBuild) -> Option<String> {
-    if !crate::forge::model::frame_bytes_fit_every_target(size.bytes) {
-        return None;
-    }
-    let mut expr = format!("{}usize", size.bytes);
-    for (name, count) in &size.limits {
+/// sizes (docs/adr/0222), `term` of the limits that build fixes: the bytes no
+/// such limit moves, plus the constant of each limit as many times as the
+/// frame counts it, each sum saturating, so a target whose `usize` holds no
+/// such frame states the largest `usize` and never a wrapped, smaller one.
+/// Every other atom of the term is its number at generation. `None` where the
+/// bytes no limit moves are past what every target's size type states
+/// ([`crate::forge::model::frame_bytes_fit_every_target`]), and where the term
+/// is no such sum (the larger of two frames, a product of limits), which no
+/// sum of the constants states.
+fn rust_frame_at_build(term: &crate::forge::term::Term) -> Option<String> {
+    use crate::forge::term::{Atom, Term};
+    let term = term.substitute(&|atom: &Atom| match atom {
+        Atom::BuildLimit { .. } => None,
+        _ => atom.at_build().map(Term::constant),
+    });
+    let (bytes, limits) = term.linear()?;
+    let bytes = u64::try_from(bytes)
+        .ok()
+        .filter(|bytes| crate::forge::model::frame_bytes_fit_every_target(*bytes))?;
+    let mut expr = format!("{bytes}usize");
+    for (atom, count) in limits {
+        let Atom::BuildLimit { name } = atom else {
+            return None;
+        };
         let constant = crate::forge::model::LateLimit::named(name).rust_path();
-        expr.push_str(&match *count {
+        expr.push_str(&match count {
             1 => format!(".saturating_add({constant})"),
             n => format!(".saturating_add({constant}.saturating_mul({n}))"),
         });
@@ -19356,10 +19370,14 @@ fn render_codec(
     // fits `u32`, as it reserves a frame of numbers.
     let at_build = (matches!(lang, crate::generator::Language::Rust)
         && m.fields.iter().any(|f| f.bound_at_build().is_some()))
-    .then(|| codec_largest_written_bytes_at_build(m, imports).ok())
+    .then(|| codec_largest_written_term_at_build(m, imports).ok())
     .flatten()
-    .filter(|size| !size.limits.is_empty())
-    .and_then(|size| rust_frame_at_build(&size));
+    .filter(|term| {
+        term.atoms()
+            .iter()
+            .any(|atom| matches!(atom, crate::forge::term::Atom::BuildLimit { .. }))
+    })
+    .and_then(|term| rust_frame_at_build(&term));
     ctx.insert("max_bytes_at_build".into(), at_build.is_some().into());
     if matches!(lang, crate::generator::Language::Rust) {
         let (limits, checks) = rust_build_limits(m);
@@ -51304,6 +51322,7 @@ impl<'a> TickCount<'a> {
                         Some(format!("{}.len() as u64", l.local_id(of)))
                     }
                     Atom::Size { bound, .. } => bound.map(|bound| bound.to_string()),
+                    Atom::BuildLimit { .. } => None,
                 },
                 &|a: &str, b: &str| format!("::core::cmp::max({a}, {b})"),
             )

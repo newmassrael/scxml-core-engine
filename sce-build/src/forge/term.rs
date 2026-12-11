@@ -73,15 +73,23 @@ pub enum Atom {
         /// Its number at this build.
         value: u64,
     },
+    /// A limit the build that compiles the generated tree fixes
+    /// (`<sce:build-limit>`, docs/adr/0222): it has no number at generation,
+    /// and the code that tree holds reads it from the constant that build
+    /// supplies.
+    BuildLimit {
+        /// The limit's name.
+        name: String,
+    },
     /// The length of the collection `of` names: a parameter, or an expression
     /// whose length the term is written over; or the length of the largest
     /// encoding of a value of the type `of`, a member of an inductive
     /// document, which no operation of the term writes (docs/adr/0164, D4).
-    /// `bound` is the most it holds at this build, `None` where nothing states one; `limit` names the limit
-    /// the bound is, where it is one; `over` the expression of a generic's
-    /// bound parameters the bound is written as (docs/adr/0192, D1), where it
-    /// is one, which has no value until an instance gives each parameter its
-    /// number.
+    /// `bound` is the most it holds at this build, `None` where nothing
+    /// states one; `limit` names the limit the bound is, where it is one;
+    /// `over` the expression of a generic's bound parameters the bound is
+    /// written as (docs/adr/0192, D1), where it is one, which has no value
+    /// until an instance gives each parameter its number.
     Size {
         /// What the length is of, as written.
         of: String,
@@ -105,10 +113,12 @@ impl Atom {
         }
     }
 
-    /// The atom's value at this build, `None` for a length nothing bounds.
+    /// The atom's value at this build, `None` for a length nothing bounds
+    /// and for a limit the build that compiles the tree fixes.
     pub fn at_build(&self) -> Option<u128> {
         match self {
             Self::Limit { value, .. } => Some(u128::from(*value)),
+            Self::BuildLimit { .. } => None,
             Self::Size { bound, .. } => bound.map(u128::from),
         }
     }
@@ -117,6 +127,7 @@ impl Atom {
     fn tree(&self) -> serde_json::Value {
         match self {
             Self::Limit { name, value } => serde_json::json!({ "limit": name, "value": value }),
+            Self::BuildLimit { name } => serde_json::json!({ "build_limit": name }),
             Self::Size {
                 of, bound, limit, ..
             } => {
@@ -136,7 +147,7 @@ impl Atom {
 impl fmt::Display for Atom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Limit { name, .. } => f.write_str(name),
+            Self::Limit { name, .. } | Self::BuildLimit { name } => f.write_str(name),
             Self::Size { of, .. } => write!(f, "|{of}|"),
         }
     }
@@ -470,6 +481,28 @@ impl Term {
             return self.clone();
         }
         Self::normal(self.arms.iter().map(|arm| ceil_poly(arm, by)).collect())
+    }
+
+    /// The term as a constant and a sum of atoms, each with its coefficient:
+    /// where it is one polynomial each of whose monomials is the constant or
+    /// one atom to the first power, the atoms in the order of [`Atom`].
+    /// `None` for any other term: the largest of two polynomials, a product
+    /// of atoms, a kernel.
+    pub fn linear(&self) -> Option<(u128, Vec<(&Atom, u128)>)> {
+        let [poly] = self.arms.as_slice() else {
+            return None;
+        };
+        let mut constant = 0;
+        let mut atoms = Vec::new();
+        for (monomial, coefficient) in poly {
+            let mut factors = monomial.iter();
+            match (factors.next(), factors.next()) {
+                (None, _) => constant = *coefficient,
+                (Some((Factor::Atom(atom), 1)), None) => atoms.push((atom, *coefficient)),
+                _ => return None,
+            }
+        }
+        Some((constant, atoms))
     }
 
     /// The sum of every term of `terms`, 0 for none.
@@ -985,6 +1018,7 @@ mod tests {
             &|atom| match atom {
                 Atom::Size { of, .. } => Some(format!("{of}.len() as u64")),
                 Atom::Limit { value, .. } => Some(value.to_string()),
+                Atom::BuildLimit { .. } => None,
             },
             &|a, b| format!("max({a}, {b})"),
         );
@@ -1047,6 +1081,35 @@ mod tests {
             term.tree(),
             serde_json::json!({ "sum": [{ "limit": "peers", "value": 4 }, { "const": 1 }] })
         );
+    }
+
+    /// A limit the build that compiles the tree fixes has no number at
+    /// generation, is written as its own node, and a sum of such limits is
+    /// read back as its constant and each limit's coefficient. Turns red if
+    /// the limit is given a number, or a term that is not such a sum (a
+    /// product, a largest of two, a kernel) is read as one.
+    #[test]
+    fn a_build_limit_has_no_number_and_a_sum_of_them_is_linear() {
+        let late = Term::atom(Atom::BuildLimit {
+            name: "schema_max".to_string(),
+        });
+        let frame = Term::constant(14).plus(&late);
+        assert_eq!(frame.at_build(), None);
+        assert_eq!(frame.to_string(), "schema_max + 14");
+        assert_eq!(
+            frame.tree(),
+            serde_json::json!({ "sum": [{ "build_limit": "schema_max" }, { "const": 14 }] })
+        );
+        let limit = Atom::BuildLimit {
+            name: "schema_max".to_string(),
+        };
+        assert_eq!(frame.linear(), Some((14, vec![(&limit, 1)])));
+        assert_eq!(frame.plus(&late).linear(), Some((14, vec![(&limit, 2)])));
+        assert_eq!(late.linear(), Some((0, vec![(&limit, 1)])));
+        assert_eq!(Term::constant(7).linear(), Some((7, Vec::new())));
+        assert_eq!(late.times(&late).linear(), None);
+        assert_eq!(frame.max(&Term::constant(100)).linear(), None);
+        assert_eq!(Term::constant(300).min(&late).linear(), None);
     }
 
     /// Turns red if a count of pairs is read as its square or as nothing, or

@@ -29,7 +29,7 @@ mutation_oracles sce-build/src/forge/codec_size.rs sce-build/src/lib.rs sce-buil
 # `a_variant_beside_a_list_and_an_embedded_body_counts_all_three`.
 mutation_case "a variant's arm is counted in place of the fields before it" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
-     r'''        total = total.saturating_add(widest);''',
+     r'''        total = total.plus(&widest);''',
      r'''        total = widest;''')
 PY
 
@@ -37,8 +37,8 @@ PY
 # Killed by `fields_written_in_turn_are_each_their_own_width`.
 mutation_case "a field written in turn is counted at one byte" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
-     r'''            BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),''',
-     r'''            BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)).min(1),''')
+     r'''            BitSize::Fixed { bits } => Term::constant(u128::from(bits.div_ceil(8))),''',
+     r'''            BitSize::Fixed { bits } => Term::constant(u128::from(bits.div_ceil(8)).min(1)),''')
 PY
 
 # A receive slot sized by the frame an encode writes is past by a frame a peer
@@ -46,8 +46,8 @@ PY
 # `a_received_frame_counts_each_variable_integer_at_its_longest_encoding`.
 mutation_case "a received frame counts a variable integer as it is written" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
-     r'''            BitSize::Vle { width_bits } => u64::from(measure.side.vle_bytes(*width_bits)),''',
-     r'''            BitSize::Vle { width_bits } => u64::from(FrameBound::Written.vle_bytes(*width_bits)),''')
+     r'''                Term::constant(u128::from(measure.side.vle_bytes(*width_bits)))''',
+     r'''                Term::constant(u128::from(FrameBound::Written.vle_bytes(*width_bits)))''')
 PY
 
 # The frame of a node read at the protocol's bound: a C11 tree's constant is
@@ -56,8 +56,8 @@ PY
 # and `a_capacity_gives_a_frame_to_a_node_where_the_language_has_none`.
 mutation_case "the frame a node writes is counted at the protocol's bound" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
-     r'''            Measured::Held => field.storage_held(fields).map(u64::from),''',
-     r'''            Measured::Held => field.bound(fields),''')
+     r'''            Measured::Held => field.storage_term(fields),''',
+     r'''            Measured::Held => field.bound_term(fields),''')
 PY
 
 # A body the generation holds no answer for counted for nothing is how a codec
@@ -65,11 +65,8 @@ PY
 # `a_frame_read_off_measured_imports_refuses_what_they_do_not_answer`.
 mutation_case "a body with no answer is counted for nothing" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
-     r'''        None => Err(Unbounded::Unresolved {
-            site: site.to_string(),
-            alias: alias.to_string(),
-        }),''',
-     r'''        None => Ok(0),''')
+     r'''    held(alias).map(|frame| frame.map(|bytes| Term::constant(u128::from(bytes))))''',
+     r'''    Some(held(alias).unwrap_or(Ok(0)).map(|bytes| Term::constant(u128::from(bytes))))''')
 PY
 
 # A codec with no largest frame that states one states a size its frames are

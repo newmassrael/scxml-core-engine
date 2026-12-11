@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use sce_build::forge::codec_size::{self, Measure, Unbounded};
 use sce_build::forge::error::{ForgeError, ValidationError};
 use sce_build::forge::model::{CodecModel, ForgeDocument};
+use sce_build::forge::term::Atom;
 use sce_build::DocumentLabel;
 
 /// The tree's fixtures, where the codec whose schema bound the build fixes is.
@@ -211,10 +212,11 @@ fn a_limit_of_two_defaults_or_past_its_length_field_is_refused() {
 }
 
 /// The frame of a codec whose bound the build fixes has no number at
-/// generation; the build states it as the frame with the field empty plus the
-/// limit's value once. `codec_zenoh_encoding_build_limit` writes at most 14
-/// bytes besides its schema (`codec_zenoh_encoding`'s 269 less its 255). Red
-/// if the size answers the default as a number, or counts the field twice.
+/// generation; the build states it as a term of that limit, the bytes the limit
+/// does not move plus the limit once. `codec_zenoh_encoding_build_limit`
+/// writes at most 14 bytes besides its schema (`codec_zenoh_encoding`'s 269
+/// less its 255). Red if the size answers the default as a number, or counts
+/// the field twice.
 #[test]
 fn the_frame_of_a_bound_the_build_fixes_is_stated_by_the_build() {
     let xml = std::fs::read_to_string(resources().join("codec_zenoh_encoding_build_limit.scxml"))
@@ -241,11 +243,11 @@ fn the_frame_of_a_bound_the_build_fixes_is_stated_by_the_build() {
         }
         other => panic!("no number states the frame at generation: {other:?}"),
     }
-    let at_build = codec_size::largest_frame_bytes_at_build(&m, Measure::LANGUAGE, &mut |_| None)
+    let at_build = codec_size::largest_frame_term_at_build(&m, Measure::LANGUAGE, &mut |_| None)
         .expect("the build states the frame");
-    assert_eq!(at_build.bytes, 14);
-    assert_eq!(
-        at_build.limits.into_iter().collect::<Vec<_>>(),
-        vec![("schema_max".to_string(), 1)]
-    );
+    assert_eq!(at_build.at_build(), None, "{at_build}");
+    let schema_max = Atom::BuildLimit {
+        name: "schema_max".to_string(),
+    };
+    assert_eq!(at_build.linear(), Some((14, vec![(&schema_max, 1)])));
 }

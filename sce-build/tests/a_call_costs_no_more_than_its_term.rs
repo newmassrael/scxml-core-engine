@@ -73,6 +73,7 @@ fn at(cost: &AlgorithmCost, lengths: &[(&str, u64)]) -> u128 {
                 .find(|(name, _)| name == of)
                 .map(|(_, length)| u128::from(*length)),
             Atom::Limit { value, .. } => Some(u128::from(*value)),
+            Atom::BuildLimit { .. } => None,
         })
         .unwrap_or_else(|| panic!("`{}` reads a length no run gives", cost.term))
 }

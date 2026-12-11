@@ -59,7 +59,7 @@ use std::fmt;
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, ForgeKind, FrameBound, Measured, SceType,
 };
-use crate::forge::term::Term;
+use crate::forge::term::{Atom, Term};
 
 /// A codec document together with what each of its imports resolved to, so that
 /// its size can be judged without touching a file.
@@ -118,7 +118,7 @@ pub enum Unbounded {
     /// A byte string or a text is bounded by a limit the build that compiles
     /// the tree fixes (docs/adr/0222), so no number states the frame at
     /// generation. The codec's own constant names the limit
-    /// ([`largest_frame_bytes_at_build`]); what needs a number (a slot of a
+    /// ([`largest_frame_term_at_build`]); what needs a number (a slot of a
     /// broadcast log, the bound of a length that counts the codec's frame, the
     /// frame of a codec that holds it) has none.
     AtBuild {
@@ -385,10 +385,8 @@ pub fn largest_frame_bytes_with(
     measure: Measure,
     held: &mut HeldFrames<'_>,
 ) -> Result<u64, Unbounded> {
-    largest_frame_term_with(m, measure, &mut |alias: &str| {
-        held(alias).map(|frame| frame.map(|bytes| Term::constant(u128::from(bytes))))
-    })
-    .map(|term| frame_bytes(&term))
+    largest_frame_term_with(m, measure, &mut |alias: &str| held_term(held, alias))
+        .map(|term| frame_bytes(&term))
 }
 
 /// [`largest_frame_bytes_with`] as a term of the limits the bounds of `m`
@@ -400,10 +398,33 @@ pub fn largest_frame_term_with(
     measure: Measure,
     held: &mut HeldTerms<'_>,
 ) -> Result<Term, Unbounded> {
+    frame_term(m, measure, Late::Refused, held)
+}
+
+/// What a byte string or a text whose bound the build that compiles the tree
+/// fixes (docs/adr/0222) is counted at, where the deployment gives it no
+/// capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// Nothing: what needs a number of the frame has none
+    /// ([`Unbounded::AtBuild`]).
+    Refused,
+    /// The limit, an atom of the term ([`Atom::BuildLimit`]).
+    Counted,
+}
+
+/// The one formula of a frame: [`largest_frame_term_with`], each field
+/// whose bound the build that compiles the tree fixes counted as `late` says.
+fn frame_term(
+    m: &CodecModel,
+    measure: Measure,
+    late: Late,
+    held: &mut HeldTerms<'_>,
+) -> Result<Term, Unbounded> {
     let mut total = if m.positional_layout_is_valid() {
-        positional_fields(m, measure)?
+        positional_fields(m, measure, late)?
     } else {
-        streamed_fields(m, measure, held)?
+        streamed_fields(m, measure, late, held)?
     };
     if let Some(variant) = &m.variant {
         // Exactly one arm is written, so the codec is bounded by its largest.
@@ -427,7 +448,7 @@ pub fn largest_frame_term_with(
 /// The positional encode: the fixed bytes up to the end of the last fixed
 /// field's word, a byte no field holds among them (docs/adr/0095 §2), then the
 /// payload.
-fn positional_fields(m: &CodecModel, measure: Measure) -> Result<Term, Unbounded> {
+fn positional_fields(m: &CodecModel, measure: Measure, late: Late) -> Result<Term, Unbounded> {
     let mut written = Term::constant(u128::from(crate::forge::bit_layout::fixed_end(
         &m.fields,
         m.default_endian,
@@ -438,7 +459,7 @@ fn positional_fields(m: &CodecModel, measure: Measure) -> Result<Term, Unbounded
         if m.has_dma_aligned_fields() {
             written = written.max(&Term::constant(u128::from(field.byte_offset)));
         }
-        written = written.plus(&payload_bytes(field, &m.fields, measure)?);
+        written = written.plus(&payload_bytes(field, &m.fields, measure, late)?);
     }
     Ok(written)
 }
@@ -449,6 +470,7 @@ fn positional_fields(m: &CodecModel, measure: Measure) -> Result<Term, Unbounded
 fn streamed_fields(
     m: &CodecModel,
     measure: Measure,
+    late: Late,
     held: &mut HeldTerms<'_>,
 ) -> Result<Term, Unbounded> {
     let mut total = Term::zero();
@@ -456,7 +478,9 @@ fn streamed_fields(
         let site = format!("field '{}'", field.id);
         let bytes = match &field.bit_size {
             BitSize::Fixed { bits } => Term::constant(u128::from(bits.div_ceil(8))),
-            BitSize::Tail | BitSize::LengthRef { .. } => payload_bytes(field, &m.fields, measure)?,
+            BitSize::Tail | BitSize::LengthRef { .. } => {
+                payload_bytes(field, &m.fields, measure, late)?
+            }
             BitSize::Vle { width_bits } => {
                 Term::constant(u128::from(measure.side.vle_bytes(*width_bits)))
             }
@@ -496,93 +520,73 @@ fn streamed_fields(
 /// A `tail` or `length-ref` payload at what `measure` counts it at: its bound
 /// ([`CodecField::bound`]), its `sce:max-size` met with what the field that
 /// carries its length can say, or what a storing form holds of it
-/// ([`CodecField::storage_held`]). `fields` is the codec's field list.
+/// ([`CodecField::storage_held`]); one whose bound the build that compiles the
+/// tree fixes at what `late` says. `fields` is the codec's field list.
 fn payload_bytes(
     field: &CodecField,
     fields: &[CodecField],
     measure: Measure,
+    late: Late,
 ) -> Result<Term, Unbounded> {
-    let subject = || {
-        format!(
-            "field '{}' (sce:bit-size=\"{}\")",
-            field.id,
-            field.bit_size.as_attr()
-        )
-    };
-    measure
-        .of(field, fields)
-        .ok_or_else(|| match field.bound_at_build() {
-            Some(limit) => Unbounded::AtBuild {
-                subject: subject(),
-                limit: limit.name().to_string(),
-            },
-            None => Unbounded::Missing {
-                subject: subject(),
-                declaration: "sce:max-size",
-            },
-        })
+    if let Some(bytes) = measure.of(field, fields) {
+        return Ok(bytes);
+    }
+    let subject = format!(
+        "field '{}' (sce:bit-size=\"{}\")",
+        field.id,
+        field.bit_size.as_attr()
+    );
+    match (field.bound_at_build(), late) {
+        (Some(limit), Late::Counted) => Ok(Term::atom(Atom::BuildLimit {
+            name: limit.name().to_string(),
+        })),
+        (Some(limit), Late::Refused) => Err(Unbounded::AtBuild {
+            subject,
+            limit: limit.name().to_string(),
+        }),
+        (None, _) => Err(Unbounded::Missing {
+            subject,
+            declaration: "sce:max-size",
+        }),
+    }
 }
 
-/// The largest frame of a codec some of whose byte strings and texts are
-/// bounded by a limit the build that compiles the tree fixes (docs/adr/0222),
-/// as the build states it: `bytes` plus the constant of each limit as many
-/// times as `limits` says.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SizeAtBuild {
-    /// The bytes no build limit moves.
-    pub bytes: u64,
-    /// Each limit the frame is counted at, by its name, and how many of the
-    /// codec's fields it bounds, each counted once at the limit's value.
-    pub limits: BTreeMap<String, u64>,
-}
-
-/// [`largest_frame_bytes_with`] of `m`, counted for `measure`, where a byte
-/// string or a text is counted at a limit the build that compiles the tree
-/// fixes (docs/adr/0222): the frame is the sum of what each field writes, so it
-/// is the frame with each such field written empty plus the limit's value for
-/// each. The one formula counts the empty frame; nothing here sizes a field
-/// of its own. A field the deployment gives a capacity is counted at it, a
-/// number, as it is everywhere. Where nothing is counted at a limit, the frame
-/// is the number [`largest_frame_bytes_with`] answers.
+/// [`largest_frame_term_with`] of `m`, counted for `measure`, where a byte
+/// string or a text whose bound the build that compiles the tree fixes
+/// (docs/adr/0222) is counted at that limit, an atom with no number at
+/// generation ([`Atom::BuildLimit`]): the frame as that build states it, by
+/// the one formula. A field the deployment gives a capacity is counted at it,
+/// a number, as it is everywhere; where no field is counted at such a limit,
+/// the term is the one [`largest_frame_term_with`] answers. `held` answers the
+/// number of each codec `m` holds: a codec that holds one whose frame such a
+/// limit moves has none.
 ///
 /// A codec that zero-fills up to a payload's offset (`sce:dma-burst-align`)
-/// writes no sum (a payload past the padding is counted from its offset), so
-/// such a codec with a field counted at a limit has no size, refused by the
-/// first such field: sound by refusal, as every size here.
-pub fn largest_frame_bytes_at_build(
+/// with a field counted at such a limit is refused by the first such field,
+/// as it was where the frame was the sum of an empty frame and the limits:
+/// the term would state the larger of the padding and what precedes it, and
+/// stating it is a change of what the tree holds that docs/adr/0222 does not
+/// make.
+pub fn largest_frame_term_at_build(
     m: &CodecModel,
     measure: Measure,
     held: &mut HeldFrames<'_>,
-) -> Result<SizeAtBuild, Unbounded> {
-    let counted = |field: &CodecField| {
-        field
-            .bound_at_build()
-            .filter(|_| measure.of(field, &m.fields).is_none())
-    };
-    let mut limits: BTreeMap<String, u64> = BTreeMap::new();
-    for limit in m.fields.iter().filter_map(counted) {
-        *limits.entry(limit.name().to_string()).or_default() += 1;
-    }
-    if limits.is_empty() {
-        return largest_frame_bytes_with(m, measure, held)
-            .map(|bytes| SizeAtBuild { bytes, limits });
-    }
+) -> Result<Term, Unbounded> {
     if m.has_dma_aligned_fields() {
-        let field = m
-            .fields
-            .iter()
-            .find(|field| counted(field).is_some())
-            .expect("a field is counted at a limit");
-        return payload_bytes(field, &m.fields, measure).map(|_| SizeAtBuild::default());
-    }
-    let mut empty = m.clone();
-    for (field, written) in empty.fields.iter_mut().zip(&m.fields) {
-        if counted(written).is_some() {
-            field.max_size_at_build = false;
-            field.max_size = Some(0);
+        if let Some(field) = m.fields.iter().find(|field| {
+            field.bound_at_build().is_some() && measure.of(field, &m.fields).is_none()
+        }) {
+            return payload_bytes(field, &m.fields, measure, Late::Refused);
         }
     }
-    largest_frame_bytes_with(&empty, measure, held).map(|bytes| SizeAtBuild { bytes, limits })
+    frame_term(m, measure, Late::Counted, &mut |alias: &str| {
+        held_term(held, alias)
+    })
+}
+
+/// The frame `held` answers of the codec `alias` names, as a term: its number.
+fn held_term(held: &mut HeldFrames<'_>, alias: &str) -> Option<Result<Term, Unbounded>> {
+    held(alias).map(|frame| frame.map(|bytes| Term::constant(u128::from(bytes))))
 }
 
 /// What the codec that holds the import `alias` at `site` reads of the

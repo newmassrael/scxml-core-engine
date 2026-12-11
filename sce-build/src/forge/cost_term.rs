@@ -344,7 +344,7 @@ pub fn at_limits(term: &Term) -> String {
             Atom::Size {
                 bound: Some(bound), ..
             } => Some(format!("`{atom}` = {bound}")),
-            Atom::Size { bound: None, .. } => None,
+            Atom::Size { bound: None, .. } | Atom::BuildLimit { .. } => None,
         })
         .collect();
     if read.is_empty() {
@@ -451,7 +451,7 @@ pub fn within_at_every_instance(term: &Term, budget: &BoundExpr) -> bool {
         Atom::Size {
             bound: Some(bound), ..
         } => Some(BoundExpr::natural(*bound)),
-        Atom::Size { .. } => None,
+        Atom::Size { .. } | Atom::BuildLimit { .. } => None,
     });
     arms.is_some_and(|arms| arms.iter().all(|arm| arm.at_most(budget)))
 }
@@ -951,7 +951,7 @@ fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term
                 })),
             }
         }
-        Atom::Limit { .. } => None,
+        Atom::Limit { .. } | Atom::BuildLimit { .. } => None,
     })
 }
 
