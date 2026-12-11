@@ -325,7 +325,13 @@ fn generated(name: &str, language: Language) -> Result<String, String> {
         std::fs::write(dir.path().join(format!("{stem}.scxml")), text).expect("write a document");
     }
     let path = dir.path().join(format!("{name}.scxml"));
-    sce_build::compile_forge_file(&path, language, &[], &ForgeCompileOptions::default())
+    // Go names an imported algorithm's package under the module that hosts the
+    // generated packages, which a Go build is handed.
+    let options = ForgeCompileOptions {
+        go_module_prefix: (language == Language::Go).then(|| "example.com/probe".to_string()),
+        ..ForgeCompileOptions::default()
+    };
+    sce_build::compile_forge_file(&path, language, &[], &options)
         .map(|output| {
             output
                 .files
