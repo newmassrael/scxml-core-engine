@@ -3338,7 +3338,7 @@ fn a_rust_delay_is_computed_with_no_heap_on_either_profile() {
                 "{send} {profile:?}: `{expected}` is not in the machine:\n{source}"
             );
             assert!(
-                !source.contains("format!(\"{}{}\""),
+                !source.contains("parse_delay_to_us(&format!("),
                 "{send} {profile:?}: the delay is joined on the heap:\n{source}"
             );
         }

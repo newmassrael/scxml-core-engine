@@ -1688,7 +1688,9 @@ enum Spelling {
     Refused(UnreadableReason, String),
 }
 
-fn is_identifier(name: &str) -> bool {
+/// Whether `name` is an ASCII identifier: a letter or `_`, then letters,
+/// digits and `_`, and not `_` alone.
+pub(crate) fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
