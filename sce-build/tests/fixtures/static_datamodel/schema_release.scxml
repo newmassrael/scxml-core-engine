@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A release as an index keeps it (static_code_bits.scxml): its id, the
+  words of bits of the codes it requires, and the slots the codes were
+  numbered by when it was indexed, each taken whole into its field
+  (docs/adr/0222, D1).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_release"
+       sce:event-name="release.kept">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="required" sce:type="list&lt;uint64&gt;[2]" sce:direction="in"/>
+    <data id="seen" sce:type="map&lt;string[64], uint32&gt;[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -3021,7 +3021,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                           enum_take_kind schema_take_duplicate union_take_result take_generation
                           amounts_above id_after protocol_before
                           id_before rank_entry ranked_above highest_id
-                          linkstate_zid linkstate_qinfo linkstate_register linkstate_withdraw)
+                          linkstate_zid linkstate_qinfo linkstate_register linkstate_withdraw
+                          slot_bits code_bits)
         if(_STATE_HEADER MATCHES "^(schema|enum|union|linkstate)_")
             set(_STATE_SOURCE
                 "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/${_STATE_HEADER}.scxml")
@@ -3054,6 +3055,15 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_record_list_fields.scxml"
         STAGE_ALSO schema_shipment.scxml
+    )
+    # A record's field takes a list whole from a call of an algorithm and from a list
+    # variable (docs/adr/0222, D1 and D2), so the staging carries the schema of the
+    # record, the schema of its event and the algorithm, whose header is generated
+    # beside it (`_STATE_ALGORITHM_HEADERS`).
+    sce_generate_static_integration_c_test(static_whole_field
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_whole_field.scxml"
+        STAGE_ALSO schema_grant.scxml schema_grant_set.scxml algorithm_slot_bits.scxml
     )
     # A list whose element is a record that holds a list (docs/adr/0108, D13 item 1),
     # each element the machine's own record, so the staging carries the schema of the
@@ -3428,6 +3438,15 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_returned.scxml"
         STAGE_ALSO schema_entry.scxml algorithm_amounts_above.scxml
     )
+    # A map machine lends a list of texts and a map to an algorithm and takes the list it
+    # returns whole into a record's field, the map into another (docs/adr/0222, D1 and
+    # D6). The algorithm's header is generated beside it (`_STATE_ALGORITHM_HEADERS`).
+    sce_generate_static_integration_c_test(static_code_bits
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_code_bits.scxml"
+        STAGE_ALSO schema_release.scxml schema_release_slot.scxml schema_release_code.scxml
+                   schema_release_index.scxml algorithm_code_bits.scxml
+    )
     # A map whose value is a map or a list, and one whose value is a record that holds a list
     # (docs/adr/0108, D12), each written through its place where the map holds the value; the
     # staging carries the record's schema beside its machine.
@@ -3732,6 +3751,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${_STATE_ALGORITHM_HEADERS}
         ${INTEGRATION_C_TEST_static_record_fields_SOURCES}
         ${INTEGRATION_C_TEST_static_record_list_fields_SOURCES}
+        ${INTEGRATION_C_TEST_static_whole_field_SOURCES}
         ${INTEGRATION_C_TEST_static_record_list_rows_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real32_SOURCES}
@@ -3795,6 +3815,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_map_key_order_lent_SOURCES}
         ${INTEGRATION_C_TEST_static_map_take_SOURCES}
         ${INTEGRATION_C_TEST_static_map_returned_SOURCES}
+        ${INTEGRATION_C_TEST_static_code_bits_SOURCES}
         ${INTEGRATION_C_TEST_static_map_composite_key_SOURCES}
         ${INTEGRATION_C_TEST_static_set_SOURCES}
         ${INTEGRATION_C_TEST_static_map_nested_SOURCES}

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Two words of bits, bit `s % 32` of word `s / 32` set for each of the two
+  slots it is given, which a statechart takes whole into a record's field
+  (static_whole_field.scxml, docs/adr/0222, D1). A slot past the second word
+  fails the precondition, which the statechart receives as error.execution
+  with the field as it was.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="slot_bits"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="first" type="uint32"/>
+    <sce:param name="second" type="uint32"/>
+    <sce:return type="list&lt;uint32&gt;[2]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:require cond="first &lt; 64 &amp;&amp; second &lt; 64"/>
+    <sce:var name="one" type="uint32" init="1"/>
+    <sce:var name="low" type="uint32" init="0"/>
+    <sce:var name="high" type="uint32" init="0"/>
+    <sce:if cond="first &lt; 32">
+      <sce:assign target="low" expr="low | (one &lt;&lt; (first % 32))"/>
+      <sce:else>
+        <sce:assign target="high" expr="high | (one &lt;&lt; (first % 32))"/>
+      </sce:else>
+    </sce:if>
+    <sce:if cond="second &lt; 32">
+      <sce:assign target="low" expr="low | (one &lt;&lt; (second % 32))"/>
+      <sce:else>
+        <sce:assign target="high" expr="high | (one &lt;&lt; (second % 32))"/>
+      </sce:else>
+    </sce:if>
+    <sce:var name="out" type="list&lt;uint32&gt;[2]"/>
+    <sce:append target="out" expr="low"/>
+    <sce:append target="out" expr="high"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

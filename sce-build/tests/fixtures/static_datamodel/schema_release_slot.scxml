@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A code and the slot an index numbers it by (static_code_bits.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_release_slot"
+       sce:event-name="slot.add">
+  <datamodel>
+    <data id="code" sce:type="string[64]" sce:direction="in"/>
+    <data id="slot" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

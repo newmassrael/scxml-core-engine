@@ -117,6 +117,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_text_record"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_timers"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_union"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_whole_field"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_whole_payload"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_wire_enum"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_wire_wide"
@@ -1987,6 +1988,62 @@ func TestARecordWhoseSchemaHoldsAListIsFilledAFieldAtATime(t *testing.T) {
 		}
 	}
 	replay(t, "static_record_list_fields", machine{
+		send: func(name, data string) {
+			engine.RaiseExternalByName(name, data)
+			settleComposed(&policy, engine.Step, engine.Tick)
+		},
+		resolves: func(name string) bool {
+			_, ok := engine.ResolveEventByName(name)
+			return ok
+		},
+		advance: engine.AdvanceTimeUs,
+		state: func() string {
+			var atomic []string
+			for _, active := range engine.GetActiveStates() {
+				if !policy.IsCompoundState(active) {
+					atomic = append(atomic, active.String())
+				}
+			}
+			if len(atomic) != 1 {
+				return fmt.Sprintf("<%d active atomic states>", len(atomic))
+			}
+			return atomic[0]
+		},
+		configuration: func() []string {
+			var ids []string
+			for _, active := range engine.GetActiveStates() {
+				ids = append(ids, active.String())
+			}
+			return ids
+		},
+		ended:     func() bool { return engine.IsInFinalState() },
+		donedata:  func() string { return engine.DonedataAtFinal() },
+		variables: variables,
+	})
+}
+
+// A record's field takes a list whole from a call of an algorithm and from a list
+// variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+// The record is the machine's own struct, which no host reader answers, so each
+// variable is read from the saved state: the record is written by its type there.
+func TestARecordsFieldTakesAListWhole(t *testing.T) {
+	type state = static_whole_field.StaticWholeFieldState
+	type event = static_whole_field.StaticWholeFieldEvent
+	policy := static_whole_field.NewStaticWholeFieldPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	engine := sce.NewEngine[state, event](&policy)
+	engine.SetClock(sce.NewManualClock(0))
+	if err := engine.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	variables := map[string]func() any{}
+	for _, id := range []string{"grant", "kept", "errors"} {
+		variables[id] = func() any {
+			saved, err := static_whole_field.StaticWholeFieldSaveAt(engine, savedAtMs)
+			return savedVariable(t, saved, err, id)
+		}
+	}
+	replay(t, "static_whole_field", machine{
 		send: func(name, data string) {
 			engine.RaiseExternalByName(name, data)
 			settleComposed(&policy, engine.Step, engine.Tick)

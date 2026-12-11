@@ -357,6 +357,7 @@ scenarios! {
     "static_map_record_map" => static_map_record_map_sm::{StaticMapRecordMapPolicy, StaticMapRecordMapPersist};
     "static_map_returned" => static_map_returned_sm::{StaticMapReturnedPolicy, StaticMapReturnedPersist};
     "static_map_take" => static_map_take_sm::{StaticMapTakePolicy, StaticMapTakePersist};
+    "static_code_bits" => static_code_bits_sm::{StaticCodeBitsPolicy, StaticCodeBitsPersist};
     "static_list" => static_list_sm::{StaticListPolicy, StaticListPersist};
     "static_list_assign" => static_list_assign_sm::{StaticListAssignPolicy, StaticListAssignPersist};
     "static_list_call" => static_list_call_sm::{StaticListCallPolicy, StaticListCallPersist};
@@ -381,6 +382,7 @@ scenarios! {
     "static_record_fields" => static_record_fields_sm::{StaticRecordFieldsPolicy, StaticRecordFieldsPersist};
     "static_record_list" => static_record_list_sm::{StaticRecordListPolicy, StaticRecordListPersist};
     "static_record_list_fields" => static_record_list_fields_sm::{StaticRecordListFieldsPolicy, StaticRecordListFieldsPersist};
+    "static_whole_field" => static_whole_field_sm::{StaticWholeFieldPolicy, StaticWholeFieldPersist};
     "static_record_list_index" => static_record_list_index_sm::{StaticRecordListIndexPolicy, StaticRecordListIndexPersist};
     "static_record_list_rows" => static_record_list_rows_sm::{StaticRecordListRowsPolicy, StaticRecordListRowsPersist};
     "static_record_real" => static_record_real_sm::{StaticRecordRealPolicy, StaticRecordRealPersist};

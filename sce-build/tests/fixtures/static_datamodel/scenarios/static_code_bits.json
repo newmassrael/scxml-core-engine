@@ -1,0 +1,33 @@
+{
+  "machine": "static_code_bits",
+  "about": "An index of releases (docs/adr/0222): `slot.add` numbers a code by a slot in the map `slots`, `code.add` appends a code to the list of texts `codes`, and `release.index` writes the release's id, the two words of bits CodeBits answers for the codes over their slots, taken whole into `entry.required` (bit s % 64 of word s / 64 for each code with slot s; a code with no slot sets nothing), and the slots as they stand, taken whole into `entry.seen`. The list of texts is lent to the algorithm where the machine holds it. A map is stated as the array of its entries, each [key, value], in the order its keys were first put, and a 64-bit integer as the text of its digits, the form a saved state writes it in. Expected values are derived from the documents, not observed from a backend.",
+  "steps": [
+    { "note": "nothing indexed yet",
+      "expect": { "state": "indexing", "variables": { "codes": [], "slots": [], "entry": { "id": 0, "required": [], "seen": [] }, "errors": 0 } } },
+
+    { "event": "slot.add", "data": { "code": "read", "slot": 0 },
+      "expect": { "variables": { "slots": [["read", 0]] } } },
+    { "event": "slot.add", "data": { "code": "write", "slot": 65 },
+      "expect": { "variables": { "slots": [["read", 0], ["write", 65]] } } },
+    { "event": "slot.add", "data": { "code": "admin", "slot": 63 },
+      "expect": { "variables": { "slots": [["read", 0], ["write", 65], ["admin", 63]] } } },
+
+    { "event": "code.add", "data": { "code": "read" },
+      "expect": { "variables": { "codes": ["read"] } } },
+    { "event": "code.add", "data": { "code": "write" },
+      "expect": { "variables": { "codes": ["read", "write"] } } },
+    { "note": "a code the index numbers by no slot",
+      "event": "code.add", "data": { "code": "guest" },
+      "expect": { "variables": { "codes": ["read", "write", "guest"] } } },
+
+    { "note": "slot 0 is bit 0 of the first word and slot 65 bit 1 of the second; the words and the slots taken whole into the record's fields",
+      "event": "release.index", "data": { "id": 7 },
+      "expect": { "variables": { "entry": { "id": 7, "required": ["1", "2"], "seen": [["read", 0], ["write", 65], ["admin", 63]] }, "errors": 0 } } },
+
+    { "event": "code.add", "data": { "code": "admin" },
+      "expect": { "variables": { "codes": ["read", "write", "guest", "admin"] } } },
+    { "note": "slot 63 is the last bit of the first word; the fields replaced whole",
+      "event": "release.index", "data": { "id": 8 },
+      "expect": { "variables": { "entry": { "id": 8, "required": ["9223372036854775809", "2"], "seen": [["read", 0], ["write", 65], ["admin", 63]] }, "errors": 0 } } }
+  ]
+}

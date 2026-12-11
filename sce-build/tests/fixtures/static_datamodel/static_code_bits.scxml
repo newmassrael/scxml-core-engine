@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0222): an index of releases hands an
+  imported algorithm the list of texts and the map it keeps and takes the
+  list the algorithm returns whole into a record's field, and takes a map
+  variable whole into another field.
+
+  `slot.add` numbers a code by a slot, `code.add` adds a code the release
+  requires, and `release.index` writes the release's id, the two words of
+  bits `CodeBits` answers for the codes over their slots (a list of
+  `string[64]` lent where the machine holds it, D6, and the words taken
+  whole into `entry.required`, D1 and D2), and the slots as they stand,
+  taken whole into `entry.seen` (D1): `list<string[64]>` in, `list<uint64>`
+  into a record's field.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="indexing" datamodel="sce-static" name="static_code_bits">
+  <sce:import kind="event-schema" src="schema_release.scxml" as="Release"/>
+  <sce:import kind="event-schema" src="schema_release_slot.scxml" as="ReleaseSlot"/>
+  <sce:import kind="event-schema" src="schema_release_code.scxml" as="ReleaseCode"/>
+  <sce:import kind="event-schema" src="schema_release_index.scxml" as="ReleaseIndex"/>
+  <sce:import kind="algorithm" src="algorithm_code_bits.scxml" as="CodeBits"/>
+  <datamodel>
+    <data id="codes" sce:type="list&lt;string[64]&gt;[8]" sce:direction="out"/>
+    <data id="slots" sce:type="map&lt;string[64], uint32&gt;[16]" sce:direction="out"/>
+    <data id="entry" sce:type="record:Release" sce:direction="out">
+      <sce:set name="id" expr="0"/>
+    </data>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="indexing">
+    <transition event="slot.add" type="internal">
+      <sce:put target="slots" key="_event.data.code" expr="_event.data.slot"/>
+    </transition>
+    <transition event="code.add" type="internal">
+      <sce:append target="codes" expr="_event.data.code"/>
+    </transition>
+    <transition event="release.index" type="internal">
+      <assign location="entry.id" expr="_event.data.id"/>
+      <assign location="entry.required" expr="CodeBits(codes, slots)"/>
+      <assign location="entry.seen" expr="slots"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

@@ -1515,13 +1515,14 @@ pub struct AdapterSpec<'a> {
     /// struct of an argument held as `p` is that event's.
     pub payload_events: &'a std::collections::BTreeMap<String, String>,
     /// For each parameter of the callee, by its index, the largest bound of
-    /// the lists of records the parameter could be lent
-    /// (`StaticScope::record_list_argument`), a value the deployment supplies
-    /// among them, for a target that copies a lent list into a buffer of a
-    /// bound: a buffer of that bound holds a copy of any of them whole. `None`
-    /// for a parameter that takes no list of records, and where the machine
-    /// holds none.
-    pub lent_record_list_bounds: Vec<Option<u32>>,
+    /// the lists of records, or of texts (docs/adr/0222, D6), the parameter
+    /// could be lent (`StaticScope::record_list_argument`,
+    /// `StaticScope::text_list_argument`), a value the deployment supplies
+    /// among them, for a target that copies a lent list, or the address of
+    /// each of its elements, into a buffer of a bound: a buffer of that bound
+    /// holds a copy of any of them whole. `None` for a parameter that takes no
+    /// list of records or of texts, and where the machine holds none.
+    pub lent_list_bounds: Vec<Option<u32>>,
     /// Every enum the machine holds a value of, by the name it holds it by
     /// ([`SCXMLModel::held_enums`]): the variants a value of one crosses by
     /// ([`StaticTarget::enum_crossing`]).
@@ -1870,6 +1871,7 @@ fn crossing_records(slot: &StaticSlot) -> Vec<&str> {
         // A map is lent whole and crosses no field (docs/adr/0108, D6 item 4).
         StaticSlot::Scalar(_)
         | StaticSlot::ScalarList(_)
+        | StaticSlot::TextList(_)
         | StaticSlot::Optional(_)
         | StaticSlot::Map(_) => Vec::new(),
     }
@@ -4159,6 +4161,15 @@ pub trait StaticTarget {
     /// kind of value.
     fn assign_list(&self, target: &str, value: &str) -> String {
         self.assign(target, value)
+    }
+    /// [`Self::assign_list`] into field `field` (as [`Self::record_field`] spells
+    /// it) of the record variable the machine reaches as `target`: the field
+    /// takes what an imported algorithm returns as a list whole, as a list
+    /// variable takes it (docs/adr/0222, D2). The field's assignment by default
+    /// ([`Self::assign_field`]), which is right where that is the list's own kind
+    /// of value.
+    fn assign_list_field(&self, target: &str, field: &str, value: &str) -> String {
+        self.assign_field(target, field, value)
     }
     /// What an imported algorithm returned as a list — `value`, its failure
     /// already passed on — as the list variable of `capacity` elements holds it, or
@@ -7444,6 +7455,24 @@ impl StaticTarget for RustTarget {
                     ));
                     arguments.push(format!("&{name}_algorithm"));
                 }
+                // A list of texts is lent as the slice of the machine's own
+                // texts, each of the bound the parameter states, and handed on
+                // as the `&[&str]` the algorithm's parameter takes: a borrow of
+                // each element where the machine holds it, none copied
+                // (docs/adr/0222, D6).
+                AdapterParam::State {
+                    slot: StaticSlot::TextList(bound),
+                    ..
+                } => {
+                    declarations.push(format!(
+                        "{name}: &[{}]",
+                        crate::forge::composed_lowering::rust_text_type(*bound)
+                    ));
+                    prelude.push(format!(
+                        "    let {name}_texts: Vec<&str> = {name}.iter().map(|t| t.as_str()).collect();\n"
+                    ));
+                    arguments.push(format!("&{name}_texts"));
+                }
                 // A union is lent as the machine's own enum, and mapped case by
                 // case into the one the union's unit declares, each case's record
                 // copied as a record argument is (docs/adr/0092, section 6.1
@@ -7595,6 +7624,9 @@ impl StaticTarget for RustTarget {
             // which holds its entries in the types the algorithm's slot holds
             // them in (docs/adr/0108, D5 and D6 item 4): handed back whole.
             StaticSlot::Map(_) => (spec.returned_map_type.clone()?, "r".to_string()),
+            // No algorithm returns a list of texts: a parameter alone holds one
+            // (docs/adr/0222, D6).
+            StaticSlot::TextList(_) => return None,
         };
         // A list the algorithm returns is written into a destination the adapter
         // holds (docs/adr/0082), and read from there as a returned value is; a
@@ -8211,6 +8243,11 @@ impl StaticTarget for RustTarget {
     // list wherever it runs.
     fn assign_list(&self, target: &str, value: &str) -> String {
         format!("{target}.assign_from_slice(({value}).as_slice())?;")
+    }
+    // The field is the `BoundedList` the record declares, which takes the list
+    // where it stands as a list variable does.
+    fn assign_list_field(&self, target: &str, field: &str, value: &str) -> String {
+        self.assign_list(&format!("{target}.{field}"), value)
     }
     // The call writes its list into the destination the statement holds, and the
     // variable copies it from there where it stands
@@ -14528,19 +14565,23 @@ pub fn lower(
                     .map(|(_, held)| held)
             })
             .collect();
-        // The largest list of records each such parameter could be lent, which
-        // the storage a copy of it is written into is sized at.
-        let lent_record_list_bounds = value
+        // The largest list of records, or of texts, each such parameter could
+        // be lent, which the storage a copy of it is written into is sized at.
+        let lent_list_bounds = value
             .params
             .iter()
             .map(|slot| {
-                let StaticSlot::RecordList(alias) = slot else {
-                    return None;
+                let lent = |name: &str| match slot {
+                    StaticSlot::RecordList(alias) => {
+                        scope.record_list_argument(alias, name).is_ok()
+                    }
+                    StaticSlot::TextList(bound) => scope.text_list_argument(*bound, name).is_ok(),
+                    _ => false,
                 };
                 scope
                     .variables
                     .iter()
-                    .filter(|var| scope.record_list_argument(alias, &var.id).is_ok())
+                    .filter(|var| lent(&var.id))
                     .filter_map(|var| var.capacity())
                     .max()
             })
@@ -14557,7 +14598,7 @@ pub fn lower(
             params,
             schemas: &records,
             payload_events: &payload_events_by_alias,
-            lent_record_list_bounds,
+            lent_list_bounds,
             enums: &held_enums,
             lent_map_storage,
             returned_map_type: returned_map_types.get(&callee.alias).cloned(),
@@ -19054,8 +19095,9 @@ impl StaticTarget for CppTarget {
                 }
                 // A map this lane takes back from no call: a scope that imports
                 // an algorithm that returns one is refused before the walk
-                // ([`lent_map_unlowered`]).
-                StaticSlot::Map(_) => return None,
+                // ([`lent_map_unlowered`]); and no algorithm returns a list of
+                // texts (docs/adr/0222, D6).
+                StaticSlot::Map(_) | StaticSlot::TextList(_) => return None,
                 // The machine's own struct, built case by case from the one the
                 // union's unit declares, which the algorithm gave back
                 // (docs/adr/0092, section 6.1 item 7).
@@ -25725,6 +25767,12 @@ impl StaticTarget for CTarget {
                 self.record_list_view(&self.record_type(machine, alias))
                     .unwrap_or_default()
             ),
+            // A list of texts is lent as the view of the machine's own buffers,
+            // each of the bound the parameter states ([`c11_text_list_view`]).
+            StaticSlot::TextList(bound) => format!(
+                "({}){{ .data = {held}.data, .len = {held}.len }}",
+                c11_text_list_view(*bound)
+            ),
             // A map is lent by the address of its storage, the core every map
             // type of `sce/c/forge/map.h` begins with, which the algorithm's
             // parameter views whatever the map's bound (docs/adr/0108, D6 items
@@ -26027,7 +26075,7 @@ impl StaticTarget for CTarget {
                     // longer. A longer one would be a broken promise between the judge and
                     // the lowering, which stops at `SCE_UNREACHED` (`sce/portability.h`, which
                     // the machine's header includes) rather than copy part of it.
-                    let bound = c11_record_list_bound(spec, index);
+                    let bound = c11_lent_list_bound(spec, index);
                     declarations.push(format!(
                         "{} {p}",
                         self.record_list_view(&machine_record(alias))?
@@ -26049,6 +26097,26 @@ impl StaticTarget for CTarget {
                     arguments.push(format!(
                         "({}_view_t){{ .data = s->a{index}, .len = {p}.len }}",
                         algorithm.trim_end_matches("_t")
+                    ));
+                }
+                // A list of texts is lent as the view of the machine's buffers
+                // ([`Self::state_argument`]), and handed on as the view of a
+                // text per element the algorithm's parameter takes: the address
+                // of each buffer, written into the call's storage, sized as a
+                // list of records is (docs/adr/0222, D6). No text is copied.
+                AdapterParam::State {
+                    slot: StaticSlot::TextList(text_bound),
+                    ..
+                } => {
+                    let bound = c11_lent_list_bound(spec, index);
+                    helpers.push(c11_text_list_view_def(*text_bound));
+                    declarations.push(format!("{} {p}", c11_text_list_view(*text_bound)));
+                    prelude.push_str(&format!(
+                        "    /* Every list a call lends is held to {bound}, the bound of this storage. */\n    if ({p}.len > {bound}u) {{\n        SCE_UNREACHED();\n    }}\n    for (size_t i = 0; i < {p}.len; ++i) {{\n        s->a{index}[i] = {p}.data[i].{C_BUFFER_TEXT};\n    }}\n"
+                    ));
+                    arguments.push(format!(
+                        "({}){{ .data = s->a{index}, .len = {p}.len }}",
+                        crate::forge::generator::C11_TEXT_VIEW
                     ));
                 }
                 _ => return None,
@@ -26389,9 +26457,15 @@ impl StaticTarget for CTarget {
                     members.push(format!(
                         "{} a{index}[{}u];",
                         event_schema_payload_type(&schema.name, Language::C11),
-                        c11_record_list_bound(spec, index)
+                        c11_lent_list_bound(spec, index)
                     ));
                 }
+                // The address of each text of a list of texts lent
+                // (docs/adr/0222, D6).
+                StaticSlot::TextList(_) => members.push(format!(
+                    "const char *a{index}[{}u];",
+                    c11_lent_list_bound(spec, index)
+                )),
                 // docs/adr/0175, D11: a record, an optional record and a union
                 // the algorithm is lent, made in its own type where the machine
                 // holds the call's storage ([`c11_adapter_lent`]).
@@ -27304,6 +27378,11 @@ impl StaticTarget for CTarget {
              {target}.len = {value}.len;"
         )
     }
+    // The field is the record's list layout, `{len, data[bound]}`, which takes
+    // the list as a list variable does.
+    fn assign_list_field(&self, target: &str, field: &str, value: &str) -> String {
+        self.assign_list(&format!("{target}.{field}"), value)
+    }
     // Each call that writes a list, and each adapter that copies the machine's records
     // or has the algorithm write a list, is handed its member of the machine's
     // `scratch`: no list of a bound is ever a local of the machine's code.
@@ -27367,10 +27446,12 @@ impl StaticTarget for CTarget {
                 value.ret,
                 Some(StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) | StaticSlot::Map(_))
             );
-            let copies_records = value
+            // A list of records or of texts is copied into the call's storage
+            // (docs/adr/0222, D6).
+            let copies_lists = value
                 .params
                 .iter()
-                .any(|slot| matches!(slot, StaticSlot::RecordList(_)));
+                .any(|slot| matches!(slot, StaticSlot::RecordList(_) | StaticSlot::TextList(_)));
             // docs/adr/0175, D11: a record, an optional record or a union the
             // algorithm is lent is made in the call's storage, as what it writes
             // back is.
@@ -27397,7 +27478,7 @@ impl StaticTarget for CTarget {
                 continue;
             };
             let storage =
-                (into_destination || copies_records || lends || answers_in_place || holds_maps)
+                (into_destination || copies_lists || lends || answers_in_place || holds_maps)
                     .then(|| CallStorage::handed(format!("&{}", c11_scratch(&adapter))));
             if into_destination {
                 sig.reading = CallReading::IntoDestination;
@@ -29720,18 +29801,44 @@ fn c11_call_union_crossing(
     )
 }
 
-/// The bound of the buffer a C11 adapter copies the list of records its parameter
-/// `index` is handed into: the largest bound a list the parameter could be lent has
-/// ([`AdapterSpec::lent_record_list_bounds`]), a value the deployment supplies among
+/// The bound of the buffer a C11 adapter copies the list of records, or the
+/// addresses of the list of texts, its parameter `index` is handed into: the
+/// largest bound a list the parameter could be lent has
+/// ([`AdapterSpec::lent_list_bounds`]), a value the deployment supplies among
 /// them, which every list a call hands over fits. At least one, since C declares no
 /// array of none.
-fn c11_record_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
-    spec.lent_record_list_bounds
+fn c11_lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
+    spec.lent_list_bounds
         .get(index)
         .copied()
         .flatten()
         .unwrap_or(1)
         .max(1)
+}
+
+/// The view a C11 machine lends a list of its texts of at most `bound` bytes
+/// each through, to the adapter of a call that takes one (docs/adr/0222, D6):
+/// the buffers the list holds, each a [`c_string_storage_type`], and their
+/// count, in the layout of the library's views (`.data`, `.len`), declared
+/// beside the adapter ([`c11_text_list_view_def`]).
+fn c11_text_list_view(bound: u32) -> String {
+    format!(
+        "{}_view_t",
+        c_string_storage_type(bound).trim_end_matches("_t")
+    )
+}
+
+/// The declaration of [`c11_text_list_view`], under a guard named by it, so
+/// two adapters that lend a list of texts of one bound declare it once.
+fn c11_text_list_view_def(bound: u32) -> String {
+    let ty = c11_text_list_view(bound);
+    let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
+    format!(
+        "#ifndef {guard}\n#define {guard}\n\
+         /* A list of texts of at most {bound} UTF-8 bytes each, lent where the machine holds it. */\n\
+         typedef struct {{\n    const {elem} *data;\n    size_t len;\n}} {ty};\n#endif",
+        elem = c_string_storage_type(bound)
+    )
 }
 
 /// The name `sce/c/forge/optional.h` declares the optional value whose present
@@ -32739,10 +32846,60 @@ fn lower_action(
             }
             // ... and a map or a set variable takes another whole, copied: the
             // judge held the value to a map variable whose type the location's
-            // fits, so the copy cannot fail (docs/adr/0108, D2 and D3).
-            if let Some((_, to)) = rewrites.scope.map_variable(&action.location) {
+            // fits, so the copy cannot fail (docs/adr/0108, D2 and D3); and so
+            // does a field of a record variable that holds a map or a set, which
+            // the machine holds as it holds a map variable of its type
+            // (docs/adr/0108, D13 item 2; docs/adr/0222, D2).
+            let map_into = match rewrites.scope.map_variable(&action.location) {
+                Some((_, to)) => Some((to.clone(), None)),
+                None => field_location(action.location.trim(), rewrites)
+                    .filter(|(var, field)| {
+                        !field.contains('.') && !rewrites.optional_records.contains_key(*var)
+                    })
+                    .and_then(|field| {
+                        let to = ctx.value_of(action.location.trim())?.ty.written();
+                        to.map_key()?;
+                        Some((to, Some(field)))
+                    }),
+            };
+            if let Some((to, field)) = map_into {
+                let to = &to;
                 let location = action.location.trim();
                 let element = format!("<assign location=\"{location}\">");
+                let name = match field {
+                    Some((var, field)) => format!(
+                        "{}.{}",
+                        renames.get(var).copied().unwrap_or(var),
+                        target.record_field(field.trim())
+                    ),
+                    None => renames
+                        .get(location)
+                        .copied()
+                        .unwrap_or(location)
+                        .to_string(),
+                };
+                // A target that rewrites the document itself writes a field as an
+                // `<assign>` of the whole record, changed in that field.
+                let note = |value: &str| {
+                    let rewritten = field.and_then(|(var, field)| {
+                        target.field_assignment(
+                            renames.get(var).copied().unwrap_or(var),
+                            field.trim(),
+                            value,
+                        )
+                    });
+                    match rewritten {
+                        Some((record, expr)) => {
+                            rewrites.note(
+                                &action.location,
+                                action.spellings.get("location"),
+                                &record,
+                            );
+                            rewrites.note(&action.expr, action.spellings.get("expr"), &expr);
+                        }
+                        None => rewrites.note(&action.expr, action.spellings.get("expr"), value),
+                    }
+                };
                 // ... or the map an imported algorithm returns, the call the
                 // whole of the right side, taken whole once the call has built
                 // it: the judge held the variable to the return's entries and
@@ -32750,12 +32907,11 @@ fn lower_action(
                 if let Some((adapter, StaticSlot::Map(_))) = rewrites.whole_state_call(&action.expr)
                 {
                     let call = lower(&action.expr, InferredType::Unknown)?;
-                    rewrites.note(&action.expr, action.spellings.get("expr"), &call.text);
-                    let name = renames.get(location).copied().unwrap_or(location);
+                    note(call.text.as_str());
                     let set = matches!(to, crate::forge::model::AlgorithmValueType::Set { .. });
                     (action.native_code, action.native_fails) = target
                         .returned_map_assign(&ReturnedMap {
-                            location: name,
+                            location: &name,
                             call: &call,
                             adapter: &adapter,
                             set,
@@ -32778,12 +32934,20 @@ fn lower_action(
                 // A map whose value is a map or a set, held in a type of the
                 // target's own, is taken whole only from a map of that type: a
                 // nested value widened between two bounds is not decided
-                // (docs/adr/0108, D12 rule 6).
+                // (docs/adr/0108, D12 rule 6). A field's is taken only into a
+                // variable, whose type the target names (docs/adr/0222, D4).
                 let held = rewrites.held_map(location, 0);
+                let holds_maps = to
+                    .map_value()
+                    .is_some_and(|value| value.map_key().is_some());
+                if target.types_maps() && holds_maps && field.is_some() {
+                    return Err(GenerateError::unsupported(format!(
+                        "{element}: `{location}` is a record's field that holds a map whose \
+                         value is a map or a set, and {lang} takes one whole only into a map \
+                         variable (docs/adr/0222, D4)"
+                    )));
+                }
                 if let Some((var, _)) = rewrites.scope.map_variable(&action.expr) {
-                    let holds_maps = to
-                        .map_value()
-                        .is_some_and(|value| value.map_key().is_some());
                     if target.types_maps() && holds_maps && rewrites.held_map(&var.id, 0) != held {
                         return Err(GenerateError::unsupported(format!(
                             "{element}: `{}` is a map whose value is a map or a set, and \
@@ -32797,11 +32961,10 @@ fn lower_action(
                 let copy = target
                     .map_copy(&value.text, from, to)
                     .ok_or_else(|| map_not_lowered(&element, lang))?;
-                rewrites.note(&action.expr, action.spellings.get("expr"), &copy);
-                let name = renames.get(location).copied().unwrap_or(location);
+                note(copy.as_str());
                 let value_failed = value.can_fail.then(|| failed(element.clone()));
                 action.native_code = target
-                    .map_assign(name, &value.text, from, to, &held, value_failed.as_deref())
+                    .map_assign(&name, &value.text, from, to, &held, value_failed.as_deref())
                     .ok_or_else(|| map_not_lowered(&element, lang))?;
                 action.native_fails = value.can_fail;
                 return Ok(reads_payload);
@@ -33122,12 +33285,35 @@ fn lower_action(
                 }
                 None => rewrites.note(&action.expr, action.spellings.get("expr"), &value.text),
             }
+            // A field of a record variable takes what an imported algorithm
+            // returns whole as a variable of its type takes it, written after
+            // every way the call can fail (docs/adr/0222, D2).
+            let whole_into_field = record_field
+                .filter(|(var, field)| {
+                    !field.contains('.') && !rewrites.optional_records.contains_key(*var)
+                })
+                .filter(|_| whole_call_into_place(&action.expr, rewrites));
             (action.native_code, action.native_fails) = match record_field {
                 // A string field is written as the bound it was held to says,
                 // which a target that holds it in a buffer copies into it.
-                Some(_) => statement(&value, slot, &store, construct),
-                None => {
-                    let name = renames.get(location).copied().unwrap_or(location);
+                Some(_) if whole_into_field.is_none() => statement(&value, slot, &store, construct),
+                _ => {
+                    // The place a whole list is written to, the variable or the
+                    // field ([`ListPlace`]), and the element and the bound of the
+                    // list it holds.
+                    let list_place = match whole_into_field {
+                        Some((var, field)) => ListPlace::Field {
+                            record: renames.get(var).copied().unwrap_or(var),
+                            field: target.record_field(field.trim()),
+                        },
+                        None => {
+                            ListPlace::Variable(renames.get(location).copied().unwrap_or(location))
+                        }
+                    };
+                    let whole_list = match whole_into_field {
+                        Some(_) => field_list(ctx, location),
+                        None => rewrites.lists.get(location).cloned(),
+                    };
                     // A list variable takes what an imported algorithm returns
                     // as a list, whole — the judge held the right side to that
                     // call and the variable to its bound.
@@ -33136,9 +33322,8 @@ fn lower_action(
                     // algorithm's own: what it gives back is the adapter's, held to
                     // the bound below as the adapter's.
                     let state_call = rewrites.whole_state_call(&action.expr);
-                    let returned_list = rewrites
-                        .lists
-                        .get(location)
+                    let returned_list = whole_list
+                        .as_ref()
                         .filter(|_| state_call.is_none())
                         .and_then(|(elem, capacity)| match elem {
                             crate::forge::model::AlgorithmValueType::Scalar(elem) => {
@@ -33175,9 +33360,8 @@ fn lower_action(
                     // same: the algorithm's bound is advisory where lists grow, and the
                     // machine holds the same list wherever it runs.
                     let state_list = state_call.as_ref().and_then(|(adapter, ret)| match ret {
-                        StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) => rewrites
-                            .lists
-                            .get(location)
+                        StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) => whole_list
+                            .as_ref()
                             .map(|(_, capacity)| (adapter.as_str(), *capacity)),
                         _ => None,
                     });
@@ -33189,7 +33373,7 @@ fn lower_action(
                     }
                     let write = |v: &str| {
                         if returned_list.is_some() || state_list.is_some() {
-                            target.assign_list(name, v)
+                            list_place.assign(target, v)
                         } else {
                             store(v)
                         }
@@ -33222,7 +33406,7 @@ fn lower_action(
                         target.receiving_held_list(
                             call,
                             &value.text,
-                            name,
+                            &list_place.spelled(),
                             &write,
                             &failed(construct.clone()),
                         )
@@ -35954,6 +36138,12 @@ fn composed_field_copy(
     if field.contains('.') || schema.fields.iter().any(|entry| entry.id == field) {
         return Ok(None);
     }
+    // What an imported algorithm returns, the call the whole of the right
+    // side, is taken as a variable of the field's type takes it, where the
+    // call is lowered (docs/adr/0222, D2).
+    if whole_call_into_place(&action.expr, rewrites) {
+        return Ok(None);
+    }
     let refused = |why: &str| {
         GenerateError::unsupported(format!(
             "<assign location=\"{location}\" expr=\"{}\">: {why}",
@@ -35974,6 +36164,62 @@ fn composed_field_copy(
         })?;
     let what = format!("a value of `{}`", to.ty);
     place_copy(action, &path, &from, &to, &what, ctx, renames, rewrites).map(Some)
+}
+
+/// Where an `<assign>` writes a list an imported algorithm returns whole: a
+/// list variable as the machine reaches it, or field `field` (as
+/// [`StaticTarget::record_field`] spells it) of the record variable the machine
+/// reaches as `record` (docs/adr/0222, D2).
+enum ListPlace<'a> {
+    Variable(&'a str),
+    Field { record: &'a str, field: String },
+}
+
+impl ListPlace<'_> {
+    /// The place as one expression, `record.field` for a field: what a target
+    /// that writes the list where the place stands names it by
+    /// ([`StaticTarget::receiving_held_list`]).
+    fn spelled(&self) -> String {
+        match self {
+            Self::Variable(name) => (*name).to_string(),
+            Self::Field { record, field } => format!("{record}.{field}"),
+        }
+    }
+
+    /// The statement that writes `value`, the list held to the place's bound,
+    /// into the place ([`StaticTarget::assign_list`],
+    /// [`StaticTarget::assign_list_field`]).
+    fn assign(&self, target: &dyn StaticTarget, value: &str) -> String {
+        match self {
+            Self::Variable(name) => target.assign_list(name, value),
+            Self::Field { record, field } => target.assign_list_field(record, field, value),
+        }
+    }
+}
+
+/// The element and the bound of the list the field `location` of a record
+/// variable holds, as a list variable's are held ([`ListVars`]); `None` for a
+/// field that holds no list.
+fn field_list(
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    location: &str,
+) -> Option<(crate::forge::model::AlgorithmValueType, u32)> {
+    let crate::forge::value_type::ValueType::List { elem, max } = ctx.value_of(location)?.ty else {
+        return None;
+    };
+    Some((elem.written(), max.max))
+}
+
+/// Whether `written` is, whole, a call of an imported algorithm that returns a
+/// list, a record, a union, a map or a set: a value an `<assign>` takes whole
+/// into a variable or a field of a record variable of a type it fits, written
+/// once the call has made it (docs/adr/0222, D2), and not a place a copy reads.
+fn whole_call_into_place(written: &str, rewrites: &Rewrites<'_>) -> bool {
+    rewrites.scope.whole_list_call(written).is_some()
+        || rewrites
+            .scope
+            .whole_value_call(written)
+            .is_some_and(crate::forge::type_ctx::StaticScope::returns_state)
 }
 
 /// The copy of what the place `path` holds, a value of `from`, into a place of

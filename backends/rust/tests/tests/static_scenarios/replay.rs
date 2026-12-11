@@ -75,6 +75,8 @@ use tree::static_map_record_sm::{StaticMapRecordPersist, StaticMapRecordPolicy};
 use tree::static_map_returned_sm::{StaticMapReturnedPersist, StaticMapReturnedPolicy};
 use tree::static_map_sm::{StaticMapPersist, StaticMapPolicy};
 use tree::static_map_take_sm::{StaticMapTakePersist, StaticMapTakePolicy};
+use tree::static_code_bits_sm::{StaticCodeBitsPersist, StaticCodeBitsPolicy};
+use tree::static_whole_field_sm::{StaticWholeFieldPersist, StaticWholeFieldPolicy};
 use tree::static_optional_record_sm::{StaticOptionalRecordPersist, StaticOptionalRecordPolicy};
 use tree::static_optional_sm::{StaticOptionalPersist, StaticOptionalPolicy};
 use tree::static_optional_widened_sm::{StaticOptionalWidenedPersist, StaticOptionalWidenedPolicy};
@@ -514,6 +516,21 @@ fn static_record_list_fields_fills_a_record_whose_schema_holds_a_list_a_field_at
     });
 }
 
+// A record's field takes a list whole from a call of an algorithm and from a list
+// variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+#[test]
+fn static_whole_field_takes_a_list_whole_into_a_records_field() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticWholeFieldPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_whole_field.json"
+            ),
+        );
+    });
+}
+
 // A list whose element is a record that holds a list (docs/adr/0108, D13 item
 // 1): each record appended is a copy the list holds, read through an index and
 // a loop, and the list is saved as the array of its records.
@@ -877,6 +894,22 @@ fn static_map_take_lends_its_table_to_an_algorithm_that_writes_it_in_place() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_take.json"
+            ),
+        );
+    });
+}
+
+// A list of texts the machine keeps lent to an algorithm with a map, and the list
+// it returns taken whole into a record's field, a map variable into another
+// (docs/adr/0222, D1, D2 and D6).
+#[test]
+fn static_code_bits_takes_what_an_algorithm_returns_whole_into_a_records_field() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticCodeBitsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_code_bits.json"
             ),
         );
     });

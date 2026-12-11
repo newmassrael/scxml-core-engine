@@ -679,7 +679,9 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # refuses it for C++ by name. A print of a value as the JSON text of its schema (docs/adr/0185, D8), and a lift of
 # a text by the grammar of a text codec (docs/adr/0163, D12), are served on Rust
 # alone, and C++ refuses each by name as a text codec it does not serve
-# (`codegen/text-codec-not-served`, static_print and static_lift_version).
+# (`codegen/text-codec-not-served`, static_print and static_lift_version). A machine
+# that lends a list of texts and a map to an algorithm (docs/adr/0222, D6,
+# static_code_bits) holds both, and C++ refuses it by name as it refuses each.
 sce_add_static_scenario_suite(
     TARGET static_datamodel_generated_cpp_test
     SCENARIOS ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/scenarios
@@ -689,6 +691,7 @@ sce_add_static_scenario_suite(
                     static_map_list static_map_record_list static_map_key_order
                     static_map_key_order_lent linkstate_interest static_list_text static_print
                     static_lift_version static_record_list_rows static_map_record_map
+                    static_code_bits
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which
@@ -790,6 +793,12 @@ sce_add_algorithm(
 sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_day_repeat.scxml
+)
+# ... and static_whole_field's, whose list a record's field takes whole (docs/adr/0222,
+# D1).
+sce_add_algorithm(
+    TARGET static_datamodel_generated_cpp_test
+    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_slot_bits.scxml
 )
 # static_state_algorithm's: the records they take and return are the event-schemas
 # the first two imports name (an algorithm's header includes the schema's), and

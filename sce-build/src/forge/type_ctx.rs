@@ -375,6 +375,11 @@ pub enum StaticSlot {
     ScalarList(SceType),
     /// `list<record:<alias>>`.
     RecordList(String),
+    /// `list<string[N]>`, a list of texts each of at most `N` bytes, which an
+    /// algorithm's parameter alone holds (docs/adr/0222, D6): lent by the name
+    /// of a list variable whose element is a text of exactly that bound, where
+    /// it stands.
+    TextList(u32),
     /// `optional<T>` over a fixed-width number, a `bool` or a text (docs/adr/0055):
     /// a value the statechart hands over as it holds one — an optional variable,
     /// `null`, or a value of `T`, lifted — and takes back into an optional
@@ -1532,6 +1537,7 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
             | StaticSlot::OptionalRecord(_)
             | StaticSlot::ScalarList(_)
             | StaticSlot::RecordList(_)
+            | StaticSlot::TextList(_)
             | StaticSlot::Union(_)
             | StaticSlot::Map(_) => InferredType::Unknown,
         })
@@ -1558,6 +1564,8 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
                 alias: alias.clone(),
             }),
         ),
+        // No algorithm returns a list of texts: a parameter alone holds one.
+        StaticSlot::TextList(_) => return None,
     };
     Some(FuncSig {
         // A text or a byte string returned is written into a destination of
@@ -1906,7 +1914,9 @@ impl StaticScope {
     ) -> Result<(), String> {
         use crate::forge::value_type::{bound_order, BoundOrder};
         let unit = match slot {
-            StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) => "elements",
+            StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) | StaticSlot::TextList(_) => {
+                "elements"
+            }
             StaticSlot::Map(_) => "entries",
             StaticSlot::Record(_)
             | StaticSlot::OptionalRecord(_)
@@ -2033,6 +2043,12 @@ impl StaticScope {
             },
             (StaticSlot::RecordList(alias), ArgShape::Name(name)) => {
                 self.record_list_argument(alias, name).map(|()| 'v')
+            }
+            // A list of texts is lent where it stands, so its element is the
+            // parameter's own: a text of exactly the bound the parameter states
+            // (docs/adr/0222, D6).
+            (StaticSlot::TextList(bound), ArgShape::Name(name)) => {
+                self.text_list_argument(*bound, name).map(|()| 'v')
             }
             // A union is handed over by the name of the variable that holds it, of
             // the same union document (docs/adr/0092, section 6.1 item 7); the
@@ -2444,6 +2460,29 @@ impl StaticScope {
                 "`{name}` is a list of `{held}`, and the algorithm takes a list of `{alias}`"
             )),
             Some(_) => Err(format!("`{name}` is a list of numbers, not of records")),
+            None => Err(format!("`{name}` is not a list variable")),
+        }
+    }
+
+    /// Whether the variable `name` is a list a call may lend to a parameter that
+    /// takes a list of texts of at most `bound` bytes each (docs/adr/0222, D6): a
+    /// list of texts whose element states exactly that bound. The list is lent
+    /// where it stands, its elements never copied into another bound, so the
+    /// element is the parameter's own and not one that fits it.
+    pub fn text_list_argument(&self, bound: u32, name: &str) -> Result<(), String> {
+        let held = self
+            .variables
+            .iter()
+            .find(|v| v.id == name)
+            .and_then(|v| v.value_type.as_ref())
+            .and_then(AlgorithmValueType::list_elem);
+        match held {
+            Some(AlgorithmValueType::Text { max: Some(held) }) if held.max == bound => Ok(()),
+            Some(held) => Err(format!(
+                "`{name}` is a list of {}, and the algorithm takes a list of string[{bound}], \
+                 which a list of texts is lent to only by a list of the same element",
+                held.as_attr()
+            )),
             None => Err(format!("`{name}` is not a list variable")),
         }
     }

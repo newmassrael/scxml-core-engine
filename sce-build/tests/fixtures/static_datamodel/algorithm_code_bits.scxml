@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The bitset of `codes` over the slots `slots` numbers the codes by: bit
+  `s % 64` of word `s / 64` is set when one of the codes has slot `s`.
+  A code with no slot, and a slot past the second word, sets nothing. A
+  statechart hands it the list of texts and the map it keeps and takes the
+  words whole into a record's field (static_code_bits.scxml,
+  docs/adr/0222, D1 and D6).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="code_bits"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="codes" type="list&lt;string[64]&gt;[8]"/>
+    <sce:param name="slots" type="map&lt;string[64], uint32&gt;[16]"/>
+    <sce:return type="list&lt;uint64&gt;[2]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint64&gt;[2]"/>
+    <sce:var name="one" type="uint64" init="1"/>
+    <sce:var name="low" type="uint64" init="0"/>
+    <sce:var name="high" type="uint64" init="0"/>
+    <sce:foreach item="code" in="codes">
+      <sce:if cond="has(slots, code) &amp;&amp; slots[code] &lt; 64">
+        <sce:assign target="low" expr="low | (one &lt;&lt; (slots[code] % 64))"/>
+      </sce:if>
+      <sce:if cond="has(slots, code) &amp;&amp; slots[code] &gt;= 64 &amp;&amp; slots[code] &lt; 128">
+        <sce:assign target="high" expr="high | (one &lt;&lt; (slots[code] % 64))"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:append target="out" expr="low"/>
+    <sce:append target="out" expr="high"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0222, D1 and D2): a record's field takes a
+  list whole, from a call of an imported algorithm that returns one and from
+  a list variable of the machine's, where the field's type fits the value's.
+
+  `grant.set` writes the grant's id, then the two words of bits
+  `SlotBits` answers for the request's two slots into `grant.bits`. A slot
+  past the second word fails the call: error.execution is raised, the field
+  keeps what it held, and the id written before the call stays written.
+  `grant.keep` copies the field into `kept`, and `grant.restore` takes
+  `kept` whole back into the field.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="static_whole_field">
+  <sce:import kind="event-schema" src="schema_grant.scxml" as="Grant"/>
+  <sce:import kind="event-schema" src="schema_grant_set.scxml" as="GrantSet"/>
+  <sce:import kind="algorithm" src="algorithm_slot_bits.scxml" as="SlotBits"/>
+  <datamodel>
+    <data id="grant" sce:type="record:Grant" sce:direction="out">
+      <sce:set name="id" expr="0"/>
+    </data>
+    <data id="kept" sce:type="list&lt;uint32&gt;[2]" sce:direction="out"/>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="grant.set" type="internal">
+      <assign location="grant.id" expr="_event.data.id"/>
+      <assign location="grant.bits" expr="SlotBits(_event.data.first, _event.data.second)"/>
+    </transition>
+    <transition event="grant.keep" type="internal">
+      <assign location="kept" expr="grant.bits"/>
+    </transition>
+    <transition event="grant.restore" type="internal">
+      <assign location="grant.bits" expr="kept"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

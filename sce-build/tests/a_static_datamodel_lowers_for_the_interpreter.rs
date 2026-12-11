@@ -236,6 +236,11 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // table a router keeps by key expression and by peer.
         "static_list_text",
         "linkstate_interest",
+        // ... and a record's field that takes a list or a map whole, from a call
+        // of an algorithm and from a variable, the call lent a list of texts
+        // (docs/adr/0222, D1 and D6).
+        "static_whole_field",
+        "static_code_bits",
     ] {
         assert!(
             lowered.iter().any(|lowered_name| lowered_name == name),

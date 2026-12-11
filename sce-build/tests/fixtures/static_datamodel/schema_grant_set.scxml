@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The request that sets a grant (static_whole_field.scxml): its id and the
+  two slots it covers.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_grant_set"
+       sce:event-name="grant.set">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="first" sce:type="uint32" sce:direction="in"/>
+    <data id="second" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -745,6 +745,25 @@ private func recordListFields() -> Machine {
     )
 }
 
+// A grant as a scenario writes it: its id and the words of bits its field takes whole.
+private func wholeField() -> Machine {
+    let policy = StaticWholeFieldPolicy()
+    let grant = { (g: StaticWholeFieldGrantRecord) -> JSONValue in
+        .object([
+            (key: "id", value: integer(g.id)),
+            (key: "bits", value: integers(g.bits)),
+        ])
+    }
+    return drive(
+        policy,
+        variables: [
+            "grant": { grant(policy.grant) },
+            "kept": { integers(policy.kept) },
+            "errors": { integer(policy.errors) },
+        ]
+    )
+}
+
 private func record() -> Machine {
     let policy = StaticRecordPolicy()
     return drive(
@@ -1492,6 +1511,12 @@ private func recordBytes() -> Machine {
 // among them, each written through the record the machine holds.
 @Test func aRecordWhoseSchemaHoldsAListIsFilledAFieldAtATime() {
     replay("static_record_list_fields", recordListFields())
+}
+
+// A record's field takes a list whole from a call of an algorithm and from a list variable, and
+// keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+@Test func aRecordsFieldTakesAListWhole() {
+    replay("static_whole_field", wholeField())
 }
 
 // A guard calls an imported algorithm with a record's fields, and the bound it answers

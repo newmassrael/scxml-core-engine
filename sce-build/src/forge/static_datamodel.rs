@@ -723,7 +723,7 @@ pub(crate) fn map_read_refusal(map: &str) -> crate::forge::expr::Refusal {
             "reading the map or set `{map}` as a value (a map is written by <sce:put>, \
              <sce:remove> and <sce:clear>, read by len({map}), has({map}, k) and {map}[k], \
              walked by a <foreach>, and taken whole only by an <assign> to a map variable \
-             whose type it fits)"
+             or to a field of a record variable whose type it fits, docs/adr/0222, D1)"
         ),
         observed: Some(map.to_string()),
     }
@@ -2912,6 +2912,7 @@ impl<'a> Judge<'a> {
                         }
                         StaticSlot::ScalarList(t) => format!("a list of {}", t.as_attr()),
                         StaticSlot::RecordList(alias) => format!("a list of `{alias}`"),
+                        StaticSlot::TextList(bound) => format!("a list of string[{bound}]"),
                         StaticSlot::Scalar(t) => format!("a {}", t.as_attr()),
                         StaticSlot::Optional(t) => {
                             format!("a value of optional<{}>", t.as_attr())
@@ -8375,18 +8376,60 @@ impl<'a> Judge<'a> {
 
     /// The place `written` names, when it is one taken whole: a name a value
     /// is held under and the fields, elements and present values read after it
-    /// ([`TypeCtx::value_of`]). `None` for an expression that is no place, and
-    /// for a list variable, which is no value an expression reads
+    /// ([`TypeCtx::value_of`]), and a list, map or set variable named whole by
+    /// its bare name ([`Self::whole_variable`], docs/adr/0222, D1). `None` for
+    /// an expression that is no place, and for one that reads a list variable
+    /// any other way, which is no value an expression reads
     /// ([`StaticScope::list_read_as_value`]).
     fn whole_place(
         &self,
         ctx: &TypeCtx<'_>,
         written: &str,
     ) -> Option<crate::forge::value_path::Place> {
+        if let Some(variable) = self.whole_variable(written) {
+            return crate::forge::value_path::variable_place(variable);
+        }
         if self.scope.list_read_as_value(written).is_some() {
             return None;
         }
         ctx.value_of(&crate::forge::expr::written_place(written)?)
+    }
+
+    /// The list, map or set variable `written` names whole, by its bare name: no
+    /// operand of an expression ([`StaticScope::list_read_as_value`],
+    /// [`StaticScope::map_read_as_value`]), and a value an `<assign>` takes whole
+    /// into a place whose type it fits, as it takes one a field holds
+    /// (docs/adr/0222, D1). `None` for any other text.
+    fn whole_variable(&self, written: &str) -> Option<&Variable> {
+        let name = written.trim();
+        self.scope.variables.iter().find(|v| {
+            v.id == name
+                && v.value_type
+                    .as_ref()
+                    .is_some_and(|ty| ty.list_elem().is_some() || ty.map_key().is_some())
+        })
+    }
+
+    /// Judges `written`, a value an `<assign>` takes whole, as any expression's
+    /// names and indices are judged. A list, map or set variable named whole
+    /// ([`Self::whole_variable`]) holds nothing to judge, and is read as no
+    /// operand.
+    fn judge_whole_source(
+        &self,
+        ctx: &TypeCtx<'_>,
+        written: &str,
+        spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+    ) -> Result<(), Located<ForgeError>> {
+        if self.whole_variable(written).is_some() {
+            return Ok(());
+        }
+        self.expr(
+            ctx,
+            written,
+            spelling,
+            Expected::Hint(InferredType::Unknown),
+        )
+        .map(|_| ())
     }
 
     /// The place `location` names where it is a field of a record variable whose
@@ -8415,12 +8458,15 @@ impl<'a> Judge<'a> {
 
     /// `<assign location="last.tags" expr="_event.data.tags"/>`: the field of a
     /// record variable at the place `to`, which holds a composition
-    /// ([`Self::composed_field`]), takes the value a place holds whole
-    /// (docs/adr/0086, section 6.1), a copy that cannot fail where the value's
-    /// type fits the field's (section 5.1), as a list variable takes one
-    /// ([`Self::list_copy`]). A value no place holds is refused, since nothing in
-    /// an expression makes a composed value, and so is one that may not fit,
-    /// naming the first place where it may not.
+    /// ([`Self::composed_field`]), takes a whole value of its type
+    /// (docs/adr/0222, D1): the value a place holds (docs/adr/0086, section 6.1),
+    /// a list, map or set variable named whole among them, a copy that cannot
+    /// fail where the value's type fits the field's (section 5.1), as a list
+    /// variable takes one ([`Self::list_copy`]); or what an imported algorithm
+    /// returns, the call the whole of the right side
+    /// ([`Self::composed_field_from_call`]). Any other value is refused, since
+    /// no other expression makes a composed value, and so is one that may not
+    /// fit, naming the first place where it may not.
     fn composed_field_copy(
         &self,
         ctx: &TypeCtx<'_>,
@@ -8441,21 +8487,19 @@ impl<'a> Judge<'a> {
                 written,
             )
         };
+        if let Some(judged) = self.composed_field_from_call(ctx, action, to, state) {
+            return judged;
+        }
         let Some(held) = self.whole_place(ctx, written) else {
             return Err(refused(format!(
                 "`{location}` holds `{}`, which is taken whole from a place that holds one \
-                 (a variable's field, a payload's field or a loop's item): nothing in an \
-                 expression makes a composed value",
+                 (a variable, a variable's field, a payload's field or a loop's item) or from \
+                 a call of an imported algorithm that returns one: no other expression makes \
+                 a composed value",
                 to.ty
             )));
         };
-        // Its names and indices are judged as any expression's are.
-        self.expr(
-            ctx,
-            written,
-            spelling,
-            Expected::Hint(InferredType::Unknown),
-        )?;
+        self.judge_whole_source(ctx, written, spelling)?;
         let base = &self.scope.type_scope;
         let names = ScopedNames {
             from: crate::forge::value_path::scope_at(base, &held.scope),
@@ -8463,6 +8507,180 @@ impl<'a> Judge<'a> {
         };
         crate::forge::value_type::fits(&held.ty, &to.ty, &names)
             .map_err(|misfit| refused(misfit.sentence(written)))
+    }
+
+    /// `<assign location="entry.required" expr="codeBits(codes, slots)"/>`: the
+    /// field `to` of a record variable, which holds a composition
+    /// ([`Self::composed_field`]), takes whole what an imported algorithm
+    /// returns, the call the whole of the right side, by the rule a variable of
+    /// the type takes it ([`Self::list_from_call`], [`Self::state_from_call`]):
+    /// the type the call returns, a list, a record, a union, a map or a set,
+    /// read in the statechart's names, fits the field's (docs/adr/0086, section
+    /// 5.1; docs/adr/0222, D1 and D3). A call that fails raises
+    /// `error.execution` and leaves the field as it was (docs/adr/0222, D3), as
+    /// it leaves a variable. `None` where the right side is no such call.
+    fn composed_field_from_call(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        to: &crate::forge::value_path::Place,
+        state: &str,
+    ) -> Option<Result<(), Located<ForgeError>>> {
+        use crate::forge::type_ctx::StaticSlot;
+        use crate::forge::types::ListElem;
+        use crate::forge::value_type::{Bound, ValueType};
+        let location = action.location.trim();
+        let written = action.expr.trim();
+        let spelling = action.spellings.get("expr");
+        let unheld = |construct: String| {
+            Located::in_file(
+                ExpressionSite::new(&action.expr, spelling).place(
+                    crate::forge::error::ExprError::UnsupportedConstruct {
+                        construct,
+                        observed: Some(written.to_string()),
+                    }
+                    .at(None),
+                ),
+                self.diag_label,
+            )
+        };
+        let scalar_list = |elem: &crate::forge::model::SceType, max: u32| {
+            ListElem::of(elem).map(|listed| {
+                (
+                    ValueType::List {
+                        elem: Box::new(ValueType::Scalar(elem.clone())),
+                        max: Bound::of(max),
+                    },
+                    InferredType::List(listed),
+                )
+            })
+        };
+        // What the call returns, as the type it is in the statechart's names,
+        // with what its expression is judged against, and whether it is a call
+        // of an adapter, which takes or gives back state.
+        let (callee, returned, expected, adapted) = match self.scope.whole_list_call(written) {
+            Some(callee) => {
+                let list = callee
+                    .list_return
+                    .as_ref()
+                    .expect("whole_list_call answers a callee that returns a list");
+                let Some((returned, listed)) = scalar_list(&list.elem, list.max_size) else {
+                    return Some(Err(unheld(format!(
+                        "`{}` returns a list of {}, which a record's field does not hold",
+                        callee.alias,
+                        list.elem.as_attr()
+                    ))));
+                };
+                (callee, returned, Expected::Slot(listed), false)
+            }
+            None => {
+                let callee = self
+                    .scope
+                    .whole_value_call(written)
+                    .filter(|c| StaticScope::returns_state(c))?;
+                let value = callee.value.as_ref()?;
+                let (returned, expected) = match (value.ret.as_ref()?, value.max_size) {
+                    (StaticSlot::Record(alias), _) => (
+                        ValueType::Record {
+                            alias: alias.clone(),
+                        },
+                        InferredType::Unknown,
+                    ),
+                    (StaticSlot::Union(union), _) => (
+                        ValueType::Union {
+                            alias: union.alias.clone(),
+                        },
+                        InferredType::Unknown,
+                    ),
+                    (StaticSlot::Map(map), _) => match map.ty.clone().bounded() {
+                        Ok(returned) => (returned, InferredType::Unknown),
+                        Err(_) => {
+                            return Some(Err(unheld(format!(
+                                "`{}` returns a {} that states no bound, which a record's \
+                                 field does not hold",
+                                callee.alias,
+                                map.ty.as_attr()
+                            ))))
+                        }
+                    },
+                    (StaticSlot::ScalarList(elem), Some(max)) => match scalar_list(elem, max) {
+                        Some(judged) => judged,
+                        None => {
+                            return Some(Err(unheld(format!(
+                                "`{}` returns a list of {}, which a record's field does not \
+                                 hold",
+                                callee.alias,
+                                elem.as_attr()
+                            ))))
+                        }
+                    },
+                    (StaticSlot::RecordList(alias), Some(max)) => {
+                        let elem = ValueType::Record {
+                            alias: alias.clone(),
+                        };
+                        let listed = ListElem::of_value(&elem);
+                        (
+                            ValueType::List {
+                                elem: Box::new(elem),
+                                max: Bound::of(max),
+                            },
+                            InferredType::List(listed),
+                        )
+                    }
+                    // An optional record a call answers is taken whole only into an
+                    // optional record variable (docs/adr/0055, step 9), which reads
+                    // its presence where it is held.
+                    (StaticSlot::OptionalRecord(alias), _) => {
+                        return Some(Err(unheld(format!(
+                            "`{}` returns an optional record of `{alias}`, which is taken \
+                             whole only into an optional record variable, and `{location}` is \
+                             a record's field",
+                            callee.alias
+                        ))))
+                    }
+                    (StaticSlot::ScalarList(_) | StaticSlot::RecordList(_), None)
+                    | (
+                        StaticSlot::Scalar(_) | StaticSlot::Optional(_) | StaticSlot::TextList(_),
+                        _,
+                    ) => return None,
+                };
+                (callee, returned, Expected::Hint(expected), true)
+            }
+        };
+        let base = &self.scope.type_scope;
+        let names = ScopedNames {
+            from: Some(base),
+            to: crate::forge::value_path::scope_at(base, &to.scope),
+        };
+        if let Err(misfit) = crate::forge::value_type::fits(&returned, &to.ty, &names) {
+            if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
+                return Some(Err(self.open_bound_unproved(
+                    format!("<assign location=\"{location}\">"),
+                    "expr",
+                    written,
+                    misfit.sentence(written),
+                    spelling,
+                )));
+            }
+            return Some(Err(self.rule_at(
+                format!("<assign location=\"{location}\" expr=\"{written}\">"),
+                &format!(
+                    "`{location}` takes what `{}` returns whole only where its type fits the \
+                     field's `{}`: {}",
+                    callee.alias,
+                    to.ty,
+                    misfit.sentence(written)
+                ),
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                written,
+            )));
+        }
+        self.whole_state_call_ok.set(adapted);
+        let judged = self.expr(ctx, written, spelling, expected);
+        self.whole_state_call_ok.set(false);
+        Some(judged.map(|_| ()))
     }
 
     /// `<assign location="kept" expr="_event.data.items"/>`: the list variable
@@ -8481,12 +8699,7 @@ impl<'a> Judge<'a> {
     ) -> Result<(), Located<ForgeError>> {
         let spelling = action.spellings.get("expr");
         // Its names and indices are judged as any expression's are.
-        self.expr(
-            ctx,
-            &action.expr,
-            spelling,
-            Expected::Hint(InferredType::Unknown),
-        )?;
+        self.judge_whole_source(ctx, &action.expr, spelling)?;
         let base = &self.scope.type_scope;
         let names = ScopedNames {
             from: crate::forge::value_path::scope_at(base, &held.scope),
@@ -9254,6 +9467,7 @@ fn slot_holds_key(
         StaticSlot::Record(alias) => key.record_alias() == Some(alias.as_str()),
         StaticSlot::ScalarList(_)
         | StaticSlot::RecordList(_)
+        | StaticSlot::TextList(_)
         | StaticSlot::Optional(_)
         | StaticSlot::OptionalRecord(_)
         | StaticSlot::Union(_)

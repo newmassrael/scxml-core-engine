@@ -802,6 +802,12 @@ def test_a_record_whose_schema_holds_a_list_is_filled_a_field_at_a_time() -> Non
     replay("static_record_list_fields")
 
 
+# A record's field takes a list whole from a call of an algorithm and from a list
+# variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+def test_a_records_field_takes_a_list_whole() -> None:
+    replay("static_whole_field")
+
+
 # A record with a 64-bit real field is built whole, written a field at a time,
 # and replaced from a typed payload without losing a bit of the real it carried.
 def test_a_record_holds_a_real_field_to_the_bit() -> None:

@@ -80,6 +80,9 @@
 //     from a typed payload a field at a time, the list taken whole, each field
 //     written into the machine's own record; it is read out of the machine's
 //     saved state.
+//   * `static_whole_field` (docs/adr/0222): a record's field takes a list whole
+//     from a call of an algorithm and from a list variable, and keeps what it
+//     held where the call fails; it is read out of the machine's saved state.
 //   * `static_record_list_rows`: a list whose element is a record that holds a
 //     list (docs/adr/0108, D13 item 1) holds a copy of each record appended to
 //     it, reads a held record's list through an index and a loop, and is read
@@ -178,6 +181,8 @@
 #include "static_child_host_hybrid_sm.h"
 #include "static_child_host_sm.h"
 #include "static_child_mesh_sm.h"
+#include "static_code_bits_saved.h"
+#include "static_code_bits_sm.h"
 #include "static_composed_content_sm.h"
 #include "static_composed_payload_sm.h"
 #include "static_composed_relay_sm.h"
@@ -292,6 +297,8 @@
 #include "static_timers_sm.h"
 #include "static_union_saved.h"
 #include "static_union_sm.h"
+#include "static_whole_field_saved.h"
+#include "static_whole_field_sm.h"
 #include "static_whole_payload_sm.h"
 #include "static_wire_enum_sm.h"
 #include "static_wire_wide_sm.h"
@@ -3300,6 +3307,40 @@ STATIC_SCENARIO_CORE_SAVED(static_record_list_fields, record_list_fields_states,
                            REQUIRE_STARTED(static_record_list_fields_init(&sm), STATIC_RECORD_LIST_FIELDS_START_OK),
                            NULL, NULL, NULL, NULL, NULL, NULL, NULL, static_record_list_fields_saved)
 
+// static_whole_field: a record's field takes a list whole from a call of an algorithm and from a
+// list variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3). The record
+// holds its list in the buffer of its bound, which no reader of this file walks, so `grant` and
+// `kept` are read out of the machine's saved state.
+VARIABLE_READER(static_whole_field, errors)
+
+// Saved with no delayed send to carry, so the wall clock it is saved at changes nothing it holds.
+#define WHOLE_FIELD_SAVED_AT_MS INT64_C(1700000000000)
+
+// The machine's saved text, ended by its terminator, or NULL for one it could not save.
+static const char *static_whole_field_saved(void *sm) {
+    static char text[16384];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    if (!static_whole_field_save((const static_whole_field_t *)sm, WHOLE_FIELD_SAVED_AT_MS, text, sizeof(text) - 1u,
+                                 &len, &err)) {
+        (void)fprintf(stderr, "static_whole_field: the machine was not saved: %s\n", err.message);
+        return NULL;
+    }
+    text[len] = '\0';
+    return text;
+}
+
+static const name_value_t whole_field_states[] = {
+    {"open", STATIC_WHOLE_FIELD_STATE_OPEN},
+};
+static const variable_t whole_field_variables[] = {
+    {"errors", static_whole_field_read_errors},
+};
+STATIC_SCENARIO_CORE_SAVED(static_whole_field, whole_field_states, whole_field_variables, NULL, no_lists, no_records,
+                           NULL, NULL, NULL, NULL,
+                           REQUIRE_STARTED(static_whole_field_init(&sm), STATIC_WHOLE_FIELD_START_OK), NULL, NULL, NULL,
+                           NULL, NULL, NULL, NULL, static_whole_field_saved)
+
 // static_record_list_rows: a list whose element is a record that holds a list (docs/adr/0108, D13
 // item 1), each element the machine's own record, which no reader of this file walks, so `rows` and
 // `row` are read out of the machine's saved state.
@@ -4337,6 +4378,9 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //   * `static_map_returned`: a map an algorithm returns, built in the destination of the machine's
 //     storage for the call and taken whole into a map variable of a larger bound, which keeps what
 //     it held where the call fails.
+//   * `static_code_bits` (docs/adr/0222): a list of texts lent to an algorithm with a map, each
+//     text's buffer handed by its address, and the list the algorithm returns taken whole into a
+//     record's field; the map is taken whole into another field.
 //   * `static_map_nested`, `static_map_list` and `static_map_record_list` (docs/adr/0108, D12): a
 //     map whose value is a map, a list, or a record that holds a list, the value put empty or whole
 //     and written, read and walked through the place `m[k]` or `m[k].field` where the map holds
@@ -4465,6 +4509,15 @@ static const variable_t map_take_variables[] = {
     {"taken", static_map_take_read_taken},
 };
 MAP_SCENARIO(static_map_take, map_take_states, map_take_variables, STATIC_MAP_TAKE_START_OK)
+
+VARIABLE_READER(static_code_bits, errors)
+static const name_value_t code_bits_states[] = {
+    {"indexing", STATIC_CODE_BITS_STATE_INDEXING},
+};
+static const variable_t code_bits_variables[] = {
+    {"errors", static_code_bits_read_errors},
+};
+MAP_SCENARIO(static_code_bits, code_bits_states, code_bits_variables, STATIC_CODE_BITS_START_OK)
 
 VARIABLE_READER(static_map_returned, errors)
 static const name_value_t map_returned_states[] = {
@@ -4595,6 +4648,7 @@ int main(void) {
     bad |= static_lift_list_scenario("static_lift_list", 25);
     bad |= static_list_text_scenario("static_list_text", 19);
     bad |= static_record_list_fields_scenario("static_record_list_fields", 3);
+    bad |= static_whole_field_scenario("static_whole_field", 6);
     bad |= static_record_list_rows_scenario("static_record_list_rows", 9);
     bad |= static_union_scenario("static_union", 47);
     bad |= static_deployment_scenario("static_deployment", 4);
@@ -4611,6 +4665,7 @@ int main(void) {
     bad |= static_set_scenario("static_set", 14);
     bad |= static_map_take_scenario("static_map_take", 12);
     bad |= static_map_returned_scenario("static_map_returned", 11);
+    bad |= static_code_bits_scenario("static_code_bits", 10);
     bad |= static_map_nested_scenario("static_map_nested", 16);
     bad |= static_map_list_scenario("static_map_list", 9);
     bad |= static_map_record_list_scenario("static_map_record_list", 9);

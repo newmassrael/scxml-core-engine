@@ -108,6 +108,7 @@ import com.sce.integration.static_datamodel.static_string_literal.StaticStringLi
 import com.sce.integration.static_datamodel.static_text_record.StaticTextRecordStateMachine
 import com.sce.integration.static_datamodel.static_timers.StaticTimersStateMachine
 import com.sce.integration.static_datamodel.static_union.StaticUnionStateMachine
+import com.sce.integration.static_datamodel.static_whole_field.StaticWholeFieldStateMachine
 import com.sce.integration.static_datamodel.static_whole_payload.StaticWholePayloadStateMachine
 import com.sce.integration.static_datamodel.static_wire_wide.StaticWireWideStateMachine
 import com.sce.integration.static_datamodel.static_wire_enum.StaticWireEnumStateMachine
@@ -608,6 +609,25 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_record_fields"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A record's field takes a list whole from a call of an algorithm and from a list
+    // variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+    @Test
+    fun staticWholeFieldTakesAListWholeIntoARecordsField() {
+        val sm = StaticWholeFieldStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_whole_field"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },
