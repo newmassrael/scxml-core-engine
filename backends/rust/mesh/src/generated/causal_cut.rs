@@ -73,7 +73,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     }
     out.clear();
     out.reserve(64);
-    if holders.len() as u32 >= members {
+    if holders.len() >= members as usize {
         let mut stable =
             BoundedList::<causal_entry::CausalEntryPayload, 64, SceStorage>::with_capacity(64);
         let mut first_at = BoundedList::<u32, 64, SceStorage>::with_capacity(64);
@@ -86,7 +86,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
             let mut naming: u64 = 0;
             let mut t: u32 = 0;
             for &entry in known.iter() {
-                if t < bit_of.len() as u32 {
+                if (t as usize) < bit_of.len() {
                     if entry.hi == a_hi && entry.lo == a_lo {
                         if !seen {
                             low = entry.seq;
@@ -123,7 +123,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
             let mut best_seq: u64 = 0;
             let mut k: u32 = 0;
             for &candidate in stable.iter() {
-                if k < first_at.len() as u32 {
+                if (k as usize) < first_at.len() {
                     let place: u32 = sce_forge_runtime::algorithm::at(&first_at, k)?;
                     if (!started || place > after) && (!chosen || place < best) {
                         best = place;
