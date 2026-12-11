@@ -107,8 +107,8 @@ edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachine
      "    private fun enterInitialConfiguration() {\n        declareDatamodelOfStart()\n",
      "    private fun enterInitialConfiguration() {\n")
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))\n",
-     "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))\n        declareDatamodelOfStart()\n")
+     "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)), emptyList())\n",
+     "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)), emptyList())\n        declareDatamodelOfStart()\n")
 PY
 
 # ── The handed values outlive the start they were handed for ────────
