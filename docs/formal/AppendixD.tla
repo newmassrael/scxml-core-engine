@@ -387,7 +387,7 @@ ProperAncestors(s, stop) ==
 Reverse(sq) ==
     LET \* @type: (Seq(a), a) => Seq(a);
         Prepend(reversed, x) == <<x>> \o reversed
-    IN ApaFoldSeqLeft(Prepend, <<>>, sq)
+    IN FoldSeqLeftStrict(Prepend, <<>>, sq)
 
 \* A set of states in document order, which is entryOrder; exitOrder is its
 \* reverse (§scxml-D-enterStates, §scxml-D-exitStates).
@@ -509,7 +509,7 @@ RunBlock(b, m) ==
 RunBlocks(bs, m) ==
     LET \* @type: ($machine, Str) => $machine;
         Run(acc, b) == RunBlock(b, acc)
-    IN ApaFoldSeqLeft(Run, m, bs)
+    IN FoldSeqLeftStrict(Run, m, bs)
 
 \* §scxml-3.12.1: a descriptor matches a name whose tokens it is, or a prefix
 \* of them; "*" matches every name. A descriptor that ends in ".*" is written
@@ -547,8 +547,8 @@ FirstEnabled(ss, e, m) ==
                  IN [t |-> IF c.holds THEN t ELSE 0,
                      raise |-> acc.raise \o c.raise, cut |-> acc.cut \/ c.cut]
         \* @type: ({t: Int, raise: Seq($event), cut: Bool}, Str) => {t: Int, raise: Seq($event), cut: Bool};
-        InState(acc, s) == ApaFoldSeqLeft(Try, acc, TransitionsOf(s))
-    IN ApaFoldSeqLeft(InState, [t |-> 0, raise |-> <<>>, cut |-> FALSE], ss)
+        InState(acc, s) == FoldSeqLeftStrict(Try, acc, TransitionsOf(s))
+    IN FoldSeqLeftStrict(InState, [t |-> 0, raise |-> <<>>, cut |-> FALSE], ss)
 
 \* The states the targets ts stand for (§scxml-D-getEffectiveTargetStates): a
 \* history by its value, or by its default transition's targets where it has
@@ -574,10 +574,10 @@ Resolve(ts, m) ==
                         !.path = @ \cup UNION {Range(ProperAncestors(v, Parent[h])) : v \in Range(d.target)},
                         !.content[Parent[h]] = d.content]
         \* @type: ({todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str}, Str) => {todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str};
-        Pass(acc, x) == ApaFoldSeqLeft(Unfold, acc, HistoryOrder)
+        Pass(acc, x) == FoldSeqLeftStrict(Unfold, acc, HistoryOrder)
         unresolved == [todo |-> Range(ts) \cap Histories, states |-> Range(ts) \ Histories,
                   path |-> {}, content |-> [s \in States |-> NoContent]]
-        resolved == ApaFoldSeqLeft(Pass, unresolved, HistoryOrder)
+        resolved == FoldSeqLeftStrict(Pass, unresolved, HistoryOrder)
     IN [states |-> resolved.states, path |-> resolved.path, content |-> resolved.content]
 
 \* §scxml-D-getEffectiveTargetStates
@@ -629,7 +629,7 @@ RemoveConflictingTransitions(ts, m) ==
                 preempted == \E i \in DOMAIN against :
                                  ~IsDescendant(Transitions[t1].source, Transitions[against[i]].source)
             IN IF preempted THEN kept ELSE Append(SelectSeq(kept, Apart), t1)
-    IN IF RemoveConflicts THEN ApaFoldSeqLeft(Keep, <<>>, ts) ELSE ts
+    IN IF RemoveConflicts THEN FoldSeqLeftStrict(Keep, <<>>, ts) ELSE ts
 
 \* For each atomic state in document order, the first enabled transition of it
 \* and then of its ancestors in ancestry order, each once, with the errors the
@@ -644,7 +644,7 @@ Select(e, m) ==
                        THEN Append(acc.ts, found.t) ELSE acc.ts,
                 raise |-> acc.raise \o found.raise,
                 cut |-> acc.cut \/ found.cut]
-        picked == ApaFoldSeqLeft(Pick, [ts |-> <<>>, raise |-> <<>>, cut |-> FALSE], atomic)
+        picked == FoldSeqLeftStrict(Pick, [ts |-> <<>>, raise |-> <<>>, cut |-> FALSE], atomic)
     IN [picked EXCEPT !.ts = RemoveConflictingTransitions(@, m)]
 
 \* §scxml-D-selectEventlessTransitions
@@ -672,7 +672,7 @@ ExitEach(order, m) ==
         Leave(acc, s) ==
             LET afterOnExit == RunBlocks(OnExit[s], acc)
             IN IF ExitOneByOne THEN [afterOnExit EXCEPT !.conf = @ \ {s}] ELSE afterOnExit
-    IN ApaFoldSeqLeft(Leave, m, order)
+    IN FoldSeqLeftStrict(Leave, m, order)
 
 \* §scxml-D-exitStates: the history of each exited state is recorded from the
 \* configuration before any is exited; then each runs its <onexit> and leaves,
@@ -745,7 +745,7 @@ ComputeEntrySet(ts, m) ==
                     ELSE [acc EXCEPT !.enter = @ \cup {x}]
         noEntry == [enter |-> {}, defaultEntry |-> {},
                   historyContent |-> [s \in States |-> NoContent], roots |-> {}, path |-> {}]
-    IN ApaFoldSeqLeft(Visit, ApaFoldSeqLeft(FromTransition, noEntry, ts), DocumentOrder)
+    IN FoldSeqLeftStrict(Visit, FoldSeqLeftStrict(FromTransition, noEntry, ts), DocumentOrder)
 
 \* §scxml-D-isInFinalState, of every state at once in conf: one fold over
 \* the reversed document order, which decides each child before its parent.
@@ -757,7 +757,7 @@ InFinal(conf) ==
                 IF IsCompound(x) THEN \E c \in ChildrenOf[x] : IsFinal(c) /\ c \in conf
                 ELSE IF IsParallel(x) THEN \A c \in ChildrenOf[x] : fin[c]
                 ELSE FALSE]
-    IN ApaFoldSeqLeft(Decide, [x \in States |-> FALSE], Reverse(DocumentOrder))
+    IN FoldSeqLeftStrict(Decide, [x \in States |-> FALSE], Reverse(DocumentOrder))
 
 \* §scxml-D-isInFinalState
 \* @type: (Str, Set(Str)) => Bool;
@@ -797,7 +797,7 @@ EnterStates(ts, m) ==
                       ELSE afterOnEntry
                 m3 == RunBlock(entry.historyContent[s], m2)
             IN IF IsFinal(s) THEN EnteredFinal(s, m3) ELSE m3
-    IN [m |-> ApaFoldSeqLeft(EnterOne, m, entrySeq), entered |-> entrySeq]
+    IN [m |-> FoldSeqLeftStrict(EnterOne, m, entrySeq), entered |-> entrySeq]
 
 \* §scxml-D-microstepProcedure: exit, §scxml-D-executeTransitionContent, enter.
 \* The calls are those of the onexit blocks, the transitions' content and the
@@ -807,7 +807,7 @@ Microstep(ts, m) ==
     LET exited == ExitStates(ts, m)
         \* @type: ($machine, Int) => $machine;
         Fire(acc, t) == RunBlock(Transitions[t].content, acc)
-        afterContent == ApaFoldSeqLeft(Fire, exited.m, ts)
+        afterContent == FoldSeqLeftStrict(Fire, exited.m, ts)
         enteredStep == EnterStates(ts, afterContent)
     IN [m |-> enteredStep.m,
         told |-> [exited |-> exited.exited, fired |-> ts, entered |-> enteredStep.entered,
@@ -949,7 +949,7 @@ StopOutcome ==
         Top(found, s) ==
             IF found = None /\ s \in configuration /\ IsFinal(s) /\ Parent[s] = Root
             THEN s ELSE found
-    IN ApaFoldSeqLeft(Top, None, DocumentOrder)
+    IN FoldSeqLeftStrict(Top, None, DocumentOrder)
 
 \* The answer of no call: nothing queued, the seams as they are, the
 \* precondition kept and nothing cut.
@@ -972,7 +972,7 @@ Invoked(m, sv) ==
         StartOne(acc, s) ==
             UNION {{AnswerAfter(a, b) : b \in Invoke(s, m.data, m.event, m.conf, a.services)} :
                    a \in acc}
-    IN ApaFoldSeqLeft(StartOne, {NoAnswer(sv)}, InDocumentOrder(m.inv))
+    IN FoldSeqLeftStrict(StartOne, {NoAnswer(sv)}, InDocumentOrder(m.inv))
 
 \* The macrostep is done and states are left to invoke: the calls are made
 \* before an external event is taken.

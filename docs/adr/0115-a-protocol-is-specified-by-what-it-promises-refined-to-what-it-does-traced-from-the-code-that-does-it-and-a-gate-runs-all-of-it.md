@@ -618,8 +618,8 @@ labelling algorithm decides a formula. So the judge asks the states of one run, 
 them answers: whether each invariant guarantee holds in every reachable state, each part of one made stronger, each
 bound a search may reach (the most events from outside, a queue's capacity, TLC's integers), and whether a state where
 it holds stays reachable from every state, of each \`<sce:possible>\` and each part of one made stronger. The module the
-run explores carries each predicate in a variable of its own, a function of the state, so the graph TLC writes whole is
-the specification's, and each is read off it. The graph is read a line at a time as TLC writes it: of a predicate asked
+run explores labels each state with whether each predicate holds there, by its `ALIAS`, and declares no variable of its
+own, so the graph TLC writes whole is the specification's, and each is read off it ("Labelled by the alias" below). The graph is read a line at a time as TLC writes it: of a predicate asked
 of every state nothing is kept but whether a state broke it, and only where `AG EF` is asked are the steps kept, as the
 numbers of the states they join, with one bit for each such predicate of each state; where it is asked of none, no step
 is read, and a line that is neither a state nor a step (TLC ends the graph with one for each level of its search, naming
@@ -628,8 +628,8 @@ each state's line holds the whole state, every variable of the machine as it pri
 TLC (amended 2026-12-10: the commit `932d35ec2b9f` of its 1.8 line, built from its source, where it was 1.7.4) labels
 the state with the configuration's `ALIAS` and writes the whole state again as the line's tooltip, but for a state the
 run starts in; 1.7.4 applied no `ALIAS` and wrote the whole state as the label alone. The run of the graph names the
-carrying module's `ALIAS`, the record of its predicates, so the label the judge reads holds them and nothing of the
-machine; the tooltip keeps each line as large as the whole state at least, so the alias does not make the graph smaller
+carrying module's `ALIAS`, the record of whether each predicate holds, so the label the judge reads holds them and
+nothing of the machine; the tooltip keeps each line as large as the whole state at least, so the alias does not make the graph smaller
 than 1.7.4's, which without it would be the whole state twice. A `VIEW` is the state's fingerprint as well as its
 label, so a graph of the predicates alone would be a graph of fewer states. So the graph never reaches the disk: TLC writes it into a pipe in the run's directory, which
 the judge reads on a thread of its own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and
@@ -652,6 +652,40 @@ state that breaks several only the first listed, so a bound reached (\`WithinMos
 state at it, and a check broken only where another is would never be named. The account of a violation is headed by the
 run that found it and what it broke (\`formal: TLC run 4: Guarantee2 (REQ-4) is violated\`), as each run's line of
 progress names it.
+
+**Labelled by the alias** (amended 2026-12-11, at a consumer's report that the run of one graph over twenty-one
+predicates of a document stalled at six states, where the commit before the bundling above reached hundreds of
+thousands). The module of the graph carried each predicate into the next state, `sce_holds_n' = (P)'`. TLC binds what an
+operator is given, and what a `LET` defines without arguments, without evaluating it, and keeps the value once it is
+evaluated only where the evaluation has a next state; it evaluates the operand of a prime with none. So under the prime a
+lazy value is evaluated again at each read and never kept (the pinned TLC, `932d35ec2b9f`: `Tool.evalApplImpl` reads a
+lazy value afresh where the next state is null, and the prime evaluates its operand with a null next state; 1.7.4 has
+the same branch). The predicates read the semantics' folds there (a step's result under `WithinIntegerRange`,
+`DelayedKept` and `QueueKept`), and a fold of n passes whose step reads its accumulator k times costs k^n: Checked.tla's
+`Digits` reads it three times over 64 passes, `Shl` up to three times over 64, Values.tla's `DecimalText` twice over 20.
+Before the bundling those predicates were invariants, evaluated in the state and kept. Decided:
+
+- The module of the graph declares no variable: its specification is the one it extends, and its `ALIAS` is the record
+  `[sce_holds_n |-> (P_n)]`. TLC evaluates the alias of each state it writes into the graph in that state with an empty
+  next state, which keeps what it evaluates, once a distinct state where the carried variables were evaluated once a
+  step. The graph is the specification's, as before. Where a predicate cannot be evaluated in a state TLC labels it with
+  `_ALIASEvalError` and goes on; the judge reads that label as a graph not read, by TLC's message, as it read the run
+  TLC stopped at the same error before. The cost: TLC evaluates the alias as it writes the state's line, one state at a
+  time, so the predicates are evaluated by one thread where they were evaluated by every worker.
+- Every fold of the semantics gives its step the value of the folds before it, read once: Values.tla's `RepeatStrict`
+  and `FoldSeqLeftStrict` hold the accumulator as a record of one field the step replaces by `EXCEPT`, whose `@` TLC
+  binds to the value itself, so the step reads it as often as it likes; Apalache reads the same text as the fold it is.
+  A model's own folds (an algorithm's loop, a trace's rows) are written as these, and Effects.tla's `Then`, of which a
+  block is a chain, reads the effect before it once the same way. DocumentTables.tla's folds stay Apalache's: they are
+  in `StructureOf`, a constant TLC evaluates once before it explores, and the module instantiates no value module.
+- What has no such form stays a cost where TLC keeps nothing: a `LET` or an argument read in several places whose value
+  is of another type than what reads it (an algorithm's answers, a statement's computed value) is evaluated at each
+  read, a cost exponential in how deep the document nests them, bounded by its text and not by a fold's passes. TLA+
+  binds a value strictly only by a bound variable (a quantifier, a set or a function constructor, `CHOOSE`); a
+  function constructor reads its value twice, and the semantics holds no `CHOOSE`, which Apalache reads as a choice of
+  its own. So the judge evaluates no predicate under a prime: the module of the graph is held to it by
+  `the_module_of_the_graph_primes_no_check_of_the_states`, the folds by `every_fold_step_reads_its_accumulator_once`,
+  and `Then` by `a_block_reads_the_effect_before_each_statement_once`.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on
