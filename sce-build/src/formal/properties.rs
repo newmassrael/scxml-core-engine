@@ -2949,11 +2949,21 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* a send holds in two states in a row is that send's alone.\n\
          PDueMarked(n) ==\n    \
          \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
-         \\* Time goes on: each send pending comes due, the environment fair to each\n\
-         \\* by its mark, so no send is passed over for ever while others come\n\
-         \\* (docs/adr/0156, D17). A step marks a send with the least mark free of\n\
-         \\* the sends pending as it began and as it runs, at most twice the capacity.\n\
-         TimeGoesOn == \\A n \\in 1..(2 * DelayedCapacity) : WF_pvars(PDueMarked(n))\n\n"
+         \\* A send pending holds the mark n.\n\
+         PMarkHeld(n) ==\n    \
+         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n\n\n\
+         \\* Time goes on: each send pending comes due, the environment strongly fair\n\
+         \\* to each by its mark, so no send is passed over for ever while it can come\n\
+         \\* due again and again, though the steps between take that away each time:\n\
+         \\* a send held for ever is from some point never one that can come due\n\
+         \\* (docs/adr/0156, D17; docs/adr/0115, the amendment of 2026-12-11). A step\n\
+         \\* marks a send with the least mark free of the sends pending as it began\n\
+         \\* and as it runs, at most twice the capacity, so a mark held for ever is\n\
+         \\* one send's, and a send cancelled and made again is a new one, owed\n\
+         \\* nothing of the one before.\n\
+         TimeGoesOn ==\n    \
+         \\A n \\in 1..(2 * DelayedCapacity) :\n        \
+         []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n\n"
     ));
     // docs/adr/0214, the amendment of 2026-12-09, S26: with children, the
     // machine is owed a step only where nothing below it works or waits for
@@ -8569,7 +8579,10 @@ mod tests {
             "PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n",
             "PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n",
             "    \\/ PDueAny\n    \\/ \\E e \\in Outside : PArrive(e)\n",
-            "TimeGoesOn == \\A n \\in 1..(2 * DelayedCapacity) : WF_pvars(PDueMarked(n))\n",
+            "TimeGoesOn ==\n    \\A n \\in 1..(2 * DelayedCapacity) :\n        \
+             []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n",
+            "PMarkHeld(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
+             DelayedAt(delayed, i).mark = n\n",
             "PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
              DelayedAt(delayed, i).mark = n /\\ PDue(i)\n",
         ] {

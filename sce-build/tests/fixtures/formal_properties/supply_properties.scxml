@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, the amendment of 2026-12-11: where the environment gives
+     each event to a settled machine, a dip ends, in `ok` or in `low`, though
+     a sag may come each time the guard settles: each takes the timeout's
+     turn away, and the timeout still comes, since a send held for ever is
+     owed its coming due. No count of arrivals cuts a behaviour, so the dip's
+     end holds of the whole space. Its start replaced by true is broken by a
+     guard left idle, its end without `low` by the timeout, and without
+     `ok` by a rise. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="supply_properties">
+  <sce:machine src="supply.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:leads-to req="SUPPLY-1" from="In('dipping')" to="In('ok') || In('low')"/>
+  </sce:guarantee>
+</scxml>

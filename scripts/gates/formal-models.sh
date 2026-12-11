@@ -318,6 +318,19 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "assumed and not discharged: <sce:arrival when=\"settled\"/>, SW-ENV-1" \
         "SW-1 (<sce:leads-to>): holds of the whole space" \
         "every property holds as judged"
+    # docs/adr/0115, the amendment of 2026-12-11: a deadline no event from
+    # outside cancels comes however often such events come, each as soon as
+    # the machine settles; one each such event arms again may never come.
+    judge_properties supply_properties.scxml supply_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: holds of the whole space" \
+        "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
+        "SUPPLY-1 (<sce:leads-to>): holds of the whole space" \
+        "every property holds as judged"
+    judge_properties supply_rearmed_properties.scxml supply_rearmed_exploration.scxml 1 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: holds of the whole space" \
+        "SUPPLY-RE-1 (<sce:leads-to>): violated"
     judge_properties echo_properties.scxml echo_exploration.scxml 1 \
         "every macrostep ends: holds of the whole space" \
         "the machine settles again: violated" \

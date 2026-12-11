@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, the amendment of 2026-12-11: the events that may come to the guard,
+     and no count of them: its properties assume the environment waits for
+     it to settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="supply_exploration">
+  <sce:machine src="supply.scxml"/>
+  <sce:outside>
+    <sce:event name="supply.start"/>
+    <sce:event name="supply.sag"/>
+    <sce:event name="supply.rise"/>
+  </sce:outside>
+</scxml>

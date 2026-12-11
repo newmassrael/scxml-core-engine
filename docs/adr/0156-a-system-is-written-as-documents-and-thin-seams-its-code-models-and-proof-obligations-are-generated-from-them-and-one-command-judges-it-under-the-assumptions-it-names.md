@@ -99,6 +99,10 @@
   its machines' models wired as its bindings promise, judged at a cutoff an exploration of the deployment names.
   D17, a `sce-static` document's `<send>` out of its session is an output of its model, a `<content>` that names a
   record place is read field by field, and a fact said into the journal is an output and the event it raises.
+- Amended by: ADR 0115 (2026-12-11, the main session under the owner's standing rule, D15's section "A send is owed
+  its coming due however often its turn is taken away"): the amendment for delayed sends, item 5, owes each entry its
+  coming due strongly, by the send, so the steps between that take its turn away each time it comes cannot keep it
+  waiting for ever.
 - Amends, as each step lands (each amended document gains an "Amended by: ADR 0156" line in the landing that moves
   it):
   - ADR 0115: D3 (TLAPS approved, and candidates pruned to an inductive invariant, D9), D7 (the semantics a public
@@ -1364,7 +1368,9 @@ amendment of the same day decides time.
 5. **Every pending entry is delivered eventually.** For liveness the environment is assumed weakly fair to each entry
    by its identity (the place it was made at, not its index in `delayed`, which moves): an entry that stays pending is
    delivered, as a finite delay is. This is the only assumption a delayed send adds; a property that holds under it
-   holds of every timing, so it is sound for every run of the runtime, and safety needs no assumption at all.
+   holds of every timing, so it is sound for every run of the runtime, and safety needs no assumption at all. Strong
+   since ADR 0115's amendment of 2026-12-11: an entry held for ever is from some point never one that may come due,
+   so steps between that take its turn away each time it comes cannot keep it waiting.
 6. **Order.** Step 2b's last part, after records, unions and optional values, and before 2c, so that 2c's replay holds a
    lane's delivered and cancelled timers to the model's. Its tests, one per item: a send then a cancel in one block
    leaves nothing pending; a cancel of an id never made changes nothing; a failing `delayexpr` and `sendidexpr` raise

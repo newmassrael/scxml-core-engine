@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, the amendment of 2026-12-11: supply_properties.scxml's
+     guarantee of the guard armed again by each sag: violated, by sags that
+     come each time the guard settles, each cancelling the timeout before it
+     is due. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="supply_rearmed_properties">
+  <sce:machine src="supply_rearmed.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:leads-to req="SUPPLY-RE-1" from="In('dipping')" to="In('ok') || In('low')"/>
+  </sce:guarantee>
+</scxml>

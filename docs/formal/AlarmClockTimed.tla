@@ -174,6 +174,13 @@ CameDue(n) == \E i \in 1..DelayedCapacity : Due(i) /\ MarkAt(i) = n
 \* @type: Int => Bool;
 TimedCameDue(n) == \E i \in 1..DelayedCapacity : TimedDue(i) /\ MarkAt(i) = n
 
+\* A send pending holds the mark n. A step marks a send with the least mark
+\* free of the sends pending as it began and as it runs (Effects.tla's
+\* FreeMark), so a mark held in two states in a row is one send's, and a
+\* mark held for ever is one send's for ever.
+\* @type: Int => Bool;
+MarkHeld(n) == \E i \in 1..DelayedCapacity : i <= delayed.len /\ MarkAt(i) = n
+
 \* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
 \* mark n is pending, and the environment may give it (the flat module's
 \* DueReady, which holds a send to the internal queue to the end of a
@@ -195,13 +202,19 @@ InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
 \* @type: Bool;
 CallFair == []<>(~CanInvoke) \/ []<><<TimedCall>>_timedVars
 
-\* The clock is not stopped: WF of Tick.
+\* The clock is not stopped: SF of Tick, with TickReady for its enabledness,
+\* so time passes though the steps of the machine and the events from
+\* outside take its turn away each time it comes.
 \* @type: Bool;
-TickFair == []<>(~TickReady) \/ []<><<Tick>>_timedVars
+TickFair == <>[](~TickReady) \/ []<><<Tick>>_timedVars
 
-\* Each send that is due comes due: WF of TimedCameDue(n), each mark apart.
+\* Each send that is due comes due: TimedCameDue(n) strongly fair to each
+\* send, by its mark, with DueNowEnabled for its enabledness. A send held
+\* for ever is from some point never one that may come due, however often
+\* the steps between take that away; a send cancelled and made again is a
+\* new one.
 \* @type: Bool;
-DueFair == \A n \in Marks : []<>(~DueNowEnabled(n)) \/ []<><<TimedCameDue(n)>>_timedVars
+DueFair == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueNowEnabled(n))
 
 \* @type: Bool;
 TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
