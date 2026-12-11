@@ -419,66 +419,91 @@ pub fn promise_only(config_text: &str, promise: &str) -> String {
     kept.join("\n")
 }
 
-/// The field of the alias of a module of [`possible_module`] that says
-/// whether its predicate holds.
+/// The variable of a module of [`possible_module`] that says whether its
+/// predicate holds.
 const HOLDS: &str = "sce_holds";
 
-/// The operator of a module of [`carrying`] that is the state as its graph is
-/// labelled (TLC's `ALIAS`): whether each predicate the module carries holds
-/// in the state, and nothing of the model. The graph is read for those values
-/// alone ([`labelled`]); a label of the whole state is every value of the
-/// model, which TLC writes again in the line's tooltip (`tlc::DotState`). TLC
-/// prints the states of a behaviour it reports by the alias as well, so a run
-/// of the graph that breaks an invariant of its configuration shows the
-/// predicates alone ([`unwritten`]); the run of the same configuration
-/// without the carrying module, which checks that invariant, shows the whole
-/// states.
-const ALIAS: &str = "PossibleAlias";
+/// The operator of a module of [`carrying`] that is the module it extends
+/// with a value given each of that module's variables:
+/// `PossibleAt(v_1, ..., v_k)!P` is `P` in the state whose variables have
+/// the values `v_1`, ..., `v_k`.
+const AT: &str = "PossibleAt";
 
-/// The field TLC adds to the state it labels in place of the alias where the
-/// alias cannot be evaluated in that state: its `Tool.evalAlias` catches the
-/// evaluation's error and labels the state with the whole state and the
-/// error's message under this name, and the run goes on.
-const ALIAS_ERROR: &str = "_ALIASEvalError";
-
-/// `config_text` with the carrying module's [`ALIAS`] named, so the graph a
-/// run of it writes labels each state with the predicates it carries alone.
-pub(crate) fn with_alias(config_text: &str) -> String {
-    format!("{}\nALIAS {ALIAS}\n", config_text.trim_end())
+/// The parameter of [`AT`] numbered `number`, from 1, that a variable of
+/// the module is given.
+fn at_parameter(number: usize) -> String {
+    format!("sce_at_{number}")
 }
 
-/// The field of the alias of a module of [`carrying_module_each`] that says
-/// whether the predicate numbered `number`, from 1, holds.
+/// The variable of a module of [`carrying_module_each`] that says whether
+/// the predicate numbered `number`, from 1, holds.
 fn holds_variable(number: usize) -> String {
     format!("{HOLDS}_{number}")
 }
 
-/// A module whose states are labelled with whether `predicate` holds, by its
-/// alias ([`carrying`]).
-///
-/// The module adds no variable, so the graph is the module's own. A module
-/// whose specification is `Init`, `Next` and `vars` is what this reads.
-pub fn possible_module(module: &str, predicate: &str) -> String {
+/// The variables of `module` as a run reads them: those it declares and
+/// those of every module it extends, read out of `modules` (each a module's
+/// name and its text) and the semantics' modules. A module of [`carrying`]
+/// gives each a value.
+pub fn variables_of<'t>(
+    module: &str,
+    modules: impl IntoIterator<Item = (&'t str, &'t str)>,
+) -> Vec<String> {
+    let mut library = theorems::Library::default();
+    for (name, text) in SEMANTICS_MODULES {
+        library.add(name, text);
+    }
+    for (name, text) in modules {
+        library.add(name, text);
+    }
+    library.variables_of(module)
+}
+
+/// The variables of `module` among the modules of `sources`, those of
+/// `beside` (each a file's name and its text, which a run writes over the
+/// sources' own) and the semantics', as [`variables_of`] reads them.
+pub(crate) fn staged_variables(
+    module: &str,
+    sources: &Path,
+    beside: &[(String, String)],
+) -> Vec<String> {
+    let mut library = theorems::Library::of(sources);
+    for (file, text) in beside {
+        if let Some(name) = file.strip_suffix(".tla") {
+            library.add(name, text);
+        }
+    }
+    library.variables_of(module)
+}
+
+/// A module whose states carry whether `predicate` holds, the name of an
+/// operator of `module` with no argument, in a variable ([`carrying`]).
+/// `variables` are `module`'s ([`variables_of`]). A module whose
+/// specification is `Init`, `Next` and `vars` is what this reads.
+pub fn possible_module(module: &str, variables: &[String], predicate: &str) -> String {
     carrying(
         &format!("{module}Possible"),
         module,
+        variables,
         &[(HOLDS.to_string(), predicate)],
         ("Init", "Next", "vars"),
     )
 }
 
-/// A module named `name` whose states are labelled with whether each of
-/// `predicates` holds, over a module whose specification is the initial
-/// predicate, the next-state action and the tuple of variables `spec` names:
-/// a module of a document's properties (`super::properties`) carries its own
-/// beside the semantics'. The predicate numbered n from 1 is the field
-/// `sce_holds_n` of the alias ([`carrying`]). The module adds no variable,
-/// so the graph is the module's own however many there are, and whether each
-/// holds in every state, or `AG EF` of it, is decided over the one graph
-/// ([`decided_over_graph`]).
+/// A module named `name` whose states carry whether each of `predicates`
+/// holds, each the name of an operator of `module` with no argument, over
+/// `module`, whose variables are `variables` ([`variables_of`]) and whose
+/// specification is the initial predicate, the next-state action and the
+/// tuple of variables `spec` names: a module of a document's properties
+/// (`super::properties`) carries its own beside the semantics'. The predicate
+/// numbered n from 1 is carried by the variable `sce_holds_n` ([`carrying`]),
+/// a function of the others, so the graph is the module's however many there
+/// are, and whether each holds in every state, or `AG EF` of it, is decided
+/// over the one graph ([`decided_over_graph`]).
 pub fn carrying_module_each(
     name: &str,
     module: &str,
+    variables: &[String],
     predicates: &[&str],
     spec: (&str, &str, &str),
 ) -> String {
@@ -487,42 +512,86 @@ pub fn carrying_module_each(
         .enumerate()
         .map(|(at, predicate)| (holds_variable(at + 1), *predicate))
         .collect();
-    carrying(name, module, &carried, spec)
+    carrying(name, module, variables, &carried, spec)
 }
 
-/// The module named `name` that extends `module` and states its
-/// specification, which `(init, next, vars)` names, unchanged; its [`ALIAS`]
-/// is the record of each predicate of `carried`, by the field beside it, so
-/// the graph TLC writes of it labels each state with whether each holds.
+/// The module named `name` that extends `module`, whose variables are
+/// `variables`, and states its specification, which `(init, next, vars)`
+/// names, with a variable of its own for each predicate of `carried`, by
+/// the name beside it, which holds whether the predicate holds in the state
+/// (docs/adr/0115, D15, "Labelled by the step"). The graph TLC writes of it
+/// labels each state with them, and is `module`'s: each carried variable is
+/// the predicate of the others, so a state of the module is one state here.
 ///
-/// A predicate is evaluated in the state the alias labels, and never under a
-/// prime (docs/adr/0115, D15, "Labelled by the alias"). TLC binds what an
-/// operator is given and what a `LET` defines without evaluating it, and
-/// keeps the value once it is evaluated only where the next state of the
-/// evaluation is not absent; it evaluates the operand of a prime with no next
-/// state, so under a prime each reading of such a definition evaluates it
-/// again. A predicate carried into the next state by `v' = (P)'` reads the
-/// semantics' folds there, whose steps read their accumulator more than once
-/// and whose `LET`s are read in several places, and its cost grows as a power
-/// of their length. TLC evaluates the alias of each state it writes into the
-/// graph in that state with an empty next state, which is not absent, so it
-/// keeps what it evaluates there.
+/// A predicate is evaluated over the values of the state it labels, and
+/// never under a prime. [`AT`] instantiates `module` with each of its
+/// variables given a parameter, and the initial predicate gives a carried
+/// variable `PossibleAt(v_1, ..., v_k)!P`, the next-state action
+/// `PossibleAt(v_1', ..., v_k')!P`: a prime applies to a variable alone. TLC
+/// binds what an operator is given and what a `LET` defines without
+/// evaluating it, and keeps the value once it is evaluated only where the
+/// next state of the evaluation is not absent; it evaluates the operand of a
+/// prime with no next state, so a predicate primed whole, `(P)'`, evaluates
+/// each such definition again at each reading, and one that reads the
+/// semantics costs a power of how deep they nest. The predicate of the next
+/// values is evaluated in the step, with its next state, so TLC keeps what it
+/// evaluates; and by every worker as it computes the step, where an `ALIAS`
+/// is evaluated as TLC writes the state into the graph, one state at a time.
 fn carrying(
     name: &str,
     module: &str,
+    variables: &[String],
     carried: &[(String, &str)],
     (init, next, vars): (&str, &str, &str),
 ) -> String {
-    let fields = carried
+    let parameters: Vec<String> = (1..=variables.len()).map(at_parameter).collect();
+    let instance = if variables.is_empty() {
+        format!("{AT} == INSTANCE {module}")
+    } else {
+        let substitutions: Vec<String> = variables
+            .iter()
+            .zip(&parameters)
+            .map(|(variable, parameter)| format!("{variable} <- {parameter}"))
+            .collect();
+        format!(
+            "{AT}({}) == INSTANCE {module} WITH {}",
+            parameters.join(", "),
+            substitutions.join(", ")
+        )
+    };
+    let at = |prime: &str| -> String {
+        if variables.is_empty() {
+            AT.to_string()
+        } else {
+            let values: Vec<String> = variables
+                .iter()
+                .map(|variable| format!("{variable}{prime}"))
+                .collect();
+            format!("{AT}({})", values.join(", "))
+        }
+    };
+    let (now, after) = (at(""), at("'"));
+    let holds: Vec<&str> = carried
         .iter()
-        .map(|(field, predicate)| format!("{field} |-> ({predicate})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "---- MODULE {name} ----\nEXTENDS {module}\n\
-         PossibleSpec == {init} /\\ [][{next}]_{vars}\n\
-         {ALIAS} == [{fields}]\n====\n"
-    )
+        .map(|(variable, _)| variable.as_str())
+        .collect();
+    let mut text = format!(
+        "---- MODULE {name} ----\nEXTENDS {module}\nVARIABLES {}\n{instance}\n\
+         PossibleInit ==\n    /\\ {init}\n",
+        holds.join(", ")
+    );
+    for (variable, predicate) in carried {
+        text.push_str(&format!("    /\\ {variable} = {now}!{predicate}\n"));
+    }
+    text.push_str(&format!("PossibleNext ==\n    /\\ {next}\n"));
+    for (variable, predicate) in carried {
+        text.push_str(&format!("    /\\ {variable}' = {after}!{predicate}\n"));
+    }
+    text.push_str(&format!(
+        "PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, {}>>\n====\n",
+        holds.join(", ")
+    ));
+    text
 }
 
 /// `config_text` with the specification that carries a predicate, and nothing to check.
@@ -632,7 +701,7 @@ pub fn graph_of(dot: &str) -> Result<Graph, String> {
         }
         if let Some(state) = tlc::DotState::of(line) {
             let Some(value) = reader.captures(state.label) else {
-                return Err(unsaid(line, state.label));
+                return Err(unsaid(line));
             };
             holds.insert(state.fingerprint.to_string(), &value[1] == "TRUE");
         }
@@ -641,14 +710,8 @@ pub fn graph_of(dot: &str) -> Result<Graph, String> {
 }
 
 /// Why a state of a graph is not read: its line, shown, does not say whether
-/// a predicate holds. Where its label is the one TLC gives a state whose
-/// alias it could not evaluate ([`ALIAS_ERROR`]), what is shown is TLC's
-/// message, which names the predicate's operator that failed.
-fn unsaid(line: &str, label: &str) -> String {
-    if let Some(at) = label.find(ALIAS_ERROR) {
-        let shown: String = tlc::dot_unescaped(&label[at..]).chars().take(600).collect();
-        return format!("a predicate could not be evaluated in a state of the graph: {shown}");
-    }
+/// a predicate holds.
+fn unsaid(line: &str) -> String {
     let shown: String = line.chars().take(120).collect();
     format!("a state that does not say whether its predicate holds: {shown}")
 }
@@ -735,7 +798,7 @@ pub fn labelled(
         };
         for (n, reader) in readers.iter().enumerate() {
             let Some(value) = reader.captures(state.label) else {
-                return Err(unsaid(line, state.label));
+                return Err(unsaid(line));
             };
             let held = &value[1] == "TRUE";
             if !held {
@@ -1909,12 +1972,13 @@ fn run_possible(
     resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
     let carried = format!("{module}Possible");
+    let variables = staged_variables(module, formal, beside);
     possible_over(
         tools,
         formal,
         (
             carried.as_str(),
-            possible_module(module, predicate).as_str(),
+            possible_module(module, &variables, predicate).as_str(),
         ),
         beside,
         &possible_config(config_text),
@@ -1981,10 +2045,35 @@ pub(crate) fn decided_over_graph(
 }
 
 /// Decide what each of `asked` asks of the predicate its variable carries in
-/// the module `carried`, over the whole graph TLC writes of it, read a line
-/// at a time ([`labelled`]) out of the pipe TLC writes it into, while TLC
-/// writes it ([`tlc::run_reading`]).
+/// the module `carried`, over the whole graph TLC writes of it
+/// ([`labelled_over`]).
 fn decided_over(
+    tools: tlc::Tools<'_>,
+    sources: &Path,
+    carried: (&str, &str),
+    beside: &[(String, String)],
+    config_text: &str,
+    resources: tlc::Resources,
+    asked: &[(String, Over)],
+) -> Result<Result<Vec<bool>, String>, FormalError> {
+    let read = labelled_over(
+        tools,
+        sources,
+        carried,
+        beside,
+        config_text,
+        resources,
+        asked,
+    )?;
+    Ok(read.map(|read| read.held))
+}
+
+/// What the whole graph TLC writes of the module `carried` says of the
+/// predicate each of `asked` names the variable of, as it asks, read a line
+/// at a time ([`labelled`]) out of the pipe TLC writes it into, while TLC
+/// writes it ([`tlc::run_reading`]): the states it holds, each once, and
+/// what each predicate is found; or why no graph was read.
+pub(crate) fn labelled_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
     (carried, text): (&str, &str),
@@ -1992,7 +2081,7 @@ fn decided_over(
     config_text: &str,
     resources: tlc::Resources,
     asked: &[(String, Over)],
-) -> Result<Result<Vec<bool>, String>, FormalError> {
+) -> Result<Result<Labelled, String>, FormalError> {
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
     extra.extend_from_slice(beside);
     let variables: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
@@ -2003,7 +2092,7 @@ fn decided_over(
             sources,
             module: carried,
             config_name: &format!("{carried}.cfg"),
-            config_text: &with_alias(config_text),
+            config_text,
             extra: &extra,
             resources,
             write_graph: true,
@@ -2027,7 +2116,7 @@ fn decided_over(
             read.states
         )));
     }
-    Ok(Ok(read.held))
+    Ok(Ok(read))
 }
 
 /// Why a run asked for its graph wrote none to read: TLC's status, and
@@ -3841,29 +3930,38 @@ mod tests {
     }
 
     /// Turns red if a module that carries several predicates is written
-    /// otherwise than one field of its alias for each, numbered in their
-    /// order, if a state's predicates are read out of order or one by
-    /// another's name (`sce_holds_1` inside `sce_holds_10`), or if a state
-    /// that does not say one of them is read.
+    /// otherwise than one variable of its own for each, numbered in their
+    /// order and given the predicate of the module's variables, if a state's
+    /// predicates are read out of order or one by another's name
+    /// (`sce_holds_1` inside `sce_holds_10`), or if a state that does not say
+    /// one of them is read.
     #[test]
     fn several_predicates_are_carried_and_read_over_one_graph() {
-        let module = carrying_module_each("MPossible", "M", &["P", "Q"], ("I", "N", "v"));
+        let variables = ["a".to_string(), "b".to_string()];
+        let module =
+            carrying_module_each("MPossible", "M", &variables, &["P", "Q"], ("I", "N", "v"));
         assert_eq!(
             module,
             "---- MODULE MPossible ----\nEXTENDS M\n\
-             PossibleSpec == I /\\ [][N]_v\n\
-             PossibleAlias == [sce_holds_1 |-> (P), sce_holds_2 |-> (Q)]\n\
+             VARIABLES sce_holds_1, sce_holds_2\n\
+             PossibleAt(sce_at_1, sce_at_2) == INSTANCE M WITH a <- sce_at_1, b <- sce_at_2\n\
+             PossibleInit ==\n    /\\ I\n\
+             \x20   /\\ sce_holds_1 = PossibleAt(a, b)!P\n\
+             \x20   /\\ sce_holds_2 = PossibleAt(a, b)!Q\n\
+             PossibleNext ==\n    /\\ N\n\
+             \x20   /\\ sce_holds_1' = PossibleAt(a', b')!P\n\
+             \x20   /\\ sce_holds_2' = PossibleAt(a', b')!Q\n\
+             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<v, sce_holds_1, sce_holds_2>>\n\
              ====\n"
         );
         assert_eq!(
-            possible_module("M", "P"),
+            possible_module("M", &variables[..1], "P"),
             "---- MODULE MPossible ----\nEXTENDS M\n\
-             PossibleSpec == Init /\\ [][Next]_vars\n\
-             PossibleAlias == [sce_holds |-> (P)]\n====\n"
-        );
-        assert_eq!(
-            with_alias("SPECIFICATION PossibleSpec\nCONSTANTS\n    A = 1\n"),
-            "SPECIFICATION PossibleSpec\nCONSTANTS\n    A = 1\nALIAS PossibleAlias\n"
+             VARIABLES sce_holds\n\
+             PossibleAt(sce_at_1) == INSTANCE M WITH a <- sce_at_1\n\
+             PossibleInit ==\n    /\\ Init\n    /\\ sce_holds = PossibleAt(a)!P\n\
+             PossibleNext ==\n    /\\ Next\n    /\\ sce_holds' = PossibleAt(a')!P\n\
+             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n====\n"
         );
         let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
         let dot = "strict digraph {\n\
@@ -3892,75 +3990,119 @@ mod tests {
             &[Over::Every, Over::Every]
         )
         .is_err());
+        let short = "1 [label=\"/\\\\ x = 1\",style = filled]\n";
+        let why = labelled(short.as_bytes(), &variables[..1], &[Over::Every]).expect_err("refused");
+        assert!(why.contains("does not say"), "{why}");
     }
 
-    /// docs/adr/0115, D15, "Labelled by the alias": the module the graph is
-    /// written of evaluates each predicate in the state its alias labels, and
-    /// never under a prime, where TLC keeps no value it evaluates. Turns red
-    /// if `carrying` carries a predicate into the next state again
-    /// (`v' = (P)'`), declares a variable of its own, so the graph is no longer
-    /// the module's, or names a predicate anywhere but in its alias.
+    /// docs/adr/0115, D15, "Labelled by the step": the module the graph is
+    /// written of labels each state by variables of its own, each the
+    /// predicate of the state's values: no `ALIAS` labels it, a prime
+    /// applies to a variable alone, so no predicate is evaluated under one,
+    /// where TLC keeps no value it evaluates, and the initial predicate and
+    /// the next-state action give each label the same operator of the
+    /// variables, of their values in the state and of their values in the
+    /// next. Turns red if `carrying` names an alias, primes a predicate or
+    /// an operator (`(P)'`, `PossibleAt(...)'`), leaves a variable of the
+    /// module out of the instance or out of the values a label is given, so
+    /// that a label reads a value of the state before, or gives a label
+    /// anything but its predicate.
     #[test]
-    fn a_carrying_module_evaluates_its_predicates_in_the_state_and_never_primed() {
-        let predicates = ["HeldFirst", "HeldSecond /\\ HeldThird"];
+    fn a_carrying_module_labels_a_state_by_its_values_and_primes_variables_alone() {
+        let variables: Vec<String> = ["queue", "phase", "x1"]
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        let predicates = ["HeldFirst", "HeldSecond"];
         let written = [
-            carrying_module_each("MPossible", "M", &predicates, ("I", "N", "v")),
-            possible_module("M", predicates[0]),
+            carrying_module_each("MPossible", "M", &variables, &predicates, ("I", "N", "v")),
+            possible_module("M", &variables, predicates[0]),
         ];
-        for module in &written {
-            assert!(!module.contains('\''), "a prime in\n{module}");
-            assert!(
-                !module.contains("VARIABLE"),
-                "a variable of its own in\n{module}"
-            );
-            for line in module.lines() {
-                if line.starts_with("PossibleAlias == ") {
-                    continue;
-                }
+        let labels = [
+            vec!["sce_holds_1".to_string(), "sce_holds_2".to_string()],
+            vec!["sce_holds".to_string()],
+        ];
+        let primed = Regex::new(r"([A-Za-z0-9_]*)(\)?)'").expect("a valid expression");
+        for (module, labels) in written.iter().zip(&labels) {
+            assert!(!module.contains("ALIAS"), "an alias in\n{module}");
+            for found in primed.captures_iter(module) {
+                let name = &found[1];
                 assert!(
-                    !line.contains("Held"),
-                    "a predicate outside the alias: {line}"
+                    found[2].is_empty()
+                        && (variables.iter().any(|v| v == name)
+                            || labels.iter().any(|l| l == name)),
+                    "a prime of what is no variable: {}'\n{module}",
+                    &found[0]
                 );
             }
-            let alias = module
-                .lines()
-                .find(|line| line.starts_with("PossibleAlias == "))
-                .expect("an alias");
-            assert!(alias.contains("(HeldFirst)"), "{alias}");
+            let instance = "\nPossibleAt(sce_at_1, sce_at_2, sce_at_3) == INSTANCE M WITH \
+                            queue <- sce_at_1, phase <- sce_at_2, x1 <- sce_at_3\n";
+            assert!(module.contains(instance), "{instance} in\n{module}");
+            for (label, predicate) in labels.iter().zip(predicates) {
+                let given: Vec<&str> = module
+                    .lines()
+                    .filter(|line| {
+                        line.contains(&format!(" {label} ="))
+                            || line.contains(&format!(" {label}' ="))
+                    })
+                    .collect();
+                assert_eq!(
+                    given,
+                    [
+                        format!("    /\\ {label} = PossibleAt(queue, phase, x1)!{predicate}"),
+                        format!("    /\\ {label}' = PossibleAt(queue', phase', x1')!{predicate}"),
+                    ],
+                    "{module}"
+                );
+            }
+            for line in module.lines() {
+                if line.contains("Held") {
+                    assert!(
+                        line.contains(")!Held"),
+                        "a predicate but by the instance: {line}"
+                    );
+                }
+            }
         }
         assert!(
-            written[0].contains("(HeldSecond /\\ HeldThird)"),
+            written[0].contains("VARIABLES sce_holds_1, sce_holds_2\n"),
             "{}",
             written[0]
         );
     }
 
-    /// Turns red if a state whose alias TLC could not evaluate, which it
-    /// labels with the whole state and the error under `_ALIASEvalError`, is
-    /// read, or is refused without TLC's message, so a predicate that fails
-    /// to evaluate is told apart from a label written short.
+    /// Turns red if the variables a carrying module gives a value are not
+    /// every variable of the module and of each module it extends, from the
+    /// modules given and the semantics', or are those of a module it
+    /// instantiates, which are its instance's and not the state's.
     #[test]
-    fn a_state_whose_alias_failed_is_refused_with_tlcs_message() {
-        let variables = ["sce_holds_1".to_string()];
-        let failed = "1 [label=\"/\\\\ x = 1\\n/\\\\ _ALIASEvalError = \\\"Attempted to apply \
-                      the operator overridden by Foo\\\"\",style = filled]\n";
-        let why = labelled(failed.as_bytes(), &variables, &[Over::Every]).expect_err("refused");
-        assert!(why.contains("could not be evaluated"), "{why}");
-        assert!(why.contains("Attempted to apply"), "{why}");
-        let short = "1 [label=\"/\\\\ x = 1\",style = filled]\n";
-        let why = labelled(short.as_bytes(), &variables, &[Over::Every]).expect_err("refused");
-        assert!(why.contains("does not say"), "{why}");
-        assert!(graph_of(failed)
-            .expect_err("refused")
-            .contains("could not be evaluated"));
+    fn the_variables_a_label_reads_are_the_module_and_all_it_extends() {
+        let base = "---- MODULE Base ----\nVARIABLES a,\n    \\* the second\n    b\n====\n";
+        let other = "---- MODULE Other ----\nVARIABLE z\n====\n";
+        let top = "---- MODULE Top ----\nEXTENDS Base, Effects\nVARIABLE c\n\
+                   O == INSTANCE Other WITH z <- c\n====\n";
+        assert_eq!(
+            variables_of("Top", [("Base", base), ("Other", other), ("Top", top)]),
+            ["a", "b", "c"]
+        );
+        let staged = crate::formal::WorkDir::new("test-staged-variables").expect("a directory");
+        std::fs::write(staged.path().join("Base.tla"), base).expect("written");
+        assert_eq!(
+            staged_variables(
+                "Top",
+                staged.path(),
+                &[("Top.tla".to_string(), top.to_string())]
+            ),
+            ["a", "b", "c"]
+        );
     }
 
     /// Turns red if a state's line is read past its label, where TLC writes
     /// the whole state after it as the node's tooltip: a predicate the label
     /// does not say is read from the tooltip, or a value of the tooltip is
-    /// taken for the label's. The labels are the carrying module's `ALIAS`
-    /// as TLC prints a record: one field as `sce_holds = v`, several as a
-    /// line `/\ sce_holds_n = v` each.
+    /// taken for the label's. A label is the state as TLC prints it: one
+    /// variable as `sce_holds = v`, several as a line `/\ sce_holds_n = v`
+    /// each beside the module's own.
     #[test]
     fn a_state_is_read_by_its_label_and_never_by_the_whole_state_after_it() {
         let one = "digraph DiskGraph {\nnode [shape=box,style=rounded]\n\

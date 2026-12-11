@@ -1226,55 +1226,12 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the machine's model, the flat module it extends and the module of
-/// assumptions that one extends, the properties module and the modules of
-/// the promise the properties declare the machine refines (docs/adr/0156,
-/// D6) into `dir`, where every run reads them beside the semantics each run
-/// is staged with (`super::stage_modules`).
+/// Write the modules a run of the properties reads
+/// ([`PropertiesModule::modules`]) into `dir`, where every run reads them
+/// beside the semantics each run is staged with (`super::stage_modules`).
 pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
-    let flat = written.machine.flat_module();
-    let assumptions = written.machine.assumptions_module();
-    let promise = written
-        .refinement
-        .iter()
-        .flat_map(|refinement| &refinement.modules)
-        .map(|(module, text)| (module.as_str(), text.as_str()));
-    // docs/adr/0151, D7 and D10: the self-composed module and the module of
-    // its environment, which the runs of a statement of two runs read.
-    let composed = written.composed.iter().flat_map(|composed| {
-        [
-            (
-                composed.module.module.as_str(),
-                composed.module.text.as_str(),
-            ),
-            (composed.environment.as_str(), composed.text.as_str()),
-        ]
-    });
-    for (module, text) in [
-        (
-            written.machine.module.as_str(),
-            written.machine.text.as_str(),
-        ),
-        (flat.as_str(), written.machine.flat.as_str()),
-        (assumptions.as_str(), written.machine.assumptions.as_str()),
-        (written.module.as_str(), written.text.as_str()),
-    ]
-    .into_iter()
-    .chain(promise)
-    .chain(composed)
-    {
-        stage_module(dir, module, text)?;
-    }
-    // docs/adr/0214, the amendment of 2026-12-09, S20: each child the
-    // machine's model composes is a copy of its flat module, which extends
-    // its module of assumptions.
-    for child in &written.children {
-        stage_module(dir, &child.model.flat_module(), &child.model.flat)?;
-        stage_module(
-            dir,
-            &child.model.assumptions_module(),
-            &child.model.assumptions,
-        )?;
+    for (module, text) in written.modules() {
+        stage_module(dir, &module, text)?;
     }
     Ok(())
 }
@@ -3494,14 +3451,16 @@ mod tests {
         );
     }
 
-    /// docs/adr/0115, D15, "Labelled by the alias": the module the judge
-    /// writes for the one graph of a properties module's states evaluates
-    /// every check of the states in the state its alias labels, and none
-    /// under a prime, where TLC keeps no value it evaluates and a check that
-    /// reads the semantics' folds costs a power of their length. Turns red if
-    /// `models::carrying` carries a check into the next state again
-    /// (`v' = (P)'`), declares a variable beside the specification's, or
-    /// leaves a check the graph decides out of the alias.
+    /// docs/adr/0115, D15, "Labelled by the step": the module the judge
+    /// writes for the one graph of a properties module's states labels each
+    /// state by a variable for each check, the check of the state's values,
+    /// and no `ALIAS`: every prime in it applies to a variable, so no check
+    /// is evaluated under one, where TLC keeps no value it evaluates and a
+    /// check that reads the semantics costs a power of how deep they nest.
+    /// Turns red if `models::carrying` primes a check or the instance it is
+    /// read by (`(P)'`), names an alias, leaves a variable of the module's
+    /// state out of the values a label is given, or gives a label anything
+    /// but its check, in the state and in the next.
     #[test]
     fn the_module_of_the_graph_primes_no_check_of_the_states() {
         let written = turnstile();
@@ -3515,31 +3474,53 @@ mod tests {
             "the turnstile asks several checks of its states"
         );
         let (_, text) = written.carrying_module(&names);
-        assert!(!text.contains('\''), "a prime in\n{text}");
-        assert!(
-            !text.contains("VARIABLE"),
-            "a variable of its own in\n{text}"
+        assert!(!text.contains("ALIAS"), "an alias in\n{text}");
+        let modules = written.modules();
+        let variables = crate::formal::models::variables_of(
+            &written.module,
+            modules
+                .iter()
+                .map(|(module, text)| (module.as_str(), *text)),
         );
         assert!(
-            text.contains("\nPossibleSpec == PInit /\\ [][PNext]_pvars\n"),
-            "{text}"
+            ["active", "phase", "taking", "obs"]
+                .iter()
+                .all(|v| variables.iter().any(|w| w == v)),
+            "the variables of the machine and of its properties: {variables:?}"
         );
-        let alias = text
-            .lines()
-            .find(|line| line.starts_with("PossibleAlias == ["))
-            .unwrap_or_else(|| panic!("an alias in\n{text}"));
-        for (at, name) in names.iter().enumerate() {
-            let field = format!("sce_holds_{} |-> ({name})", at + 1);
-            assert!(alias.contains(&field), "{field} in {alias}");
-            let elsewhere: Vec<&str> = text
-                .lines()
-                .filter(|line| !line.starts_with("PossibleAlias == "))
-                .filter(|line| line.contains(name))
-                .collect();
+        let labels: Vec<String> = (1..=names.len())
+            .map(|n| format!("sce_holds_{n}"))
+            .collect();
+        let primed = regex::Regex::new(r"([A-Za-z0-9_]*)(\)?)'").expect("a valid expression");
+        for found in primed.captures_iter(&text) {
+            let name = &found[1];
             assert!(
-                elsewhere.is_empty(),
-                "{name} outside the alias: {elsewhere:?}"
+                found[2].is_empty()
+                    && (variables.iter().any(|v| v == name) || labels.iter().any(|l| l == name)),
+                "a prime of what is no variable: {}\n{text}",
+                &found[0]
             );
         }
+        let now = format!("PossibleAt({})", variables.join(", "));
+        let after: Vec<String> = variables.iter().map(|v| format!("{v}'")).collect();
+        let after = format!("PossibleAt({})", after.join(", "));
+        for (label, name) in labels.iter().zip(&names) {
+            let given: Vec<&str> = text
+                .lines()
+                .filter(|line| line.ends_with(&format!("!{name}")))
+                .collect();
+            assert_eq!(
+                given,
+                [
+                    format!("    /\\ {label} = {now}!{name}"),
+                    format!("    /\\ {label}' = {after}!{name}"),
+                ],
+                "{text}"
+            );
+        }
+        assert!(
+            text.contains("\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<pvars, "),
+            "{text}"
+        );
     }
 }

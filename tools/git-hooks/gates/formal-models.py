@@ -68,7 +68,8 @@
         ],
         "sce-build/src/formal/tlc.rs": [
             "a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did",
-            "the_graph_labelled_by_the_alias_decides_as_the_whole_states_did",
+            "the_graph_labelled_by_the_step_is_the_graph_of_the_module",
+            "a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels",
             "the_pinned_tlc_is_read_by_the_codes_of_its_messages",
         ],
         "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs": [

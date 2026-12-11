@@ -2987,13 +2987,32 @@ Finished in 00s at (2026-12-05 02:30:00)";
     const DIAL: &str = "---- MODULE Dial ----\nEXTENDS Naturals\nVARIABLE x\nvars == <<x>>\n\
                         Init == x = 0\nNext == x' = IF x < 3 THEN x + 1 ELSE 3\n====\n";
 
+    /// Checks of the dial's states, each an operator of the module the
+    /// carrying module extends: `x = 3` stays possible from every state and
+    /// `x = 0` does not, `x <= 3` holds in every state and `x < 3` does not.
+    const DIAL_CHECKS: &str = "---- MODULE DialChecks ----\nEXTENDS Dial\n\
+                               AtThree == x = 3\nAtZero == x = 0\nAtMostThree == x <= 3\n\
+                               BelowThree == x < 3\n====\n";
+
+    /// The names of [`DIAL_CHECKS`]'s checks, what each says of `x`, and
+    /// what the graph of the dial is to decide of each.
+    const DIAL_PREDICATES: [&str; 4] = ["AtThree", "AtZero", "AtMostThree", "BelowThree"];
+
+    /// The dial and its checks, written into `sources`; the variables the
+    /// carrying module gives a value, read off them.
+    fn dial_sources(sources: &Path) -> Vec<String> {
+        std::fs::write(sources.join("Dial.tla"), DIAL).expect("the module is written");
+        std::fs::write(sources.join("DialChecks.tla"), DIAL_CHECKS)
+            .expect("the checks are written");
+        let variables = crate::formal::models::staged_variables("DialChecks", sources, &[]);
+        assert_eq!(variables, ["x"]);
+        variables
+    }
+
     /// docs/adr/0115, D15: the graph TLC writes into the pipe decides each
     /// check of a module as the graph TLC wrote whole into a file, read once
-    /// it had ended, decides it. The module is the dial ([`DIAL`]): `x = 3`
-    /// stays possible from every state and `x = 0` does not, `x <= 3` holds
-    /// in every state and `x < 3` does not. Both runs are given the carrying
-    /// module's `ALIAS` (`models::with_alias`), which alone labels a state
-    /// with its predicates. Turns red if a line of the graph is lost, added or
+    /// it had ended, decides it. The module is the dial's checks
+    /// ([`DIAL_CHECKS`]). Turns red if a line of the graph is lost, added or
     /// moved on its way through the pipe, so a predicate is decided or a
     /// state counted otherwise than over the file. The gate formal-models
     /// runs it by name with `--ignored`, where the pinned tools are
@@ -3002,16 +3021,21 @@ Finished in 00s at (2026-12-05 02:30:00)";
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did() {
         use crate::formal::models::{
-            carrying_module_each, decided_over_graph, labelled, with_alias, Labelled, Over,
+            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
         };
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
         let sources = WorkDir::new("test-graph-dial").expect("a working directory");
-        std::fs::write(sources.path().join("Dial.tla"), DIAL).expect("the module is written");
-        let predicates = ["x = 3", "x = 0", "x <= 3", "x < 3"];
+        let variables = dial_sources(sources.path());
         let over = [Over::Possible, Over::Possible, Over::Every, Over::Every];
         let carried = "DialPossible";
-        let text = carrying_module_each(carried, "Dial", &predicates, ("Init", "Next", "vars"));
+        let text = carrying_module_each(
+            carried,
+            "DialChecks",
+            &variables,
+            &DIAL_PREDICATES,
+            ("Init", "Next", "vars"),
+        );
         let config = "SPECIFICATION PossibleSpec\n";
         let resources = Resources {
             workers: NonZeroUsize::MIN,
@@ -3031,13 +3055,12 @@ Finished in 00s at (2026-12-05 02:30:00)";
         // The graph as TLC wrote it before it was given a pipe: whole, into a
         // file of the run's directory, read once TLC had ended.
         let work = WorkDir::new("test-graph-file").expect("a working directory");
-        let aliased = with_alias(config);
         stage_modules(
             sources.path(),
             work.path(),
             &[
                 (format!("{carried}.tla"), text.clone()),
-                (format!("{carried}.cfg"), aliased.clone()),
+                (format!("{carried}.cfg"), config.to_string()),
             ],
         )
         .expect("the modules are staged");
@@ -3048,7 +3071,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             sources: sources.path(),
             module: carried,
             config_name: &config_name,
-            config_text: &aliased,
+            config_text: config,
             extra: &[],
             resources,
             write_graph: true,
@@ -3063,12 +3086,12 @@ Finished in 00s at (2026-12-05 02:30:00)";
             std::fs::metadata(&written).expect("a graph").is_file(),
             "the graph is a file"
         );
-        let variables: Vec<String> = (1..=predicates.len())
+        let labels: Vec<String> = (1..=DIAL_PREDICATES.len())
             .map(|n| format!("sce_holds_{n}"))
             .collect();
         let filed = labelled(
             BufReader::new(std::fs::File::open(&written).expect("a graph")),
-            &variables,
+            &labels,
             &over,
         )
         .expect("a graph is read");
@@ -3114,42 +3137,46 @@ Finished in 00s at (2026-12-05 02:30:00)";
         graph.expect("the graph is read")
     }
 
-    /// docs/adr/0115, D15, "Labelled by the alias": the carrying module's
-    /// graph is the graph of the specification it extends, and its `ALIAS`
-    /// labels each state with whether each predicate holds there, and with
-    /// nothing of the model. The module is the dial ([`DIAL`]), its checks
-    /// those of the test above. The run without the alias writes the whole
-    /// states, which say no predicate; the run with it writes the same states
-    /// and steps, and the value each label gives a predicate is the
-    /// predicate's of the whole state of the same fingerprint. Turns red if
-    /// the alias leaves a predicate out of a label, puts a variable of the
-    /// model in, or gives a predicate another value than the state's; if TLC
-    /// writes other states or steps under it; or if a check is decided
+    /// docs/adr/0115, D15, "Labelled by the step": the carrying module's
+    /// graph is the graph of the specification it extends, each state
+    /// labelled by variables of its own with whether each predicate holds
+    /// there. The module is the dial's checks ([`DIAL_CHECKS`]). The run of
+    /// the dial alone writes its states and steps; the run of the carrying
+    /// module writes as many states, one for each of the dial's, the same
+    /// steps between them, and each label gives a predicate the value it has
+    /// of the state's `x`. Turns red if a carried variable splits a state of
+    /// the dial in two (a label that is not a function of the state's
+    /// values, as one read off the state before would be), if a label gives
+    /// a predicate another value than the state's, or if a check is decided
     /// otherwise than the states say. The gate formal-models runs it by name
     /// with `--ignored`, where the pinned tools are (`ignored_tests` in its
     /// registry entry).
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn the_graph_labelled_by_the_alias_decides_as_the_whole_states_did() {
+    fn the_graph_labelled_by_the_step_is_the_graph_of_the_module() {
         use crate::formal::models::{
-            carrying_module_each, decided_over_graph, labelled, with_alias, Labelled, Over,
+            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
         };
         use std::collections::BTreeSet;
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
-        let sources = WorkDir::new("test-graph-alias").expect("a working directory");
-        std::fs::write(sources.path().join("Dial.tla"), DIAL).expect("the module is written");
-        let predicates = ["x = 3", "x = 0", "x <= 3", "x < 3"];
+        let sources = WorkDir::new("test-graph-step").expect("a working directory");
+        let variables = dial_sources(sources.path());
         let of_x: [fn(i64) -> bool; 4] = [|x| x == 3, |x| x == 0, |x| x <= 3, |x| x < 3];
         let over = [Over::Possible, Over::Possible, Over::Every, Over::Every];
         let carried = "DialPossible";
-        let text = carrying_module_each(carried, "Dial", &predicates, ("Init", "Next", "vars"));
-        let config = "SPECIFICATION PossibleSpec\n";
+        let text = carrying_module_each(
+            carried,
+            "DialChecks",
+            &variables,
+            &DIAL_PREDICATES,
+            ("Init", "Next", "vars"),
+        );
         let resources = Resources {
             workers: NonZeroUsize::MIN,
             memory: Memory::of_total(2048),
         };
-        let variables: Vec<String> = (1..=predicates.len())
+        let labels: Vec<String> = (1..=DIAL_PREDICATES.len())
             .map(|n| format!("sce_holds_{n}"))
             .collect();
         let expected = Labelled {
@@ -3157,80 +3184,188 @@ Finished in 00s at (2026-12-05 02:30:00)";
             held: vec![true, false, true, false],
         };
 
-        let whole = graph_whole(
+        let alone = graph_whole(
+            admitted.tools(),
+            sources.path(),
+            (
+                "DialAlone",
+                "---- MODULE DialAlone ----\nEXTENDS DialChecks\n\
+                 AloneSpec == Init /\\ [][Next]_vars\n====\n",
+            ),
+            "SPECIFICATION AloneSpec\n",
+            resources,
+        );
+        let labelled_graph = graph_whole(
             admitted.tools(),
             sources.path(),
             (carried, text.as_str()),
-            config,
+            "SPECIFICATION PossibleSpec\n",
             resources,
         );
-        let aliased = graph_whole(
-            admitted.tools(),
-            sources.path(),
-            (carried, text.as_str()),
-            &with_alias(config),
-            resources,
-        );
-        let states = |graph: &str| -> BTreeMap<String, String> {
+        let value_of_x = regex::Regex::new(r"\bx = (-?[0-9]+)").expect("a valid expression");
+        // Each state of a graph by its fingerprint, as the value of `x` and
+        // its whole label.
+        let states = |graph: &str| -> BTreeMap<String, (i64, String)> {
             graph
                 .lines()
                 .filter_map(DotState::of)
-                .map(|state| (state.fingerprint.to_string(), dot_unescaped(state.label)))
+                .map(|state| {
+                    let label = dot_unescaped(state.label);
+                    let x = value_of_x
+                        .captures(&label)
+                        .and_then(|found| found[1].parse().ok())
+                        .unwrap_or_else(|| panic!("a state of the dial: {label}"));
+                    (state.fingerprint.to_string(), (x, label))
+                })
                 .collect()
         };
-        let steps = |graph: &str| -> BTreeSet<(String, String)> {
-            graph
-                .lines()
-                .filter_map(dot_step)
-                .map(|(from, to)| (from.to_string(), to.to_string()))
-                .collect()
-        };
-        let (whole_states, aliased_states) = (states(&whole), states(&aliased));
-        assert_eq!(whole_states.len(), 4, "{whole}");
+        // Each step of a graph, as the values of `x` it goes between.
+        let steps =
+            |graph: &str, states: &BTreeMap<String, (i64, String)>| -> BTreeSet<(i64, i64)> {
+                graph
+                    .lines()
+                    .filter_map(dot_step)
+                    .map(|(from, to)| (states[from].0, states[to].0))
+                    .collect()
+            };
+        let (alone_states, labelled_states) = (states(&alone), states(&labelled_graph));
+        assert_eq!(alone_states.len(), 4, "{alone}");
         assert_eq!(
-            whole_states.keys().collect::<Vec<_>>(),
-            aliased_states.keys().collect::<Vec<_>>(),
-            "the alias names the same states: {aliased}"
+            labelled_states.len(),
+            4,
+            "one state of the module for each: {labelled_graph}"
         );
-        assert_eq!(steps(&whole), steps(&aliased), "{aliased}");
-        for (fingerprint, label) in &whole_states {
-            assert!(!label.contains("sce_holds"), "a whole state: {label}");
-            let x: i64 = label
-                .trim_start_matches("/\\ ")
-                .strip_prefix("x = ")
-                .and_then(|value| value.trim().parse().ok())
-                .unwrap_or_else(|| panic!("a whole state of the dial: {label}"));
-            let given = &aliased_states[fingerprint];
+        let values = |states: &BTreeMap<String, (i64, String)>| -> BTreeSet<i64> {
+            states.values().map(|(x, _)| *x).collect()
+        };
+        assert_eq!(
+            values(&alone_states),
+            values(&labelled_states),
+            "{labelled_graph}"
+        );
+        assert_eq!(
+            steps(&alone, &alone_states),
+            steps(&labelled_graph, &labelled_states),
+            "{labelled_graph}"
+        );
+        for (_, label) in alone_states.values() {
             assert!(
-                !given.contains("x = "),
-                "the alias gives nothing of the model: {given}"
+                !label.contains("sce_holds"),
+                "a state of the dial alone: {label}"
             );
-            for (variable, holds) in variables.iter().zip(of_x) {
-                let value = if holds(x) { "TRUE" } else { "FALSE" };
+        }
+        for (x, label) in labelled_states.values() {
+            for (variable, holds) in labels.iter().zip(of_x) {
+                let value = if holds(*x) { "TRUE" } else { "FALSE" };
                 assert!(
-                    given.contains(&format!("{variable} = {value}")),
-                    "the alias gives {variable} = {value} where x = {x}: {given}"
+                    label.contains(&format!("{variable} = {value}")),
+                    "the label gives {variable} = {value} where x = {x}: {label}"
                 );
             }
         }
         assert!(
-            labelled(whole.as_bytes(), &variables, &over).is_err(),
-            "a whole state says no predicate: {whole}"
+            labelled(alone.as_bytes(), &labels, &over).is_err(),
+            "a state of the dial alone says no predicate: {alone}"
         );
         assert_eq!(
-            labelled(aliased.as_bytes(), &variables, &over).expect("the aliased states are read"),
+            labelled(labelled_graph.as_bytes(), &labels, &over).expect("the states are read"),
             expected
         );
         let decided = decided_over_graph(
             admitted.tools(),
             sources.path(),
             (carried, text.as_str()),
-            config,
+            "SPECIFICATION PossibleSpec\n",
             resources,
             &over,
         )
         .expect("TLC runs")
         .expect("a graph is read");
         assert_eq!(decided, expected.held);
+    }
+
+    /// docs/adr/0115, D15, "Labelled by the step": over a model of
+    /// docs/formal, the graph of the module that carries what must stay
+    /// possible holds as many states as the manifest records its run found,
+    /// and decides what is possible as the manifest says each run answers.
+    /// The model is EventJournal, whose run `EventJournal_live.cfg` holds
+    /// with `CaughtUp` possible and `EventJournal_possible_without_release.cfg`
+    /// finds it not. Turns red if a carried variable splits a state of the
+    /// model (a label that reads a value of the state before), if the
+    /// variables the labels are given are not the model's, or if what is
+    /// possible is decided otherwise than the manifest's verdicts. The gate
+    /// formal-models runs it by name with `--ignored`, where the pinned
+    /// tools are (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java, TLC and Apalache's modules: sce-codegen formal install"]
+    fn a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels() {
+        use crate::formal::models::{
+            labelled_over, parse, possible_config, possible_module, staged_variables, Over,
+        };
+        let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/formal");
+        let manifest = parse(
+            &std::fs::read_to_string(formal.join("models.json")).expect("the models manifest"),
+        )
+        .expect("a models manifest");
+        let model = manifest
+            .models
+            .iter()
+            .find(|model| model.module == "EventJournal")
+            .expect("the model EventJournal");
+        let admitted =
+            Admitted::pinned(&toolchain::pinned(), true).expect("the pinned TLC is installed");
+        let resources = Resources {
+            workers: NonZeroUsize::MIN,
+            memory: Memory::of_total(4096),
+        };
+        let variables = staged_variables(&model.module, &formal, &[]);
+        assert_eq!(
+            variables,
+            [
+                "fence", "hold", "mem", "st", "log", "open", "nextpos", "clock", "pend", "cursor",
+                "applied", "staged", "asked", "crashes"
+            ],
+            "the variables of the model, as its tuple names them"
+        );
+        let carried = format!("{}Possible", model.module);
+        let mut judged = Vec::new();
+        for run in model.runs.iter().filter(|run| run.possible.is_some()) {
+            let predicate = run.possible.as_deref().unwrap_or_default();
+            let text = possible_module(&model.module, &variables, predicate);
+            let config =
+                std::fs::read_to_string(formal.join(&run.config)).expect("the run's configuration");
+            let read = labelled_over(
+                admitted.tools(),
+                &formal,
+                (carried.as_str(), text.as_str()),
+                &[],
+                &possible_config(&config),
+                resources,
+                &[("sce_holds".to_string(), Over::Possible)],
+            )
+            .expect("TLC runs")
+            .unwrap_or_else(|why| panic!("{}: no graph is read: {why}", run.config));
+            assert_eq!(
+                read.held,
+                [run.expect == "holds"],
+                "{}: {predicate} is possible as the manifest says",
+                run.config
+            );
+            if let Some(states) = run.recorded_states() {
+                assert_eq!(
+                    read.states, states,
+                    "{}: the states its run found",
+                    run.config
+                );
+            }
+            judged.push((run.config.as_str(), run.recorded_states().is_some()));
+        }
+        assert_eq!(
+            judged,
+            [
+                ("EventJournal_live.cfg", true),
+                ("EventJournal_possible_without_release.cfg", false)
+            ]
+        );
     }
 }
