@@ -2620,7 +2620,9 @@ impl<'m> CallReader<'m> {
     /// `name == value`: the domains of the types, the quotient and the
     /// remainder of the expression language, and the initial values. A byte
     /// string of at most `n` bytes is a sequence of at most `n` and at most
-    /// `MaxBytesLength` values of `ByteValues`, and a text of at most `n`
+    /// `MaxBytesLength` values of `ByteValues`, each the sequence of a
+    /// function's values (Iteration.tla's `SeqOf`, which a prover reads as
+    /// core TLA+), and a text of at most `n`
     /// UTF-8 bytes such a sequence of code points that is one (Values.tla's
     /// `IsText`).
     pub(crate) fn definitions(&self) -> Vec<(String, String)> {
@@ -2646,7 +2648,7 @@ impl<'m> CallReader<'m> {
                 "Int => Set(Seq(Int))".to_string(),
                 format!(
                     "{prefix}BytesUpTo(n) ==\n    \
-                     UNION {{{{FunAsSeq(f, k, k) : f \\in [1..k -> {BYTE_VALUES}]}} :\n        \
+                     UNION {{{{SeqOf(f, k) : f \\in [1..k -> {BYTE_VALUES}]}} :\n        \
                      k \\in 0..(IF n < {MAX_BYTES_LENGTH} THEN n ELSE {MAX_BYTES_LENGTH})}}"
                 ),
             ));

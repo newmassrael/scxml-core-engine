@@ -11,7 +11,9 @@
 (* and here the two are one fold on every input of a bounded domain: every *)
 (* sequence of at most three of three values, every count from -1 to 4 and *)
 (* every start, under operators that tell one order of their arguments     *)
-(* from another and keep each step.                                        *)
+(* from another and keep each step. Their SeqOf, Apalache's FunAsSeq in    *)
+(* the first and the function of the values in the second, is one sequence *)
+(* of the values of every such sequence read as a function.                *)
 (*                                                                         *)
 (* The parts, constants that are TRUE in what the two texts say, and that  *)
 (* a run of this module takes out:                                         *)
@@ -80,6 +82,13 @@ At(i) == IF FromOne THEN i ELSE i - 1
 SeqFoldsAgree ==
     /\ FoldSeqLeft(Digits, v, s) = Defined!FoldSeqLeft(Digits, v, Given(s))
     /\ FoldSeqLeft(Paired, v, s) = Defined!FoldSeqLeft(Paired, v, Given(s))
+
+\* The two texts read a function's values at 1..Len(s) as one sequence, the
+\* sequence s itself.
+SeqOfAgree ==
+    LET valued == [i \in 1..Len(s) |-> s[i]]
+    IN /\ SeqOf(valued, Len(s)) = s
+       /\ Defined!SeqOf(valued, Len(s)) = s
 
 \* The two texts apply an operator up to a count alike.
 UpToFoldsAgree ==

@@ -12776,7 +12776,7 @@ topology:
         }
         let text = format!("{}{}", written.text, written.flat);
         for expected in [
-            "DocSeamStampBytesUpTo(n) ==\n    UNION {{FunAsSeq(f, k, k) : f \\in [1..k -> ByteValues]} :\n        \
+            "DocSeamStampBytesUpTo(n) ==\n    UNION {{SeqOf(f, k) : f \\in [1..k -> ByteValues]} :\n        \
              k \\in 0..(IF n < MaxBytesLength THEN n ELSE MaxBytesLength)}",
             "DocSeamStampText8 == {t \\in DocSeamStampBytesUpTo(8) : IsText(t, 8)}",
             "DocInvoke1Outcomes == [tag: {\"done\"}, result: DocSeamStampText8]",

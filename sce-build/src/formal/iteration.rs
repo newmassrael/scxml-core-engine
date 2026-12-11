@@ -4,24 +4,31 @@
 //! The folds the semantics computes with, as the module `Iteration` of the
 //! semantics (docs/adr/0179, "Amended 2026-12-06: the proof side reads core
 //! TLA+"): `FoldSeqLeft`, a sequence folded from the left, and `FoldUpTo`, an
-//! operator applied to each of `1..n` in turn.
+//! operator applied to each of `1..n` in turn; and `SeqOf`, the sequence of
+//! a function's values at `1..n`, which a model writes a set of sequences
+//! with.
 //!
 //! The module has two texts of one interface. TLC and Apalache read
 //! [`CHECKED`]: each fold is Apalache's own (`ApaFoldSeqLeft`, `Repeat`), which
 //! Apalache knows by its name and unrolls with no recursion, which it refuses
-//! of any other operator, and which TLC evaluates by its definition. tlapm
+//! of any other operator, and which TLC evaluates by its definition, and
+//! `SeqOf` Apalache's `FunAsSeq`, which Apalache's type system reads as a
+//! sequence where it reads a function's definition as a function. tlapm
 //! reads [`PROVED`]: each fold the value at a count of a function defined
 //! by recursion over the naturals, in core TLA+, since tlapm reads neither
 //! Apalache.tla (its tuple binders stop tlapm before a proof) nor an operator
 //! declared `RECURSIVE` (the pinned tlapm ends with `Expr.Anon: Recursive` on
-//! a module that holds one). [`PROVED`] also proves of its definitions the
-//! equations Apalache's definitions state of its folds, and the judge of
-//! theorems proves them with every theorem that reads the module.
+//! a module that holds one), and `SeqOf` the function of the values at
+//! `1..n`, which TLA+ takes for a sequence. [`PROVED`] also proves of its
+//! definitions the equations Apalache's definitions state of its folds, and
+//! the judge of theorems proves them with every theorem that reads the
+//! module.
 //!
-//! The two texts are held to one fold by a model TLC checks: the judge gives
-//! every run the definitions of [`PROVED`] as the module [`DEFINED_MODULE`]
-//! too ([`DEFINED`]), and docs/formal/IterationLaws.tla holds its folds and
-//! those of [`CHECKED`] equal on every input of a bounded domain.
+//! The two texts are held to one meaning by a model TLC checks: the judge
+//! gives every run the definitions of [`PROVED`] as the module
+//! [`DEFINED_MODULE`] too ([`DEFINED`]), and docs/formal/IterationLaws.tla
+//! holds its operators and those of [`CHECKED`] equal on every input of a
+//! bounded domain.
 
 /// The name of the module.
 pub const MODULE: &str = "Iteration";
@@ -36,8 +43,9 @@ macro_rules! said_of_folds {
         "\\* The folds the semantics computes with (docs/adr/0179, \"Amended\n\
          \\* 2026-12-06: the proof side reads core TLA+\"): FoldSeqLeft folds a\n\
          \\* sequence from the left, and FoldUpTo applies an operator to each of\n\
-         \\* 1..n in turn. The judge writes this module, in one text for TLC and\n\
-         \\* Apalache and one for tlapm, of the same two operators.\n"
+         \\* 1..n in turn; SeqOf is the sequence of a function's values at 1..n.\n\
+         \\* The judge writes this module, in one text for TLC and Apalache and\n\
+         \\* one for tlapm, of the same three operators.\n"
     };
 }
 
@@ -64,7 +72,11 @@ macro_rules! defined_folds {
          IN __folds\n\
          \n\
          \\* @type: ((a, Int) => a, Int, a) => a;\n\
-         FoldUpTo(__F(_,_), __N, __x) == IF __N <= 0 THEN __x ELSE UpToFolds(__F, __x)[__N]\n"
+         FoldUpTo(__F(_,_), __N, __x) == IF __N <= 0 THEN __x ELSE UpToFolds(__F, __x)[__N]\n\
+         \n\
+         \\* The sequence of __f's values at 1..__n.\n\
+         \\* @type: (Int -> a, Int) => Seq(a);\n\
+         SeqOf(__f, __n) == [__i \\in 1..__n |-> __f[__i]]\n"
     };
 }
 
@@ -83,6 +95,9 @@ pub const CHECKED: &str = concat!(
     "\n",
     "\\* @type: ((a, Int) => a, Int, a) => a;\n",
     "FoldUpTo(__F(_,_), __N, __x) == Repeat(__F, __N, __x)\n",
+    "\n",
+    "\\* @type: (Int -> a, Int) => Seq(a);\n",
+    "SeqOf(__f, __n) == FunAsSeq(__f, __n, __n)\n",
     "====\n",
 );
 
@@ -280,12 +295,12 @@ mod tests {
             .any(|lexeme| matches!(&lexeme.token, Token::Word(word) if word == "RECURSIVE"))
     }
 
-    /// Every text is a module of the two folds, by three arguments each; only
-    /// the checkers' reads a module of Apalache's, and none declares an
-    /// operator `RECURSIVE`, which Apalache refuses and the pinned tlapm cannot
-    /// read. Turns red if a text drops a fold or takes another name, the
-    /// prover's or the defined one reads Apalache, or any recursion is written
-    /// as an operator again.
+    /// Every text is a module of the two folds, by three arguments each, and
+    /// of `SeqOf`, by two; only the checkers' reads a module of Apalache's,
+    /// and none declares an operator `RECURSIVE`, which Apalache refuses and
+    /// the pinned tlapm cannot read. Turns red if a text drops an operator or
+    /// gives it another name, the prover's or the defined one reads Apalache,
+    /// or any recursion is written as an operator again.
     #[test]
     fn every_text_defines_the_two_folds_and_only_the_checkers_reads_apalache() {
         for (text, name) in [
@@ -295,11 +310,11 @@ mod tests {
         ] {
             let read = tla_lex::read(text);
             assert_eq!(read.name.as_deref(), Some(name), "{text}");
-            for fold in ["FoldSeqLeft", "FoldUpTo"] {
+            for (operator, arity) in [("FoldSeqLeft", 3), ("FoldUpTo", 3), ("SeqOf", 2)] {
                 assert_eq!(
-                    read.definitions.get(fold).map(|defined| defined.arity),
-                    Some(3),
-                    "{fold} in {text}"
+                    read.definitions.get(operator).map(|defined| defined.arity),
+                    Some(arity),
+                    "{operator} in {text}"
                 );
             }
             assert!(read.extends.is_empty(), "{text}");
@@ -307,7 +322,7 @@ mod tests {
         }
         let checked = tla_lex::read(CHECKED);
         let defined: Vec<&str> = checked.definitions.keys().map(String::as_str).collect();
-        assert_eq!(defined, ["FoldSeqLeft", "FoldUpTo"]);
+        assert_eq!(defined, ["FoldSeqLeft", "FoldUpTo", "SeqOf"]);
         assert!(extends_apalache(CHECKED));
         assert_eq!(tla_lex::read(CHECKED).instances, ["Apalache"]);
         assert!(!extends_apalache(PROVED));
