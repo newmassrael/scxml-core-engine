@@ -706,14 +706,16 @@ fn state_algorithm_c11() -> String {
 /// it makes from the machine's where the machine holds the call's storage, not
 /// in a local of its own: `AmountOf`, asked of the payload in a guard, makes
 /// the algorithm's entry in `s->l0` and hands its address, and the machine
-/// hands the guard's call the storage. Pinned by the record arm of
+/// hands the guard's call the storage. The adapter is `call_AmountOf__p`, its
+/// argument the payload (`p` of `STATE_CODES`, `sce-build/src/forge/type_ctx.rs`),
+/// not a variable of the machine (`v`). Pinned by the record arm of
 /// `CTarget::state_adapter`, `CTarget::adapter_storage` and the storage
 /// `CTarget::hand_call_storage` hands (`sce-build/src/forge/static_lowering.rs`,
 /// docs/adr/0175, D11).
 #[test]
 fn a_c11_adapter_lends_a_record_from_the_calls_storage_where_it_answers_a_number() {
     let text = state_algorithm_c11();
-    let storage = "static_state_algorithm_call_AmountOf__v_storage_t";
+    let storage = "static_state_algorithm_call_AmountOf__p_storage_t";
     holds(
         &text,
         &format!("    SchemaEntryPayload_t l0;\n}} {storage};"),
@@ -723,7 +725,7 @@ fn a_c11_adapter_lends_a_record_from_the_calls_storage_where_it_answers_a_number
         &format!("{storage} *s) {{\n    memset(&(s->l0), 0, sizeof(s->l0));"),
     );
     holds(&text, "(&s->l0);\n    return r;\n}");
-    holds(&text, "&sm->scratch.call.call_AmountOf__v)");
+    holds(&text, "&sm->scratch.call.call_AmountOf__p)");
     assert!(
         !text.contains("SchemaEntryPayload_t p0_lent"),
         "no adapter makes the algorithm's record in its own frame:\n{text}"
