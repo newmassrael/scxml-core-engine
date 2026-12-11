@@ -18228,6 +18228,7 @@ fn render_codec(
                                     .map(|kind| (kind.has.clone(), kind.of_any.clone()))
                                     .collect(),
                                 kept,
+                                slots: rust_view::chain_slots_local(&f.id),
                                 admit,
                                 entry: &entry_view,
                             };

@@ -368,6 +368,14 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
     }
 }
 
+/// docs/adr/0180, D6 and docs/adr/0224, D2: the view keeps each entry it
+/// names a field for by the runtime's one keep, handed its admission, the
+/// place of the carrier, its table of each kept identity and slot, and the
+/// slots, each taken into its field after the scan.
+///
+/// Turns red where `ChainNotes::keep` of `rust_view.rs` writes a slot other
+/// than the kept field's place or an identity other than the whole one, or
+/// where `ChainNotes::around` takes the slots into the fields out of order.
 #[test]
 fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     let code = rust_of_admitted_chain();
@@ -376,23 +384,40 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     for said in [
         format!("pub ext_one: {runtime}Maybe<{entry}>,"),
         format!("pub ext_two: {runtime}Maybe<{entry}>,"),
-        format!("let mut _kept_ext_one: {runtime}Maybe<{entry}> = {runtime}Maybe::none();"),
         format!(
-            "let _id = CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.identity(\
-             {runtime}EntryCarriers::carrier(_e, 0));"
+            "let mut _slots_extensions: [{runtime}Maybe<{entry}>; 2] = \
+             [{runtime}Maybe::none(), {runtime}Maybe::none()];"
         ),
-        // The scan's judge keeps each entry by the id that names it, in the
-        // local its read hands the judge.
-        "if _id == 0x1 { self.kept_ext_one.set(_e.clone()); }".to_string(),
-        "if _id == 0x2 { self.kept_ext_two.set(_e.clone()); }".to_string(),
-        "kept_ext_one: &mut _kept_ext_one".to_string(),
-        "kept_ext_two: &mut _kept_ext_two".to_string(),
+        // The scan keeps each entry by the identity that names it, in the
+        // slot of the field it is kept in, by the keep its read hands it.
+        format!(
+            "Some(&mut {runtime}KeepByIdentity::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, 0, \
+             &[(0x1, 0), (0x2, 1)], &mut _slots_extensions))"
+        ),
+        "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;".to_string(),
         "ext_one: _kept_ext_one,".to_string(),
         "ext_two: _kept_ext_two,".to_string(),
     ] {
         assert!(
             code.contains(&said),
             "codec_chain_admit does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+/// docs/adr/0224, D2: a view whose scan of a chain only keeps entries declares
+/// no judge of its own: no struct beside its scan and no impl of the
+/// runtime's `Judge`, which the runtime's keep is the one impl of.
+///
+/// Turns red where `ChainNotes::judge` of `rust_view.rs` declares `Noted`
+/// for a site whose only steps are its keep.
+#[test]
+fn a_view_that_only_keeps_declares_no_judge() {
+    let code = rust_of_admitted_chain();
+    for unsaid in ["struct Noted", "for Noted<", "Judge<", "self.kept_"] {
+        assert!(
+            !code.contains(unsaid),
+            "codec_chain_admit declares a judge of its own (`{unsaid}`):\n{code}"
         );
     }
 }

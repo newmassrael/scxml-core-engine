@@ -1278,8 +1278,12 @@ pub(super) struct ChainNotes<'a> {
     pub kinds: Vec<(String, String)>,
     /// The fields the view keeps an entry of the chain in ([`kept_fields`]).
     pub kept: Vec<KeptField>,
-    /// The chain's admission, by the `static` the view's scan reads it by, and
-    /// the place of the carrier an entry's identity is read off, where the view
+    /// The local the slots of the kept entries are held in, `_slots_{chain}`,
+    /// where the view keeps an entry of the chain ([`chain_slots_local`]).
+    pub slots: String,
+    /// The chain's admission, by the path of the `static` the view's scan reads
+    /// it by, its own or the one its set shares (docs/adr/0224, D1), and the
+    /// place of the carrier an entry's identity is read off, where the view
     /// keeps an entry of the chain.
     pub admit: Option<(String, u8)>,
     /// The entry's view, as the scan's function names it.
@@ -1291,6 +1295,16 @@ pub(super) struct ChainNotes<'a> {
 pub(super) fn chain_notes_local(chain: &str) -> String {
     format!(
         "_notes_{}",
+        codec_field_local_name(chain, crate::generator::Language::Rust)
+    )
+}
+
+/// The local a view's read holds the slots of the entries it keeps of the
+/// chain `chain` in ([`ChainNotes::slots`]), one per kept field in the order
+/// the admission states them (docs/adr/0224, D2).
+pub(super) fn chain_slots_local(chain: &str) -> String {
+    format!(
+        "_slots_{}",
         codec_field_local_name(chain, crate::generator::Language::Rust)
     )
 }
@@ -1382,12 +1396,15 @@ impl ChainNotes<'_> {
     /// list, where it has one, and what it notes, by one value that does both,
     /// `Noted`, a struct the read declares in the scan's block with an impl of
     /// the runtime's `Judge` for the entry's view; `plain`, the judgement alone,
-    /// where it notes nothing. The scan's routine is handed no function: the
-    /// struct holds the locals it fills, and its `judge` is the one callee
-    /// (docs/adr/0136). It is handed as the trait object the routine takes, so
-    /// the struct each site declares makes no instance of the routine of its
-    /// own (docs/adr/0195). Answers the declaration to print before the scan
-    /// and what the scan is handed.
+    /// where it notes nothing. The entries the view keeps are kept by the
+    /// runtime's `KeepByIdentity` ([`Self::keep`], docs/adr/0224, D2), handed
+    /// alone where the site notes nothing else and held by `Noted` where it
+    /// does, so a site that only keeps declares no judge. The scan's routine is
+    /// handed no function: the struct holds the locals it fills, and its
+    /// `judge` is the one callee (docs/adr/0136). It is handed as the trait
+    /// object the routine takes, so the struct each site declares makes no
+    /// instance of the routine of its own (docs/adr/0195). Answers the
+    /// declaration to print before the scan and what the scan is handed.
     fn judge(&self, plain: &str, law: bool, headed: bool) -> (String, String) {
         // The entry's view as the struct names it: by its own lifetime where
         // the view borrows the frame, which the read's `'a` is.
@@ -1432,34 +1449,25 @@ impl ChainNotes<'_> {
                 .to_string(),
             );
         }
-        if let (Some((admit, carrier)), false) = (&self.admit, self.kept.is_empty()) {
-            steps.push(format!(
-                "let _id = {admit}.identity({RUNTIME_CODEC}::EntryCarriers::carrier(_e, {carrier}));"
-            ));
-            for kept in &self.kept {
-                holds_entry = true;
-                fields.push((
-                    format!("kept_{}: &'n mut {RUNTIME_CODEC}::Maybe<{entry}>", kept.id),
-                    format!("kept_{0}: &mut _kept_{0}", kept.id),
-                ));
-                // An identity known only in a build with a feature is kept
-                // where the build knows it (docs/adr/0199, D3): its admission
-                // holds it only there.
-                let known = if kept.feature.is_some() {
-                    format!(" && {admit}.knows({:#x})", kept.identity)
-                } else {
-                    String::new()
-                };
-                steps.push(format!(
-                    "if _id == {:#x}{known} {{\n                    \
-                         self.kept_{}.set(_e.clone());\n                \
-                     }}",
-                    kept.identity, kept.id
-                ));
-            }
-        }
+        // docs/adr/0224, D2: what the view keeps of the chain is data its scan
+        // hands the runtime's one keep, which no site declares a judge for. A
+        // site that keeps and notes nothing else hands it alone.
+        let keep = self.keep();
         if steps.is_empty() {
-            return (String::new(), plain.to_string());
+            return match keep {
+                Some(keep) => (String::new(), format!("Some(&mut {keep})")),
+                None => (String::new(), plain.to_string()),
+            };
+        }
+        if let Some(keep) = keep {
+            holds_entry = true;
+            fields.push((
+                format!("keep: {RUNTIME_CODEC}::KeepByIdentity<'n, {entry}>"),
+                format!("keep: {keep}"),
+            ));
+            steps.push(format!(
+                "{RUNTIME_CODEC}::Judge::judge(&mut self.keep, _e);"
+            ));
         }
         // The struct names the view's lifetime where a field holds an entry;
         // its impl names it wherever the view has one.
@@ -1499,9 +1507,38 @@ impl ChainNotes<'_> {
         )
     }
 
-    /// `stmt`, the view's statement of the chain, with the notes and the kept
-    /// entries it fills declared before it, none noted, and each later gate's
-    /// local taken from the notes after it: an absent chain notes none.
+    /// The keep the view's scan hands the runtime (docs/adr/0224, D2), where
+    /// the view keeps an entry of the chain: the admission an entry's identity
+    /// is read by, the place of the carrier it is read off, the table of each
+    /// kept identity and its slot, in the order the admission states them, an
+    /// identity known only in a build with a feature in that build's table
+    /// alone (docs/adr/0199, D3), and the slots ([`Self::around`]).
+    fn keep(&self) -> Option<String> {
+        let (admit, carrier) = self.admit.as_ref().filter(|_| !self.kept.is_empty())?;
+        let rows: Vec<String> = self
+            .kept
+            .iter()
+            .enumerate()
+            .map(|(slot, kept)| {
+                let cfg = kept
+                    .feature
+                    .as_deref()
+                    .map(|feature| format!("{} ", super::rust_feature_cfg(feature)))
+                    .unwrap_or_default();
+                format!("{cfg}({:#x}, {slot})", kept.identity)
+            })
+            .collect();
+        Some(format!(
+            "{RUNTIME_CODEC}::KeepByIdentity::new(&{admit}, {carrier}, &[{}], &mut {})",
+            rows.join(", "),
+            self.slots
+        ))
+    }
+
+    /// `stmt`, the view's statement of the chain, with the notes and the slots
+    /// of the kept entries it fills declared before it, none noted and none
+    /// kept, and after it each kept entry taken from its slot and each later
+    /// gate's local taken from the notes: an absent chain notes and keeps none.
     pub(super) fn around(&self, stmt: String) -> String {
         let mut before = String::new();
         if !self.kinds.is_empty() {
@@ -1511,19 +1548,37 @@ impl ChainNotes<'_> {
                 self.kinds.len()
             ));
         }
-        for kept in &self.kept {
+        let mut after = String::new();
+        if let Some(first) = self.kept.first() {
+            let none: Vec<String> = self
+                .kept
+                .iter()
+                .map(|_| format!("{RUNTIME_CODEC}::Maybe::none()"))
+                .collect();
             before.push_str(&format!(
-                "let mut _kept_{}: {} = {RUNTIME_CODEC}::Maybe::none();\n        ",
-                kept.id,
-                kept.ty()
+                "let mut {}: [{}; {}] = [{}];\n        ",
+                self.slots,
+                first.ty(),
+                self.kept.len(),
+                none.join(", ")
+            ));
+            let taken: Vec<String> = self
+                .kept
+                .iter()
+                .map(|kept| format!("_kept_{}", kept.id))
+                .collect();
+            after.push_str(&format!(
+                "\n        let [{}] = {};",
+                taken.join(", "),
+                self.slots
             ));
         }
-        let after: String = self
-            .kinds
-            .iter()
-            .enumerate()
-            .map(|(at, (has, _))| format!("\n        let {has} = {}.has({at});", self.local))
-            .collect();
+        after.extend(
+            self.kinds
+                .iter()
+                .enumerate()
+                .map(|(at, (has, _))| format!("\n        let {has} = {}.has({at});", self.local)),
+        );
         format!("{before}{stmt}{after}")
     }
 }

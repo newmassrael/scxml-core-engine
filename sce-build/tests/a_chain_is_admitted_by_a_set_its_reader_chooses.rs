@@ -677,11 +677,12 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 
 /// docs/adr/0199, D3: an identity known only in a build with a feature is
 /// under the feature's cfg in its admission's table, and the view keeps its
-/// entry where the build's admission knows it; its field is in every build.
+/// entry where the build knows it, its row of the keep's table under the same
+/// cfg (docs/adr/0224, D2); its field is in every build.
 ///
 /// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` drops the
-/// known identity's `cfg`, or where the keep step of `ChainNotes` in
-/// `rust_view.rs` keeps the entry without asking `knows`.
+/// known identity's `cfg`, or where `ChainNotes::keep` in `rust_view.rs`
+/// drops it from the identity's row.
 #[test]
 fn rust_knows_a_featured_identity_only_under_its_feature() {
     let code = flat_rust(&chain(
@@ -695,10 +696,9 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
             "&[(0x1, {RUNTIME}Repeat::Last), #[cfg(feature = \"transport-shm\")] \
              (0x2, {RUNTIME}Repeat::Last)]"
         ),
-        "if _id == 0x1 { self.kept_one_ext.set(_e.clone()); }".to_string(),
-        "if _id == 0x2 && PUSH_MESSAGE_EXTS_ADMIT.knows(0x2) { \
-         self.kept_shm_ext.set(_e.clone()); }"
-            .to_string(),
+        format!("{RUNTIME}KeepByIdentity::new(&PUSH_MESSAGE_EXTS_ADMIT, "),
+        "&[(0x1, 0), #[cfg(feature = \"transport-shm\")] (0x2, 1)], &mut _slots_exts)".to_string(),
+        "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
         format!("pub shm_ext: {RUNTIME}Maybe<"),
     ] {
         assert!(
@@ -734,8 +734,7 @@ fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
              (0x3, {RUNTIME}Repeat::Last), (0x11, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), );"
         ),
-        "if _id == 0x11 { self.kept_one_ext.set(_e.clone()); }".to_string(),
-        "if _id == 0x3 { self.kept_three_ext.set(_e.clone()); }".to_string(),
+        "&[(0x11, 0), (0x3, 1)], &mut _slots_exts)".to_string(),
     ] {
         assert!(
             code.contains(&said),
