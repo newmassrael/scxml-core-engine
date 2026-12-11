@@ -16139,6 +16139,62 @@ topology:
         }
     }
 
+    /// docs/adr/0214, D2 and docs/adr/0156, D17, amended 2026-12-09: the
+    /// data of an event a send carries one value of is read by no expression
+    /// of a `sce-static` document. The event has no schema (one that has is
+    /// refused one value, `ONE_VALUE_ELSEWHERE`), and the judge reads
+    /// `_event.data` only through the schema an import declares for the
+    /// transition's event, so a read of it on that event's transition is
+    /// refused where the document is read, and the model holds no payload of
+    /// it. So the tables of the normal forms take no record of such a send:
+    /// no text they are asked of reads it. Turns red if the read is accepted
+    /// (the judge's `payload_declared` test in
+    /// `forge::static_datamodel`), and the send of one value a text then
+    /// needs recording among the sends the tables read (`SentField`).
+    #[test]
+    fn the_data_of_an_event_sent_as_one_value_is_read_by_no_expression() {
+        let document = |read: &str| {
+            format!(
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <datamodel>
+                        <data id="said" sce:type="string[8]" expr="'hi'"/>
+                        <data id="heard" sce:type="string[8]" expr="''"/>
+                    </datamodel>
+                    <state id="a">
+                        <onentry>
+                            <send target="#_internal" event="word.said">
+                                <content expr="said"/>
+                            </send>
+                        </onentry>
+                        <transition event="word.said" target="b">{read}</transition>
+                    </state>
+                    <final id="b"/>
+                </scxml>"##
+            )
+        };
+        let sent = fixture_text("formal_properties", &document(""));
+        let written = write(&sent, "doc.scxml", Options::default()).expect("a model");
+        assert_eq!(
+            written
+                .tables
+                .one_values
+                .get("word.said")
+                .map(Held::snowcat),
+            Some(static_terms::TEXT_TYPE.to_string())
+        );
+        assert!(!written.tables.payloads.contains_key("word.said"));
+        let read = SCXMLParser::new().parse_file_text(
+            &document(r#"<assign location="heard" expr="_event.data"/>"#),
+            &fixture_path("formal_properties"),
+        );
+        let refused = format!("{read:?}");
+        assert!(
+            read.is_err() && refused.contains("no payload is in scope"),
+            "{refused}"
+        );
+    }
+
     /// docs/adr/0214, D2: a `targetexpr` takes the send to the value of its
     /// `sce:targets` the text it computes is, as the same value written as a
     /// `target` would: an output to `#_parent`, the internal queue for
