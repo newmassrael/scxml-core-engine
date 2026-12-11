@@ -268,23 +268,39 @@ Refines == Service!Spec
 EntryRecords == [pos : 1..MaxPos, s : Sess, n : 1..MaxInput, at : 1..2]
 Transactions == [p : Procs, s : Sess, n : 1..MaxInput, pos : 1..MaxPos, f : 1..2, at : 1..2]
 
-\* Each variable a value of its type. Its conjuncts give every variable a value (x \in S), so
-\* Apalache starts the step from the invariant itself.
+\* Each variable a value of its type, each named so that a proof can cite it and proves it alone
+\* (docs/adr/0221, D2). Its conjuncts give every variable a value (x \in S), so Apalache starts the
+\* step from the invariant itself.
+FenceTyped == fence \in [Sess -> 0..2]
+HoldTyped == hold \in [Procs -> [Sess -> 0..2]]
+MemTyped == mem \in [Procs -> [Sess -> 0..MaxInput]]
+StTyped == st \in [Sess -> 0..MaxInput]
+LogTyped == log \in SUBSET EntryRecords
+OpenTyped == open \in SUBSET Transactions
+NextposTyped == nextpos \in 1..(MaxPos + 1)
+ClockTyped == clock \in [Procs -> 1..2]
+PendTyped == pend \in SUBSET EntryRecords
+CursorTyped == cursor \in 0..MaxPos
+AppliedTyped == applied \in [Sess \X (1..MaxInput) -> 0..2]
+StagedTyped == staged \in 0..MaxPos
+AskedTyped == asked \in SUBSET {[r |-> q, held |-> AsOf(q)] : q \in 1..MaxPos}
+CrashesTyped == crashes \in 0..MaxCrash
+
 JournalTypeOK ==
-    /\ fence \in [Sess -> 0..2]
-    /\ hold \in [Procs -> [Sess -> 0..2]]
-    /\ mem \in [Procs -> [Sess -> 0..MaxInput]]
-    /\ st \in [Sess -> 0..MaxInput]
-    /\ log \in SUBSET EntryRecords
-    /\ open \in SUBSET Transactions
-    /\ nextpos \in 1..(MaxPos + 1)
-    /\ clock \in [Procs -> 1..2]
-    /\ pend \in SUBSET EntryRecords
-    /\ cursor \in 0..MaxPos
-    /\ applied \in [Sess \X (1..MaxInput) -> 0..2]
-    /\ staged \in 0..MaxPos
-    /\ asked \in SUBSET {[r |-> q, held |-> AsOf(q)] : q \in 1..MaxPos}
-    /\ crashes \in 0..MaxCrash
+    /\ FenceTyped
+    /\ HoldTyped
+    /\ MemTyped
+    /\ StTyped
+    /\ LogTyped
+    /\ OpenTyped
+    /\ NextposTyped
+    /\ ClockTyped
+    /\ PendTyped
+    /\ CursorTyped
+    /\ AppliedTyped
+    /\ StagedTyped
+    /\ AskedTyped
+    /\ CrashesTyped
 
 \* The parts of the invariant, each named so that a proof can cite it (docs/adr/0179). Nothing waits to
 \* be written apart from what it belongs with.
@@ -300,12 +316,13 @@ PositionsOnce ==
     /\ \A e, d \in log : e.pos = d.pos => e = d
     /\ \A t \in open : \A e \in log : t.pos # e.pos
 
-\* The lease: one holder of the fence, which has the state its write continues.
-LeaseHeld ==
-    \A s \in Sess :
-        /\ \A p \in Procs : hold[p][s] <= fence[s]
-        /\ \A p, q \in Procs : (hold[p][s] # 0 /\ hold[p][s] = hold[q][s]) => p = q
-        /\ \A p \in Procs : (hold[p][s] # 0 /\ hold[p][s] = fence[s]) => mem[p][s] = st[s]
+\* The lease of a session: one holder of the fence, which has the state its write continues. Each is
+\* a fact of one session, which a proof proves at a session of its own (docs/adr/0221, D1).
+FenceAbove(s) == \A p \in Procs : hold[p][s] <= fence[s]
+
+OneHolder(s) == \A p, q \in Procs : (hold[p][s] # 0 /\ hold[p][s] = hold[q][s]) => p = q
+
+HolderHasState(s) == \A p \in Procs : (hold[p][s] # 0 /\ hold[p][s] = fence[s]) => mem[p][s] = st[s]
 
 OpenFenced ==
     /\ \A t \in open : t.f <= fence[t.s]
@@ -334,7 +351,6 @@ FollowerInductive ==
     /\ NoneWaiting
     /\ PositionsBelowNext
     /\ PositionsOnce
-    /\ LeaseHeld
     /\ OpenFenced
     /\ OneOpenPerHolder
     /\ EntriesWritten
@@ -344,5 +360,6 @@ FollowerInductive ==
     /\ AppliedByCursor
     /\ AppliedOnlyLogged
     /\ AskedBelow
+    /\ \A s \in Sess : FenceAbove(s) /\ OneHolder(s) /\ HolderHasState(s)
 
 =============================================================================
