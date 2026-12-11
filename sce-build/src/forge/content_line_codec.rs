@@ -20,9 +20,12 @@
 // (`forge::cbor_codec`): a codec that compiled and wrote an empty component
 // would be a wrong output, and a missing one is refused by name until then.
 
+use std::num::NonZeroU128;
+
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::generator::{ImportContext, LangCtx};
 use crate::forge::model::{CodecModel, ContentLineEntry, LineHeld, Measured, SceType};
+use crate::forge::term::Term;
 use crate::generator::Language;
 
 /// Whether `lang` generates a content-line codec — the one answer the
@@ -824,10 +827,11 @@ fn render_c(
 }
 
 /// The most bytes an entry's value, or a parameter's, takes on a line, before
-/// escapes and folds. A string is held to its `sce:max-size`; an enum is written
-/// as the text of a variant, so the longest of its texts (docs/adr/0015) —
-/// without it a codec whose enum has a long text would be handed a buffer too
-/// small for it, which `…_MAX_BYTES` promises never happens.
+/// escapes and folds, as a term of the limit its bound names (docs/adr/0118,
+/// D2). A string is held to its `sce:max-size`; an enum is written as the
+/// text of a variant, so the longest of its texts (docs/adr/0015) — without it
+/// a codec whose enum has a long text would be handed a buffer too small for
+/// it, which `…_MAX_BYTES` promises never happens.
 ///
 /// `longest_text` answers, for the alias of an enum the codec imports, the
 /// length in bytes of the longest text of its variants. `None` for a string
@@ -836,21 +840,26 @@ fn value_width(
     longest_text: &dyn Fn(&str) -> u64,
     entry: &ContentLineEntry,
     measured: Measured,
-) -> Option<u64> {
+) -> Option<Term> {
     match entry.present_type() {
-        SceType::Enum(r) => Some(longest_text(&r.alias)),
-        _ => measure(entry, LineHeld::Text, measured).map(u64::from),
+        SceType::Enum(r) => Some(Term::constant(u128::from(longest_text(&r.alias)))),
+        _ => measure(entry, LineHeld::Text, measured),
     }
 }
 
-/// What `held` of `entry` is measured at: its bound, or what this node holds of
-/// it (docs/adr/0077 §7). `None` where there is nothing to measure it at.
-fn measure(entry: &ContentLineEntry, held: LineHeld, measured: Measured) -> Option<u32> {
+/// What `held` of `entry` is measured at, as a term of the limit its bound
+/// names: its bound, or what this node holds of it (docs/adr/0077 §7). `None`
+/// where there is nothing to measure it at.
+fn measure(entry: &ContentLineEntry, held: LineHeld, measured: Measured) -> Option<Term> {
     match measured {
-        Measured::Bound => entry.bound(held),
-        Measured::Held => entry.storage(held),
+        Measured::Bound => entry.bound_term(held),
+        Measured::Held => entry.storage_term(held),
     }
 }
+
+/// A cut is counted for each 70 octets of a logical line, and once more
+/// ([`max_encoded_bytes_with`]).
+const FOLD_OCTETS: NonZeroU128 = NonZeroU128::new(70).expect("70 is not 0");
 
 /// The most bytes `m` encodes to, folds and escapes included: a bound a C11
 /// caller sizes an `encode_to_buf` buffer by. Every entry present at its
@@ -870,57 +879,81 @@ fn measure(entry: &ContentLineEntry, held: LineHeld, measured: Measured) -> Opti
 /// an entry has nothing to measure it at: at the bound, one the protocol bounds
 /// by nothing ([`ContentLineEntry::unbounded`]), and held, one the deployment
 /// gives no capacity besides; a caller that needs a number refuses the codec by
-/// that entry.
+/// that entry. It is the value of [`max_encoded_term_with`] at this build's
+/// limits, held at 2^64 - 1 past it.
 pub(crate) fn max_encoded_bytes_with(
     m: &CodecModel,
     longest_text: &dyn Fn(&str) -> u64,
     measured: Measured,
 ) -> Option<u64> {
+    max_encoded_term_with(m, longest_text, measured)
+        .map(|term| crate::forge::codec_size::frame_bytes(&term))
+}
+
+/// [`max_encoded_bytes_with`] as a term of the limits the entries' bounds name
+/// (docs/adr/0118, D2): a capacity the deployment gives is its number, and a
+/// bound that names a limit is that limit.
+pub(crate) fn max_encoded_term_with(
+    m: &CodecModel,
+    longest_text: &dyn Fn(&str) -> u64,
+    measured: Measured,
+) -> Option<Term> {
     let Some(model) = m.content_line.as_ref() else {
-        return Some(0);
+        return Some(Term::zero());
     };
-    let component = model.component.len() as u64;
+    let component = model.component.len() as u128;
     // `BEGIN:` + component + CRLF, `END:` + component + CRLF.
-    let mut total = 2 * component + 6 + 4 + 4;
+    let mut total = Term::constant(2 * component + 6 + 4 + 4);
     for entry in model.entries.iter().filter(|e| e.param.is_none()) {
-        let mut logical = entry.property.len() as u64;
+        let mut logical = Term::constant(entry.property.len() as u128);
         for param in model
             .entries
             .iter()
             .filter(|p| p.param.is_some() && p.property.eq_ignore_ascii_case(&entry.property))
         {
             // `;` + name + `=` + the quotes + the value.
-            let name = param.param.as_deref().map_or(0, str::len) as u64;
-            logical += 1 + name + 1 + 2 + value_width(longest_text, param, measured)?;
+            let name = param.param.as_deref().map_or(0, str::len) as u128;
+            logical = logical
+                .plus(&Term::constant(1 + name + 1 + 2))
+                .plus(&value_width(longest_text, param, measured)?);
         }
+        // `:` and the value.
         let value = match entry.present_type() {
             // An enum's text is letters, digits and hyphens: nothing is escaped.
-            SceType::Enum(_) => value_width(longest_text, entry, measured)?,
+            SceType::Enum(_) => {
+                Term::constant(1).plus(&value_width(longest_text, entry, measured)?)
+            }
             SceType::String => {
                 // A line that holds a list carries every value at its largest and
                 // a separator between each (docs/adr/0014); the separator is not
-                // escaped, so it counts as one octet.
+                // escaped, so it counts as one octet. With the colon, `v` values
+                // of `w` octets each and `v - 1` separators are `v * (w + 1)`.
                 let values = if entry.separator.is_some() {
-                    u64::from(measure(entry, LineHeld::Values, measured)?)
+                    measure(entry, LineHeld::Values, measured)?
                 } else {
-                    1
+                    Term::constant(1)
                 };
-                value_width(longest_text, entry, measured)?
-                    * if entry.text { 2 } else { 1 }
-                    * values
-                    + (values - 1)
+                let escaped = value_width(longest_text, entry, measured)?
+                    .times(&Term::constant(if entry.text { 2 } else { 1 }));
+                values.times(&escaped.plus(&Term::constant(1)))
             }
-            SceType::Bool => 5,
-            _ => 20,
+            SceType::Bool => Term::constant(1 + 5),
+            _ => Term::constant(1 + 20),
         };
-        logical += 1 + value;
-        let physical = logical + 2 + 3 * (logical / 70 + 1);
+        logical = logical.plus(&value);
+        // CRLF, and a cut (CRLF and a space) once for each 70 octets of the
+        // logical line and once more: `floor(logical / 70) + 1`, which is
+        // `ceil((logical + 1) / 70)`.
+        let cuts = logical.plus(&Term::constant(1)).ceil_div(FOLD_OCTETS);
+        let physical = logical
+            .plus(&Term::constant(2))
+            .plus(&Term::constant(3).times(&cuts));
         let lines = if entry.repeated {
-            u64::from(measure(entry, LineHeld::Lines, measured)?)
+            measure(entry, LineHeld::Lines, measured)?
         } else {
-            1
+            Term::constant(1)
         };
-        total += physical * lines;
+        total = total.plus(&physical.times(&lines));
     }
     Some(total)
 }

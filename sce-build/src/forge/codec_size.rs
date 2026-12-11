@@ -43,6 +43,12 @@
 //! An optional field (`sce:present-if`, `optional<T>`) counts at its full width:
 //! the bound is of the largest frame, the one with every optional present.
 //!
+//! The size is computed as a term of the limits its bounds name
+//! ([`largest_encoded_term`], docs/adr/0118 D2, in the one algebra of
+//! [`crate::forge::term`]): a bound written `name=N` is the limit `name`,
+//! and the number every function here answers is the term's value at the
+//! build's limits, held at the largest `u64` past it ([`frame_bytes`]).
+//!
 //! The module is pure. The file graph that resolves a codec's imports is read
 //! by the caller (`validate_broadcast_log_cross_refs`), which hands over a
 //! [`SizedCodec`] with every import it could read already resolved.
@@ -53,6 +59,7 @@ use std::fmt;
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, ForgeKind, FrameBound, Measured, SceType,
 };
+use crate::forge::term::Term;
 
 /// A codec document together with what each of its imports resolved to, so that
 /// its size can be judged without touching a file.
@@ -201,33 +208,60 @@ impl Measure {
     };
 
     /// What `field`, a byte string, a text or a list of the codec whose fields
-    /// are `fields`, is counted at: its bound, or what a storing form holds of
-    /// it. `None` where nothing states it.
-    fn of(self, field: &CodecField, fields: &[CodecField]) -> Option<u64> {
+    /// are `fields`, is counted at, as a term of the limit its bound names: its
+    /// bound, or what a storing form holds of it. `None` where nothing states
+    /// it.
+    fn of(self, field: &CodecField, fields: &[CodecField]) -> Option<Term> {
         match self.held {
-            Measured::Bound => field.bound(fields),
-            Measured::Held => field.storage_held(fields).map(u64::from),
+            Measured::Bound => field.bound_term(fields),
+            Measured::Held => field.storage_term(fields),
         }
     }
 }
 
+/// The number a frame's term is at the build's limits: its value, held at the
+/// largest `u64` past it, so that an absurd declaration keeps a bound and
+/// never a wrapped, smaller one. Every atom of a frame's term has its number
+/// at this build.
+pub(crate) fn frame_bytes(term: &Term) -> u64 {
+    term.at_build()
+        .map_or(u64::MAX, |bytes| u64::try_from(bytes).unwrap_or(u64::MAX))
+}
+
 /// The most bytes any value of `codec` encodes to, or why there is no such
-/// number: its largest frame as the language bounds it ([`Measure::LANGUAGE`]).
-/// Saturating arithmetic keeps an absurd declaration a bound (the largest
-/// `u64`) and never a wrapped, smaller one.
+/// number: its largest frame as the language bounds it ([`Measure::LANGUAGE`]),
+/// the value of [`largest_encoded_term`] at the build's limits.
 pub fn largest_encoded_bytes(codec: &SizedCodec) -> Result<u64, Unbounded> {
     largest_frame_bytes(codec, Measure::LANGUAGE)
 }
 
-/// The largest frame of `codec` counted for `measure`, or why it has none.
+/// The largest frame of `codec` counted for `measure`, or why it has none:
+/// the value of [`largest_frame_term`] at the build's limits.
 pub fn largest_frame_bytes(codec: &SizedCodec, measure: Measure) -> Result<u64, Unbounded> {
+    largest_frame_term(codec, measure).map(|term| frame_bytes(&term))
+}
+
+/// The largest frame of `codec` as the language bounds it, as a term of the
+/// limits its bounds and the bounds of every codec it holds name
+/// (docs/adr/0118, D2): a bound written `name=N` is the limit `name`, every
+/// other a number. Its value at the build's limits is
+/// [`largest_encoded_bytes`], and at any other setting of them the frame the
+/// build computes under that setting. Refused with the reasons
+/// [`largest_encoded_bytes`] gives.
+pub fn largest_encoded_term(codec: &SizedCodec) -> Result<Term, Unbounded> {
+    largest_frame_term(codec, Measure::LANGUAGE)
+}
+
+/// The largest frame of `codec` counted for `measure`, as a term of the
+/// limits its bounds name ([`largest_encoded_term`]), or why it has none.
+pub fn largest_frame_term(codec: &SizedCodec, measure: Measure) -> Result<Term, Unbounded> {
     match codec.model.encoding {
         CodecEncoding::Positional => {
-            largest_frame_bytes_with(&codec.model, measure, &mut |alias: &str| match codec
+            largest_frame_term_with(&codec.model, measure, &mut |alias: &str| match codec
                 .imports
                 .get(alias)
             {
-                Some(SizedImport::Codec(body)) => Some(largest_frame_bytes(body, measure)),
+                Some(SizedImport::Codec(body)) => Some(largest_frame_term(body, measure)),
                 _ => None,
             })
         }
@@ -251,7 +285,7 @@ pub fn largest_frame_bytes(codec: &SizedCodec, measure: Measure) -> Result<u64, 
 /// (docs/adr/0101, section 1.3). A size past 2^64 - 1 bytes, which a compile of
 /// the codec refuses (`validation/encoded-size-overflow`), is held at the
 /// largest `u64`, as every size this pass computes is.
-fn cbor_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unbounded> {
+fn cbor_codec(codec: &SizedCodec, measured: Measured) -> Result<Term, Unbounded> {
     use crate::forge::value_type::SizeError;
     let m = &codec.model;
     let unresolved = |site: String, why: SizeError| match why {
@@ -280,9 +314,10 @@ fn cbor_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unbounded> 
             }
         }
     }
-    match crate::forge::cbor_codec::max_encoded_bytes(m, measured, &codec.scope) {
-        Ok(bytes) => Ok(bytes),
-        Err(why) => unresolved(format!("codec '{}'", m.name), why).map_or(Ok(u64::MAX), Err),
+    match crate::forge::cbor_codec::max_encoded_term(m, measured, &codec.scope) {
+        Ok(term) => Ok(term),
+        Err(why) => unresolved(format!("codec '{}'", m.name), why)
+            .map_or(Ok(Term::constant(u128::from(u64::MAX))), Err),
     }
 }
 
@@ -291,7 +326,7 @@ fn cbor_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unbounded> 
 /// arithmetic counts it at (`measured`: its bounds, or what a storing form
 /// holds of it; [`crate::forge::model::ContentLineEntry::uncounted`]) and
 /// every enum it imports resolves.
-fn content_line_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unbounded> {
+fn content_line_codec(codec: &SizedCodec, measured: Measured) -> Result<Term, Unbounded> {
     let Some(component) = codec.model.content_line.as_ref() else {
         return Err(Unbounded::NoWireForm(
             "the codec is written as content lines and declares no component".to_string(),
@@ -320,7 +355,7 @@ fn content_line_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unb
         Some(SizedImport::Enum { longest_text }) => *longest_text,
         _ => 0,
     };
-    Ok(crate::forge::content_line_codec::max_encoded_bytes_with(
+    Ok(crate::forge::content_line_codec::max_encoded_term_with(
         &codec.model,
         &longest_text,
         measured,
@@ -332,6 +367,10 @@ fn content_line_codec(codec: &SizedCodec, measured: Measured) -> Result<u64, Unb
 /// that imports it: the frame, why it has none, or `None` where the alias names
 /// no codec the build could read ([`held_bytes`]).
 pub type HeldFrames<'a> = dyn FnMut(&str) -> Option<Result<u64, Unbounded>> + 'a;
+
+/// [`HeldFrames`] of terms: what a codec reads of the largest frame of a codec
+/// it holds, as a term of the limits that codec's bounds name.
+pub type HeldTerms<'a> = dyn FnMut(&str) -> Option<Result<Term, Unbounded>> + 'a;
 
 /// The largest frame of `m`, a codec of byte-positioned fields
 /// (`CodecEncoding::Positional`), counted for `measure`: its fields in wire
@@ -346,6 +385,21 @@ pub fn largest_frame_bytes_with(
     measure: Measure,
     held: &mut HeldFrames<'_>,
 ) -> Result<u64, Unbounded> {
+    largest_frame_term_with(m, measure, &mut |alias: &str| {
+        held(alias).map(|frame| frame.map(|bytes| Term::constant(u128::from(bytes))))
+    })
+    .map(|term| frame_bytes(&term))
+}
+
+/// [`largest_frame_bytes_with`] as a term of the limits the bounds of `m`
+/// and of each codec it holds name: `held` answers the term of each codec it
+/// holds. The one formula: [`largest_frame_bytes_with`] is its value at the
+/// build's limits.
+pub fn largest_frame_term_with(
+    m: &CodecModel,
+    measure: Measure,
+    held: &mut HeldTerms<'_>,
+) -> Result<Term, Unbounded> {
     let mut total = if m.positional_layout_is_valid() {
         positional_fields(m, measure)?
     } else {
@@ -353,19 +407,19 @@ pub fn largest_frame_bytes_with(
     };
     if let Some(variant) = &m.variant {
         // Exactly one arm is written, so the codec is bounded by its largest.
-        let mut widest = 0u64;
+        let mut widest = Term::zero();
         for arm in &variant.arms {
             let site = format!("the variant arm for tag value {}", arm.value);
-            widest = widest.max(held_bytes(&site, &arm.body_alias, held(&arm.body_alias))?);
+            widest = widest.max(&held_bytes(&site, &arm.body_alias, held(&arm.body_alias))?);
         }
         if let Some(arm) = &variant.default_arm {
-            widest = widest.max(held_bytes(
+            widest = widest.max(&held_bytes(
                 "the default variant arm",
                 &arm.body_alias,
                 held(&arm.body_alias),
             )?);
         }
-        total = total.saturating_add(widest);
+        total = total.plus(&widest);
     }
     Ok(total)
 }
@@ -373,18 +427,18 @@ pub fn largest_frame_bytes_with(
 /// The positional encode: the fixed bytes up to the end of the last fixed
 /// field's word, a byte no field holds among them (docs/adr/0095 §2), then the
 /// payload.
-fn positional_fields(m: &CodecModel, measure: Measure) -> Result<u64, Unbounded> {
-    let mut written = u64::from(crate::forge::bit_layout::fixed_end(
+fn positional_fields(m: &CodecModel, measure: Measure) -> Result<Term, Unbounded> {
+    let mut written = Term::constant(u128::from(crate::forge::bit_layout::fixed_end(
         &m.fields,
         m.default_endian,
-    ));
+    )));
     for field in m.fields.iter().filter(|f| f.is_variable_length()) {
         // A codec with a `sce:dma-burst-align` field zero-fills up to the offset
         // of each payload before writing it.
         if m.has_dma_aligned_fields() {
-            written = written.max(u64::from(field.byte_offset));
+            written = written.max(&Term::constant(u128::from(field.byte_offset)));
         }
-        written = written.saturating_add(payload_bytes(field, &m.fields, measure)?);
+        written = written.plus(&payload_bytes(field, &m.fields, measure)?);
     }
     Ok(written)
 }
@@ -395,17 +449,19 @@ fn positional_fields(m: &CodecModel, measure: Measure) -> Result<u64, Unbounded>
 fn streamed_fields(
     m: &CodecModel,
     measure: Measure,
-    held: &mut HeldFrames<'_>,
-) -> Result<u64, Unbounded> {
-    let mut total = 0u64;
+    held: &mut HeldTerms<'_>,
+) -> Result<Term, Unbounded> {
+    let mut total = Term::zero();
     for field in &m.fields {
         let site = format!("field '{}'", field.id);
         let bytes = match &field.bit_size {
-            BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),
+            BitSize::Fixed { bits } => Term::constant(u128::from(bits.div_ceil(8))),
             BitSize::Tail | BitSize::LengthRef { .. } => payload_bytes(field, &m.fields, measure)?,
-            BitSize::Vle { width_bits } => u64::from(measure.side.vle_bytes(*width_bits)),
+            BitSize::Vle { width_bits } => {
+                Term::constant(u128::from(measure.side.vle_bytes(*width_bits)))
+            }
             BitSize::QuicVarint { width_bits } => {
-                u64::from(measure.side.quic_varint_bytes(*width_bits))
+                Term::constant(u128::from(measure.side.quic_varint_bytes(*width_bits)))
             }
             BitSize::Repeat { .. } => {
                 let count = measure
@@ -415,7 +471,7 @@ fn streamed_fields(
                         declaration: "max-count",
                     })?;
                 let alias = field.repeat_body_alias.as_deref().unwrap_or_default();
-                held_bytes(&site, alias, held(alias))?.saturating_mul(count)
+                held_bytes(&site, alias, held(alias))?.times(&count)
             }
             BitSize::TlvChain { .. } => {
                 let depth = measure
@@ -425,14 +481,14 @@ fn streamed_fields(
                         declaration: "max-depth",
                     })?;
                 let alias = field.tlv_chain_body_alias.as_deref().unwrap_or_default();
-                held_bytes(&site, alias, held(alias))?.saturating_mul(depth)
+                held_bytes(&site, alias, held(alias))?.times(&depth)
             }
             BitSize::Embed => {
                 let alias = field.embed_body_alias.as_deref().unwrap_or_default();
                 held_bytes(&site, alias, held(alias))?
             }
         };
-        total = total.saturating_add(bytes);
+        total = total.plus(&bytes);
     }
     Ok(total)
 }
@@ -445,7 +501,7 @@ fn payload_bytes(
     field: &CodecField,
     fields: &[CodecField],
     measure: Measure,
-) -> Result<u64, Unbounded> {
+) -> Result<Term, Unbounded> {
     let subject = || {
         format!(
             "field '{}' (sce:bit-size=\"{}\")",
@@ -539,11 +595,11 @@ pub fn largest_frame_bytes_at_build(
 /// another ([`largest_frame_bytes_with`]) and the bound of a length that counts
 /// a body (`codec_totality`, docs/adr/0065 §6 R9) both answer through it, so the
 /// two name an unbounded body with one sentence.
-pub fn held_bytes(
+pub fn held_bytes<T>(
     site: &str,
     alias: &str,
-    held: Option<Result<u64, Unbounded>>,
-) -> Result<u64, Unbounded> {
+    held: Option<Result<T, Unbounded>>,
+) -> Result<T, Unbounded> {
     match held {
         Some(Ok(bytes)) => Ok(bytes),
         Some(Err(inner)) => Err(Unbounded::Within {
@@ -1852,5 +1908,188 @@ mod tests {
             }
             other => panic!("expected Within, got {other:?}"),
         }
+    }
+
+    // --- The term of the limits a codec's bounds name (docs/adr/0118, D2) ---
+
+    /// The names of the limits `term` reads.
+    fn limit_names(term: &Term) -> std::collections::BTreeSet<&str> {
+        term.atoms()
+            .into_iter()
+            .filter_map(|atom| match atom {
+                crate::forge::term::Atom::Limit { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The value of `term` where each limit `at` names has the number it gives,
+    /// every other atom its value at this build.
+    fn value_at(term: &Term, at: &BTreeMap<String, u64>) -> Option<u64> {
+        term.value(&|atom| match atom {
+            crate::forge::term::Atom::Limit { name, value } => {
+                Some(u128::from(at.get(name).copied().unwrap_or(*value)))
+            }
+            _ => atom.at_build(),
+        })
+        .and_then(|bytes| u64::try_from(bytes).ok())
+    }
+
+    /// The term of the codec `build` reads with no limit given, held to the
+    /// sizes the build computes: its value is the largest frame as written, it
+    /// names exactly the limits of `moved`, and its value where each of them
+    /// has its number there is the largest frame `build` reads under that
+    /// setting.
+    fn term_follows(build: &dyn Fn() -> SizedCodec, moved: &[(&str, u32)]) -> Term {
+        let term = {
+            let _as_written = crate::limits::scope(&crate::limits::Limits::none());
+            let codec = build();
+            let term = largest_encoded_term(&codec).expect("the codec has a bound");
+            assert_eq!(
+                largest_encoded_bytes(&codec),
+                Ok(frame_bytes(&term)),
+                "{term} as written"
+            );
+            term
+        };
+        let mut given = crate::limits::Limits::none();
+        let mut at = BTreeMap::new();
+        for (name, value) in moved {
+            given = given.with(name, *value).expect("a limit");
+            at.insert(name.to_string(), u64::from(*value));
+        }
+        assert_eq!(
+            limit_names(&term),
+            at.keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            "the limits {term} names"
+        );
+        let _moved = crate::limits::scope(&given);
+        assert_eq!(
+            largest_encoded_bytes(&build()).ok(),
+            value_at(&term, &at),
+            "{term} at {at:?}"
+        );
+        term
+    }
+
+    /// A payload whose `sce:max-size` names a limit, its length carried by a
+    /// `uint8`: the least of the limit and the 255 the carrier can say. Turns
+    /// red if the bound is counted at its number and not at the limit, or the
+    /// carrier's 255 is lost from the term.
+    #[test]
+    fn a_named_payload_is_the_least_of_its_limit_and_its_carrier() {
+        let build = || {
+            sized(
+                &positional_xml(
+                    "",
+                    r#"<sce:field id="msg" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="len" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="payload_max=32"/>"#,
+                ),
+                Vec::new(),
+            )
+        };
+        // msg (1) + len (1) + the payload: 32 as written, 100 moved below the
+        // carrier's 255, and the carrier's 255 moved past it.
+        let term = term_follows(&build, &[("payload_max", 100)]);
+        assert_eq!(term.at_build(), Some(34));
+        assert_eq!(term.to_string(), "2 + min(255, payload_max)");
+        term_follows(&build, &[("payload_max", 300)]);
+        let past = BTreeMap::from([("payload_max".to_string(), 300)]);
+        assert_eq!(value_at(&term, &past), Some(257));
+    }
+
+    /// A list's `max-count` that names a limit is a factor of the frame, and a
+    /// limit a held codec's bound names is a term of the codec that holds it.
+    #[test]
+    fn a_named_count_and_a_held_codecs_limit_are_terms_of_the_frame() {
+        let repeated = || {
+            sized(
+                &positional_xml(
+                    r#"<sce:import src="elem.scxml" kind="codec" as="elem"/>"#,
+                    r#"<sce:field id="num_frags" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="frags" type="elem" sce:byte="1" count="num_frags"
+                max-count="frags=32"/>"#,
+                ),
+                vec![("elem", uint16_body())],
+            )
+        };
+        // num_frags (1) + 2 bytes for each entry, at most 255 by its count.
+        let term = term_follows(&repeated, &[("frags", 100)]);
+        assert_eq!(term.at_build(), Some(65));
+        term_follows(&repeated, &[("frags", 1000)]);
+        let embedding = || {
+            sized(
+                &positional_xml(
+                    r#"<sce:import src="locator.scxml" kind="codec" as="locator_codec"/>"#,
+                    r#"<sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="locator" type="locator_codec" sce:byte="1"/>"#,
+                ),
+                vec![(
+                    "locator_codec",
+                    body(&locator_xml(r#"sce:max-size="locator=128""#)),
+                )],
+            )
+        };
+        // tag (1) + the locator's VLE (9) + its string: 138 as written.
+        let term = term_follows(&embedding, &[("locator", 1000)]);
+        assert_eq!(term.at_build(), Some(138));
+    }
+
+    /// A CBOR text's bound and a list's that name limits: each is counted with
+    /// the head its number takes, which grows a byte at 24 and two at 256.
+    /// Turns red if a head is counted at the number the build gives the limit.
+    #[test]
+    fn a_cbor_map_is_a_term_of_its_entries_limits() {
+        let build = || {
+            sized(
+                &codec_xml(
+                    CBOR_ATTRS,
+                    "",
+                    r#"    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="source" sce:type="string[src_max=20]" sce:key="1" sce:direction="out"/>
+    <data id="items" sce:type="list&lt;uint16&gt;[items=3]" sce:key="2" sce:direction="out"/>"#,
+                ),
+                Vec::new(),
+            )
+        };
+        // The map head (1), then key + value per entry:
+        //   source (key 1)  1 + head(20) (1) + 20  = 22
+        //   items  (key 2)  1 + head(3) (1) + 3 * 3 = 11
+        // 1 + 22 + 11 = 34. At src_max = 300 and items = 30:
+        //   source 1 + 3 + 300 = 304; items 1 + 2 + 90 = 93; 1 + 304 + 93 = 398.
+        let term = term_follows(&build, &[("src_max", 300), ("items", 30)]);
+        assert_eq!(term.at_build(), Some(34));
+        let moved = BTreeMap::from([("src_max".to_string(), 300), ("items".to_string(), 30)]);
+        assert_eq!(value_at(&term, &moved), Some(398));
+    }
+
+    /// A content line's text whose bound names a limit is cut once more for
+    /// each 70 octets the limit adds to its line. Turns red if the cuts are
+    /// counted at the number the build gives the limit.
+    #[test]
+    fn a_content_line_is_folded_by_the_term_of_its_limit() {
+        let build = || {
+            sized(
+                &codec_xml(
+                    CONTENT_LINE_ATTRS,
+                    "",
+                    r#"    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="uid" sce:type="string" sce:property="UID" sce:max-size="uid_max=8"/>
+    <data id="seq" sce:type="optional&lt;uint16&gt;" sce:property="SEQUENCE"/>"#,
+                ),
+                Vec::new(),
+            )
+        };
+        // 77 as written (the test of the component above). At 200, UID's
+        // logical line is 3 + 1 + 200 = 204, cut three times: 204 + 2 + 3 * 3
+        // = 215, and 26 + 215 + 34 = 275.
+        let term = term_follows(&build, &[("uid_max", 200)]);
+        assert_eq!(term.at_build(), Some(77));
+        let moved = BTreeMap::from([("uid_max".to_string(), 200)]);
+        assert_eq!(value_at(&term, &moved), Some(275));
     }
 }

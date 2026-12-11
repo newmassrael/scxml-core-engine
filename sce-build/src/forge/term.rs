@@ -74,8 +74,10 @@ pub enum Atom {
         value: u64,
     },
     /// The length of the collection `of` names: a parameter, or an expression
-    /// whose length the term is written over. `bound` is the most it holds at
-    /// this build, `None` where nothing states one; `limit` names the limit
+    /// whose length the term is written over; or the length of the largest
+    /// encoding of a value of the type `of`, a member of an inductive
+    /// document, which no operation of the term writes (docs/adr/0164, D4).
+    /// `bound` is the most it holds at this build, `None` where nothing states one; `limit` names the limit
     /// the bound is, where it is one; `over` the expression of a generic's
     /// bound parameters the bound is written as (docs/adr/0192, D1), where it
     /// is one, which has no value until an instance gives each parameter its

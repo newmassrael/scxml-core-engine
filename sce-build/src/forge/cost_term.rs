@@ -776,15 +776,7 @@ impl Slot for Option<Bound> {
 /// and no bound at all are a length of `of` with no value.
 fn fixed_length(of: &str, bound: Option<&Bound>) -> Term {
     match bound.filter(|bound| bound.expr.is_none() && bound.open.is_none()) {
-        Some(Bound {
-            max,
-            limit: Some(name),
-            ..
-        }) => Term::atom(Atom::Limit {
-            name: name.clone(),
-            value: u64::from(*max),
-        }),
-        Some(bound) => Term::constant(u128::from(bound.max)),
+        Some(bound) => bound.term(),
         None => Term::atom(over_parameters(of, bound)),
     }
 }

@@ -22,8 +22,10 @@ use crate::forge::generator::{
     rust_storage_trait, ImportContext, LangCtx, ORIGIN_PARAM, OWNED_IN_ORIGIN_FN,
 };
 use crate::forge::model::{CborEntry, CodecModel, Measured, SceType};
+use crate::forge::term::Term;
 use crate::forge::value_type::{
-    cbor_head_len, codec_cbor_max_len, Composition, SizeError, TypeEnv, TypeScope, ValueType,
+    bytes_at_build, cbor_head_len, codec_cbor_max_len, codec_cbor_max_term, Composition, SizeError,
+    TypeEnv, TypeScope, ValueType,
 };
 
 // ⚠ An entry's `name` is the backend's field identifier
@@ -1150,20 +1152,32 @@ pub(crate) fn max_encoded_bytes(
     measured: Measured,
     env: &dyn TypeEnv,
 ) -> Result<u64, SizeError> {
-    let mut total = cbor_head_len(m.cbor_entries.len() as u64);
+    bytes_at_build(&max_encoded_term(m, measured, env)?)
+}
+
+/// [`max_encoded_bytes`] as a term of the limits the entries' bounds name
+/// (docs/adr/0118, D2): a text or a byte string this node holds at the
+/// capacity the deployment gives it is that number, and every other entry the
+/// term of its present type's length ([`codec_cbor_max_term`]). Its value at
+/// this build's limits is [`max_encoded_bytes`]; a sum past 2^64 - 1 there is
+/// refused where it is formed.
+pub(crate) fn max_encoded_term(
+    m: &CodecModel,
+    measured: Measured,
+    env: &dyn TypeEnv,
+) -> Result<Term, SizeError> {
+    let mut total = Term::constant(u128::from(cbor_head_len(m.cbor_entries.len() as u64)));
     for e in &m.cbor_entries {
-        let key = cbor_head_len(u64::from(e.key));
-        let value = match (measured, e.storage_bytes()) {
-            (Measured::Held, Some(held)) => {
-                let n = u64::from(held);
-                cbor_head_len(n) + n
+        let key = Term::constant(u128::from(cbor_head_len(u64::from(e.key))));
+        let value = match (measured, e.capacity, e.text_bound()) {
+            (Measured::Held, Some(capacity), Some(_)) => {
+                let n = u64::from(capacity);
+                Term::constant(u128::from(cbor_head_len(n) + n))
             }
-            _ => codec_cbor_max_len(e.present_type(), env)?,
+            _ => codec_cbor_max_term(e.present_type(), env)?,
         };
-        total = total
-            .checked_add(key)
-            .and_then(|sum| sum.checked_add(value))
-            .ok_or(SizeError::Overflow)?;
+        total = total.plus(&key).plus(&value);
+        bytes_at_build(&total)?;
     }
     Ok(total)
 }

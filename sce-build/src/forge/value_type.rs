@@ -97,6 +97,7 @@ use serde::Serialize;
 
 use crate::forge::bound_expr::{BoundExpr, ExprRefusal};
 use crate::forge::model::{EntryType, SceType};
+use crate::forge::term::{Atom, Term};
 
 mod node_bound;
 
@@ -142,6 +143,18 @@ pub struct OpenBound {
 }
 
 impl Bound {
+    /// The bound as a term of the limit it names (docs/adr/0118, D2): the
+    /// limit, whose number at this build is [`Self::max`], or that number where
+    /// it names none. A bound of a generic's bound parameters or of an open
+    /// value is its number here: neither is a limit a build gives.
+    pub fn term(&self) -> Term {
+        let named = self
+            .limit
+            .as_deref()
+            .filter(|_| self.expr.is_none() && self.open.is_none());
+        Term::bound(named, u64::from(self.max))
+    }
+
     /// A bound no name carries.
     pub fn of(max: u32) -> Self {
         Self {
@@ -4175,6 +4188,38 @@ fn mul(a: u64, b: u64) -> Result<u64, SizeError> {
     a.checked_mul(b).ok_or(SizeError::Overflow)
 }
 
+/// The value of `term`, a size, at this build's limits, refused past
+/// 2^64 - 1 as [`add`] and [`mul`] refuse a sum and a product. Every atom of
+/// a size is a limit or a length with its number at this build, so the term
+/// has a value there.
+pub(crate) fn bytes_at_build(term: &Term) -> Result<u64, SizeError> {
+    term.at_build()
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(SizeError::Overflow)
+}
+
+/// `term`, once its value at this build is a size ([`bytes_at_build`]): a
+/// size past 2^64 - 1 is refused where it is formed, as a number computed part
+/// by part is.
+fn checked(term: Term) -> Result<Term, SizeError> {
+    bytes_at_build(&term).map(|_| term)
+}
+
+/// `a + b` as a term, refused past 2^64 - 1 as [`add`] is.
+fn add_terms(a: &Term, b: &Term) -> Result<Term, SizeError> {
+    checked(a.plus(b))
+}
+
+/// `a * b` as a term, refused past 2^64 - 1 as [`mul`] is.
+fn mul_terms(a: &Term, b: &Term) -> Result<Term, SizeError> {
+    checked(a.times(b))
+}
+
+/// The number `n` as a term.
+fn natural(n: u64) -> Term {
+    Term::constant(u128::from(n))
+}
+
 /// `J` or `C` of a scalar.
 fn scalar_size(t: &SceType, measure: Measure, env: &dyn TypeEnv) -> Result<u64, SizeError> {
     Ok(match (t, measure) {
@@ -4240,41 +4285,69 @@ fn scalar_size(t: &SceType, measure: Measure, env: &dyn TypeEnv) -> Result<u64, 
     })
 }
 
+/// The size of a value of `ty` at this build's limits: the value of
+/// [`size_term`] there.
 fn size(
     ty: &ValueType,
     measure: Measure,
     env: &dyn TypeEnv,
     records: &mut Vec<String>,
 ) -> Result<u64, SizeError> {
+    bytes_at_build(&size_term(ty, measure, env, records)?)
+}
+
+/// The size of a value of `ty` as a term of the limits its bounds name
+/// (docs/adr/0118, D2): a bound that names a limit is that limit, every other
+/// bound a number, and the term's value at this build's limits is the size. A
+/// size past 2^64 - 1 there is refused where it is formed, as the number
+/// computed part by part was.
+///
+/// The largest encoding of a member of an inductive document is a dynamic
+/// program over its node count (docs/adr/0164, D4), which no operation of the
+/// term writes: it is a length of the term, named by the type as written and
+/// valued at this build by that program, so the term names what it does not
+/// follow and holds no number for it that every setting of the limits shares.
+fn size_term(
+    ty: &ValueType,
+    measure: Measure,
+    env: &dyn TypeEnv,
+    records: &mut Vec<String>,
+) -> Result<Term, SizeError> {
     match ty {
-        ValueType::Scalar(t) => scalar_size(t, measure, env),
-        ValueType::Decimal(decimal) => Ok(decimal.size(measure)),
+        ValueType::Scalar(t) => scalar_size(t, measure, env).map(natural),
+        ValueType::Decimal(decimal) => Ok(natural(decimal.size(measure))),
         ValueType::Text { max } | ValueType::Bytes { max } => {
-            let b = u64::from(max.max);
+            let b = max.term();
             match measure {
-                Measure::Json => json_string_max_len(b),
-                Measure::Cbor(_) => add(cbor_head_len(b), b),
+                Measure::Json => json_string_max_term(&b),
+                Measure::Cbor(_) => add_terms(&b.cbor_head(), &b),
             }
         }
         ValueType::Optional { elem } => {
-            let inner = size(elem, measure, env, records)?;
+            let inner = size_term(elem, measure, env, records)?;
             Ok(match measure {
                 // `null`.
-                Measure::Json => inner.max(4),
+                Measure::Json => inner.max(&natural(4)),
                 // `0xf6` as a list's element. A record's field or a codec's
                 // entry left out where it is absent (docs/adr/0101, section
                 // 2.1) is counted present, which is as large: every value
                 // takes a byte at least.
-                Measure::Cbor(_) => inner.max(1),
+                Measure::Cbor(_) => inner.max(&natural(1)),
             })
         }
         ValueType::List { elem, max } => {
-            let b = u64::from(max.max);
-            let inner = size(elem, measure, env, records)?;
+            let b = max.term();
+            let inner = size_term(elem, measure, env, records)?;
+            let elements = mul_terms(&b, &inner)?;
             match measure {
-                // The brackets, the elements and a comma between each two.
-                Measure::Json => add(add(2, mul(b, inner)?)?, b.saturating_sub(1)),
-                Measure::Cbor(_) => add(cbor_head_len(b), mul(b, inner)?),
+                // The brackets, the elements and a comma between each two:
+                // `2 + b * inner + (b - 1)` for a list of at least one, and 2
+                // for one of none, written `1 + b * inner + max(b, 1)` so that
+                // the term subtracts nothing.
+                Measure::Json => {
+                    add_terms(&add_terms(&natural(1), &elements)?, &b.max(&natural(1)))
+                }
+                Measure::Cbor(_) => add_terms(&b.cbor_head(), &elements),
             }
         }
         ValueType::Record { alias } => {
@@ -4293,21 +4366,16 @@ fn size(
             let inner = env.record_scope(alias).unwrap_or(env);
             records.push(record_key);
             let n = fields.len() as u64;
-            let mut total = match measure {
+            let mut total = natural(match measure {
                 // The braces and a comma between each two members.
                 Measure::Json => 2 + n.saturating_sub(1),
                 Measure::Cbor(_) => cbor_head_len(n),
-            };
+            });
             for (id, field) in &fields {
-                let key = match measure {
-                    // The quoted key and its colon.
-                    Measure::Json => 2 + json_escaped_len(id) + 1,
-                    Measure::Cbor(_) => {
-                        let len = id.len() as u64;
-                        cbor_head_len(len) + len
-                    }
-                };
-                total = add(add(total, key)?, size(field, measure, inner, records)?)?;
+                total = add_terms(
+                    &add_terms(&total, &natural(member_key_size(id, measure)))?,
+                    &size_term(field, measure, inner, records)?,
+                )?;
             }
             records.pop();
             Ok(total)
@@ -4317,9 +4385,9 @@ fn size(
         // is tight.
         ValueType::Union { alias } => {
             let union = enter_union(alias, env, records)?;
-            let mut largest = 0u64;
+            let mut largest = Term::zero();
             for case in &union.cases {
-                largest = largest.max(case_size(union, case, measure, records)?);
+                largest = largest.max(&case_size(union, case, measure, records)?);
             }
             records.pop();
             Ok(largest)
@@ -4341,10 +4409,30 @@ fn size(
             depth.as_deref().map(|depth| depth.max),
             node_bound::Fold::Size(measure),
             env,
-        ),
+        )
+        .map(|largest| {
+            Term::atom(Atom::Size {
+                of: ty.to_string(),
+                bound: Some(largest),
+                limit: None,
+                over: None,
+            })
+        }),
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
+    }
+}
+
+/// The bytes the key of a record's member `id` takes: in JSON its quoted
+/// name and its colon, in CBOR the text of its name.
+fn member_key_size(id: &str, measure: Measure) -> u64 {
+    match measure {
+        Measure::Json => 2 + json_escaped_len(id) + 1,
+        Measure::Cbor(_) => {
+            let len = id.len() as u64;
+            cbor_head_len(len) + len
+        }
     }
 }
 
@@ -4385,11 +4473,11 @@ fn case_size(
     case: &ScopedCase,
     measure: Measure,
     records: &mut Vec<String>,
-) -> Result<u64, SizeError> {
+) -> Result<Term, SizeError> {
     let (fields, inner) = enter_case(union, case, records)?;
     let m = fields.len() as u64;
     let tag = union.tag.len() as u64;
-    let mut total = match measure {
+    let head = match measure {
         // The braces, the quoted tag, its colon and the quoted variant name,
         // and a comma between each two members.
         Measure::Json => {
@@ -4407,16 +4495,12 @@ fn case_size(
             cbor_head_len(1) + cbor_head_len(name) + name + cbor_head_len(m)
         }
     };
+    let mut total = natural(head);
     for (id, field) in &fields {
-        let key = match measure {
-            // The quoted key and its colon.
-            Measure::Json => 2 + json_escaped_len(id) + 1,
-            Measure::Cbor(_) => {
-                let len = id.len() as u64;
-                cbor_head_len(len) + len
-            }
-        };
-        total = add(add(total, key)?, size(field, measure, inner, records)?)?;
+        total = add_terms(
+            &add_terms(&total, &natural(member_key_size(id, measure)))?,
+            &size_term(field, measure, inner, records)?,
+        )?;
     }
     leave_case(case, records);
     Ok(total)
@@ -4427,7 +4511,12 @@ fn case_size(
 /// text whose bound an expression gives is measured by too
 /// ([`crate::forge::text_bound`]).
 pub fn json_string_max_len(bytes: u64) -> Result<u64, SizeError> {
-    add(2, mul(6, bytes)?)
+    bytes_at_build(&json_string_max_term(&natural(bytes))?)
+}
+
+/// [`json_string_max_len`] of a text whose bound is the term `bytes`.
+fn json_string_max_term(bytes: &Term) -> Result<Term, SizeError> {
+    add_terms(&natural(2), &mul_terms(&natural(6), bytes)?)
 }
 
 /// `J(T)`: the length of the largest JSON text of a value of `ty`, as the wire
@@ -4457,6 +4546,12 @@ pub fn cbor_max_len(ty: &ValueType, env: &dyn TypeEnv) -> Result<u64, SizeError>
 /// case) encodes to exactly this many bytes (docs/adr/0101, section 4.2).
 pub fn codec_cbor_max_len(ty: &ValueType, env: &dyn TypeEnv) -> Result<u64, SizeError> {
     size(ty, Measure::Cbor(UnionForm::OneEntry), env, &mut Vec::new())
+}
+
+/// [`codec_cbor_max_len`] as a term of the limits the type's bounds name
+/// (docs/adr/0118, D2): its value at this build's limits is that length.
+pub fn codec_cbor_max_term(ty: &ValueType, env: &dyn TypeEnv) -> Result<Term, SizeError> {
+    size_term(ty, Measure::Cbor(UnionForm::OneEntry), env, &mut Vec::new())
 }
 
 /// `J` of a payload: the record of `fields`, as a schema's `DATA_MAX_LEN` is.
@@ -10430,7 +10525,10 @@ mod tests {
             union
                 .cases
                 .iter()
-                .map(|case| case_size(union, case, measure, &mut Vec::new()).unwrap())
+                .map(|case| {
+                    bytes_at_build(&case_size(union, case, measure, &mut Vec::new()).unwrap())
+                        .unwrap()
+                })
                 .collect()
         };
         assert_eq!(per_case(Measure::Json), [14, 32, 30, 44, 73]);

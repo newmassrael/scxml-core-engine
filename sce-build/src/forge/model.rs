@@ -11,6 +11,7 @@
 // The model is language-agnostic.
 
 use crate::forge::error::SourceLocation;
+use crate::forge::term::Term;
 use serde::Serialize;
 
 /// SCE Extension namespace URI (SCE_FORGE.md Section 3.5).
@@ -3765,6 +3766,48 @@ impl CodecField {
             .or_else(|| self.bound(fields).and_then(|b| u32::try_from(b).ok()))
     }
 
+    /// The limit the document names [`Self::declared_bound`] by (`name=N`,
+    /// docs/adr/0077 section 8): `sce:max-size`'s, `max-count`'s or
+    /// `max-depth`'s, as the field's size is. `None` for a bare number.
+    pub fn declared_limit(&self) -> Option<&str> {
+        match &self.bit_size {
+            BitSize::Tail | BitSize::LengthRef { .. } => self.max_size_limit.as_deref(),
+            BitSize::Repeat { .. } => self.max_count_limit.as_deref(),
+            BitSize::TlvChain { .. } => self.max_depth_limit.as_deref(),
+            BitSize::Fixed { .. }
+            | BitSize::Vle { .. }
+            | BitSize::QuicVarint { .. }
+            | BitSize::Embed => None,
+        }
+    }
+
+    /// [`Self::bound`] as a term of the limit the document names the declared
+    /// bound by (docs/adr/0118, D2): the least of what the field that carries
+    /// the length can say and the limit, or the limit alone where no carrier
+    /// bounds it; the number itself where the declaration names no limit. Its
+    /// value at this build's limits is [`Self::bound`]; `None` where that is
+    /// `None`.
+    pub fn bound_term(&self, fields: &[CodecField]) -> Option<Term> {
+        let max = self.bound(fields)?;
+        let (Some(declared), Some(name)) = (self.declared_bound(), self.declared_limit()) else {
+            return Some(Term::constant(u128::from(max)));
+        };
+        let named = Term::bound(Some(name), declared);
+        Some(match self.length_bound(fields)?.carried_max() {
+            Some(carried) => Term::constant(u128::from(carried)).min(&named),
+            None => named,
+        })
+    }
+
+    /// [`Self::storage_held`] as a term (docs/adr/0118, D2): the capacity the
+    /// deployment gives, a number, or [`Self::bound_term`] where it gives none.
+    pub fn storage_term(&self, fields: &[CodecField]) -> Option<Term> {
+        match self.capacity {
+            Some(capacity) => Some(Term::constant(u128::from(capacity))),
+            None => self.bound_term(fields),
+        }
+    }
+
     /// Whether a form that stores this field has anything to size: a byte or
     /// text field of variable length, or a list.
     pub fn takes_capacity(&self) -> bool {
@@ -3945,23 +3988,27 @@ pub struct LengthBound {
 
 impl LengthBound {
     fn of(carrier: Option<LengthCarrier>, arith: i32, declared: Option<u64>) -> Self {
-        let carrier_largest = carrier.map(LengthCarrier::largest);
-        // What the carrier can say, as a length: its largest value plus the
-        // offset, which is past `u64` only for a 64-bit carrier and `+1`.
-        let carried_max =
-            carrier_largest.and_then(|largest| largest.checked_add_signed(i64::from(arith)));
-        let max = match (carried_max, declared) {
+        let carried = Self {
+            min: u64::try_from(arith.max(0)).unwrap_or(0),
+            max: None,
+            arith,
+            carrier_largest: carrier.map(LengthCarrier::largest),
+            late: None,
+        };
+        let max = match (carried.carried_max(), declared) {
             (Some(c), Some(d)) => Some(c.min(d)),
             (Some(c), None) => Some(c),
             (None, d) => d,
         };
-        Self {
-            min: u64::try_from(arith.max(0)).unwrap_or(0),
-            max,
-            arith,
-            carrier_largest,
-            late: None,
-        }
+        Self { max, ..carried }
+    }
+
+    /// What the carrier can say, as a length: its largest value plus the
+    /// offset, which is past `u64` only for a 64-bit carrier and `+1`.
+    /// `None` where no field carries the length.
+    pub fn carried_max(&self) -> Option<u64> {
+        self.carrier_largest
+            .and_then(|largest| largest.checked_add_signed(i64::from(self.arith)))
     }
 
     /// The carried values a decode accepts, `lo..=hi`, where a check can
@@ -4700,6 +4747,34 @@ impl ContentLineEntry {
     /// container of a fixed size holds it.
     pub fn storage(&self, held: LineHeld) -> Option<u32> {
         self.capacity.of(held).or(self.bound(held))
+    }
+
+    /// The limit the document names the bound of `held` by (`name=N`,
+    /// docs/adr/0077 section 8), `None` for a bare number.
+    pub fn bound_limit(&self, held: LineHeld) -> Option<&str> {
+        match held {
+            LineHeld::Text => self.max_size_limit.as_deref(),
+            LineHeld::Values => self.max_values_limit.as_deref(),
+            LineHeld::Lines => self.max_count_limit.as_deref(),
+        }
+    }
+
+    /// [`Self::bound`] as a term (docs/adr/0118, D2): the limit it names, or
+    /// the number where it names none.
+    pub fn bound_term(&self, held: LineHeld) -> Option<Term> {
+        Some(Term::bound(
+            self.bound_limit(held),
+            u64::from(self.bound(held)?),
+        ))
+    }
+
+    /// [`Self::storage`] as a term (docs/adr/0118, D2): the capacity the
+    /// deployment gives, a number, or [`Self::bound_term`] where it gives none.
+    pub fn storage_term(&self, held: LineHeld) -> Option<Term> {
+        match self.capacity.of(held) {
+            Some(capacity) => Some(Term::constant(u128::from(capacity))),
+            None => self.bound_term(held),
+        }
     }
 
     /// The id of the container of the text of one value of this entry's list.

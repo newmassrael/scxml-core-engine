@@ -22201,6 +22201,130 @@ int main(void) { (void)0; return 0; }
         );
     }
 
+    /// A codec's largest frame is a term of the limits its bounds name
+    /// (docs/adr/0118, D2): for every codec document of the fixtures, the
+    /// term's value at the build's limits is `largest_encoded_bytes`, and the
+    /// term is refused where that is, by the same reason; and its value where
+    /// each limit it names is moved is the largest frame the build computes of
+    /// the document read again under that setting. Turns red where a size
+    /// counts a bound at its number and not at the limit it names, or where an
+    /// operation of the term is not the arithmetic the size does.
+    #[test]
+    fn every_fixture_codec_is_sized_by_a_term_of_its_limits() {
+        use forge::term::Atom;
+
+        // A unit test runs from the directory of its crate.
+        let base_dir = Path::new("../tests/forge/resources");
+        let mut documents: Vec<PathBuf> = std::fs::read_dir(base_dir)
+            .expect("the fixtures' directory")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "scxml"))
+            .collect();
+        documents.sort();
+        // The codec of a document, its imports read under this thread's limits.
+        let read = |content: &str, name: &str| {
+            let label = DocumentLabel {
+                identifier: name.trim_end_matches(".scxml"),
+                diagnostic_label: name,
+            };
+            let Ok(Some(parsed)) = forge::parser::parse_forge_with_imports(content, label) else {
+                return None;
+            };
+            let forge::model::ForgeDocument::Codec(model) = &parsed.document else {
+                return None;
+            };
+            Some(sized_codec(
+                model,
+                &parsed.imports,
+                base_dir,
+                &mut HashSet::new(),
+            ))
+        };
+        // The codecs whose term and size were compared, those of them that have
+        // a size, and those whose term names a limit, compared again moved.
+        let (mut compared, mut sized, mut moved) = (0usize, 0usize, 0usize);
+        for path in &documents {
+            let content = std::fs::read_to_string(path).expect("read the fixture");
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a fixture's name is UTF-8");
+            let (term, bytes) = {
+                let _as_written = crate::limits::scope(&crate::limits::Limits::none());
+                let Some(codec) = read(&content, name) else {
+                    continue;
+                };
+                (
+                    forge::codec_size::largest_encoded_term(&codec),
+                    forge::codec_size::largest_encoded_bytes(&codec),
+                )
+            };
+            compared += 1;
+            let term = match (term, bytes) {
+                (Ok(term), Ok(bytes)) => {
+                    assert_eq!(
+                        forge::codec_size::frame_bytes(&term),
+                        bytes,
+                        "{name}: the term {term} is not the codec's largest frame"
+                    );
+                    term
+                }
+                (Err(refused), Err(unbounded)) => {
+                    assert_eq!(
+                        refused, unbounded,
+                        "{name}: the term and the size refuse apart"
+                    );
+                    continue;
+                }
+                (term, bytes) => panic!("{name}: the term is {term:?} and the size {bytes:?}"),
+            };
+            sized += 1;
+            let limits: std::collections::BTreeMap<&str, u64> = term
+                .atoms()
+                .into_iter()
+                .filter_map(|atom| match atom {
+                    Atom::Limit { name, value } => Some((name.as_str(), *value)),
+                    _ => None,
+                })
+                .collect();
+            if limits.is_empty() {
+                continue;
+            }
+            // Each limit moved past a CBOR head's step, a fold of a content
+            // line and the largest a one-byte length carries.
+            let mut given = crate::limits::Limits::none();
+            let mut at = std::collections::BTreeMap::new();
+            for (limit, value) in &limits {
+                let to = u32::try_from(*value)
+                    .unwrap_or(u32::MAX)
+                    .saturating_mul(3)
+                    .saturating_add(301);
+                given = given.with(limit, to).expect("a limit");
+                at.insert(limit.to_string(), u128::from(to));
+            }
+            let at_moved = term
+                .value(&|atom| match atom {
+                    Atom::Limit { name, .. } => at.get(name).copied(),
+                    _ => atom.at_build(),
+                })
+                .map_or(u64::MAX, |bytes| u64::try_from(bytes).unwrap_or(u64::MAX));
+            let _moved = crate::limits::scope(&given);
+            let codec = read(&content, name)
+                .unwrap_or_else(|| panic!("{name} does not read with its limits at {at:?}"));
+            assert_eq!(
+                Ok(at_moved),
+                forge::codec_size::largest_encoded_bytes(&codec),
+                "{name}: the term {term} at {at:?} is not the largest frame built there"
+            );
+            moved += 1;
+        }
+        // So that a walk that compared nothing fails.
+        assert!(
+            compared >= 100 && sized >= 80 && moved >= 1,
+            "{compared} codecs compared, {sized} of them sized and {moved} of those moved"
+        );
+    }
+
     /// A codec held under an import is sized by the same deployment as the
     /// import (docs/adr/0077 §7): the frame a node writes counts a byte string
     /// two codecs below the import at the capacity the deployment gives it, in
