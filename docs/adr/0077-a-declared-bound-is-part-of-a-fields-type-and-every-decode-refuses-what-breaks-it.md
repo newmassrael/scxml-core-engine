@@ -9,6 +9,9 @@
 - Amended by: ADR 0086 section 16 (2026-11-28, accepted 2026-11-29), section 7: a field with neither a bound nor a
   capacity has no storing form on any lane, and `GrowBytes`, `GrowStr` and `GrowVec` retire; a heap node that keeps
   such a field states a capacity for it (section 16.4).
+- Amended by: ADR 0222 (2026-12-11), §8: a document may declare a named bound of a byte string or a text fixed by
+  the build that compiles the generated tree (`<sce:build-limit>`), every analysis proving its facts at every value
+  that build may give.
 - Amends:
   - ADR 0065 §6 R1: the bound of a bounded byte string or text includes its `sce:max-size`, not only the range of its
     length field;
@@ -675,6 +678,10 @@ needed another number had to copy the document.
   named bound is the same idea wherever it is written, so it is written the one way a type writes it. A legacy bound
   attribute of a value type (ADR 0086 section 1.3) takes the same form and moves into the bracket with its name, as
   `sce:limit` beside it does; the two together are refused (`validation/incompatible-attributes`).
+- **Fixed by the build that compiles the tree** (ADR 0222). A positional codec may declare a named bound of a byte
+  string or a text with `<sce:build-limit name="..."/>`: the bound is then not resolved at the parse but read from
+  a constant of the crate that compiles the generated tree, the number after `=` its default, and every rule above
+  judges the largest value that crate may give. ADR 0222 states the rest.
 - **Not here.** A CBOR codec's entry bounds a value type, which names its bound with the bracket already (ADR 0101).
   A refinement (`sce:range-min`, `sce:range-max`) limits a value, not a size, and is not a bound in this sense. The
   bound parameters of ADR 0166 are not extended to a codec here.
