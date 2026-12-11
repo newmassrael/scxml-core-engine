@@ -7214,6 +7214,22 @@ set_tests_properties(c11_unit_text PROPERTIES
     TIMEOUT 10
     LABELS "unit;c11"
 )
+# The one engine every C11 machine runs on (sce/engine/engine.h, docs/adr/0224),
+# over tables written by hand for a document of the general walk and one of the
+# row walk, under the conversion warnings a bare-metal consumer builds with.
+add_executable(sce_c_engine_unit_test unit/engine_test.c)
+target_link_libraries(sce_c_engine_unit_test PRIVATE sce_c_engine)
+target_compile_options(sce_c_engine_unit_test PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion)
+set_target_properties(sce_c_engine_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_engine COMMAND sce_c_engine_unit_test)
+set_tests_properties(c11_unit_engine PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
 # The expression language's round(x) and floor(x) as the forge runtime's integer
 # header computes them for a machine's core (sce/c/forge/algorithm.h, docs/adr/0110
 # D1), held to C99's llround and floor, which only this test links (libm).

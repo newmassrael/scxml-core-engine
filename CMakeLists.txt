@@ -718,6 +718,7 @@ endif()
 #   SCE_RuntimeTargets    — sce_runtime                (full interpreter)
 #   SCE_ForgeRuntimeCTargets — sce_forge_runtime_c     (headers generated C11 includes)
 #                           + sce_c_runtime            (the C11 runtime's header tier)
+#                           + sce_c_engine             (the one engine of every C11 machine)
 #   SCE_SeamRuntimeCTargets  — sce_seam_runtime_c      (the standard seams' C11 headers)
 # Each set lands in its own SCE_XxxTargets.cmake. SCEConfig.cmake includes
 # them in dependency order; consumers link whichever tier they need, and the
@@ -783,8 +784,9 @@ install(DIRECTORY backends/cpp/forge-runtime/include/sce
 # the target whose headers it includes. The roots mirror the source tree, one
 # directory per target, so a target given its headers in the build tree is
 # given the same ones from an install.
-install(TARGETS sce_c_runtime sce_forge_runtime_c
+install(TARGETS sce_c_runtime sce_forge_runtime_c sce_c_engine
     EXPORT SCE_ForgeRuntimeCTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ForgeRuntimeC
 )
 install(DIRECTORY backends/c/runtime/include/
     DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/runtime

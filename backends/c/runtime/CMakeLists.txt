@@ -5,20 +5,24 @@
 # consumer; ARCHITECTURE.md §"C11 Backend Layering").
 #
 # Mirrors the cpp 4-tier shape (sce_core / sce_base / sce_scripting /
-# sce_runtime) adapted to the C11 backend reality: generated code carries
-# the runtime engine itself (jinja2-inline-only contract — no shared
-# runtime-engine .c), so the "tier 4" slot holds platform-specific impls
-# (POSIX / RTOS / lwIP) instead of a runtime-engine library.
+# sce_runtime) adapted to the C11 backend reality: a generated machine carries
+# its tables and its behaviour, and every machine of a program runs on the one
+# engine `sce_c_engine` (docs/adr/0224), which the header tier links; the
+# "tier 4" slot holds platform-specific impls (POSIX / RTOS / lwIP).
 #
 # Layer mapping:
 #
 #   sce_c_runtime         — INTERFACE, header-only contracts (clock,
 #                           dom, http_client, lua bindings). The
 #                           single-source-of-truth for the C11 backend's
-#                           public API surface; no .c sources, no
-#                           external link — bare-metal consumers can
-#                           link only this tier and supply their own
-#                           platform impl.
+#                           public API surface; no .c sources of its
+#                           own, and no external link beside the engine
+#                           — bare-metal consumers can link only this
+#                           tier and supply their own platform impl.
+#
+#   sce_c_engine          — STATIC, freestanding: Appendix D's
+#                           procedures, one copy for every machine
+#                           (docs/adr/0224). Linked by sce_c_runtime.
 #
 #   sce_c_base            — STATIC, freestanding-C helpers (DOM parser).
 #                           No POSIX, no Lua. Linkable on bare-metal
@@ -245,6 +249,47 @@ target_include_directories(sce_c_runtime
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/runtime>
 )
+
+# ── The engine: sce_c_engine (STATIC — the one engine of every machine) ──
+# docs/adr/0224: Appendix D's procedures, compiled once for a program however
+# many machines it holds, over the tables each machine's file carries
+# (`sce/engine/tables.h`, `sce/engine/engine.h`). Freestanding and
+# allocation-free (docs/adr/0110, D1), so it is no requirement a machine states
+# but part of the tier every machine is compiled against: `sce_c_runtime`
+# links it, and so does every target `sce_c_link_runtime` links.
+#
+# One unit for each feature a document may use (the general walk, the row
+# walk, the <history> and the <parallel> procedures), each reached only through
+# the tables that name it, so an archive's member a program names nothing of is
+# not linked, and `-ffunction-sections` with the consumer's `--gc-sections`
+# drops what a linked member holds that nothing reaches. Its headers are the
+# header tier's own, so it names that directory itself rather than linking the
+# tier that links it.
+add_library(sce_c_engine STATIC
+    engine/microstep.c
+    engine/general_walk.c
+    engine/row_walk.c
+    engine/history.c
+    engine/parallel.c
+)
+add_library(SCE::sce_c_engine ALIAS sce_c_engine)
+target_include_directories(sce_c_engine
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/runtime>
+)
+set_target_properties(sce_c_engine PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(sce_c_engine PRIVATE
+        -ffunction-sections -fdata-sections
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+target_link_libraries(sce_c_runtime INTERFACE sce_c_engine)
 
 # ── The C seam runtime: sce_seam_runtime_c (INTERFACE — the standard seams) ──
 # The C11 headers of the standard seams the runtime's proved bodies implement,
