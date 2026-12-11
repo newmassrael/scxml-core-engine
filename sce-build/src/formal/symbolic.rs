@@ -373,21 +373,20 @@ pub fn judged(symbolic: &Symbolic, answer: &apalache::Answer) -> Option<String> 
 }
 
 /// Run Apalache as `tools` says, given `memory`, on `symbolic`, of `run` of
-/// `model`, for `length` steps, the configurations and modules in `formal`
-/// and the modules the manifest imports, `imported`, by file name and text
-/// (docs/adr/0220). None where it agrees with TLC; otherwise what is wrong
-/// and what Apalache printed.
+/// `model`, for `length` steps, the configurations and modules in `formal`,
+/// those of its unit, a module the manifest imports among them
+/// (`super::units`, docs/adr/0220 and docs/adr/0226). None where it agrees
+/// with TLC; otherwise what is wrong and what Apalache printed.
 pub fn check_run(
     tools: apalache::Tools<'_>,
     memory: tlc::Memory,
-    (formal, imported): (&Path, &[(String, String)]),
+    formal: &Path,
     model: &Model,
     symbolic: &Symbolic,
     run: &RunDecl,
     length: u32,
 ) -> Result<Option<(String, String)>, FormalError> {
-    let mut asked = asked(formal, model, symbolic, run);
-    asked.extra.extend_from_slice(imported);
+    let asked = asked(formal, model, symbolic, run);
     let answer = apalache::run(&apalache_run(tools, memory, formal, &asked, length))?;
     Ok(judged(symbolic, &answer).map(|why| (why, answer.output)))
 }

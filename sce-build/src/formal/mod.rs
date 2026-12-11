@@ -12,6 +12,9 @@
 //! - [`tlc`]: the one runner of TLC every level uses (ADR 0146, D4).
 //! - [`apalache`]: the one runner of Apalache (ADR 0115, D3; ADR 0146, D4).
 //! - [`models`]: the judge of a models manifest (ADR 0115, D5 and D9).
+//! - [`units`]: the units of that judgement, each with what the judge reads
+//!   when it judges it and the key of that, which `formal models --plan`
+//!   prints and `--unit` judges by (ADR 0226).
 //! - [`inductive`]: the inductive invariants a models manifest declares, and
 //!   their judgement for every length of execution (ADR 0115, D3).
 //! - [`houdini`]: the largest inductive subset of a model's candidate
@@ -197,6 +200,7 @@ pub mod tlaps_skeleton;
 pub mod tlc;
 pub mod toolchain;
 pub mod traces;
+pub mod units;
 pub mod verdicts;
 pub mod view_model;
 pub mod witness;

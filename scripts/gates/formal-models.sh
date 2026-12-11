@@ -852,7 +852,8 @@ fi
 # keeping its states and its verdicts under its labels, and the pinned TLC
 # read by the codes of its messages (docs/adr/0217, D5), and
 # the imports fixture's client refining the service it imports, its digest
-# written by --record (docs/adr/0220), and the lamp's obligations discharged
+# written by --record (docs/adr/0220), a unit of the consumer fixture named
+# with --unit judged alone (docs/adr/0226), and the lamp's obligations discharged
 # under Apalache, their judgments written, judged and recomputed
 # (docs/adr/0169, D6 and D9). The fixture of event runs is formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
@@ -861,7 +862,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         a_violation_among_several_properties_is_of_the_one_the_run_names \
         the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
         every_printed_form_is_the_formula_it_means \
-        the_imports_fixture_refines_the_service_it_imports
+        the_imports_fixture_refines_the_service_it_imports \
+        a_unit_named_is_the_only_unit_judged
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \

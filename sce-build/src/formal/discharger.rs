@@ -230,10 +230,9 @@ pub fn discharge(chosen: &Chosen<'_>, with: Discharging<'_>) -> Result<Ended, Fo
     let checker = ApalacheChecker {
         tools: with.tools,
         memory: with.memory,
-        formal: sources.path(),
         // The flat module is whole: it reads no module a models manifest
         // imports (docs/adr/0220).
-        imported: &[],
+        formal: sources.path(),
         module: &staged.module,
         types: chosen.record.types.as_deref(),
         actions: &chosen.record.actions,

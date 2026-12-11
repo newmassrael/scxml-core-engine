@@ -86,6 +86,7 @@ use super::theorems::{self, Theorem};
 use super::tla_lex;
 use super::tlc;
 use super::toolchain;
+use super::units::{self, Place, Sources, Unit, UnitReads};
 use super::{stage_modules, FormalError, WorkDir};
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -241,7 +242,7 @@ pub struct RunDecl {
 }
 
 impl RunDecl {
-    fn holds(&self) -> bool {
+    pub(crate) fn holds(&self) -> bool {
         self.expect == "holds"
     }
 
@@ -1827,63 +1828,51 @@ impl Units {
     }
 }
 
-/// Every unit of `manifest` a judgement of `units` takes, each with its weight
-/// ([`shard_runs`] says how a unit is weighed) and the key that orders units
-/// of one weight.
-fn units_of(manifest: &Manifest, units: Units) -> Vec<(u64, String, UnitName)> {
-    let mut taken: Vec<(u64, String, UnitName)> = Vec::new();
-    for model in &manifest.models {
-        if units.takes_runs() {
-            for run in &model.runs {
-                let mut weight = 1;
-                if run.holds() {
-                    weight = (run.recorded_states().unwrap_or(0) / 1000).max(1);
-                    weight *=
-                        1 + u64::from(run.promise.is_some()) + u64::from(run.possible.is_some());
-                }
-                let key = format!("{}/{}", model.module, run.config);
-                taken.push((weight, key, (model.module.clone(), run.config.clone())));
-            }
-            for stated in &model.inductive {
-                for run in &stated.runs {
-                    let unit = inductive::unit_name(&stated.invariant, &run.config);
-                    let weight = inductive::obligations(run).len().max(1) as u64;
-                    let key = format!("{}/{}", model.module, unit);
-                    taken.push((weight, key, (model.module.clone(), unit)));
-                }
-            }
-            for entry in &model.houdini {
-                let unit = houdini::unit_name(entry.module_of(model), &entry.config);
-                let key = format!("{}/{}", model.module, unit);
-                taken.push((entry.weight(), key, (model.module.clone(), unit)));
-            }
+/// The units a judgement takes, in the order of [`units::units_of`]:
+/// those of `all`, every unit of the kinds it takes, that the part `shard`
+/// (`(k, N)`) holds, where it names one, of the module `only` names, where
+/// it names one, and named by `named` (`--unit`), where it names any. Each
+/// name `named` holds must be that of one of `all` or of `declaration`, the
+/// unit of the declaration, which every judgement judges and which so takes
+/// no unit.
+fn taken_units<'u>(
+    all: &'u [Unit],
+    (shard, only): (Option<(usize, usize)>, Option<&str>),
+    named: &[String],
+    declaration: &str,
+) -> Result<Vec<&'u Unit>, String> {
+    let mut taken: Vec<&Unit> = match shard {
+        None => all.iter().collect(),
+        Some((index, count)) => {
+            let weighed = all
+                .iter()
+                .enumerate()
+                .map(|(at, unit)| (unit.weight, unit.shown(), at))
+                .collect();
+            let mut part = shards::part(shards::plan(weighed, count)?, (index, count))?;
+            part.sort_unstable();
+            part.into_iter().map(|at| &all[at]).collect()
         }
-        if units.takes_symbolic() {
-            for symbolic_run in &model.symbolic {
-                let unit = symbolic_run.unit();
-                let key = format!("{}/{}", model.module, unit);
-                taken.push((1, key, (model.module.clone(), unit)));
-            }
-        }
-    }
-    taken
-}
-
-/// The units a judgement takes: every unit of `units`, or of them the part
-/// `shard` (`(k, N)`) names where it names one.
-fn taken_units(
-    manifest: &Manifest,
-    units: Units,
-    shard: Option<(usize, usize)>,
-) -> Result<BTreeSet<UnitName>, String> {
-    let Some((index, count)) = shard else {
-        return Ok(units_of(manifest, units)
-            .into_iter()
-            .map(|(_, _, unit)| unit)
-            .collect());
     };
-    let part = shards::part(shard_runs(manifest, count, units)?, (index, count))?;
-    Ok(part.into_iter().collect())
+    if let Some(only) = only {
+        taken.retain(|unit| unit.name.0 == only);
+    }
+    if !named.is_empty() {
+        let unknown: Vec<&str> = named
+            .iter()
+            .map(String::as_str)
+            .filter(|name| *name != declaration && !all.iter().any(|unit| unit.shown() == *name))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "--unit {}: no unit this judgement takes is named so; formal models --plan \
+                 names each",
+                unknown.join(", ")
+            ));
+        }
+        taken.retain(|unit| named.iter().any(|name| *name == unit.shown()));
+    }
+    Ok(taken)
 }
 
 /// The units of `units` each of `count` shards takes, as (module, unit)
@@ -1917,7 +1906,11 @@ pub fn shard_runs(
     count: usize,
     units: Units,
 ) -> Result<Vec<Vec<UnitName>>, String> {
-    shards::plan(units_of(manifest, units), count)
+    let weighed = units::units_of(manifest, units)
+        .into_iter()
+        .map(|unit| (unit.weight, unit.shown(), unit.name))
+        .collect();
+    shards::plan(weighed, count)
 }
 
 /// Where the lines of a judge's report go: one line per run and per problem on
@@ -1982,6 +1975,9 @@ pub fn reported<T, E>(
 pub struct Options<'a> {
     pub only: Option<&'a str>,
     pub shard: Option<(usize, usize)>,
+    /// The units judged, each by its name as `formal models --plan` prints
+    /// it (`--unit`, docs/adr/0226); every unit where it names none.
+    pub named: &'a [String],
     /// Which units the judgement takes, and of which a shard is a part. A
     /// record is of TLC's searches, so it is asked with the runs.
     pub units: Units,
@@ -2355,6 +2351,47 @@ fn read_at_once<I: Sync, T: Send>(
         .collect()
 }
 
+/// A models manifest as every judgement of it reads it first: its text, that
+/// text as JSON and as a manifest, the directory its paths are read from, and
+/// what it imports, resolved (docs/adr/0220).
+pub(crate) struct Opened {
+    pub(crate) text: String,
+    pub(crate) value: Value,
+    pub(crate) manifest: Manifest,
+    pub(crate) formal: PathBuf,
+    pub(crate) imported: Imported,
+}
+
+/// Read the manifest at `manifest_path` ([`Opened`]): a text that cannot be
+/// read or is no manifest is a problem of the declaration, and an import is
+/// refused by name ([`imports::resolve`]), each line sent to `report`,
+/// before anything of the manifest's own is judged.
+pub(crate) fn opened(manifest_path: &Path, report: &mut Report<'_>) -> Result<Opened, FormalError> {
+    let shown = manifest_path.display().to_string();
+    let refused = |problem: String| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems: vec![problem],
+    };
+    let text = std::fs::read_to_string(manifest_path)
+        .map_err(|e| refused(format!("cannot be read: {e}")))?;
+    let manifest = parse(&text).map_err(refused)?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| refused(format!("not a models manifest: {e}")))?;
+    let formal = manifest_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let imported = imports::resolve(manifest_path, &manifest, report)?;
+    Ok(Opened {
+        text,
+        value,
+        manifest,
+        formal,
+        imported,
+    })
+}
+
 /// Check every model `manifest_path` declares, the models beside it, as it declares
 /// them. Each run's line goes to `report` as it is judged.
 pub fn check(
@@ -2363,22 +2400,17 @@ pub fn check(
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let shown = manifest_path.display().to_string();
-    let text = std::fs::read_to_string(manifest_path).map_err(|e| FormalError::Declaration {
-        manifest: shown.clone(),
-        problems: vec![format!("cannot be read: {e}")],
-    })?;
-    let manifest = parse(&text).map_err(|problem| FormalError::Declaration {
-        manifest: shown.clone(),
-        problems: vec![problem],
-    })?;
-    let formal = manifest_path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     // docs/adr/0220: what the manifest imports is read, and refused by name,
     // before anything of its own is judged; what it records of them stands
     // only over what they are now, unless it is being recorded again.
-    let imported = imports::resolve(manifest_path, &manifest, report)?;
+    let Opened {
+        text,
+        manifest,
+        formal,
+        imported,
+        ..
+    } = opened(manifest_path, report)?;
+    let formal = formal.as_path();
     if !options.record {
         imported.unchanged(&shown, report)?;
     }
@@ -2399,282 +2431,52 @@ pub fn check(
             problems,
         });
     }
-    let mine = taken_units(&manifest, options.units, options.shard).map_err(|problem| {
-        FormalError::Declaration {
-            manifest: shown.clone(),
-            problems: vec![problem],
-        }
+    let all = units::units_of(&manifest, options.units);
+    let declaration = units::shown(&units::declaration_name(manifest_path));
+    let taken = taken_units(
+        &all,
+        (options.shard, options.only),
+        options.named,
+        &declaration,
+    )
+    .map_err(|problem| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems: vec![problem],
     })?;
     if let Some((index, count)) = options.shard {
-        (report.out)(&format!("shard {index} of {count}, {} run(s)", mine.len()));
+        (report.out)(&format!("shard {index} of {count}, {} run(s)", taken.len()));
     }
     // What the judgement assumes of each module it imports, said before
     // anything is judged over it (docs/adr/0220, D2).
     for assumption in imported.assumptions() {
         (report.out)(&assumption);
     }
-    let imported_files = imported.files();
-    let pins = toolchain::pinned();
-    // TLC holds no module `Apalache`; a model that extends it is read with the
-    // pinned Apalache's, the one module both tools read.
-    let admitted = tlc::Admitted::pinned(
-        &pins,
-        modules_extend_apalache(formal) || imported.extends_apalache(),
-    )?;
-    let tools = admitted.tools();
     if options.units == Units::Parse {
+        // TLC holds no module `Apalache`; a model that extends it is read
+        // with the pinned Apalache's, the one module both tools read.
+        let admitted = tlc::Admitted::pinned(
+            &toolchain::pinned(),
+            modules_extend_apalache(formal) || imported.extends_apalache(),
+        )?;
         return parse_modules(
-            (formal, &imported_files),
+            (formal, &imported.files()),
             &shown,
-            tools,
+            admitted.tools(),
             options.resources,
             report,
         );
     }
-    let mut apalache_tool: Option<PathBuf> = None;
-    let mut failures = Vec::new();
-    let mut judged_runs = 0usize;
-    let mut recorded: Vec<(String, Measured)> = Vec::new();
-    let mut recorded_subsets: Vec<houdini::Recorded> = Vec::new();
-    // The runs this judgement makes, which each run's line counts among.
-    let taken_runs = manifest
-        .models
-        .iter()
-        .filter(|model| options.only.is_none_or(|only| only == model.module))
-        .flat_map(|model| model.runs.iter().map(move |run| (model, run)))
-        .filter(|(model, run)| mine.contains(&(model.module.clone(), run.config.clone())))
-        .count();
-    let mut runs_started = 0usize;
-    for (model_at, model) in manifest.models.iter().enumerate() {
-        if options.only.is_some_and(|only| only != model.module) {
-            continue;
-        }
-        for run in &model.runs {
-            if !mine.contains(&(model.module.clone(), run.config.clone())) {
-                continue;
-            }
-            judged_runs += 1;
-            runs_started += 1;
-            let _step = super::progress::step(format!("run {runs_started} of {taken_runs}"));
-            let read_config = read(&formal.join(&run.config));
-            // The events from outside the run states are given the model by a
-            // module that extends it, which every run of this configuration
-            // then checks (`super::outside`).
-            let staged = run.outside.as_deref().map(|outside| {
-                super::outside::stage(&model.module, &run.config, &read_config, outside)
-            });
-            // An incomplete run checks its module changed by its mutant, staged
-            // over the one beside the manifest.
-            let mutated = mutated_module(model, run, formal);
-            let (checked, written, config_text) = match &staged {
-                Some(staged) => (
-                    staged.module.as_str(),
-                    std::slice::from_ref(&staged.file),
-                    staged.config.clone(),
-                ),
-                None => (model.module.as_str(), mutated.as_slice(), read_config),
-            };
-            // The modules the manifest imports are written beside the run's
-            // own, with every run (docs/adr/0220, D2).
-            let given: Vec<(String, String)> =
-                written.iter().chain(&imported_files).cloned().collect();
-            let beside = given.as_slice();
-            let tlc_run = |config: &str, resources: tlc::Resources| {
-                tlc::run(&tlc::Run {
-                    tools,
-                    sources: formal,
-                    module: checked,
-                    config_name: &run.config,
-                    config_text: config,
-                    extra: beside,
-                    resources,
-                    write_graph: false,
-                })
-            };
-            // The depth of a run a symbolic run names bounds that run's
-            // executions, and is read of this search alone.
-            let bounds = run.holds() && symbolic::names_run(model, &run.config);
-            let answer = tlc_run(&config_text, run_resources(model, run, options.resources))?;
-            let mut output = answer.output.clone();
-            if options.record && run.holds() && answer.status == tlc::HOLDS {
-                if let Some(states) = answer.distinct_states() {
-                    let depth = if bounds { answer.search_depth() } else { None };
-                    recorded.push((run.config.clone(), Measured { states, depth }));
-                }
-            }
-            let mut wrong = if run.violates() && run.possible.is_some() {
-                None
-            } else {
-                judged(run, answer.status, &answer.output)
-            };
-            if wrong.is_none() && bounds {
-                wrong = depth_judged(run, &answer.output);
-            }
-            if wrong.is_none() {
-                if let Some(predicate) = &run.possible {
-                    wrong = match run_possible(
-                        tools,
-                        formal,
-                        (checked, beside),
-                        &config_text,
-                        predicate,
-                        options.resources,
-                    )? {
-                        Ok(possible) => possible_judged(run, possible),
-                        Err(problem) => Some(problem),
-                    };
-                }
-            }
-            if wrong.is_none() {
-                if let Some(property) = property_alone(run, &config_text) {
-                    let alone = tlc_run(&promise_only(&config_text, property), options.resources)?;
-                    output = alone.output.clone();
-                    wrong = if alone.status == tlc::SANY_REFUSED {
-                        Some(tlc::sany_refusal(&alone.output))
-                    } else {
-                        property_judged(property, alone.status)
-                    };
-                }
-            }
-            if wrong.is_none() && run.promise.is_some() {
-                if let Some(promise) = &model.promise {
-                    let promised =
-                        tlc_run(&promise_only(&config_text, promise), options.resources)?;
-                    output = promised.output.clone();
-                    wrong = promise_judged(run, promised.status);
-                }
-            }
-            match &wrong {
-                None => (report.out)(&format!("ok   {}: {}", run.config, run.expect)),
-                Some(why) => {
-                    (report.out)(&format!("FAIL {}: {why}", run.config));
-                    (report.detail)(&tlc::reported(&output, 25));
-                    failures.push(format!("{}: {why}", run.config));
-                }
-            }
-        }
-        for stated in &model.inductive {
-            for run in &stated.runs {
-                let unit = inductive::unit_name(&stated.invariant, &run.config);
-                if !mine.contains(&(model.module.clone(), unit.clone())) {
-                    continue;
-                }
-                judged_runs += 1;
-                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-                let apalache_tools = apalache::Tools {
-                    tool: &tool,
-                    java_home: admitted.java_home(),
-                };
-                let memory = options.resources.memory;
-                match inductive::check_run(
-                    apalache_tools,
-                    memory,
-                    (formal, &imported_files),
-                    model,
-                    stated,
-                    run,
-                )? {
-                    None => (report.out)(&format!("ok   {unit}: {}", run.expect)),
-                    Some((why, output)) => {
-                        (report.out)(&format!("FAIL {unit}: {why}"));
-                        (report.detail)(&apalache_reported(&output, 25));
-                        failures.push(format!("{unit}: {why}"));
-                    }
-                }
-            }
-        }
-        for (entry_at, entry) in model.houdini.iter().enumerate() {
-            let module = entry.module_of(model);
-            let unit = houdini::unit_name(module, &entry.config);
-            if !mine.contains(&(model.module.clone(), unit.clone())) {
-                continue;
-            }
-            judged_runs += 1;
-            let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-            let mut checker = houdini::ApalacheChecker {
-                tools: apalache::Tools {
-                    tool: &tool,
-                    java_home: admitted.java_home(),
-                },
-                memory: options.resources.memory,
-                formal,
-                imported: &imported_files,
-                module,
-                types: entry.types.as_deref(),
-                actions: &entry.actions,
-                constants: constants_config(&read(&formal.join(&entry.config))),
-            };
-            let found = houdini::run(entry, &mut checker)?;
-            if options.record {
-                recorded_subsets.push(houdini::Recorded::of(model_at, entry_at, &found));
-            }
-            let wrong = houdini::judged(entry, &found, options.record);
-            if wrong.is_empty() {
-                (report.out)(&format!("ok   {unit}: {}", houdini::summary(entry, &found)));
-                for (line, counterexample) in houdini::properties_told(entry, &found) {
-                    (report.out)(&line);
-                    if let Some(counterexample) = counterexample {
-                        (report.detail)(&apalache_reported(&counterexample, 25));
-                    }
-                }
-            } else {
-                for why in &wrong {
-                    (report.out)(&format!("FAIL {unit}: {why}"));
-                    failures.push(format!("{unit}: {why}"));
-                }
-                if let Some(output) = houdini::unjudged_output(&found) {
-                    (report.detail)(&apalache_reported(output, 25));
-                }
-            }
-        }
-        for symbolic_run in &model.symbolic {
-            let unit = symbolic_run.unit();
-            if !mine.contains(&(model.module.clone(), unit.clone())) {
-                continue;
-            }
-            let Some(run) = model
-                .runs
-                .iter()
-                .find(|run| run.config == symbolic_run.run())
-            else {
-                continue;
-            };
-            judged_runs += 1;
-            let Some(length) = symbolic_length(run, &recorded) else {
-                let why = "the run records no depth of its search to bound the executions";
-                (report.out)(&format!("FAIL {unit}: {why}"));
-                failures.push(format!("{unit}: {why}"));
-                continue;
-            };
-            let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
-            let apalache_tools = apalache::Tools {
-                tool: &tool,
-                java_home: admitted.java_home(),
-            };
-            let memory = options.resources.memory;
-            match symbolic::check_run(
-                apalache_tools,
-                memory,
-                (formal, &imported_files),
-                model,
-                symbolic_run,
-                run,
-                length,
-            )? {
-                None => (report.out)(&format!(
-                    "ok   {unit}: holds within {length} steps, as TLC finds"
-                )),
-                Some((why, output)) => {
-                    (report.out)(&format!("FAIL {unit}: {why}"));
-                    (report.detail)(&apalache_reported(&output, 25));
-                    failures.push(format!("{unit}: {why}"));
-                }
-            }
-        }
-    }
+    // A judgement that takes no unit judges the declaration alone, and
+    // admits no tool.
+    let outcome = if taken.is_empty() {
+        Judged::default()
+    } else {
+        let sources = Sources::read(formal, &imported);
+        judge_units(&manifest, &taken, &sources, options, report)?
+    };
     if options.record {
-        let written = record_counts(&text, &recorded)
-            .and_then(|counted| houdini::record_subsets(&counted, &recorded_subsets))
+        let written = record_counts(&text, &outcome.recorded)
+            .and_then(|counted| houdini::record_subsets(&counted, &outcome.subsets))
             .and_then(|subsets| imports::record_digests(&subsets, &imported.digests()))
             .map_err(|problem| FormalError::Declaration {
                 manifest: shown.clone(),
@@ -2685,15 +2487,272 @@ pub fn check(
             detail: format!("cannot write {shown}: {e}"),
         })?;
     }
-    if !failures.is_empty() {
+    if !outcome.failures.is_empty() {
         return Err(FormalError::Verdict {
             manifest: shown,
-            runs: judged_runs,
-            failures,
+            runs: outcome.runs,
+            failures: outcome.failures,
         });
     }
     (report.out)("every model is as declared");
     Ok(())
+}
+
+/// What a judgement of units found: each failure, by its line, how many
+/// units it judged, and what it measured to record.
+#[derive(Default)]
+struct Judged {
+    failures: Vec<String>,
+    runs: usize,
+    recorded: Vec<(String, Measured)>,
+    subsets: Vec<houdini::Recorded>,
+}
+
+/// Judge each of `taken`, units of `manifest`, in its order, as `options`
+/// says, each run's line sent to `report` as it is judged.
+///
+/// Each unit is judged over a directory of its own, staged with what it
+/// reads and nothing else (docs/adr/0226; [`UnitReads::stage`]), the account
+/// `formal models --plan` prints and keys it by, so no run reads what its
+/// key leaves out: its modules, those its imports bring among them, and its
+/// configurations. The pinned tools are admitted once, TLC given Apalache's
+/// standard modules where a unit taken reads one ([`UnitReads::apalache`]).
+fn judge_units(
+    manifest: &Manifest,
+    taken: &[&Unit],
+    sources: &Sources,
+    options: &Options<'_>,
+    report: &mut Report<'_>,
+) -> Result<Judged, FormalError> {
+    let accounts: Vec<UnitReads<'_>> = taken.iter().map(|unit| sources.reads(unit)).collect();
+    let pins = toolchain::pinned();
+    // TLC holds no module `Apalache`; a model that extends it is read with the
+    // pinned Apalache's, the one module both tools read.
+    let admitted = tlc::Admitted::pinned(&pins, accounts.iter().any(UnitReads::apalache))?;
+    let tools = admitted.tools();
+    let mut apalache_tool: Option<PathBuf> = None;
+    let mut outcome = Judged::default();
+    // The runs this judgement makes, which each run's line counts among.
+    let taken_runs = taken
+        .iter()
+        .filter(|unit| unit.place.kind() == units::Kind::Run)
+        .count();
+    let mut runs_started = 0usize;
+    for (unit, account) in taken.iter().zip(&accounts) {
+        let model = &manifest.models[unit.model];
+        let shown = &unit.name.1;
+        let stage = WorkDir::new("unit")?;
+        account.stage(stage.path())?;
+        let formal = stage.path();
+        match unit.place {
+            Place::Run(at) => {
+                let run = &model.runs[at];
+                outcome.runs += 1;
+                runs_started += 1;
+                let _step = super::progress::step(format!("run {runs_started} of {taken_runs}"));
+                let read_config = read(&formal.join(&run.config));
+                // The events from outside the run states are given the model
+                // by a module that extends it, which every run of this
+                // configuration then checks (`super::outside`).
+                let staged = run.outside.as_deref().map(|outside| {
+                    super::outside::stage(&model.module, &run.config, &read_config, outside)
+                });
+                // An incomplete run checks its module changed by its mutant,
+                // staged over the one the unit reads.
+                let mutated = mutated_module(model, run, formal);
+                let (checked, beside, config_text) = match &staged {
+                    Some(staged) => (
+                        staged.module.as_str(),
+                        std::slice::from_ref(&staged.file),
+                        staged.config.clone(),
+                    ),
+                    None => (model.module.as_str(), mutated.as_slice(), read_config),
+                };
+                let tlc_run = |config: &str, resources: tlc::Resources| {
+                    tlc::run(&tlc::Run {
+                        tools,
+                        sources: formal,
+                        module: checked,
+                        config_name: &run.config,
+                        config_text: config,
+                        extra: beside,
+                        resources,
+                        write_graph: false,
+                    })
+                };
+                // The depth of a run a symbolic run names bounds that run's
+                // executions, and is read of this search alone.
+                let bounds = run.holds() && symbolic::names_run(model, &run.config);
+                let answer = tlc_run(&config_text, run_resources(model, run, options.resources))?;
+                let mut output = answer.output.clone();
+                if options.record && run.holds() && answer.status == tlc::HOLDS {
+                    if let Some(states) = answer.distinct_states() {
+                        let depth = if bounds { answer.search_depth() } else { None };
+                        outcome
+                            .recorded
+                            .push((run.config.clone(), Measured { states, depth }));
+                    }
+                }
+                let mut wrong = if run.violates() && run.possible.is_some() {
+                    None
+                } else {
+                    judged(run, answer.status, &answer.output)
+                };
+                if wrong.is_none() && bounds {
+                    wrong = depth_judged(run, &answer.output);
+                }
+                if wrong.is_none() {
+                    if let Some(predicate) = &run.possible {
+                        wrong = match run_possible(
+                            tools,
+                            formal,
+                            (checked, beside),
+                            &config_text,
+                            predicate,
+                            options.resources,
+                        )? {
+                            Ok(possible) => possible_judged(run, possible),
+                            Err(problem) => Some(problem),
+                        };
+                    }
+                }
+                if wrong.is_none() {
+                    if let Some(property) = property_alone(run, &config_text) {
+                        let alone =
+                            tlc_run(&promise_only(&config_text, property), options.resources)?;
+                        output = alone.output.clone();
+                        wrong = if alone.status == tlc::SANY_REFUSED {
+                            Some(tlc::sany_refusal(&alone.output))
+                        } else {
+                            property_judged(property, alone.status)
+                        };
+                    }
+                }
+                if wrong.is_none() && run.promise.is_some() {
+                    if let Some(promise) = &model.promise {
+                        let promised =
+                            tlc_run(&promise_only(&config_text, promise), options.resources)?;
+                        output = promised.output.clone();
+                        wrong = promise_judged(run, promised.status);
+                    }
+                }
+                match &wrong {
+                    None => (report.out)(&format!("ok   {}: {}", run.config, run.expect)),
+                    Some(why) => {
+                        (report.out)(&format!("FAIL {}: {why}", run.config));
+                        (report.detail)(&tlc::reported(&output, 25));
+                        outcome.failures.push(format!("{}: {why}", run.config));
+                    }
+                }
+            }
+            Place::Inductive(stated_at, at) => {
+                let stated = &model.inductive[stated_at];
+                let run = &stated.runs[at];
+                outcome.runs += 1;
+                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                let apalache_tools = apalache::Tools {
+                    tool: &tool,
+                    java_home: admitted.java_home(),
+                };
+                let memory = options.resources.memory;
+                match inductive::check_run(apalache_tools, memory, formal, model, stated, run)? {
+                    None => (report.out)(&format!("ok   {shown}: {}", run.expect)),
+                    Some((why, output)) => {
+                        (report.out)(&format!("FAIL {shown}: {why}"));
+                        (report.detail)(&apalache_reported(&output, 25));
+                        outcome.failures.push(format!("{shown}: {why}"));
+                    }
+                }
+            }
+            Place::Houdini(at) => {
+                let entry = &model.houdini[at];
+                let module = entry.module_of(model);
+                outcome.runs += 1;
+                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                let mut checker = houdini::ApalacheChecker {
+                    tools: apalache::Tools {
+                        tool: &tool,
+                        java_home: admitted.java_home(),
+                    },
+                    memory: options.resources.memory,
+                    formal,
+                    module,
+                    types: entry.types.as_deref(),
+                    actions: &entry.actions,
+                    constants: constants_config(&read(&formal.join(&entry.config))),
+                };
+                let found = houdini::run(entry, &mut checker)?;
+                if options.record {
+                    outcome
+                        .subsets
+                        .push(houdini::Recorded::of(unit.model, at, &found));
+                }
+                let wrong = houdini::judged(entry, &found, options.record);
+                if wrong.is_empty() {
+                    (report.out)(&format!(
+                        "ok   {shown}: {}",
+                        houdini::summary(entry, &found)
+                    ));
+                    for (line, counterexample) in houdini::properties_told(entry, &found) {
+                        (report.out)(&line);
+                        if let Some(counterexample) = counterexample {
+                            (report.detail)(&apalache_reported(&counterexample, 25));
+                        }
+                    }
+                } else {
+                    for why in &wrong {
+                        (report.out)(&format!("FAIL {shown}: {why}"));
+                        outcome.failures.push(format!("{shown}: {why}"));
+                    }
+                    if let Some(output) = houdini::unjudged_output(&found) {
+                        (report.detail)(&apalache_reported(output, 25));
+                    }
+                }
+            }
+            Place::Symbolic(at) => {
+                let symbolic_run = &model.symbolic[at];
+                let Some(run) = model
+                    .runs
+                    .iter()
+                    .find(|run| run.config == symbolic_run.run())
+                else {
+                    continue;
+                };
+                outcome.runs += 1;
+                let Some(length) = symbolic_length(run, &outcome.recorded) else {
+                    let why = "the run records no depth of its search to bound the executions";
+                    (report.out)(&format!("FAIL {shown}: {why}"));
+                    outcome.failures.push(format!("{shown}: {why}"));
+                    continue;
+                };
+                let tool = apalache_found(&mut apalache_tool, &pins.apalache)?;
+                let apalache_tools = apalache::Tools {
+                    tool: &tool,
+                    java_home: admitted.java_home(),
+                };
+                let memory = options.resources.memory;
+                match symbolic::check_run(
+                    apalache_tools,
+                    memory,
+                    formal,
+                    model,
+                    symbolic_run,
+                    run,
+                    length,
+                )? {
+                    None => (report.out)(&format!(
+                        "ok   {shown}: holds within {length} steps, as TLC finds"
+                    )),
+                    Some((why, output)) => {
+                        (report.out)(&format!("FAIL {shown}: {why}"));
+                        (report.detail)(&apalache_reported(&output, 25));
+                        outcome.failures.push(format!("{shown}: {why}"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(outcome)
 }
 
 /// The pinned Apalache, found once and kept in `found` for the runs after.
@@ -4647,6 +4706,18 @@ mod tests {
         assert!(shard_runs(&manifest, 0, Units::All).is_err());
     }
 
+    /// The names of the units a judgement of `units` of `manifest` takes, of
+    /// the part `shard` holds where it names one ([`taken_units`]).
+    fn taken_names(
+        manifest: &Manifest,
+        units: Units,
+        shard: Option<(usize, usize)>,
+    ) -> Result<BTreeSet<UnitName>, String> {
+        let all = units::units_of(manifest, units);
+        taken_units(&all, (shard, None), &[], "models.json/declaration")
+            .map(|taken| taken.into_iter().map(|unit| unit.name.clone()).collect())
+    }
+
     /// A manifest with a run, an inductive run and a symbolic run of each kind
     /// the judge knows, the symbolic runs of two models.
     fn manifest_of_every_kind() -> Manifest {
@@ -4681,13 +4752,13 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let all = taken_units(&manifest, Units::All, None).expect("the units");
+        let all = taken_names(&manifest, Units::All, None).expect("the units");
         assert_eq!(all.len(), 9, "five runs, two inductive runs, two symbolic");
         assert!(symbolic.is_subset(&all));
         let runs: BTreeSet<UnitName> = all.difference(&symbolic).cloned().collect();
         for (units, expected) in [(Units::Runs, &runs), (Units::Symbolic, &symbolic)] {
             assert_eq!(
-                &taken_units(&manifest, units, None).expect("the units"),
+                &taken_names(&manifest, units, None).expect("the units"),
                 expected,
                 "{units:?}"
             );
@@ -4699,7 +4770,7 @@ mod tests {
                 assert_eq!(held.len(), once.len(), "{units:?} {count}: a unit twice");
                 assert_eq!(&once, expected, "{units:?} {count}");
                 for index in 1..=count {
-                    let part = taken_units(&manifest, units, Some((index, count))).expect("a part");
+                    let part = taken_names(&manifest, units, Some((index, count))).expect("a part");
                     assert_eq!(
                         part,
                         parts[index - 1].iter().cloned().collect::<BTreeSet<_>>(),
@@ -4718,8 +4789,51 @@ mod tests {
         // As many parts as symbolic runs: one each.
         let one_each = shard_runs(&manifest, 2, Units::Symbolic).expect("a plan");
         assert!(one_each.iter().all(|part| part.len() == 1), "{one_each:?}");
-        assert!(taken_units(&manifest, Units::Symbolic, Some((3, 2))).is_err());
-        assert!(taken_units(&manifest, Units::Symbolic, Some((0, 2))).is_err());
+        assert!(taken_names(&manifest, Units::Symbolic, Some((3, 2))).is_err());
+        assert!(taken_names(&manifest, Units::Symbolic, Some((0, 2))).is_err());
+    }
+
+    /// docs/adr/0226: `--unit` judges the units it names, by their names as
+    /// `--plan` prints them, and no other; the declaration alone takes no
+    /// unit, and a name no unit of the judgement has is refused, so a lane
+    /// that asks for a unit gone from the manifest is told and not passed.
+    /// Turns red if a unit named is not taken, one not named is, the order
+    /// the judge judges in moves, the declaration is refused or takes a unit,
+    /// or a name of no unit taken is let through.
+    #[test]
+    fn a_judgement_of_named_units_takes_those_alone() {
+        let manifest = manifest_of_every_kind();
+        let all = units::units_of(&manifest, Units::All);
+        let declaration = "models.json/declaration";
+        let taking = |names: &[&str], units: &[Unit]| -> Result<Vec<String>, String> {
+            let named: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+            taken_units(units, (None, None), &named, declaration)
+                .map(|taken| taken.into_iter().map(Unit::shown).collect())
+        };
+        let inductive = units::shown(&("B".to_string(), inductive::unit_name("Ind", "B.cfg")));
+        let symbolic = units::shown(&("A".to_string(), symbolic::unit_name("A.cfg")));
+        assert_eq!(
+            taking(&[symbolic.as_str(), "B/B.cfg", inductive.as_str()], &all),
+            Ok(vec![
+                symbolic.clone(),
+                "B/B.cfg".to_string(),
+                inductive.clone()
+            ]),
+            "each unit named, in the order the judge judges them"
+        );
+        assert_eq!(
+            taking(&["A/A.cfg", declaration], &all),
+            Ok(vec!["A/A.cfg".to_string()])
+        );
+        assert_eq!(taking(&[declaration], &all), Ok(Vec::new()));
+        assert_eq!(taking(&[], &all).map(|taken| taken.len()), Ok(all.len()));
+        let refused = taking(&["A/A.cfg", "A/Gone.cfg"], &all).expect_err("a unit of no name");
+        assert!(refused.contains("A/Gone.cfg"), "{refused}");
+        let runs = units::units_of(&manifest, Units::Runs);
+        assert!(
+            taking(&[symbolic.as_str()], &runs).is_err(),
+            "a symbolic run is no unit of a judgement of the runs"
+        );
     }
 
     /// docs/adr/0156, D17: a symbolic run judged alone reads the depth its run
@@ -4731,7 +4845,7 @@ mod tests {
     #[test]
     fn a_symbolic_run_judged_alone_reads_its_runs_recorded_depth() {
         let manifest = manifest_of_every_kind();
-        let alone = taken_units(&manifest, Units::Symbolic, None).expect("the units");
+        let alone = taken_names(&manifest, Units::Symbolic, None).expect("the units");
         assert!(
             manifest
                 .models

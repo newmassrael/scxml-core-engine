@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-unit-plan.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE formal models unit plan line (wire schema v1)",
+  "description": "One line of the plan of the judgement of a models manifest, printed by `sce-codegen formal models --manifest <file> --plan`, one JSON object per line, which judges nothing and admits no tool (docs/adr/0226). Each line is one unit of the judgement: the declaration of the manifest first, then each run of TLC, inductive run, Houdini entry and symbolic run that `--units` takes, in the order the judge judges them, each by the name `--unit` takes. `inputs` is every file the judge reads when it judges the unit, and the judge stages each unit with exactly the modules and configurations its inputs name before it judges it, so no run reads a file its key leaves out. The key is defined under the word `scheme` names, and a new definition is a new word: a key kept under another word is of another definition and is never compared with this one's. Under `sce-formal-unit-key.1` the key is the lowercase hex sha256 of a sequence of fields, each written as the length of its name, its name, the length of its value and its value, each length eight bytes, big end first, after the bytes `sce-discharge-key`, a zero byte, `v1` and a zero byte: the field `unit` holding the scheme word, then `kind`, `unit` (the unit's name), `judge` (the digest of the judge: the pinned TLC, Java runtime and Apalache, the sources of the generator that judges, and the semantics modules it carries into every run), `entry` (the unit's model's object of the manifest, or for the declaration the whole manifest, as JSON with the keys of each object in their order and no space), and for each input, in the order of `inputs`, a field named `file <its name>` or, for a manifest an import reads, `manifest <its path>`, holding the lowercase hex sha256 of its bytes. Where a file is read from is no part of the key: two checkouts of one tree plan one key. Authoritative writer is sce-build/src/formal/units.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "unit",
+    "kind",
+    "weight",
+    "inputs",
+    "key",
+    "scheme",
+    "generator"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "unit": {
+      "type": "string",
+      "pattern": "^[^/]+/.+$",
+      "description": "The unit's name as `--unit` takes it: `<module>/<unit>`, the unit a run's configuration or the name the judge's report gives it (`<config> [<invariant>]`, `<config> [Houdini of <module>]`, `<config> [symbolic]`); for the declaration, `<the manifest's file name>/declaration`."
+    },
+    "kind": {
+      "enum": [
+        "declaration",
+        "run",
+        "inductive",
+        "houdini",
+        "symbolic"
+      ],
+      "description": "What the unit is: the declaration of the manifest, judged with every judgement of it over every file beside it and every file its imports read; a run of TLC, with the runs of its promise, its property alone and what must stay possible; a run of an inductive invariant; a Houdini entry; or a symbolic run."
+    },
+    "weight": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "What the unit weighs in a plan of shards (`--shard`), as the judge weighs it."
+    },
+    "inputs": {
+      "type": "array",
+      "description": "Every file the judge reads when it judges the unit, each once, in the order of the names the key gives them.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the judge read it: the directory of the manifest it was read for, as the judge was given that manifest, joined with its name."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The lowercase hex sha256 of its bytes."
+          }
+        }
+      }
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The unit's key under the definition `scheme` names: one key, one verdict of the judge whose digest it holds."
+    },
+    "scheme": {
+      "const": "sce-formal-unit-key.1",
+      "description": "The word that names the definition of `key`; it changes whenever the definition does."
+    },
+    "generator": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$",
+      "description": "Digest of the sources of the generator that planned the line, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources: SCE_WIRE_CONTRACTS.md policy 1 makes pinning a specific commit the consumer's obligation while this surface is pre-release, and a key is kept and read apart from the run that planned it. The key holds the same digest as part of the judge's."
+    }
+  }
+}

@@ -534,6 +534,144 @@ fn a_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     assert_eq!(record["stage"], "formal", "{record}");
 }
 
+/// `formal models --plan` judges nothing and asks for no tool: with no TLC
+/// there it prints one JSON line per unit, the declaration first, each with
+/// the word of its key's definition (docs/adr/0226). `--unit` with the
+/// declaration alone judges the declaration and asks for no tool either; a
+/// unit of a run named asks for TLC, which is not there; a name of no unit is
+/// a problem of the declaration. Turns red if planning admits a tool or
+/// prints anything but the lines, a unit goes unplanned, the declaration
+/// named alone runs a unit, a run named is not judged, or a name of no unit
+/// is let through.
+#[test]
+fn a_plan_judges_nothing_and_a_unit_named_is_judged_alone() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let manifest = consumer_manifest();
+    let at = manifest.to_str().expect("a path");
+    let (status, stdout, record) = formal(&["models", "--manifest", at, "--plan"], &missing);
+    assert_eq!(status, Some(0), "{record:?}");
+    let lines: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of the plan is JSON"))
+        .collect();
+    let units: Vec<&str> = lines
+        .iter()
+        .map(|line| line["unit"].as_str().expect("a unit"))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            "models.json/declaration",
+            "Counter/Counter.cfg",
+            "Counter/Counter_without_bound.cfg",
+            "Counter/Counter_without_bound_rises.cfg",
+            "Counter/Counter.cfg [Inductive]",
+            "Counter/Counter_without_bound.cfg [Inductive]",
+        ]
+    );
+    for line in &lines {
+        assert_eq!(line["scheme"], "sce-formal-unit-key.1", "{line}");
+        assert_eq!(line["key"].as_str().map(str::len), Some(64), "{line}");
+    }
+
+    let (status, stdout, record) = formal(
+        &[
+            "models",
+            "--manifest",
+            at,
+            "--unit",
+            "models.json/declaration",
+        ],
+        &missing,
+    );
+    assert_eq!(status, Some(0), "{record:?}");
+    assert_eq!(stdout.trim_end(), "every model is as declared");
+
+    let (status, _, record) = formal(
+        &["models", "--manifest", at, "--unit", "Counter/Counter.cfg"],
+        &missing,
+    );
+    assert_eq!(status, Some(15), "a run named asks for TLC: {record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+
+    let (status, _, record) = formal(
+        &["models", "--manifest", at, "--unit", "Counter/Gone.cfg"],
+        &missing,
+    );
+    assert_eq!(status, Some(1), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Counter/Gone.cfg")),
+        "{record}"
+    );
+}
+
+/// What `--plan` and `--unit` take no part of is refused as `cli/usage`
+/// before anything is read (docs/adr/0226). Turns red if a plan is asked
+/// with a shard, a module, a unit or a record, units named with a shard or
+/// a module, or either with `--units parse`, and the command is taken.
+#[test]
+fn a_plan_and_a_unit_named_refuse_what_they_take_no_part_of() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let manifest = consumer_manifest();
+    let at = manifest.to_str().expect("a path");
+    for asked in [
+        vec!["--plan", "--shard", "1/2"],
+        vec!["--plan", "--only", "Counter"],
+        vec!["--plan", "--unit", "Counter/Counter.cfg"],
+        vec!["--plan", "--record"],
+        vec!["--unit", "Counter/Counter.cfg", "--shard", "1/2"],
+        vec!["--unit", "Counter/Counter.cfg", "--only", "Counter"],
+        vec!["--units", "parse", "--plan"],
+        vec!["--units", "parse", "--unit", "Counter/Counter.cfg"],
+    ] {
+        let mut args = vec!["models", "--manifest", at];
+        args.extend(&asked);
+        let (status, stdout, record) = formal(&args, &missing);
+        assert_eq!(status, Some(20), "{asked:?}: {record:?}");
+        assert_eq!(stdout, "", "{asked:?}");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "cli/usage", "{asked:?}: {record}");
+    }
+}
+
+/// `--unit` judges the units it names and no other, with the pinned TLC
+/// and Apalache (docs/adr/0226): the consumer fixture's holding run alone,
+/// then its inductive run alone. Turns red if a unit not named is judged, or
+/// a unit named is not.
+#[test]
+#[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
+fn a_unit_named_is_the_only_unit_judged() {
+    let manifest = consumer_manifest();
+    let at = manifest.to_str().expect("a path");
+    let judged = |unit: &str| -> Vec<String> {
+        let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .args(["formal", "models", "--manifest", at, "--unit", unit])
+            .output()
+            .expect("sce-codegen runs");
+        assert_eq!(
+            ran.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8_lossy(&ran.stdout)
+            .lines()
+            .filter(|line| line.starts_with("ok   ") || line.starts_with("FAIL "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(judged("Counter/Counter.cfg"), ["ok   Counter.cfg: holds"]);
+    assert_eq!(
+        judged("Counter/Counter.cfg [Inductive]"),
+        ["ok   Counter.cfg [Inductive]: holds"]
+    );
+}
+
 #[test]
 fn a_manifest_not_as_the_tree_is_is_refused_with_exit_1() {
     let dir = std::env::temp_dir().join(format!("sce-formal-judge-test-{}", std::process::id()));

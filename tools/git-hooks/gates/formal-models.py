@@ -59,6 +59,8 @@
             "the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate",
             "every_printed_form_is_the_formula_it_means",
             "the_imports_fixture_refines_the_service_it_imports",
+            # A unit named with --unit is judged alone (docs/adr/0226).
+            "a_unit_named_is_the_only_unit_judged",
         ],
         "sce-build/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",

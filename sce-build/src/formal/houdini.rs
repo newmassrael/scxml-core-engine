@@ -981,10 +981,10 @@ pub fn asked(obligation: Obligation<'_>) -> (String, String, u32) {
 pub struct ApalacheChecker<'a> {
     pub tools: apalache::Tools<'a>,
     pub memory: tlc::Memory,
+    /// The directory of the modules each run reads: of a models manifest's
+    /// entry, those of its unit, a module the manifest imports among them
+    /// (`super::units`, docs/adr/0220 and docs/adr/0226).
     pub formal: &'a Path,
-    /// The modules the manifest imports, by file name and text, given every
-    /// run beside those in `formal` (docs/adr/0220).
-    pub imported: &'a [(String, String)],
     pub module: &'a str,
     pub types: Option<&'a str>,
     pub actions: &'a [Action],
@@ -1008,8 +1008,7 @@ impl ApalacheChecker<'_> {
         };
         let (name, text) = staged_module(self.module, self.types, self.actions, assumed, checked);
         let (init, next, length) = asked(obligation);
-        let mut extra = vec![(format!("{name}.tla"), text)];
-        extra.extend_from_slice(self.imported);
+        let extra = vec![(format!("{name}.tla"), text)];
         let invariants = [CHECKED.to_string()];
         apalache::run(&apalache::Run {
             tools: self.tools,
