@@ -2058,7 +2058,7 @@ fn tlc_asked<R>(
         config_text: &config,
         extra: &extra,
         resources: checkers.resources,
-        write_graph: true,
+        graph: tlc::Graph::Whole,
     };
     ask(&run)
 }
@@ -2611,7 +2611,7 @@ struct TlcKey {
     config_name: String,
     config_text: String,
     extra: Vec<(String, String)>,
-    write_graph: bool,
+    graph: tlc::Graph,
     workers: NonZeroUsize,
 }
 
@@ -2626,7 +2626,7 @@ impl TlcKey {
             config_name: run.config_name.to_string(),
             config_text: run.config_text.to_string(),
             extra: run.extra.to_vec(),
-            write_graph: run.write_graph,
+            graph: run.graph.clone(),
             workers: run.resources.workers,
         }
     }

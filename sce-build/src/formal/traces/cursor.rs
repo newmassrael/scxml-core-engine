@@ -163,7 +163,7 @@ pub(super) fn judge(
         config_text: config,
         extra: &extra,
         resources: checkers.resources,
-        write_graph: true,
+        graph: tlc::Graph::Whole,
     };
     let (verdict, output) = checkers.answers.tlc(&run)?;
     Ok((verdict, output, true))

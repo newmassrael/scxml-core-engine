@@ -629,7 +629,7 @@ fn same_graph(
         config_text: &dump,
         extra: beside,
         resources: tools.resources,
-        write_graph: true,
+        graph: tlc::Graph::Whole,
     })?;
     if answer.status != tlc::HOLDS {
         (report.detail)(&tlc::reported(&answer.output, 25));

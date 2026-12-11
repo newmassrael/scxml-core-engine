@@ -527,7 +527,7 @@ pub(crate) mod tests {
                 workers: std::num::NonZeroUsize::MIN,
                 memory: tlc::Memory::of_total(4096),
             },
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })
         .expect("an answer");
         println!(

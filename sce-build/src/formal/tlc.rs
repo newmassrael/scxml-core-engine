@@ -70,19 +70,25 @@
 //! (`-XX:-UsePerfData`), which it names by a process number two containers may
 //! both have.
 //!
-//! The state graph a run is asked for (`-dump dot`) never reaches the disk.
+//! The state graph a run is asked for ([`Graph`]) never reaches the disk.
 //! TLC writes it into a pipe in the run's directory, and the judge reads it as
 //! it is written ([`graph_read_as_written`]): 21 GB of one consumer's in 16
-//! minutes, of which a judgement reads the fingerprints, the steps and the
-//! predicates the states carry. The pinned TLC (`tlc2.util.DotStateWriter` of
-//! its 1.8 line) writes a line for every step, and each state once ([`DotState`]):
-//! its label, the state as the configuration's `ALIAS` gives it, and, but for
-//! a state the run starts in, a tooltip of the whole state, every variable as
-//! TLC prints it. The tooltip is written whatever the alias, so an `ALIAS`
-//! does not make the graph smaller than the whole states; it keeps the label to
-//! the values the judge reads, where without one the label is the whole state
-//! a second time. A `VIEW` would be the state's fingerprint too, so a graph of
-//! fewer values would be a graph of fewer states.
+//! minutes. It is written in one of two forms. The graph of whole states
+//! ([`Graph::Whole`], `-dump dot`) is the pinned TLC's
+//! `tlc2.util.DotStateWriter` of its 1.8 line, which writes a line for every
+//! step, and each state once ([`DotState`]): its label, the state as the
+//! configuration's `ALIAS` gives it, and, but for a state the run starts in, a
+//! tooltip of the whole state, every variable as TLC prints it; a reader of the
+//! states' values reads it. The graph a judgement of predicates reads, the
+//! fingerprints, the steps and the predicates the states carry, is the labelled
+//! graph ([`Graph::Labelled`]), written by the judge's own writer
+//! ([`LabelledGraph`]; docs/adr/0115, D15, "Written by the judge's writer"):
+//! the dot writer pretty-prints each new state twice while it holds the one
+//! lock every worker writes under, and fifteen of twenty-nine workers of one
+//! consumer's run waited on that lock. An `ALIAS` would not make that line
+//! smaller (the tooltip is written whatever the alias), and a `VIEW` is the
+//! state's fingerprint too, so a graph of fewer values would be a graph of
+//! fewer states.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -1166,14 +1172,44 @@ pub struct Run<'a> {
     pub config_text: &'a str,
     pub extra: &'a [(String, String)],
     pub resources: Resources,
-    pub write_graph: bool,
+    pub graph: Graph,
+}
+
+/// The state graph a run asks TLC to write as it searches, into a pipe the
+/// judge reads ([`run_reading`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Graph {
+    /// No graph.
+    Unasked,
+    /// Every state whole and every step, as TLC's own writer of the graph in
+    /// GraphViz's form writes them (`-dump dot`, [`DotState`], [`dot_step`]),
+    /// for a reader of the states' values.
+    Whole,
+    /// The fingerprint of every state, whether each of the named variables, a
+    /// Boolean in every state, holds there, and every step, as the judge's
+    /// writer writes them ([`LabelledGraph`]): the graph a judgement of the
+    /// predicates a module carries reads (docs/adr/0115, D15).
+    Labelled(Vec<String>),
+}
+
+impl Graph {
+    /// The name TLC is told to write the graph into, in the run's directory:
+    /// a pipe the judge reads ([`graph_read_as_written`]); none where no
+    /// graph is asked.
+    fn file(&self) -> Option<&'static str> {
+        match self {
+            Graph::Unasked => None,
+            Graph::Whole => Some(WHOLE_GRAPH_FILE),
+            Graph::Labelled(_) => Some(LABELLED_GRAPH_FILE),
+        }
+    }
 }
 
 /// Run TLC as `run` says, in a directory of its own. A run whose virtual
 /// machine ran out of memory judged nothing, and is no answer but
 /// `formal/tool-out-of-memory` (`answer`). The graph it was asked to write
-/// (`Run::write_graph`) is its answer's, whole: none where TLC wrote none,
-/// or wrote what is not text.
+/// (`Run::graph`) is its answer's, whole: none where TLC wrote none, or
+/// wrote what is not text, as the labelled graph is not.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     let (mut answer, graph) = run_reading(run, |graph| {
         let mut text = String::new();
@@ -1187,7 +1223,7 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
 }
 
 /// Run TLC as [`run`] does, and give `read` the graph it was asked to
-/// write (`Run::write_graph`) as TLC writes it, on a thread of its own while
+/// write (`Run::graph`) as TLC writes it, on a thread of its own while
 /// TLC runs ([`graph_read_as_written`]): the answer's own graph is none, and
 /// the graph is never held whole, in memory or on the disk. A run asked for
 /// no graph, or whose TLC wrote none, gives `read` an empty one; what `read`
@@ -1206,26 +1242,30 @@ pub fn run_reading<T: Send>(
         tool: "a working directory".to_string(),
         detail: format!("cannot create {}: {e}", temporary.display()),
     })?;
+    if let Graph::Labelled(_) = run.graph {
+        compile_writer(run, work.path())?;
+    }
+    let mut command = java_command(run, work.path())?;
     // Each run is shown as it starts, and what TLC says of how far its
     // search has gone as it says it (`super::progress`).
     let number = progress::tlc_started(run.module, run.config_name);
-    let mut command = java_command(run, work.path());
     let mut tool = || {
         ending::output(&mut command, &|line: &str| {
             progress::tlc_printed(number, line)
         })
     };
-    let (ran, read) = if run.write_graph {
-        let graph = work.path().join(GRAPH_FILE);
-        graph_read_as_written(&graph, tool, read).map_err(|e| FormalError::ToolUnavailable {
-            tool: "a working directory".to_string(),
-            detail: format!(
-                "cannot make the pipe TLC writes its graph into, {}: {e}",
-                graph.display()
-            ),
-        })?
-    } else {
-        (tool(), read(&mut std::io::empty()))
+    let (ran, read) = match run.graph.file() {
+        Some(file) => {
+            let graph = work.path().join(file);
+            graph_read_as_written(&graph, tool, read).map_err(|e| FormalError::ToolUnavailable {
+                tool: "a working directory".to_string(),
+                detail: format!(
+                    "cannot make the pipe TLC writes its graph into, {}: {e}",
+                    graph.display()
+                ),
+            })?
+        }
+        None => (tool(), read(&mut std::io::empty())),
     };
     let ran = ran.map_err(|e| FormalError::ToolUnavailable {
         tool: "Java".to_string(),
@@ -1249,9 +1289,266 @@ pub fn run_reading<T: Send>(
     Ok((answer, read))
 }
 
-/// The name TLC is told to write its graph into, in the run's directory: a
-/// pipe the judge reads ([`graph_read_as_written`]).
-const GRAPH_FILE: &str = "graph.dot";
+/// The name TLC is told to write the graph of whole states into
+/// ([`Graph::Whole`]), in the run's directory.
+const WHOLE_GRAPH_FILE: &str = "graph.dot";
+
+/// The name the judge's writer is told to write the labelled graph into
+/// ([`Graph::Labelled`]), in the run's directory.
+const LABELLED_GRAPH_FILE: &str = "graph.labelled";
+
+/// The source of the judge's writer of the labelled graph, the class TLC
+/// loads by `-dump class,` ([`LABELLED_GRAPH_CLASS`]).
+const LABELLED_GRAPH_SOURCE: &str = include_str!("tlc/LabelledGraph.java");
+
+/// The class of the judge's writer of the labelled graph, by its package.
+const LABELLED_GRAPH_CLASS: &str = "sce.formal.LabelledGraph";
+
+/// The name the writer's source is written as in the run's directory; Java
+/// names the file of a public class by the class.
+const WRITER_SOURCE: &str = "LabelledGraph.java";
+
+/// The directory inside a run's own the writer is compiled into, on the run's
+/// class path ([`class_path`]).
+const WRITER_DIR: &str = "writer";
+
+/// The system property that names the file the writer writes the graph into,
+/// `FILE_PROPERTY` of [`LABELLED_GRAPH_SOURCE`].
+const GRAPH_FILE_PROPERTY: &str = "sce.formal.graph";
+
+/// The system property that names the variables the writer labels each state
+/// by, comma-separated in their order, `LABELS_PROPERTY` of
+/// [`LABELLED_GRAPH_SOURCE`].
+const LABELS_PROPERTY: &str = "sce.formal.labels";
+
+/// The first four bytes of a labelled graph, `MAGIC` of
+/// [`LABELLED_GRAPH_SOURCE`].
+const LABELLED_MAGIC: [u8; 4] = *b"SCEG";
+
+/// The byte that opens the record of a state in a labelled graph, `STATE` of
+/// [`LABELLED_GRAPH_SOURCE`].
+const LABELLED_STATE: u8 = 1;
+
+/// The byte that opens the record of a step in a labelled graph, `STEP` of
+/// [`LABELLED_GRAPH_SOURCE`].
+const LABELLED_STEP: u8 = 2;
+
+/// A record of the labelled graph ([`LabelledGraph`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Record<'a> {
+    /// A state, written once: its fingerprint, as the steps name it, and its
+    /// labels.
+    State {
+        fingerprint: i64,
+        labels: Labels<'a>,
+    },
+    /// A step: the fingerprints of the state it leaves and of the state it
+    /// reaches.
+    Step { from: i64, to: i64 },
+}
+
+/// The labels of a state of the labelled graph, one bit for each, in the
+/// order the run named them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Labels<'a>(&'a [u8]);
+
+impl Labels<'_> {
+    /// Whether the label numbered `label`, from 0, holds: the bit
+    /// `label % 8` of the byte `label / 8`.
+    pub fn holds(&self, label: usize) -> bool {
+        self.0
+            .get(label / 8)
+            .is_some_and(|byte| (byte >> (label % 8)) & 1 == 1)
+    }
+}
+
+/// The reader of the graph the judge's writer writes of a run
+/// ([`Graph::Labelled`], [`LABELLED_GRAPH_SOURCE`]): a header, the four
+/// bytes [`LABELLED_MAGIC`] and the count of labels as a 32-bit integer,
+/// then a record for each state and each step ([`Record`]), in the order the
+/// workers of TLC wrote them, every number big-endian. A state's record is
+/// [`LABELLED_STATE`], its fingerprint as a 64-bit integer and its labels,
+/// as many bytes as the count needs; a step's is [`LABELLED_STEP`] and the
+/// two fingerprints. A graph TLC never opened is empty, with no header and no
+/// record.
+pub struct LabelledGraph<R> {
+    graph: R,
+    labels: Vec<u8>,
+}
+
+impl<R: BufRead> LabelledGraph<R> {
+    /// The reader of `graph`, whose states carry `labels` labels: its
+    /// header, where it has one, must say as many.
+    pub fn new(mut graph: R, labels: usize) -> Result<Self, String> {
+        let empty = loop {
+            match graph.fill_buf() {
+                Ok(buffer) => break buffer.is_empty(),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(unread(e)),
+            }
+        };
+        if !empty {
+            let mut header = [0u8; 8];
+            std::io::Read::read_exact(&mut graph, &mut header).map_err(unread)?;
+            if header[..4] != LABELLED_MAGIC {
+                return Err(format!(
+                    "the graph TLC wrote does not open as the judge's writer opens one: {:02x?}",
+                    &header[..4]
+                ));
+            }
+            let written = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+            if usize::try_from(written).ok() != Some(labels) {
+                return Err(format!(
+                    "the graph TLC wrote labels its states by {written} variables, and the run \
+                     named {labels}"
+                ));
+            }
+        }
+        Ok(Self {
+            graph,
+            labels: vec![0; labels.div_ceil(8)],
+        })
+    }
+
+    /// The next record of the graph, or none at its end.
+    pub fn next_record(&mut self) -> Result<Option<Record<'_>>, String> {
+        let mut tag = [0u8; 1];
+        loop {
+            match std::io::Read::read(&mut self.graph, &mut tag) {
+                Ok(0) => return Ok(None),
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(unread(e)),
+            }
+        }
+        match tag[0] {
+            LABELLED_STATE => {
+                let fingerprint = self.number()?;
+                std::io::Read::read_exact(&mut self.graph, &mut self.labels).map_err(unread)?;
+                Ok(Some(Record::State {
+                    fingerprint,
+                    labels: Labels(&self.labels),
+                }))
+            }
+            LABELLED_STEP => {
+                let from = self.number()?;
+                let to = self.number()?;
+                Ok(Some(Record::Step { from, to }))
+            }
+            other => Err(format!(
+                "the graph TLC wrote holds a record the judge's writer does not write ({other})"
+            )),
+        }
+    }
+
+    /// A fingerprint: a 64-bit integer, big-endian.
+    fn number(&mut self) -> Result<i64, String> {
+        let mut bytes = [0u8; 8];
+        std::io::Read::read_exact(&mut self.graph, &mut bytes).map_err(unread)?;
+        Ok(i64::from_be_bytes(bytes))
+    }
+}
+
+/// Why the graph TLC wrote could not be read on: a graph that ends inside a
+/// record is one TLC did not write whole.
+fn unread(e: std::io::Error) -> String {
+    format!("the graph TLC wrote is not read: {e}")
+}
+
+/// Compile the judge's writer of the labelled graph ([`LABELLED_GRAPH_SOURCE`])
+/// in the run's directory `work`, by the pinned JDK's `javac` against the
+/// pinned TLC, into [`WRITER_DIR`], where the run's class path finds it. It
+/// is compiled for each run that asks for it, as the semantics' modules are
+/// written into each run's directory (`super::stage_modules`): the writer is
+/// the judge's, written by the source the judge carries, so the graph is
+/// always of the form the judge's reader reads ([`LabelledGraph`]), and no
+/// installation of TLC holds a writer of another release.
+fn compile_writer(run: &Run<'_>, work: &Path) -> Result<(), FormalError> {
+    let made = |e: std::io::Error| FormalError::ToolUnavailable {
+        tool: "a working directory".to_string(),
+        detail: format!(
+            "cannot write the judge's writer of the graph into {}: {e}",
+            work.display()
+        ),
+    };
+    std::fs::create_dir(work.join(WRITER_DIR)).map_err(made)?;
+    std::fs::write(work.join(WRITER_SOURCE), LABELLED_GRAPH_SOURCE).map_err(made)?;
+    let mut command = javac_command(run, work);
+    let javac = javac_program(run.tools.java);
+    let compiled =
+        ending::output(&mut command, &|_: &str| {}).map_err(|e| FormalError::ToolUnavailable {
+            tool: "javac".to_string(),
+            detail: format!("cannot run the pinned JDK's {}: {e}", javac.display()),
+        })?;
+    if compiled.status.success() {
+        return Ok(());
+    }
+    Err(FormalError::ToolUnavailable {
+        tool: "javac".to_string(),
+        detail: format!(
+            "the pinned JDK's {} did not compile the judge's writer of the graph against {} \
+             ({}):\n{}{}",
+            javac.display(),
+            run.tools.jar.display(),
+            compiled.status,
+            String::from_utf8_lossy(&compiled.stdout),
+            String::from_utf8_lossy(&compiled.stderr)
+        ),
+    })
+}
+
+/// The program `javac` of the Java runtime whose `java` is `java`: the
+/// pinned runtime is a JDK (`super::toolchain`, the JDK whose `javac` TLC is
+/// built by), and its `javac` is beside its `java`.
+fn javac_program(java: &Path) -> PathBuf {
+    java.with_file_name("javac")
+}
+
+/// The command that compiles the writer's source in the run's directory
+/// `work` ([`compile_writer`]). Its virtual machine is sized from the
+/// run's resources, as TLC's is ([`java_command`]), and runs before TLC's,
+/// never beside it; it keeps out of the machine's `/tmp` as TLC's does.
+/// `-proc:none` keeps javac from running a processor of annotations it
+/// would find on the class path.
+fn javac_command(run: &Run<'_>, work: &Path) -> Command {
+    let memory = run.resources.memory;
+    let mut temporary = std::ffi::OsString::from("-J-Djava.io.tmpdir=");
+    temporary.push(work.join(TEMPORARY_DIR));
+    let mut command = Command::new(javac_program(run.tools.java));
+    command
+        .current_dir(work)
+        .arg("-J-XX:+UseSerialGC")
+        .arg("-J-XX:-UsePerfData")
+        .arg(format!(
+            "-J-XX:ActiveProcessorCount={}",
+            run.resources.workers
+        ))
+        .arg(format!("-J-Xmx{}m", memory.heap_mb()))
+        .arg(temporary)
+        .args(["-proc:none", "-nowarn", "-encoding", "UTF-8"])
+        .arg("-cp")
+        .arg(run.tools.jar)
+        .args(["-d", WRITER_DIR, WRITER_SOURCE]);
+    command
+}
+
+/// The class path of `run`: TLC's jar, and, where the judge's writer writes
+/// the graph, the directory it is compiled into, named from the run's
+/// directory, where the virtual machine runs. A path that holds the
+/// separator of a class path is refused, where Java would read it as two.
+fn class_path(run: &Run<'_>) -> Result<std::ffi::OsString, FormalError> {
+    let mut entries = vec![run.tools.jar];
+    if let Graph::Labelled(_) = run.graph {
+        entries.push(Path::new(WRITER_DIR));
+    }
+    std::env::join_paths(entries).map_err(|e| FormalError::ToolUnavailable {
+        tool: "TLC".to_string(),
+        detail: format!(
+            "cannot name {} on a class path: {e}",
+            run.tools.jar.display()
+        ),
+    })
+}
 
 /// What a read of the graph takes of it at once, in bytes.
 const GRAPH_BUFFER: usize = 1 << 20;
@@ -1381,7 +1678,10 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// `java.io.tmpdir` is [`TEMPORARY_DIR`] and `-metadir` [`META_DIR`], both in
 /// `work`, and `-XX:-UsePerfData` keeps the virtual machine out of the
 /// machine's `/tmp`: a run writes only inside its own directory.
-pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
+/// The graph of whole states is TLC's `-dump dot`; the labelled graph is
+/// `-dump class,` of the judge's writer, on the class path ([`class_path`]),
+/// told the file and the labels by the system properties it reads.
+pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Result<Command, FormalError> {
     let workers = run.resources.workers.to_string();
     let memory = run.resources.memory;
     let mut temporary = std::ffi::OsString::from("-Djava.io.tmpdir=");
@@ -1401,9 +1701,14 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
         property.push(library);
         command.arg(property);
     }
+    if let Graph::Labelled(labels) = &run.graph {
+        command
+            .arg(format!("-D{GRAPH_FILE_PROPERTY}={LABELLED_GRAPH_FILE}"))
+            .arg(format!("-D{LABELS_PROPERTY}={}", labels.join(",")));
+    }
     command
         .arg("-cp")
-        .arg(run.tools.jar)
+        .arg(class_path(run)?)
         .arg("tlc2.TLC")
         .arg("-tool")
         .args(["-workers", workers.as_str()])
@@ -1411,13 +1716,21 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
         .args(["-seed", SEED.to_string().as_str()])
         .arg("-metadir")
         .arg(work.join(META_DIR));
-    if run.write_graph {
-        command.args(["-dump", "dot", GRAPH_FILE]);
+    match run.graph {
+        Graph::Unasked => {}
+        Graph::Whole => {
+            command.args(["-dump", "dot", WHOLE_GRAPH_FILE]);
+        }
+        Graph::Labelled(_) => {
+            command
+                .arg("-dump")
+                .arg(format!("class,{LABELLED_GRAPH_CLASS}"));
+        }
     }
     command
         .args(["-config", run.config_name])
         .arg(format!("{}.tla", run.module));
-    command
+    Ok(command)
 }
 
 /// The class of SANY, the parser TLC reads a model's modules with, in the
@@ -1681,7 +1994,7 @@ pub(crate) mod said {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// What SANY run alone printed of a module it could not parse, the
@@ -2181,9 +2494,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(4096),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
-        let built = java_command(&run, Path::new("."));
+        let built = java_command(&run, Path::new(".")).expect("a command");
         let args: Vec<String> = built
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -2219,9 +2532,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(4096),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
-        let built = java_command(&run, Path::new("."));
+        let built = java_command(&run, Path::new(".")).expect("a command");
         let args: Vec<String> = built
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -2309,9 +2622,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::new(2).expect("2 is not 0"),
                 memory: Memory::of_total(4096),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
-        let built = java_command(&run, Path::new("."));
+        let built = java_command(&run, Path::new(".")).expect("a command");
         let args: Vec<String> = built
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -2349,9 +2662,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(MEMORY_FLOOR_MB),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
-        let built = java_command(&run, Path::new("."));
+        let built = java_command(&run, Path::new(".")).expect("a command");
         let args: Vec<String> = built
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -2390,9 +2703,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(MEMORY_FLOOR_MB),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
-        let built = java_command(&run, Path::new("."));
+        let built = java_command(&run, Path::new(".")).expect("a command");
         assert_eq!(
             Path::new(built.get_program()),
             Path::new("/opt/jre/bin/java")
@@ -2435,10 +2748,10 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(MEMORY_FLOOR_MB),
             },
-            write_graph: false,
+            graph: Graph::Unasked,
         };
         let arguments = |work: &Path| -> Vec<String> {
-            let built = java_command(&run, work);
+            let built = java_command(&run, work).expect("a command");
             assert_eq!(built.get_current_dir(), Some(work));
             built
                 .get_args()
@@ -2781,6 +3094,247 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_eq!(dot_step("-> 2;"), None);
     }
 
+    /// The bytes the judge's writer writes of a graph whose states carry
+    /// `labels` labels ([`LABELLED_GRAPH_SOURCE`]): each of `states`, its
+    /// fingerprint and whether each label holds, then each of `steps`.
+    pub(crate) fn labelled_bytes(
+        labels: usize,
+        states: &[(i64, &[bool])],
+        steps: &[(i64, i64)],
+    ) -> Vec<u8> {
+        let mut bytes = LABELLED_MAGIC.to_vec();
+        bytes.extend_from_slice(&u32::try_from(labels).expect("a count").to_be_bytes());
+        for (fingerprint, held) in states {
+            assert_eq!(held.len(), labels, "a label for each");
+            bytes.push(LABELLED_STATE);
+            bytes.extend_from_slice(&fingerprint.to_be_bytes());
+            let mut packed = vec![0u8; labels.div_ceil(8)];
+            for (k, holds) in held.iter().enumerate() {
+                if *holds {
+                    packed[k / 8] |= 1 << (k % 8);
+                }
+            }
+            bytes.extend_from_slice(&packed);
+        }
+        for (from, to) in steps {
+            bytes.push(LABELLED_STEP);
+            bytes.extend_from_slice(&from.to_be_bytes());
+            bytes.extend_from_slice(&to.to_be_bytes());
+        }
+        bytes
+    }
+
+    /// docs/adr/0115, D15, "Written by the judge's writer": the reader of the
+    /// labelled graph reads each record as the writer writes it. Turns red if
+    /// the bytes of a record move (the tenth label is the lowest bit of the
+    /// second byte), a label is read off another bit, a fingerprint off other
+    /// bytes or in another order, a step's two states the other way round, if
+    /// a graph TLC never opened is not read as empty, or if a graph that does
+    /// not open as the writer's, that names another count of labels, that
+    /// holds a record of no kind or that ends inside a record is read at all.
+    #[test]
+    fn a_labelled_graph_is_read_as_the_judges_writer_writes_it() {
+        let mut held = [false; 10];
+        held[0] = true;
+        held[9] = true;
+        let written: [&[u8]; 5] = [
+            b"SCEG",
+            &[0, 0, 0, 10],
+            &[1, 0, 0, 0, 0, 0, 0, 0, 1, 0b0000_0001, 0b0000_0010],
+            &[2, 0, 0, 0, 0, 0, 0, 0, 1],
+            &(-2i64).to_be_bytes(),
+        ];
+        assert_eq!(
+            labelled_bytes(10, &[(1, held.as_slice())], &[(1, -2)]),
+            written.concat()
+        );
+
+        let bytes = labelled_bytes(
+            10,
+            &[(-2, held.as_slice()), (i64::MAX, [true; 10].as_slice())],
+            &[(-2, i64::MAX)],
+        );
+        let mut graph = LabelledGraph::new(bytes.as_slice(), 10).expect("a graph");
+        let Some(Record::State {
+            fingerprint,
+            labels,
+        }) = graph.next_record().expect("a record")
+        else {
+            panic!("a state first")
+        };
+        assert_eq!(fingerprint, -2);
+        assert_eq!((0..10).map(|k| labels.holds(k)).collect::<Vec<_>>(), held);
+        let Some(Record::State {
+            fingerprint,
+            labels,
+        }) = graph.next_record().expect("a record")
+        else {
+            panic!("a state second")
+        };
+        assert_eq!(fingerprint, i64::MAX);
+        assert!((0..10).all(|k| labels.holds(k)));
+        assert_eq!(
+            graph.next_record().expect("a record"),
+            Some(Record::Step {
+                from: -2,
+                to: i64::MAX
+            })
+        );
+        assert_eq!(graph.next_record().expect("the end"), None);
+
+        let mut empty = LabelledGraph::new(&b""[..], 3).expect("an empty graph");
+        assert_eq!(empty.next_record().expect("the end"), None);
+        assert!(
+            LabelledGraph::new(&b"SCE"[..], 3).is_err(),
+            "a header cut short"
+        );
+        assert!(
+            LabelledGraph::new(&b"GECS\0\0\0\x03"[..], 3).is_err(),
+            "another form"
+        );
+        let three = labelled_bytes(3, &[(5, [true, false, true].as_slice())], &[]);
+        assert!(
+            LabelledGraph::new(three.as_slice(), 4).is_err(),
+            "another count"
+        );
+        let cut = &three[..three.len() - 1];
+        let mut graph = LabelledGraph::new(cut, 3).expect("a header");
+        assert!(graph.next_record().is_err(), "a record cut short");
+        let mut unknown = labelled_bytes(3, &[], &[]);
+        unknown.push(9);
+        let mut graph = LabelledGraph::new(unknown.as_slice(), 3).expect("a header");
+        assert!(graph.next_record().is_err(), "a record of no kind");
+    }
+
+    /// Turns red if the judge's writer and its reader name the graph's form
+    /// otherwise: its first bytes, the bytes that open a record, the system
+    /// properties that name the file and the labels, or the class TLC is told
+    /// to load and the file it is compiled from, each written once on either
+    /// side.
+    #[test]
+    fn the_judges_writer_writes_the_form_its_reader_reads() {
+        let magic = u32::from_be_bytes(LABELLED_MAGIC);
+        for declared in [
+            format!("static final int MAGIC = 0x{magic:08X};"),
+            format!("static final byte STATE = {LABELLED_STATE};"),
+            format!("static final byte STEP = {LABELLED_STEP};"),
+            format!("static final String FILE_PROPERTY = \"{GRAPH_FILE_PROPERTY}\";"),
+            format!("static final String LABELS_PROPERTY = \"{LABELS_PROPERTY}\";"),
+        ] {
+            assert!(LABELLED_GRAPH_SOURCE.contains(&declared), "{declared}");
+        }
+        let (package, class) = LABELLED_GRAPH_CLASS
+            .rsplit_once('.')
+            .expect("a class in a package");
+        assert!(LABELLED_GRAPH_SOURCE.contains(&format!("\npackage {package};\n")));
+        assert!(LABELLED_GRAPH_SOURCE.contains(&format!(
+            "\npublic final class {class} implements IStateWriter {{\n"
+        )));
+        assert_eq!(WRITER_SOURCE, format!("{class}.java"));
+    }
+
+    /// docs/adr/0115, D15, "Written by the judge's writer": a run asked for
+    /// the labelled graph has TLC load the judge's writer, compiled into the
+    /// run's directory by the javac beside the pinned `java` against the
+    /// pinned TLC, and tells the writer the file and the labels; a run asked
+    /// for the graph of whole states has TLC's own writer; a run asked for
+    /// none, no writer. Turns red if the labelled graph is asked of TLC's dot
+    /// writer, the writer is left off the class path or the properties are
+    /// given after TLC's class (where the virtual machine reads them as TLC's
+    /// arguments), the labels are named out of their order, or javac is run
+    /// otherwise than the pinned JDK's, in the run's directory, with its
+    /// memory and its temporary directory the run's.
+    #[test]
+    fn a_labelled_run_has_tlc_load_the_judges_writer() {
+        let run = |graph: Graph| Run {
+            tools: Tools {
+                java: Path::new("/opt/jdk/bin/java"),
+                jar: Path::new("/opt/tlc/tla2tools.jar"),
+                library: None,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            graph,
+        };
+        let arguments = |command: &Command| -> Vec<String> {
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let work = Path::new("/work");
+        let labelled = run(Graph::Labelled(vec![
+            "sce_holds_1".to_string(),
+            "sce_holds_2".to_string(),
+        ]));
+        let args = arguments(&java_command(&labelled, work).expect("a command"));
+        let at = |wanted: &str| {
+            args.iter()
+                .position(|arg| arg == wanted)
+                .unwrap_or_else(|| panic!("{wanted} in {args:?}"))
+        };
+        let class = at("tlc2.TLC");
+        assert!(at("-Dsce.formal.graph=graph.labelled") < class, "{args:?}");
+        assert!(
+            at("-Dsce.formal.labels=sce_holds_1,sce_holds_2") < class,
+            "{args:?}"
+        );
+        let path = std::env::join_paths(["/opt/tlc/tla2tools.jar", "writer"]).expect("a path");
+        assert_eq!(args[at("-cp") + 1], path.to_string_lossy(), "{args:?}");
+        assert_eq!(args[at("-dump") + 1], "class,sce.formal.LabelledGraph");
+        assert_eq!(args.iter().filter(|arg| *arg == "-dump").count(), 1);
+        assert!(!args.iter().any(|arg| arg == "dot"), "{args:?}");
+
+        let whole = arguments(&java_command(&run(Graph::Whole), work).expect("a command"));
+        let dump = whole.iter().position(|arg| arg == "-dump").expect("a dump");
+        assert_eq!(whole[dump + 1..dump + 3], ["dot", "graph.dot"]);
+        let cp = whole
+            .iter()
+            .position(|arg| arg == "-cp")
+            .expect("a class path");
+        assert_eq!(whole[cp + 1], "/opt/tlc/tla2tools.jar");
+        assert!(
+            !whole.iter().any(|arg| arg.starts_with("-Dsce.formal.")),
+            "{whole:?}"
+        );
+        let unasked = arguments(&java_command(&run(Graph::Unasked), work).expect("a command"));
+        assert!(!unasked.iter().any(|arg| arg == "-dump"), "{unasked:?}");
+        assert_eq!(Graph::Unasked.file(), None);
+
+        let compile = javac_command(&labelled, work);
+        assert_eq!(
+            Path::new(compile.get_program()),
+            Path::new("/opt/jdk/bin/javac")
+        );
+        assert_eq!(compile.get_current_dir(), Some(work));
+        let args = arguments(&compile);
+        for wanted in [
+            format!("-J-Xmx{}m", labelled.resources.memory.heap_mb()),
+            "-J-Djava.io.tmpdir=/work/tmp".to_string(),
+            "-J-XX:-UsePerfData".to_string(),
+            "-proc:none".to_string(),
+        ] {
+            assert!(args.contains(&wanted), "{wanted} in {args:?}");
+        }
+        assert_eq!(
+            args[args.len() - 5..],
+            [
+                "-cp",
+                "/opt/tlc/tla2tools.jar",
+                "-d",
+                "writer",
+                "LabelledGraph.java"
+            ]
+        );
+    }
+
     /// A run of `java` as TLC over the modules of `sources`, asked for its
     /// graph.
     #[cfg(target_os = "linux")]
@@ -2800,7 +3354,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 workers: NonZeroUsize::MIN,
                 memory: Memory::of_total(4096),
             },
-            write_graph: true,
+            graph: Graph::Whole,
         }
     }
 
@@ -2942,7 +3496,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 config_text: config,
                 extra: &[],
                 resources,
-                write_graph: false,
+                graph: Graph::Unasked,
             })
             .expect("TLC answers")
         };
@@ -3009,62 +3563,143 @@ Finished in 00s at (2026-12-05 02:30:00)";
         variables
     }
 
-    /// docs/adr/0115, D15: the graph TLC writes into the pipe decides each
-    /// check of a module as the graph TLC wrote whole into a file, read once
-    /// it had ended, decides it. The module is the dial's checks
-    /// ([`DIAL_CHECKS`]). Turns red if a line of the graph is lost, added or
-    /// moved on its way through the pipe, so a predicate is decided or a
-    /// state counted otherwise than over the file. The gate formal-models
-    /// runs it by name with `--ignored`, where the pinned tools are
-    /// (`ignored_tests` in its registry entry).
+    /// A grid of two counters, each step moving one of them on round a ring of
+    /// four: sixteen states, each with two successors.
+    const GRID: &str = "---- MODULE Grid ----\nEXTENDS Naturals\nVARIABLES x, y\n\
+                        vars == <<x, y>>\nInit == x = 0 /\\ y = 0\n\
+                        Next == \\/ x' = (x + 1) % 4 /\\ y' = y\n\
+                        \x20       \\/ y' = (y + 1) % 4 /\\ x' = x\n====\n";
+
+    /// Checks of the grid's states, ten so that the labels of a state take
+    /// two bytes of the labelled graph: `x` at each value, `y` at each, the
+    /// origin and the diagonal.
+    const GRID_CHECKS: &str = "---- MODULE GridChecks ----\nEXTENDS Grid\n\
+                               X0 == x = 0\nX1 == x = 1\nX2 == x = 2\nX3 == x = 3\n\
+                               Y0 == y = 0\nY1 == y = 1\nY2 == y = 2\nY3 == y = 3\n\
+                               Origin == x = 0 /\\ y = 0\nDiagonal == x = y\n====\n";
+
+    /// The names of [`GRID_CHECKS`]'s checks, in the order the carrying
+    /// module numbers them.
+    const GRID_PREDICATES: [&str; 10] = [
+        "X0", "X1", "X2", "X3", "Y0", "Y1", "Y2", "Y3", "Origin", "Diagonal",
+    ];
+
+    /// Whether each of [`GRID_PREDICATES`] holds where the grid's counters
+    /// are `x` and `y`.
+    fn grid_held(x: i64, y: i64) -> Vec<bool> {
+        let mut held: Vec<bool> = (0..4)
+            .map(|v| x == v)
+            .chain((0..4).map(|v| y == v))
+            .collect();
+        held.extend([x == 0 && y == 0, x == y]);
+        held
+    }
+
+    /// The states of a graph, each by its fingerprint with its labels, and its
+    /// steps, sorted.
+    type GraphRead = (BTreeMap<i64, Vec<bool>>, Vec<(i64, i64)>);
+
+    /// docs/adr/0115, D15, "Written by the judge's writer": the labelled graph
+    /// the judge's writer writes through the pipe is the graph TLC's own
+    /// writer writes whole of the same module, state for state, label for
+    /// label and step for step, and decides what the run of it decides. The
+    /// module carries the grid's ten checks ([`GRID_CHECKS`]), so a state's
+    /// labels take two bytes, and TLC runs four workers, so the writer is
+    /// handed states by several at once. Turns red if the writer is not
+    /// compiled or not loaded, writes a state twice or leaves one out, writes
+    /// a step of its own or loses one, writes a label off another variable or
+    /// another bit than the reader reads it from, or if a state that carries
+    /// no label is read as one. The gate formal-models runs it by name with
+    /// `--ignored`, where the pinned tools are (`ignored_tests` in its
+    /// registry entry).
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did() {
-        use crate::formal::models::{
-            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
-        };
+    fn the_labelled_graph_is_the_graph_tlc_writes_whole() {
+        use crate::formal::models::{carrying_module_each, labelled_over, staged_variables, Over};
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
-        let sources = WorkDir::new("test-graph-dial").expect("a working directory");
-        let variables = dial_sources(sources.path());
-        let over = [Over::Possible, Over::Possible, Over::Every, Over::Every];
-        let carried = "DialPossible";
+        let sources = WorkDir::new("test-graph-grid").expect("a working directory");
+        std::fs::write(sources.path().join("Grid.tla"), GRID).expect("the module is written");
+        std::fs::write(sources.path().join("GridChecks.tla"), GRID_CHECKS)
+            .expect("the checks are written");
+        let variables = staged_variables("GridChecks", sources.path(), &[]);
+        assert_eq!(variables, ["x", "y"]);
+        let carried = "GridPossible";
         let text = carrying_module_each(
             carried,
-            "DialChecks",
+            "GridChecks",
             &variables,
-            &DIAL_PREDICATES,
+            &GRID_PREDICATES,
             ("Init", "Next", "vars"),
         );
         let config = "SPECIFICATION PossibleSpec\n";
         let resources = Resources {
-            workers: NonZeroUsize::MIN,
+            workers: NonZeroUsize::new(4).expect("four workers"),
             memory: Memory::of_total(2048),
         };
-        let piped = decided_over_graph(
+        let labels: Vec<String> = (1..=GRID_PREDICATES.len())
+            .map(|n| format!("sce_holds_{n}"))
+            .collect();
+
+        // The graph TLC's own writer writes, every state whole.
+        let whole = graph_whole(
             admitted.tools(),
             sources.path(),
             (carried, text.as_str()),
             config,
             resources,
-            &over,
-        )
-        .expect("TLC runs")
-        .expect("a graph is read");
+        );
+        let readers: Vec<regex::Regex> = labels
+            .iter()
+            .map(|label| {
+                regex::Regex::new(&format!(r"\b{label} = (TRUE|FALSE)\b"))
+                    .expect("a valid expression")
+            })
+            .collect();
+        let value_of = |label: &str, name: &str| -> i64 {
+            regex::Regex::new(&format!(r"\b{name} = (-?[0-9]+)"))
+                .expect("a valid expression")
+                .captures(label)
+                .and_then(|found| found[1].parse().ok())
+                .unwrap_or_else(|| panic!("a state of the grid: {label}"))
+        };
+        let mut whole_read: GraphRead = (BTreeMap::new(), Vec::new());
+        for line in whole.lines() {
+            if let Some((from, to)) = dot_step(line) {
+                let number = |id: &str| -> i64 { id.parse().expect("a fingerprint") };
+                whole_read.1.push((number(from), number(to)));
+            } else if let Some(state) = DotState::of(line) {
+                let label = dot_unescaped(state.label);
+                let held: Vec<bool> = readers
+                    .iter()
+                    .map(|reader| {
+                        &reader
+                            .captures(&label)
+                            .unwrap_or_else(|| panic!("a label of each check: {label}"))[1]
+                            == "TRUE"
+                    })
+                    .collect();
+                assert_eq!(
+                    held,
+                    grid_held(value_of(&label, "x"), value_of(&label, "y")),
+                    "each label is its check of the state: {label}"
+                );
+                let fingerprint: i64 = state.fingerprint.parse().expect("a fingerprint");
+                assert!(
+                    whole_read.0.insert(fingerprint, held).is_none(),
+                    "a state written twice: {label}"
+                );
+            }
+        }
+        whole_read.1.sort_unstable();
+        assert_eq!(
+            (whole_read.0.len(), whole_read.1.len()),
+            (16, 32),
+            "{whole}"
+        );
 
-        // The graph as TLC wrote it before it was given a pipe: whole, into a
-        // file of the run's directory, read once TLC had ended.
-        let work = WorkDir::new("test-graph-file").expect("a working directory");
-        stage_modules(
-            sources.path(),
-            work.path(),
-            &[
-                (format!("{carried}.tla"), text.clone()),
-                (format!("{carried}.cfg"), config.to_string()),
-            ],
-        )
-        .expect("the modules are staged");
-        std::fs::create_dir(work.path().join(TEMPORARY_DIR)).expect("a temporary directory");
+        // The graph the judge's writer writes of the same module.
+        let extra = [(format!("{carried}.tla"), text.clone())];
         let config_name = format!("{carried}.cfg");
         let asked = Run {
             tools: admitted.tools(),
@@ -3072,38 +3707,83 @@ Finished in 00s at (2026-12-05 02:30:00)";
             module: carried,
             config_name: &config_name,
             config_text: config,
-            extra: &[],
+            extra: &extra,
             resources,
-            write_graph: true,
+            graph: Graph::Labelled(labels.clone()),
         };
-        let ran = java_command(&asked, work.path())
-            .output()
-            .expect("TLC runs");
-        let output = String::from_utf8_lossy(&ran.stdout);
-        assert_eq!(ran.status.code(), Some(HOLDS), "{output}");
-        let written = work.path().join(GRAPH_FILE);
-        assert!(
-            std::fs::metadata(&written).expect("a graph").is_file(),
-            "the graph is a file"
-        );
-        let labels: Vec<String> = (1..=DIAL_PREDICATES.len())
-            .map(|n| format!("sce_holds_{n}"))
-            .collect();
-        let filed = labelled(
-            BufReader::new(std::fs::File::open(&written).expect("a graph")),
-            &labels,
-            &over,
-        )
-        .expect("a graph is read");
-        assert_eq!(
-            filed,
-            Labelled {
-                states: 4,
-                held: vec![true, false, true, false]
+        let (answer, labelled_read) = run_reading(&asked, |graph| -> Result<GraphRead, String> {
+            let mut graph = LabelledGraph::new(graph, GRID_PREDICATES.len())?;
+            let mut read: GraphRead = (BTreeMap::new(), Vec::new());
+            while let Some(record) = graph.next_record()? {
+                match record {
+                    Record::Step { from, to } => read.1.push((from, to)),
+                    Record::State {
+                        fingerprint,
+                        labels,
+                    } => {
+                        let held: Vec<bool> = (0..GRID_PREDICATES.len())
+                            .map(|k| labels.holds(k))
+                            .collect();
+                        if read.0.insert(fingerprint, held).is_some() {
+                            return Err(format!("the state {fingerprint} is written twice"));
+                        }
+                    }
+                }
             }
+            read.1.sort_unstable();
+            Ok(read)
+        })
+        .expect("TLC runs");
+        assert_eq!(answer.status, HOLDS, "{}", answer.output);
+        assert_eq!(answer.distinct_states(), Some(16), "{}", answer.output);
+        assert_eq!(
+            labelled_read.expect("the labelled graph is read"),
+            whole_read
         );
-        assert_eq!(distinct_states(&output), Some(4), "{output}");
-        assert_eq!(piped, filed.held);
+
+        // What the one graph decides, and a module whose states carry no label.
+        let over: Vec<Over> = GRID_PREDICATES
+            .iter()
+            .map(|name| match *name {
+                "Origin" | "X3" => Over::Possible,
+                _ => Over::Every,
+            })
+            .collect();
+        let asked: Vec<(String, Over)> = labels.iter().cloned().zip(over.iter().copied()).collect();
+        let read = labelled_over(
+            admitted.tools(),
+            sources.path(),
+            (carried, text.as_str()),
+            &[],
+            config,
+            resources,
+            &asked,
+        )
+        .expect("TLC runs")
+        .expect("a graph is read");
+        assert_eq!(read.states, 16);
+        let mut expected = vec![false; GRID_PREDICATES.len()];
+        expected[3] = true;
+        expected[8] = true;
+        assert_eq!(read.held, expected);
+        let unlabelled = labelled_over(
+            admitted.tools(),
+            sources.path(),
+            (
+                "GridAlone",
+                "---- MODULE GridAlone ----\nEXTENDS GridChecks\n\
+                 AloneSpec == Init /\\ [][Next]_vars\n====\n",
+            ),
+            &[],
+            "SPECIFICATION AloneSpec\n",
+            resources,
+            &asked,
+        )
+        .expect("TLC runs");
+        assert!(
+            unlabelled.is_err(),
+            "a state that carries no label is read as one: {unlabelled:?}"
+        );
     }
 
     /// The graph TLC writes of `carried` (the module `text`) under the
@@ -3126,7 +3806,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             config_text: config,
             extra: &extra,
             resources,
-            write_graph: true,
+            graph: Graph::Whole,
         };
         let (answer, graph) = run_reading(&asked, |graph| {
             let mut text = String::new();
@@ -3154,9 +3834,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn the_graph_labelled_by_the_step_is_the_graph_of_the_module() {
-        use crate::formal::models::{
-            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
-        };
+        use crate::formal::models::{carrying_module_each, decided_over_graph, Over};
         use std::collections::BTreeSet;
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
@@ -3179,10 +3857,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         let labels: Vec<String> = (1..=DIAL_PREDICATES.len())
             .map(|n| format!("sce_holds_{n}"))
             .collect();
-        let expected = Labelled {
-            states: 4,
-            held: vec![true, false, true, false],
-        };
+        let expected = [true, false, true, false];
 
         let alone = graph_whole(
             admitted.tools(),
@@ -3263,14 +3938,6 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 );
             }
         }
-        assert!(
-            labelled(alone.as_bytes(), &labels, &over).is_err(),
-            "a state of the dial alone says no predicate: {alone}"
-        );
-        assert_eq!(
-            labelled(labelled_graph.as_bytes(), &labels, &over).expect("the states are read"),
-            expected
-        );
         let decided = decided_over_graph(
             admitted.tools(),
             sources.path(),
@@ -3281,7 +3948,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         )
         .expect("TLC runs")
         .expect("a graph is read");
-        assert_eq!(decided, expected.held);
+        assert_eq!(decided, expected);
     }
 
     /// docs/adr/0115, D15, "Labelled by the step": over a model of

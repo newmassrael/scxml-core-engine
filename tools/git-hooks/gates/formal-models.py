@@ -69,7 +69,7 @@
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
         ],
         "sce-build/src/formal/tlc.rs": [
-            "a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did",
+            "the_labelled_graph_is_the_graph_tlc_writes_whole",
             "the_graph_labelled_by_the_step_is_the_graph_of_the_module",
             "a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels",
             "the_pinned_tlc_is_read_by_the_codes_of_its_messages",

@@ -746,29 +746,19 @@ pub struct Labelled {
     pub held: Vec<bool>,
 }
 
-/// What the graph TLC wrote, read from `graph` a line at a time, says of the
-/// predicate each of `variables` carries, as `over` asks of each (docs/adr/0115,
-/// D15, "One search for many checks").
+/// What the labelled graph TLC wrote of a run ([`tlc::Graph::Labelled`]),
+/// read from `graph` a record at a time ([`tlc::LabelledGraph`]), says of the
+/// predicate each label of its states carries, as `over` asks of each, in
+/// their order (docs/adr/0115, D15, "One search for many checks").
 ///
-/// A state's line is read and let go: of a predicate asked of every state
+/// A state's record is read and let go: of a predicate asked of every state
 /// nothing is kept but whether a state broke it so far, so it is read in
 /// memory that does not grow with the graph. Only `AG EF` needs the graph's
 /// shape, so where it is asked the steps are kept, each as the numbers of
 /// the two states it joins, and each state as one bit for each predicate
-/// asked so, never its values; where it is asked of none, no step is read.
-/// A line that is no state's and no step's, which does not open with a
-/// state's number, is passed over a buffer at a time and never held
-/// ([`pass_line`]): TLC ends the graph with a line for each level of its
-/// search that names every state of the level (`{rank = same; ...}`).
-pub fn labelled(
-    mut graph: impl BufRead,
-    variables: &[String],
-    over: &[Over],
-) -> Result<Labelled, String> {
-    let readers: Vec<Regex> = variables
-        .iter()
-        .map(|variable| value_reader(variable))
-        .collect();
+/// asked so, never its values; where it is asked of none, no step is kept.
+pub fn labelled(graph: impl BufRead, over: &[Over]) -> Result<Labelled, String> {
+    let mut graph = tlc::LabelledGraph::new(graph, over.len())?;
     // The place of each predicate asked `AG EF` among those that are.
     let mut asked_possible = 0;
     let possible: Vec<Option<usize>> = over
@@ -781,52 +771,42 @@ pub fn labelled(
         })
         .collect();
     let shaped = asked_possible > 0;
-    let mut everywhere = vec![true; readers.len()];
+    let mut everywhere = vec![true; over.len()];
     let mut places: HashMap<i64, u32> = HashMap::new();
     let mut written = Bits::default();
     let mut holds: Vec<Bits> = (0..asked_possible).map(|_| Bits::default()).collect();
     let mut steps: Vec<(u32, u32)> = Vec::new();
     let mut states = 0u64;
-    let mut bytes = Vec::new();
-    while let Some(first) = next_byte(&mut graph)? {
-        if !(first.is_ascii_digit() || first == b'-') {
-            pass_line(&mut graph)?;
-            continue;
-        }
-        bytes.clear();
-        graph.read_until(b'\n', &mut bytes).map_err(unread)?;
-        let line = std::str::from_utf8(&bytes)
-            .map_err(|e| format!("the graph TLC wrote is not read: {e}"))?
-            .trim_end_matches(['\r', '\n']);
-        if let Some((from, to)) = tlc::dot_step(line) {
-            if shaped {
-                let origin = place(&mut places, from)?;
-                let target = place(&mut places, to)?;
-                steps.push((origin, target));
+    while let Some(record) = graph.next_record()? {
+        match record {
+            tlc::Record::Step { from, to } => {
+                if shaped {
+                    let origin = place(&mut places, from)?;
+                    let target = place(&mut places, to)?;
+                    steps.push((origin, target));
+                }
             }
-            continue;
-        }
-        let Some(state) = tlc::DotState::of(line) else {
-            continue;
-        };
-        states += 1;
-        let at = if shaped {
-            let at = place(&mut places, state.fingerprint)?;
-            written.set(at);
-            Some(at)
-        } else {
-            None
-        };
-        for (n, reader) in readers.iter().enumerate() {
-            let Some(value) = reader.captures(state.label) else {
-                return Err(unsaid(line));
-            };
-            let held = &value[1] == "TRUE";
-            if !held {
-                everywhere[n] = false;
-            }
-            if let (true, Some(at), Some(k)) = (held, at, possible[n]) {
-                holds[k].set(at);
+            tlc::Record::State {
+                fingerprint,
+                labels,
+            } => {
+                states += 1;
+                let at = if shaped {
+                    let at = place(&mut places, fingerprint)?;
+                    written.set(at);
+                    Some(at)
+                } else {
+                    None
+                };
+                for (n, possible) in possible.iter().enumerate() {
+                    let held = labels.holds(n);
+                    if !held {
+                        everywhere[n] = false;
+                    }
+                    if let (true, Some(at), Some(k)) = (held, at, *possible) {
+                        holds[k].set(at);
+                    }
+                }
             }
         }
     }
@@ -842,48 +822,9 @@ pub fn labelled(
     Ok(Labelled { states, held })
 }
 
-/// Why the graph TLC wrote could not be read on.
-fn unread(e: std::io::Error) -> String {
-    format!("the graph TLC wrote is not read: {e}")
-}
-
-/// The first byte `graph` has left, which it keeps, or none at its end.
-fn next_byte(graph: &mut impl BufRead) -> Result<Option<u8>, String> {
-    loop {
-        match graph.fill_buf() {
-            Ok(buffer) => return Ok(buffer.first().copied()),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(unread(e)),
-        }
-    }
-}
-
-/// Pass over the rest of the line `graph` is in, its end with it, a buffer
-/// at a time, holding none of it.
-fn pass_line(graph: &mut impl BufRead) -> Result<(), String> {
-    loop {
-        let (passed, ended) = match graph.fill_buf() {
-            Ok([]) => return Ok(()),
-            Ok(buffer) => match buffer.iter().position(|byte| *byte == b'\n') {
-                Some(at) => (at + 1, true),
-                None => (buffer.len(), false),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(unread(e)),
-        };
-        graph.consume(passed);
-        if ended {
-            return Ok(());
-        }
-    }
-}
-
-/// The number a state TLC numbered `id` is read by, the next where it is new
-/// to `places`.
-fn place(places: &mut HashMap<i64, u32>, id: &str) -> Result<u32, String> {
-    let id: i64 = id
-        .parse()
-        .map_err(|_| format!("a state TLC numbered {id}, which is not a number it writes"))?;
+/// The number a state of the fingerprint `id` is read by, the next where it
+/// is new to `places`.
+fn place(places: &mut HashMap<i64, u32>, id: i64) -> Result<u32, String> {
     let next = u32::try_from(places.len())
         .map_err(|_| "a graph of more states than a step can name is not read".to_string())?;
     Ok(*places.entry(id).or_insert(next))
@@ -2111,10 +2052,12 @@ fn decided_over(
 }
 
 /// What the whole graph TLC writes of the module `carried` says of the
-/// predicate each of `asked` names the variable of, as it asks, read a line
-/// at a time ([`labelled`]) out of the pipe TLC writes it into, while TLC
-/// writes it ([`tlc::run_reading`]): the states it holds, each once, and
-/// what each predicate is found; or why no graph was read.
+/// predicate each of `asked` names the variable of, as it asks: the
+/// labelled graph, each state labelled by those variables, written by the
+/// judge's writer ([`tlc::Graph::Labelled`]) and read a record at a time
+/// ([`labelled`]) out of the pipe TLC writes it into, while TLC writes it
+/// ([`tlc::run_reading`]): the states it holds, each once, and what each
+/// predicate is found; or why no graph was read.
 pub(crate) fn labelled_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
@@ -2126,7 +2069,7 @@ pub(crate) fn labelled_over(
 ) -> Result<Result<Labelled, String>, FormalError> {
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
     extra.extend_from_slice(beside);
-    let variables: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
+    let labels: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
     let over: Vec<Over> = asked.iter().map(|(_, over)| *over).collect();
     let (answer, read) = tlc::run_reading(
         &tlc::Run {
@@ -2137,9 +2080,9 @@ pub(crate) fn labelled_over(
             config_text,
             extra: &extra,
             resources,
-            write_graph: true,
+            graph: tlc::Graph::Labelled(labels),
         },
-        |graph| labelled(graph, &variables, &over),
+        |graph| labelled(graph, &over),
     )?;
     // What was read is of a graph TLC wrote whole only where its search ended
     // with no violation; else the graph ends where TLC stopped.
@@ -2577,7 +2520,7 @@ fn judge_units(
                         config_text: config,
                         extra: beside,
                         resources,
-                        write_graph: false,
+                        graph: tlc::Graph::Unasked,
                     })
                 };
                 // The depth of a run a symbolic run names bounds that run's
@@ -2904,6 +2847,7 @@ fn with_field(text: &str, at: usize, key: &str, value: u64, after: &str) -> Resu
 mod tests {
     use super::*;
     use crate::formal::tlc::said;
+    use crate::formal::tlc::tests::labelled_bytes;
     use serde_json::json;
 
     /// The checks that judge a model are judged here, with no TLC.
@@ -3593,9 +3537,10 @@ mod tests {
                 config_text: "",
                 extra: &[],
                 resources: run_resources(&model, run, given),
-                write_graph: false,
+                graph: tlc::Graph::Unasked,
             };
             tlc::java_command(&staged, Path::new("."))
+                .expect("a command")
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect()
@@ -4085,9 +4030,8 @@ mod tests {
     /// Turns red if a module that carries several predicates is written
     /// otherwise than one variable of its own for each, numbered in their
     /// order and given the predicate of the module's variables, if a state's
-    /// predicates are read out of order or one by another's name
-    /// (`sce_holds_1` inside `sce_holds_10`), or if a state that does not say
-    /// one of them is read.
+    /// predicates are read out of order, or if a graph whose states carry
+    /// another count of labels than the predicates asked is read.
     #[test]
     fn several_predicates_are_carried_and_read_over_one_graph() {
         let variables = ["a".to_string(), "b".to_string()];
@@ -4118,13 +4062,12 @@ mod tests {
              \x20       /\\ sce_holds' = PossibleAt(sce_next_1)!P\n\
              PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n====\n"
         );
-        let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
-        let dot = "strict digraph {\n\
-                   1 [label=\"/\\\\ sce_holds_10 = TRUE\\n/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = TRUE\"]\n\
-                   2 [label=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = FALSE\"]\n\
-                   1 -> 2 [label=\"\"];\n2 -> 1 [label=\"\"];\n";
-        let read =
-            labelled(dot.as_bytes(), &variables, &[Over::Every, Over::Every]).expect("a graph");
+        let two = labelled_bytes(
+            2,
+            &[(1, [false, true].as_slice()), (2, [true, false].as_slice())],
+            &[(1, 2), (2, 1)],
+        );
+        let read = labelled(two.as_slice(), &[Over::Every, Over::Every]).expect("a graph");
         assert_eq!(
             read,
             Labelled {
@@ -4132,22 +4075,10 @@ mod tests {
                 held: vec![false, false]
             }
         );
-        let read = labelled(
-            dot.as_bytes(),
-            &variables,
-            &[Over::Possible, Over::Possible],
-        )
-        .expect("a graph");
+        let read = labelled(two.as_slice(), &[Over::Possible, Over::Possible]).expect("a graph");
         assert_eq!(read.held, [true, true]);
-        assert!(labelled(
-            "1 [label=\"sce_holds_1 = TRUE\"];".as_bytes(),
-            &variables,
-            &[Over::Every, Over::Every]
-        )
-        .is_err());
-        let short = "1 [label=\"/\\\\ x = 1\",style = filled]\n";
-        let why = labelled(short.as_bytes(), &variables[..1], &[Over::Every]).expect_err("refused");
-        assert!(why.contains("does not say"), "{why}");
+        let why = labelled(two.as_slice(), &[Over::Every]).expect_err("refused");
+        assert!(why.contains("by 2 variables"), "{why}");
     }
 
     /// docs/adr/0115, D15, "Labelled by the step": the module the graph is
@@ -4272,8 +4203,7 @@ mod tests {
     /// the whole state after it as the node's tooltip: a predicate the label
     /// does not say is read from the tooltip, or a value of the tooltip is
     /// taken for the label's. A label is the state as TLC prints it: one
-    /// variable as `sce_holds = v`, several as a line `/\ sce_holds_n = v`
-    /// each beside the module's own.
+    /// variable as `sce_holds = v`.
     #[test]
     fn a_state_is_read_by_its_label_and_never_by_the_whole_state_after_it() {
         let one = "digraph DiskGraph {\nnode [shape=box,style=rounded]\n\
@@ -4288,150 +4218,71 @@ mod tests {
         assert_eq!(holds, expected);
         assert!(always_possible(&holds, &steps));
         assert!(graph_of("1 [label=\"x = 1\",tooltip=\"sce_holds = TRUE\"];").is_err());
-
-        let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
-        let several = "digraph DiskGraph {\nnode [shape=box,style=rounded]\n\
-                       1 [label=\"/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = TRUE\",style = filled]\n\
-                       1 -> -2;\n\
-                       -2 [label=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = TRUE\",\
-                       tooltip=\"/\\\\ x = 1\\n/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = FALSE\"];\n\
-                       -2 -> -2;\n}\n";
-        let read = labelled(
-            several.as_bytes(),
-            &variables,
-            &[Over::Possible, Over::Every],
-        )
-        .expect("a graph");
-        assert_eq!(
-            read,
-            Labelled {
-                states: 2,
-                held: vec![true, true]
-            }
-        );
-        let unsaid = "1 [label=\"/\\\\ sce_holds_1 = TRUE\",\
-                      tooltip=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = TRUE\"];\n";
-        assert!(
-            labelled(unsaid.as_bytes(), &variables, &[Over::Every, Over::Every]).is_err(),
-            "a predicate the label does not say is not read from the tooltip"
-        );
     }
 
-    /// A graph TLC writes of three states, each line as it writes one: the
-    /// states `1`, `-2` and `3`, the predicates of each as `held` gives them,
-    /// and the steps `steps`.
-    fn dot_of(held: &[[bool; 3]; 3], steps: &[(&str, &str)]) -> String {
-        let mut dot = String::from("strict digraph DiskGraph {\n");
-        for (state, held) in ["1", "-2", "3"].iter().zip(held) {
-            let label: Vec<String> = held
-                .iter()
-                .enumerate()
-                .map(|(at, held)| {
-                    format!(
-                        "/\\\\ sce_holds_{} = {}",
-                        at + 1,
-                        if *held { "TRUE" } else { "FALSE" }
-                    )
-                })
-                .collect();
-            dot.push_str(&format!(
-                "{state} [label=\"/\\\\ x = 0\\n{}\",style = filled]\n",
-                label.join("\\n")
-            ));
-        }
-        for (origin, target) in steps {
-            dot.push_str(&format!(
-                "{origin} -> {target} [label=\"\",color=\"black\"];\n"
-            ));
-        }
-        dot.push_str("}\n");
-        dot
+    /// The labelled graph of three states ([`tlc::Graph::Labelled`]): the
+    /// states `1`, `-2` and `3`, the predicates of each as `held` gives
+    /// them, and the steps `steps`, each written after the states.
+    fn three_states(held: &[[bool; 3]; 3], steps: &[(i64, i64)]) -> Vec<u8> {
+        let states: Vec<(i64, &[bool])> = [1, -2, 3]
+            .into_iter()
+            .zip(held.iter().map(|held| held.as_slice()))
+            .collect();
+        labelled_bytes(3, &states, steps)
     }
 
     /// docs/adr/0115, D15, "One search for many checks": turns red if a
     /// predicate asked of every state is said to hold where one state breaks
     /// it, or not where every state holds it, if `AG EF` is read of a
-    /// predicate asked of every state or the other way round, if a state is
-    /// counted twice, or if the steps are read of a graph none of whose
-    /// predicates is asked `AG EF`: a step line that is not one then is let
-    /// pass, where reading it would refuse the graph.
+    /// predicate asked of every state or the other way round, if a step that
+    /// comes before the states it joins is read otherwise than one after them
+    /// (the writer's records come in the order TLC's workers hand them over),
+    /// or if a record is read otherwise across the reader's buffer than
+    /// within it.
     #[test]
     fn each_predicate_is_decided_over_the_graph_as_it_is_asked() {
-        let variables: Vec<String> = (1..=3).map(holds_variable).collect();
+        use std::io::BufReader;
         let held = [
             [true, false, true],
             [true, true, false],
             [true, false, false],
         ];
-        let round = dot_of(&held, &[("1", "-2"), ("-2", "3"), ("3", "1")]);
+        let round = three_states(&held, &[(1, -2), (-2, 3), (3, 1)]);
         let read = labelled(
-            round.as_bytes(),
-            &variables,
+            round.as_slice(),
             &[Over::Every, Over::Every, Over::Possible],
         )
         .expect("a graph");
-        assert_eq!(
-            read,
-            Labelled {
-                states: 3,
-                held: vec![true, false, true]
-            }
-        );
-        let one_way = dot_of(&held, &[("1", "-2"), ("-2", "3")]);
+        let expected = Labelled {
+            states: 3,
+            held: vec![true, false, true],
+        };
+        assert_eq!(read, expected);
+        let narrow = labelled(
+            BufReader::with_capacity(3, round.as_slice()),
+            &[Over::Every, Over::Every, Over::Possible],
+        )
+        .expect("a graph");
+        assert_eq!(narrow, expected);
+        let one_way = three_states(&held, &[(1, -2), (-2, 3)]);
         let read = labelled(
-            one_way.as_bytes(),
-            &variables,
+            one_way.as_slice(),
             &[Over::Possible, Over::Possible, Over::Possible],
         )
         .expect("a graph");
         assert_eq!(read.held, [true, false, false]);
-        let unread_steps = dot_of(&held, &[("1", "99999999999999999999")]);
-        assert!(labelled(unread_steps.as_bytes(), &variables, &[Over::Possible; 3]).is_err());
-        let read = labelled(unread_steps.as_bytes(), &variables, &[Over::Every; 3])
-            .expect("no step is read");
-        assert_eq!(read.held, [true, false, false]);
-    }
-
-    /// Turns red if a line of the graph that is no state's and no step's is
-    /// read as one, or decoded at all, where it was read whole as text: TLC
-    /// ends the graph with a line for each level of its search that names
-    /// every state of the level, as long as the level is wide, and its last
-    /// line has no end. The line of the level here is longer than the buffer
-    /// many times over and carries a byte that is no text, so a reader that
-    /// held it to decode it refuses the graph.
-    #[test]
-    fn a_line_of_no_state_and_no_step_is_passed_over_unread() {
-        use std::io::BufReader;
-        let variables: Vec<String> = (1..=3).map(holds_variable).collect();
-        let held = [
-            [true, false, true],
-            [true, true, false],
-            [true, false, false],
-        ];
-        let round = dot_of(&held, &[("1", "-2"), ("-2", "3"), ("3", "1")]);
-        let mut ended = round
-            .strip_suffix("}\n")
-            .expect("the graph closes its subgraph")
-            .as_bytes()
-            .to_vec();
-        ended.extend_from_slice(b"{rank = same; ");
-        for _ in 0..20_000 {
-            ended.extend_from_slice(b"1;-2;3;");
-        }
-        ended.extend_from_slice(b"\xff}\n}\n}");
+        let steps_first = [
+            labelled_bytes(3, &[], &[(1, -2), (-2, 3)]),
+            three_states(&held, &[])[8..].to_vec(),
+        ]
+        .concat();
         let read = labelled(
-            BufReader::with_capacity(64, ended.as_slice()),
-            &variables,
-            &[Over::Every, Over::Every, Over::Possible],
+            steps_first.as_slice(),
+            &[Over::Possible, Over::Possible, Over::Possible],
         )
         .expect("a graph");
-        assert_eq!(
-            read,
-            Labelled {
-                states: 3,
-                held: vec![true, false, true]
-            }
-        );
+        assert_eq!(read.states, 3);
+        assert_eq!(read.held, [true, false, false]);
     }
 
     #[test]

@@ -1722,7 +1722,7 @@ impl Runner<'_> {
             config_text: &self.written.config(spec, check),
             extra: &[],
             resources: self.resources,
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })?;
         match overflowed(module, &answer) {
             Some(refused) => Err(refused),
@@ -1758,7 +1758,7 @@ impl Runner<'_> {
             config_text: &self.written.composed_config(invariant),
             extra: &[],
             resources: self.resources,
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })?;
         match overflowed_past(module, &answer, &[super::self_composed::NO_OVERFLOW]) {
             Some(refused) => Err(refused),

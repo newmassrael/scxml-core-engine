@@ -321,7 +321,7 @@ impl Runner<'_> {
             config_text: &self.product.config(check),
             extra: &[],
             resources: self.resources,
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })?;
         match overflowed(module, &answer) {
             Some(refused) => Err(refused),
@@ -586,7 +586,7 @@ mod tests {
                 workers: NonZeroUsize::MIN,
                 memory: tlc::Memory::of_total(4096),
             },
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })
         .expect("TLC runs");
         assert_eq!(answer.status, tlc::SAFETY, "{}", answer.output);

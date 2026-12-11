@@ -846,8 +846,9 @@ fi
 # means, the one graph of the turnstile's states, which decides each check
 # as a run of TLC that makes it alone does, the deployment verdicts' run
 # without discarding stale frames, whose lines come back as the documents',
-# the graph TLC writes into the pipe the judge reads, which decides each
-# check of a module as the file TLC wrote did, the graph labelled by the
+# the labelled graph the judge's writer writes into the pipe the judge
+# reads, which is the graph TLC writes whole of the module, state for
+# state, and decides each check of it as its run does, the graph labelled by the
 # step, which is the graph of the module it labels, a model of the manifest
 # keeping its states and its verdicts under its labels, and the pinned TLC
 # read by the codes of its messages (docs/adr/0217, D5), and
@@ -867,7 +868,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \
-        formal::tlc::tests::a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did \
+        formal::tlc::tests::the_labelled_graph_is_the_graph_tlc_writes_whole \
         formal::tlc::tests::the_graph_labelled_by_the_step_is_the_graph_of_the_module \
         formal::tlc::tests::a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels \
         formal::tlc::tests::the_pinned_tlc_is_read_by_the_codes_of_its_messages

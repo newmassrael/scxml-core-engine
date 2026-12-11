@@ -21,6 +21,10 @@
   took twenty-one runs of TLC and four hours, each run exploring the same state graph again, and gave no verdict: every
   check of a document's states, the parts of its guarantees made stronger among them, is decided over the graph of one
   run, and only a violation or a witness is run again (section D15, "One search for many checks").
+- Amended 2026-12-11 by the main session under the owner's standing rule, at the same consumer's runs: the graph of one
+  run labels each state by a variable of its own for each check, evaluated in the step ("Labelled by the step"), and
+  the judge writes that graph by its own writer, which TLC loads, a record of fingerprints and labels for each state and
+  step (section D15, "Written by the judge's writer").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -620,19 +624,21 @@ bound a search may reach (the most events from outside, a queue's capacity, TLC'
 it holds stays reachable from every state, of each \`<sce:possible>\` and each part of one made stronger. The module the
 run explores labels each state with whether each predicate holds there, by a variable of its own for each, the
 predicate of the state's values, so the graph TLC writes whole is the specification's, a state for each of its states,
-and each is read off it ("Labelled by the step" below). The graph is read a line at a time as TLC writes it: of a predicate asked
-of every state nothing is kept but whether a state broke it, and only where `AG EF` is asked are the steps kept, as the
-numbers of the states they join, with one bit for each such predicate of each state; where it is asked of none, no step
-is read, and a line that is neither a state nor a step (TLC ends the graph with one for each level of its search, naming
-every state of the level) is passed over and never held. TLC writes a line for every step and one for each state, and
-each state's line holds the whole state, every variable of the machine as it prints it beside the predicates. The pinned
-TLC (amended 2026-12-10: the commit `932d35ec2b9f` of its 1.8 line, built from its source, where it was 1.7.4) labels
-the state with the whole state and writes it again as the line's tooltip, but for a state the run starts in; 1.7.4 wrote
-the whole state as the label alone. The judge reads the label alone. An `ALIAS` would make the label smaller and not the
-line, which the tooltip keeps as large as the whole state, and TLC evaluates it one state at a time ("Labelled by the
-step"); a `VIEW` is the state's fingerprint as well as its label, so a graph of the predicates alone would be a graph
-of fewer states. So the graph never reaches the disk: TLC writes it into a pipe in the run's directory, which
-the judge reads on a thread of its own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and
+and each is read off it ("Labelled by the step" below). The graph is read a record at a time as TLC writes it ("Written
+by the judge's writer" below): of a predicate asked of every state nothing is kept but whether a state broke it, and
+only where `AG EF` is asked are the steps kept, as the numbers of the states they join, with one bit for each such
+predicate of each state; where it is asked of none, no step is kept. TLC's own writer of the graph (`-dump dot`) writes
+a line for every step and one for each state, and each state's line holds the whole state, every variable of the machine
+as it prints it beside the predicates. The pinned TLC (amended 2026-12-10: the commit `932d35ec2b9f` of its 1.8 line,
+built from its source, where it was 1.7.4) labels the state with the whole state and writes it again as the line's
+tooltip, but for a state the run starts in; 1.7.4 wrote the whole state as the label alone. An `ALIAS` would make the
+label smaller and not the line, which the tooltip keeps as large as the whole state, and TLC evaluates it one state at a
+time ("Labelled by the step"); a `VIEW` is the state's fingerprint as well as its label, so a graph of the predicates
+alone would be a graph of fewer states. So the graph a check of the states reads is written by the judge's own writer, a
+record of the fingerprint and the labels of each state and of the two fingerprints of each step, and TLC's own writer
+stays the writer of the graph of whole states, which ADR 0119's D4.1 and the judge of a run's trace read for the values.
+Either graph never reaches the disk: TLC writes it into a pipe in the run's directory, which the judge reads on a
+thread of its own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and
 removed with the run's directory). Written to a file, one consumer's graph took 21 GB of disk in 16 minutes. A part made
 stronger breaks in a document none of whose guarantees is vacuous, and costs nothing: the guarantee is vacuous by the
 first part, in order, that holds, as before. Only what a verdict shows the run of needs a run of its own, made of that
@@ -736,6 +742,67 @@ Decided:
   TLC keeps lazy values, which is everywhere but under a prime; under one, a chain d deep whose definitions are read r
   times each costs r^d. TLA+ binds such a value strictly only by a bound variable, and the semantics holds no `CHOOSE`
   ("Labelled by the alias"), so that bound stands, and is why no check is evaluated under a prime.
+
+**Written by the judge's writer** (amended 2026-12-11, at the same consumer's run after "Labelled by the step": five to
+seven times faster, about 54,000 states a minute with TLC's virtual machine at 1359% of one processor of thirty-two,
+and fifteen of twenty-nine workers waiting on the lock of `DotStateWriter.writeState`; before it, the run had taken
+4 hours 31 minutes, 2,926,068 states generated and 2,038,566 distinct). TLC hands its writer of the graph each state and
+each step from the worker that finds it. The dot writer (the pinned `932d35ec2b9f`, and TLC's master the same) holds
+one lock while it prints the new state whole twice, its label and its tooltip, each value pretty-printed by
+`Values.ppr`, which parses the value's text and lays it out again, and while it writes the line into the pipe, which
+waits on the judge's reader, which matched each label against a pattern for each check. So writing the graph was the
+section every worker passed one at a time. Weighed, from the pinned TLC's sources:
+
+- A smaller line of the dot writer. An `ALIAS` makes the label the labels alone, but the tooltip
+  (`states2dot(successor)`) is written whatever the alias, so each new state is still printed whole once under the
+  lock; a `VIEW` makes the fingerprint the view's, a graph of fewer states.
+- Another option or a later TLC. The dot writer's options (`colorize`, `actionlabels`, `snapshot`, `constrained`,
+  `stuttering`, `strict`) choose what is drawn and none what is printed of a state; `strict` keeps the set of the
+  exclusive or of the two fingerprints of each step written and drops a step whose value is in it, among them one of
+  every two opposite steps, which would decide `AG EF` over another graph. TLC's master writes a state the same way
+  under the same lock.
+- TLC's own stores. The fingerprint set holds fingerprints and no step; the queue holds the states not yet explored;
+  the trace file holds the one step by which each state was first found, a tree of the graph. `AG EF` needs every step.
+- TLC deciding it. TLC checks properties of behaviours; `AG EF p` is a property of the branching, which no formula of
+  TLA+ says (D9). The pinned TLC's `_Possible` counts the states where a predicate holds, which is `EF` from the
+  states a run starts in, never from every state.
+- A patched TLC. The judge builds TLC from the source of a commit (ADR 0146, D3), but a patch is a fork, kept against
+  every commit the pin moves to.
+
+Decided:
+
+- The judge writes the graph by its own writer. TLC loads a writer of its caller's by `-dump class,<class>`
+  (`tlc2.TLC.handleParameters`: a class on the class path that implements `tlc2.util.IStateWriter`, made by a
+  constructor of no argument), the extension point by which a tool consumes the graph TLC explores. The writer,
+  `sce-build/src/formal/tlc/LabelledGraph.java`, is called where the dot writer is and writes, for each line that writer
+  writes, a record of a fixed size: a state's fingerprint and a bit for each label, the value of the label's variable,
+  a Boolean in every state; a step's two fingerprints. It is told the file and the labels, in order, by two system
+  properties, and the graph opens with the count of labels, which the reader holds to the count it asked. It reads the
+  labels and computes the fingerprints before it takes its lock, and holds it only to append the record's bytes. A
+  label that is no Boolean, or the graph not written whole, fails the run, which is then no graph to read.
+- The judge carries the writer's source and compiles it in each run's directory by the pinned JDK's `javac` (beside
+  its `java`) against the pinned TLC, as it writes the semantics' modules there: the graph is always of the form the
+  judge's reader reads, and no installation of TLC holds a writer of another release. The compilation is seconds of a
+  run that searches for minutes or hours, and it runs before TLC, within the run's memory.
+- TLC's dot writer stays the writer of the graph of whole states, for a reader of the states' values.
+
+The count and every verdict are as before. TLC calls its writer at the same points with the same arguments whichever
+writer it is given, and neither writer changes what TLC explores: its search, its fingerprints (`-fp 0`) and its count
+of distinct states do not depend on the writer, which observes. At each call the dot writer writes the step's line,
+and, where TLC has not seen the state the step reaches (`IsSeen` unset, which TLC tells one worker of each state, the
+one whose insertion into the fingerprint set found it new), that state's line; for each state the run starts in, that
+state's line. The judge's writer writes a step's record and a state's record at exactly those calls, with the same
+fingerprints (`TLCState.fingerPrint()`, which the dot writer writes too), and neither writes a stuttering step. A
+state's label in the dot form is the state printed whole, in which each `sce_holds_n` is `TRUE` or `FALSE` and was read
+by its name; in the record it is the same variable's value, a bit in the order the run named the variables. So the
+steps (as a multiset), the states with their fingerprints and the value of every label are the same, the reader
+counts a state for each state's record as it counted a state's line, and each check is decided over the same data by
+the same procedure, whatever order the workers hand the records over in.
+`the_labelled_graph_is_the_graph_tlc_writes_whole` holds the two graphs of one module equal, state for state, label for
+label and step for step, under four workers and over labels that take two bytes;
+`a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels` holds EventJournal to the count and the
+verdict its manifest records, and `the_graph_of_the_states_decides_each_check_as_tlc_does` the turnstile's checks to
+TLC's runs of each alone.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on

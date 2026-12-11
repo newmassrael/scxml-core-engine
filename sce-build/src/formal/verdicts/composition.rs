@@ -1018,7 +1018,7 @@ impl Runner<'_> {
             config_text: &self.written.config(invariant),
             extra: &[],
             resources: self.resources,
-            write_graph: false,
+            graph: tlc::Graph::Unasked,
         })?;
         Ok(match answer.status {
             tlc::HOLDS => Ok(true),
