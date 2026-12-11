@@ -696,10 +696,24 @@ Decided:
   sce_at_1, ...` is `M` instantiated with a parameter for each of its variables (a parameterized instantiation:
   Lamport, *Specifying Systems*, 2002), so `PossibleAt(v_1, ..., v_k)!P` is `P` in the state whose variables
   have the values `v_1`, ..., `v_k`, the module's own definition of `P` and no second writing of it. The initial
-  predicate gives `sce_holds_n = PossibleAt(x_1, ..., x_k)!P_n`, the next-state action
-  `sce_holds_n' = PossibleAt(x_1', ..., x_k')!P_n`: a prime applies to a variable alone, so the predicate is evaluated
-  in the step, with its next state, where TLC keeps each value it evaluates once, by the worker that computes the step.
-  The graph needs no `ALIAS`, and the judge reads each `sce_holds_n` off the state's label.
+  predicate gives `sce_holds_n = PossibleAt(x_1, ..., x_k)!P_n`; the next-state action binds the values the step gives
+  the variables and gives each label the predicate of them, `\E n_1 \in {x_1'}, ..., n_k \in {x_k'} : sce_holds_n' =
+  PossibleAt(n_1, ..., n_k)!P_n`: a prime applies to a variable alone, so the predicate is evaluated in the step, with
+  its next state, where TLC keeps each value it evaluates once, by the worker that computes the step. The graph needs
+  no `ALIAS`, and the judge reads each `sce_holds_n` off the state's label.
+- The next values are bound, and not given to the instance as `PossibleAt(x_1', ..., x_k')` (amended the same day, at
+  the formal-parse gate's refusal of the turnstile's module). An instantiation may substitute for a variable of the
+  module it instantiates no expression above the level of a state, since the module may prime the variable; SANY holds
+  a parameterized instance's argument to the same level where the parameter stands for a variable the operator reads.
+  It refused each label's operator at the arguments of exactly the variables its predicate reads, a prime in it or
+  not (`WithinMost` at `arrived`, `Guarantee1` at `obs` and `observers`), which is that rule and not one of where a
+  parameter is primed. A bound identifier is of a constant's level, whatever the level of the set that bounds it, so
+  `PossibleAt(n_1, ..., n_k)` is given constants, and the quantified formula is of the level of an action, as the
+  next-state action is. `\E n \in {e} : F(n)` is `F(e)`, so each label is the predicate of the next values as
+  before, and TLC evaluates the set once, binds each `n_i` to its value and evaluates the predicate with the next
+  state, where it keeps what it evaluates. A label of the state the step leaves, given to the state it reaches, would be
+  of no level a prime raises, but it is not a function of the state it labels: a state reached from two states that
+  differ on a predicate would be two states of the graph, and the count and `AG EF` would be of another graph.
 - The graph is the specification's. In every reachable state `sce_holds_n` is `P_n` of the other variables: the
   initial predicate makes it so of each initial state, and a step makes it so of the state it reaches. So two reachable
   states that agree on the module's variables agree on every `sce_holds_n`, a state of the module is one state of the

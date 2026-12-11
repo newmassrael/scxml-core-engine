@@ -3457,10 +3457,14 @@ mod tests {
     /// and no `ALIAS`: every prime in it applies to a variable, so no check
     /// is evaluated under one, where TLC keeps no value it evaluates and a
     /// check that reads the semantics costs a power of how deep they nest.
-    /// Turns red if `models::carrying` primes a check or the instance it is
-    /// read by (`(P)'`), names an alias, leaves a variable of the module's
-    /// state out of the values a label is given, or gives a label anything
-    /// but its check, in the state and in the next.
+    /// The next values are bound before the instance is given them, since
+    /// SANY refuses an instance's parameter that stands for a variable a
+    /// primed expression (the formal-parse gate reads this module of the
+    /// turnstile). Turns red if `models::carrying` primes a check or the
+    /// instance it is read by (`(P)'`), gives the instance a primed value,
+    /// names an alias, leaves a variable of the module's state out of the
+    /// values a label is given, or gives a label anything but its check, in
+    /// the state and in the next.
     #[test]
     fn the_module_of_the_graph_primes_no_check_of_the_states() {
         let written = turnstile();
@@ -3502,7 +3506,16 @@ mod tests {
             );
         }
         let now = format!("PossibleAt({})", variables.join(", "));
-        let after: Vec<String> = variables.iter().map(|v| format!("{v}'")).collect();
+        let binding: Vec<String> = variables
+            .iter()
+            .enumerate()
+            .map(|(at, v)| format!("sce_next_{} \\in {{{v}'}}", at + 1))
+            .collect();
+        let binding = format!("\n    /\\ \\E {} :\n", binding.join(", "));
+        assert!(text.contains(&binding), "{binding} in\n{text}");
+        let after: Vec<String> = (1..=variables.len())
+            .map(|n| format!("sce_next_{n}"))
+            .collect();
         let after = format!("PossibleAt({})", after.join(", "));
         for (label, name) in labels.iter().zip(&names) {
             let given: Vec<&str> = text
@@ -3513,7 +3526,7 @@ mod tests {
                 given,
                 [
                     format!("    /\\ {label} = {now}!{name}"),
-                    format!("    /\\ {label}' = {after}!{name}"),
+                    format!("        /\\ {label}' = {after}!{name}"),
                 ],
                 "{text}"
             );

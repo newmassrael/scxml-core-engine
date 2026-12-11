@@ -435,6 +435,14 @@ fn at_parameter(number: usize) -> String {
     format!("sce_at_{number}")
 }
 
+/// The identifier the next-state action of a module of [`carrying`] binds
+/// the next value of the variable numbered `number`, from 1, to: bound, it
+/// is of a constant's level, so [`AT`] may be given it where it may be given
+/// no primed variable (docs/adr/0115, D15, "Labelled by the step").
+fn next_value(number: usize) -> String {
+    format!("sce_next_{number}")
+}
+
 /// The variable of a module of [`carrying_module_each`] that says whether
 /// the predicate numbered `number`, from 1, holds.
 fn holds_variable(number: usize) -> String {
@@ -526,8 +534,13 @@ pub fn carrying_module_each(
 /// A predicate is evaluated over the values of the state it labels, and
 /// never under a prime. [`AT`] instantiates `module` with each of its
 /// variables given a parameter, and the initial predicate gives a carried
-/// variable `PossibleAt(v_1, ..., v_k)!P`, the next-state action
-/// `PossibleAt(v_1', ..., v_k')!P`: a prime applies to a variable alone. TLC
+/// variable `PossibleAt(v_1, ..., v_k)!P`. The next-state action binds the
+/// next value of each variable, `\E n_1 \in {v_1'}, ..., n_k \in {v_k'}`, and
+/// gives it `PossibleAt(n_1, ..., n_k)!P`: a prime applies to a variable
+/// alone, and an instance's parameter that stands for a variable is given
+/// no primed expression, which SANY refuses (an instantiation substitutes a
+/// variable by an expression of at most the level of a state), where a bound
+/// identifier is of a constant's level ([`next_value`]). TLC
 /// binds what an operator is given and what a `LET` defines without
 /// evaluating it, and keeps the value once it is evaluated only where the
 /// next state of the evaluation is not absent; it evaluates the operand of a
@@ -559,18 +572,11 @@ fn carrying(
             substitutions.join(", ")
         )
     };
-    let at = |prime: &str| -> String {
-        if variables.is_empty() {
-            AT.to_string()
-        } else {
-            let values: Vec<String> = variables
-                .iter()
-                .map(|variable| format!("{variable}{prime}"))
-                .collect();
-            format!("{AT}({})", values.join(", "))
-        }
+    let now = if variables.is_empty() {
+        AT.to_string()
+    } else {
+        format!("{AT}({})", variables.join(", "))
     };
-    let (now, after) = (at(""), at("'"));
     let holds: Vec<&str> = carried
         .iter()
         .map(|(variable, _)| variable.as_str())
@@ -584,8 +590,22 @@ fn carrying(
         text.push_str(&format!("    /\\ {variable} = {now}!{predicate}\n"));
     }
     text.push_str(&format!("PossibleNext ==\n    /\\ {next}\n"));
-    for (variable, predicate) in carried {
-        text.push_str(&format!("    /\\ {variable}' = {after}!{predicate}\n"));
+    if variables.is_empty() {
+        for (variable, predicate) in carried {
+            text.push_str(&format!("    /\\ {variable}' = {AT}!{predicate}\n"));
+        }
+    } else {
+        let bound: Vec<String> = (1..=variables.len()).map(next_value).collect();
+        let binding: Vec<String> = variables
+            .iter()
+            .zip(&bound)
+            .map(|(variable, value)| format!("{value} \\in {{{variable}'}}"))
+            .collect();
+        text.push_str(&format!("    /\\ \\E {} :\n", binding.join(", ")));
+        let after = format!("{AT}({})", bound.join(", "));
+        for (variable, predicate) in carried {
+            text.push_str(&format!("        /\\ {variable}' = {after}!{predicate}\n"));
+        }
     }
     text.push_str(&format!(
         "PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, {}>>\n====\n",
@@ -3949,8 +3969,9 @@ mod tests {
              \x20   /\\ sce_holds_1 = PossibleAt(a, b)!P\n\
              \x20   /\\ sce_holds_2 = PossibleAt(a, b)!Q\n\
              PossibleNext ==\n    /\\ N\n\
-             \x20   /\\ sce_holds_1' = PossibleAt(a', b')!P\n\
-             \x20   /\\ sce_holds_2' = PossibleAt(a', b')!Q\n\
+             \x20   /\\ \\E sce_next_1 \\in {a'}, sce_next_2 \\in {b'} :\n\
+             \x20       /\\ sce_holds_1' = PossibleAt(sce_next_1, sce_next_2)!P\n\
+             \x20       /\\ sce_holds_2' = PossibleAt(sce_next_1, sce_next_2)!Q\n\
              PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<v, sce_holds_1, sce_holds_2>>\n\
              ====\n"
         );
@@ -3960,7 +3981,8 @@ mod tests {
              VARIABLES sce_holds\n\
              PossibleAt(sce_at_1) == INSTANCE M WITH a <- sce_at_1\n\
              PossibleInit ==\n    /\\ Init\n    /\\ sce_holds = PossibleAt(a)!P\n\
-             PossibleNext ==\n    /\\ Next\n    /\\ sce_holds' = PossibleAt(a')!P\n\
+             PossibleNext ==\n    /\\ Next\n    /\\ \\E sce_next_1 \\in {a'} :\n\
+             \x20       /\\ sce_holds' = PossibleAt(sce_next_1)!P\n\
              PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n====\n"
         );
         let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
@@ -4002,11 +4024,13 @@ mod tests {
     /// where TLC keeps no value it evaluates, and the initial predicate and
     /// the next-state action give each label the same operator of the
     /// variables, of their values in the state and of their values in the
-    /// next. Turns red if `carrying` names an alias, primes a predicate or
-    /// an operator (`(P)'`, `PossibleAt(...)'`), leaves a variable of the
-    /// module out of the instance or out of the values a label is given, so
-    /// that a label reads a value of the state before, or gives a label
-    /// anything but its predicate.
+    /// next, these bound first, since SANY refuses an instance's parameter
+    /// that stands for a variable a primed expression. Turns red if
+    /// `carrying` names an alias, primes a predicate or an operator (`(P)'`,
+    /// `PossibleAt(...)'`), gives `PossibleAt` a primed argument, leaves a
+    /// variable of the module out of the instance or out of the values a
+    /// label is given, so that a label reads a value of the state before, or
+    /// gives a label anything but its predicate.
     #[test]
     fn a_carrying_module_labels_a_state_by_its_values_and_primes_variables_alone() {
         let variables: Vec<String> = ["queue", "phase", "x1"]
@@ -4050,9 +4074,23 @@ mod tests {
                     given,
                     [
                         format!("    /\\ {label} = PossibleAt(queue, phase, x1)!{predicate}"),
-                        format!("    /\\ {label}' = PossibleAt(queue', phase', x1')!{predicate}"),
+                        format!(
+                            "        /\\ {label}' = \
+                             PossibleAt(sce_next_1, sce_next_2, sce_next_3)!{predicate}"
+                        ),
                     ],
                     "{module}"
+                );
+            }
+            let binding = "\n    /\\ \\E sce_next_1 \\in {queue'}, sce_next_2 \\in {phase'}, \
+                           sce_next_3 \\in {x1'} :\n";
+            assert!(module.contains(binding), "{binding} in\n{module}");
+            let given = Regex::new(r"PossibleAt\(([^)]*)\)").expect("a valid expression");
+            for found in given.captures_iter(module) {
+                assert!(
+                    !found[1].contains('\''),
+                    "a primed argument of the instance: {}\n{module}",
+                    &found[0]
                 );
             }
             for line in module.lines() {

@@ -8941,10 +8941,14 @@ mod tests {
             );
         }
         assert!(
-            possible.contains("\n    /\\ sce_holds_2' = PossibleAt(active', "),
+            possible.contains("\n        /\\ sce_holds_2' = PossibleAt(sce_next_1, "),
             "{possible}"
         );
-        assert!(possible.contains("')!Guarantee4Stronger1\n"), "{possible}");
+        assert!(
+            possible.contains("\n    /\\ \\E sce_next_1 \\in {active'}, "),
+            "{possible}"
+        );
+        assert!(possible.contains(")!Guarantee4Stronger1\n"), "{possible}");
         let together = written.config(
             Spec::Live,
             Check::Together {
