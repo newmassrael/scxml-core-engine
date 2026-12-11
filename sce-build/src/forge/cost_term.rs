@@ -84,6 +84,25 @@ const CALLEE_DEPTH: usize = 16;
 /// Each field of a record, by its name, with what it holds.
 pub type Fields = Vec<(String, Shape)>;
 
+/// The cells a value of `shape` holds at its bound: a number, a `bool`, a value
+/// of an enum or a value whose kind the analysis does not read one, a text or
+/// a byte string a cell a byte, a list each element's, a map each entry's key
+/// and value, a record each field's. What a store of the value whole copies
+/// (docs/adr/0222, D5).
+fn cells(shape: &Shape) -> Term {
+    match shape {
+        Shape::Scalar | Shape::Unknown => Term::constant(1),
+        Shape::Text(len) => len.clone(),
+        Shape::Seq { len, elem } => len.times(&cells(elem)),
+        Shape::Keyed {
+            len, key, value, ..
+        } => len.times(&cells(key).plus(&cells(value))),
+        Shape::Record(fields) => fields
+            .iter()
+            .fold(Term::zero(), |sum, (_, field)| sum.plus(&cells(field))),
+    }
+}
+
 /// What a value is, as far as what an operation on it costs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shape {
@@ -1223,11 +1242,16 @@ impl Analysis<'_> {
     }
 
     /// What a store into a place of `shape` costs, the statement's own tick
-    /// its base.
+    /// its base: a text or a byte string a byte a tick, and a list, a map, a
+    /// set or a record taken whole each cell it holds at its bound
+    /// ([`cells`], docs/adr/0222, D5).
     fn stored(&self, shape: &Shape) -> Term {
         match shape {
             Shape::Text(len) => contract(Operation::TextStore, len),
-            _ => Term::constant(1),
+            Shape::Seq { .. } | Shape::Keyed { .. } | Shape::Record(_) => {
+                contract(Operation::WholeStore, &cells(shape))
+            }
+            Shape::Scalar | Shape::Unknown => Term::constant(1),
         }
     }
 

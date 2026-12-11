@@ -715,3 +715,65 @@ fn a_machine_of_activation_in_miniature_is_within_the_default_budget() {
         panic!("activation is within the default budget of a macrostep: {refused}");
     }
 }
+
+/// A machine that copies a list and a map whole, and a number, so the stores'
+/// costs can be told apart from the reads of their values.
+const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="whole">
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+    <data id="other" sce:type="uint32" expr="0"/>
+    <data id="bits" sce:type="list&lt;uint64&gt;[16]"/>
+    <data id="kept" sce:type="list&lt;uint64&gt;[16]"/>
+    <data id="slots" sce:type="map&lt;string[8],uint32&gt;[4]"/>
+    <data id="saved" sce:type="map&lt;string[8],uint32&gt;[4]"/>
+  </datamodel>
+  <state id="a">
+    <transition event="number" type="internal">
+      <assign location="count" expr="other"/>
+    </transition>
+    <transition event="list" type="internal">
+      <assign location="kept" expr="bits"/>
+    </transition>
+    <transition event="map" type="internal">
+      <assign location="saved" expr="slots"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// A list or a map taken whole by an `<assign>` costs each cell it holds at
+/// its bound besides the store's tick (docs/adr/0222, D5): the list sixteen
+/// numbers, the map four entries of an 8-byte key and a number. Each
+/// transition reads one variable, so the difference from the store of a
+/// number is the copy's cells.
+#[test]
+fn a_list_or_a_map_stored_whole_costs_each_cell_it_holds_at_its_bound() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("whole.scxml");
+    std::fs::write(&path, WHOLE).expect("write the machine");
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("whole is read: {e:?}"));
+    let cost = MacrostepCost::of(&model, dir.path());
+    let at = |index: usize| {
+        cost.transitions
+            .iter()
+            .find(|transition| transition.state == "a" && transition.index == index)
+            .and_then(|transition| transition.term.at_build())
+            .unwrap_or_else(|| panic!("transition {index} has a value: {:?}", cost.transitions))
+    };
+    let whole = |cells: u128| {
+        contract(Operation::WholeStore, &Term::constant(cells))
+            .at_build()
+            .expect("a store of a bounded value has a value")
+    };
+    let number = at(0);
+    assert_eq!(at(1), number - 1 + whole(16), "a list of sixteen numbers");
+    assert_eq!(
+        at(2),
+        number - 1 + whole(4 * (8 + 1)),
+        "a map of four entries"
+    );
+}

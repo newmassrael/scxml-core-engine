@@ -1129,6 +1129,10 @@ pub enum Operation {
     TextJoin,
     /// A text or a byte string stored whole in a place: copied a byte a tick.
     TextStore,
+    /// A list, a map, a set or a record stored whole in a place: each cell it
+    /// holds at its bound copied, a number, a byte or a value whose kind the
+    /// analysis does not read a tick each (docs/adr/0222, D5).
+    WholeStore,
     /// A text or a byte string appended to a buffer, a byte a tick.
     Append,
     /// `has(m, k)`, `m[k]`, a put or a remove of a map or a set: a search
@@ -1200,6 +1204,12 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         base: 1,
         per_unit: 1,
         per: "byte of the value stored",
+    },
+    OperationCost {
+        operation: Operation::WholeStore,
+        base: 1,
+        per_unit: 1,
+        per: "cell of the value stored at its bound",
     },
     OperationCost {
         operation: Operation::Append,
@@ -1398,7 +1408,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 13, "a contract for every operation");
+        assert_eq!(operations.len(), 14, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,
