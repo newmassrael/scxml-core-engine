@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D4; docs/adr/0156, D6 and D17: a keeper of one value,
+     which one asker at a time holds. It answers each request to whoever
+     asked (`#asker`, its environment), saying what it did as a text and
+     telling the asker's id and kind, a note and its slot.
+
+     In free a take is reserved for the asker, who then holds it (`holder`
+     and `kind` keep who, the slot counts the take and opens), and a give is
+     answered `free`. In held a take by the holder is reserved again, with
+     the note `again`, and one by anyone else is `taken`; a give by the
+     holder is `released` and frees it (the slot shuts), and one by anyone
+     else is `not_holder`. Every other answer carries no note. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="keeper" initial="free">
+  <sce:import kind="enum" src="keeper_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="keeper_slot.scxml" as="Slot"/>
+  <sce:import kind="event-schema" src="keeper_take.scxml" as="Take"/>
+  <sce:import kind="event-schema" src="keeper_give.scxml" as="Give"/>
+  <sce:import kind="event-schema" src="keeper_answer.scxml" as="Answer"/>
+  <datamodel>
+    <data id="holder" sce:type="string[4]" expr="''"/>
+    <data id="kind" sce:type="enum:Kind" expr="Kind.person"/>
+    <data id="slot" sce:type="record:Slot">
+      <sce:set name="number" expr="0"/>
+      <sce:set name="open" expr="false"/>
+    </data>
+    <data id="note" sce:type="optional&lt;string[8]&gt;" expr="null"/>
+  </datamodel>
+  <state id="free">
+    <transition event="keeper.take" target="held">
+      <assign location="holder" expr="_event.data.holder_id"/>
+      <assign location="kind" expr="_event.data.kind"/>
+      <assign location="slot.number" expr="slot.number + 1"/>
+      <assign location="slot.open" expr="true"/>
+      <assign location="note" expr="null"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'reserved'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+    <transition event="keeper.give">
+      <assign location="note" expr="null"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'free'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+  </state>
+  <state id="held">
+    <transition event="keeper.take"
+                cond="_event.data.holder_id === holder &amp;&amp; _event.data.kind === kind">
+      <assign location="note" expr="'again'"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'reserved'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+    <transition event="keeper.take">
+      <assign location="note" expr="null"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'taken'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+    <transition event="keeper.give"
+                cond="_event.data.holder_id === holder &amp;&amp; _event.data.kind === kind"
+                target="free">
+      <assign location="holder" expr="''"/>
+      <assign location="slot.open" expr="false"/>
+      <assign location="note" expr="null"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'released'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+    <transition event="keeper.give">
+      <assign location="note" expr="null"/>
+      <send target="#asker" event="keeper.answer">
+        <param name="answer" expr="'not_holder'"/>
+        <param name="holder_id" expr="_event.data.holder_id"/>
+        <param name="kind" expr="_event.data.kind"/>
+        <param name="note" expr="note"/>
+        <param name="slot" expr="slot"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

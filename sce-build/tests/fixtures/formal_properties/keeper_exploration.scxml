@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3: the keeper searched with at most three events from
+     outside: a take by `a` as a person, by `b` as a robot and by `a` as a
+     robot, and a give by `a` as a person and by `b` as a robot, so every
+     answer is made, to the holder and to another. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="keeper_exploration">
+  <sce:machine src="keeper.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="keeper.take">
+      <sce:value>{"holder_id": "a", "kind": "person"}</sce:value>
+      <sce:value>{"holder_id": "b", "kind": "robot"}</sce:value>
+      <sce:value>{"holder_id": "a", "kind": "robot"}</sce:value>
+    </sce:event>
+    <sce:event name="keeper.give">
+      <sce:value>{"holder_id": "a", "kind": "person"}</sce:value>
+      <sce:value>{"holder_id": "b", "kind": "robot"}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

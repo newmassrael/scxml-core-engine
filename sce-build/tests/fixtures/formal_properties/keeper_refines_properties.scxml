@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6 and D17; docs/adr/0214, D4 and the amendment of
+     2026-12-11: the keeper refines the promise it is written against, each
+     variable of it given by what the keeper answered, read by sent() through
+     a field of each kind: the answer, a text, against a string; whether the
+     reserved answer went to the holder, through the id, the kind and the
+     slot the keeper keeps, a text, a value of an enum and a record; and
+     whether a reservation is fresh or renewed, through the note, absent or
+     present. A text the map gives by `value` is a text, its code points, so
+     the empty answer is the promise's `<<>>` at the start, before anything
+     was sent, as after a step that sends nothing. Each take, renewal,
+     refusal, give and decline is a step of the promise's action of that
+     name, so the judge must find it holding and not vacuous. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="keeper_refines_properties">
+  <sce:machine src="keeper.scxml"/>
+  <sce:refines req="KEEPER-1" src="KeeperService.tla" spec="Spec">
+    <sce:map name="who" expr="holder"/>
+    <sce:map name="answer">
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'reserved'})" value="reserved"/>
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'taken'})" value="taken"/>
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'released'})" value="released"/>
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'not_holder'})" value="not_holder"/>
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'free'})" value="free"/>
+      <sce:otherwise value=""/>
+    </sce:map>
+    <sce:map name="toHolder">
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'reserved', holder_id: holder, kind: kind, slot: slot})"
+                expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+    <sce:map name="fresh">
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'reserved', note: null})" expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+    <sce:map name="renewed">
+      <sce:case when="sent('#asker', 'keeper.answer', {answer: 'reserved', note: 'again', kind: Kind.person}) ||
+                      sent('#asker', 'keeper.answer', {answer: 'reserved', note: 'again', kind: Kind.robot})"
+                expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+    <sce:clause action="Take"/>
+    <sce:clause action="Renew"/>
+    <sce:clause action="Refuse"/>
+    <sce:clause action="Give"/>
+    <sce:clause action="Decline"/>
+  </sce:refines>
+</scxml>

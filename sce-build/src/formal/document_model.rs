@@ -10588,67 +10588,37 @@ pub(super) fn translate<S: Scope + ?Sized>(
                     return Err("an operator on objects, which the model does not hold".to_string())
                 }
             };
-            let equality = matches!(
-                operator,
-                Operator::Compare(Comparison::Equal | Comparison::NotEqual)
-            );
-            // A string compared is read as a value of the type of what it is
-            // compared with (`Scope::literal`).
+            // A string or `null` compared is read as a value of the type of
+            // what it is compared with ([`translate_against`]).
             let compared = matches!(operator, Operator::Compare(_));
             let (l, r) = match (&left.kind, &right.kind) {
-                (ExprKind::Str(text), _) if compared => {
+                (ExprKind::Str(_) | ExprKind::Nullish, _) if compared => {
                     let r = translate(right, scope)?;
-                    (scope.literal(text, &r.ty)?, r)
+                    (translate_against(left, &r.ty, scope)?, r)
                 }
-                (_, ExprKind::Str(text)) if compared => {
+                (_, ExprKind::Str(_) | ExprKind::Nullish) if compared => {
                     let l = translate(left, scope)?;
-                    let r = scope.literal(text, &l.ty)?;
-                    (l, r)
-                }
-                // `null` is read as the absent value of what it is compared
-                // with (`Scope::null`).
-                (ExprKind::Nullish, _) if compared => {
-                    let r = translate(right, scope)?;
-                    (scope.null(&r.ty)?, r)
-                }
-                (_, ExprKind::Nullish) if compared => {
-                    let l = translate(left, scope)?;
-                    let r = scope.null(&l.ty)?;
+                    let r = translate_against(right, &l.ty, scope)?;
                     (l, r)
                 }
                 _ => (translate(left, scope)?, translate(right, scope)?),
             };
-            if let Operator::Compare(comparison) = &operator {
-                if l.ty.beyond() || r.ty.beyond() {
-                    return scope.compare(*comparison, l, r);
-                }
-            }
-            let spelling = match &operator {
-                Operator::Compare(op) => op.tla(),
-                Operator::Arithmetic(op) => op.tla(),
-            };
-            if equality {
-                if l.ty != r.ty {
-                    return Err(format!(
-                        "compares {} with {}, which ECMAScript converts",
-                        l.ty.word(),
-                        r.ty.word()
-                    ));
-                }
-            } else if l.ty != Ty::Int || r.ty != Ty::Int {
-                let other = if l.ty == Ty::Int { &r.ty } else { &l.ty };
-                return Err(format!("`{spelling}` is applied to {}", other.word()));
-            }
-            let (left, right) = (Box::new(l.term), Box::new(r.term));
-            Ok(match operator {
-                Operator::Compare(op) => Typed::new(Term::Compare(op, left, right), Ty::Bool),
+            match operator {
+                Operator::Compare(op) => compare_terms(op, l, r, scope),
                 Operator::Arithmetic(op) => {
+                    if l.ty != Ty::Int || r.ty != Ty::Int {
+                        let other = if l.ty == Ty::Int { &r.ty } else { &l.ty };
+                        return Err(format!("`{}` is applied to {}", op.tla(), other.word()));
+                    }
                     if op == Arithmetic::Subtract {
                         scope.needs_integers();
                     }
-                    Typed::new(Term::Arithmetic(op, left, right), Ty::Int)
+                    Ok(Typed::new(
+                        Term::Arithmetic(op, Box::new(l.term), Box::new(r.term)),
+                        Ty::Int,
+                    ))
                 }
-            })
+            }
         }
         ExprKind::Logical { op, left, right } => {
             let l = translate(left, scope)?;
@@ -10688,6 +10658,53 @@ pub(super) fn translate<S: Scope + ?Sized>(
             Err("an assignment inside an expression, which has no translation".to_string())
         }
     }
+}
+
+/// `expr`, one side of a comparison whose other side is of the type
+/// `against`, as a term over `scope`: a string literal read as a value of
+/// that type ([`Scope::literal`]), `null` as its absent value
+/// ([`Scope::null`]), and any other expression as [`translate`] reads it.
+pub(super) fn translate_against<S: Scope + ?Sized>(
+    expr: &Expr,
+    against: &Ty,
+    scope: &mut S,
+) -> Result<Typed<S::Var>, String> {
+    match &expr.kind {
+        ExprKind::Str(text) => scope.literal(text, against),
+        ExprKind::Nullish => scope.null(against),
+        _ => translate(expr, scope),
+    }
+}
+
+/// `l` compared with `r` by `op`, each a term over `scope` already: by the
+/// scope where either is a value beyond the integers, the booleans and the
+/// names of events ([`Scope::compare`]), and otherwise as TLA+ compares them,
+/// two values of one type by equality and two integers by order.
+pub(super) fn compare_terms<S: Scope + ?Sized>(
+    op: Comparison,
+    l: Typed<S::Var>,
+    r: Typed<S::Var>,
+    scope: &mut S,
+) -> Result<Typed<S::Var>, String> {
+    if l.ty.beyond() || r.ty.beyond() {
+        return scope.compare(op, l, r);
+    }
+    if matches!(op, Comparison::Equal | Comparison::NotEqual) {
+        if l.ty != r.ty {
+            return Err(format!(
+                "compares {} with {}, which ECMAScript converts",
+                l.ty.word(),
+                r.ty.word()
+            ));
+        }
+    } else if l.ty != Ty::Int || r.ty != Ty::Int {
+        let other = if l.ty == Ty::Int { &r.ty } else { &l.ty };
+        return Err(format!("`{}` is applied to {}", op.tla(), other.word()));
+    }
+    Ok(Typed::new(
+        Term::Compare(op, Box::new(l.term), Box::new(r.term)),
+        Ty::Bool,
+    ))
 }
 
 /// A document's data, as its conditions and its blocks read them: each

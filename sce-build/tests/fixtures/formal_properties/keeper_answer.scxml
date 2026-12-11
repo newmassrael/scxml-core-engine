@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2 and D4: what keeper.scxml answers whoever asks, one
+     field of each kind a sent() reads: the answer and the id it is given
+     to, texts; the kind of whoever asked, a value of an enum; a note, an
+     optional text, present only where the holder takes it again; and the
+     slot as the keeper keeps it, a record. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="keeper_answer"
+       sce:event-name="keeper.answer">
+  <sce:import kind="enum" src="keeper_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="keeper_slot.scxml" as="Slot"/>
+  <datamodel>
+    <data id="answer" sce:type="string[10]" sce:direction="in"/>
+    <data id="holder_id" sce:type="string[4]" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;string[8]&gt;" sce:direction="in"/>
+    <data id="slot" sce:type="record:Slot" sce:direction="in"/>
+  </datamodel>
+</scxml>

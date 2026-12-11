@@ -1198,6 +1198,101 @@ mod tests {
         assert!(!written.text.contains("\"ann\""), "{}", written.text);
     }
 
+    /// The documents of the keeper's refinement, whose maps read what it sent.
+    fn keeping() -> Documents {
+        documents_of(
+            "keeper_refines_properties.scxml",
+            "keeper_exploration.scxml",
+        )
+    }
+
+    /// The field `field` of the send a map's `sent()` numbered `bound` binds,
+    /// an answer of the keeper.
+    fn answered(bound: usize, field: &str) -> String {
+        format!("VariantGetUnsafe(\"Ev_keeper_2eanswer\", sentOut{bound}.event).{field}")
+    }
+
+    /// docs/adr/0214, D4 and the amendment of 2026-12-11; docs/adr/0156,
+    /// D17: a map reads what the machine sent by a field of every kind its
+    /// model holds, each compared as a condition compares a value of that
+    /// kind: a text with a string as code points and with a text the machine
+    /// holds, a value of an enum with the machine's and with a variant as its
+    /// name, an optional text with `null` as absent and with a string as
+    /// present and equal, and a record with the machine's. Turns red if
+    /// `Observed::sent` holds a field to an integer or a boolean alone (the
+    /// refusal "sent() reads those alone"), reads a string as an event's
+    /// name, or reads a field's expression otherwise than as the map's
+    /// scope, over the machine's data.
+    #[test]
+    fn a_map_reads_what_was_sent_by_a_field_of_every_kind() {
+        let written = write_module(&keeping()).expect("a module");
+        let text = &written.text;
+        let reserved = "<<114, 101, 115, 101, 114, 118, 101, 100>>";
+        for expected in [
+            format!("({} = {reserved})", answered(1, "answer")),
+            format!("({} = obs.data.holder)", answered(1, "holder_id")),
+            format!("({} = obs.data.kind)", answered(1, "kind")),
+            format!("({} = \"person\")", answered(1, "kind")),
+            format!("({} = \"robot\")", answered(2, "kind")),
+            format!("(~IsPresent({}))", answered(1, "note")),
+            format!(
+                "(IsPresent({note}) /\\ (VariantGetUnsafe(\"Present\", {note}) = \
+                 <<97, 103, 97, 105, 110>>))",
+                note = answered(1, "note")
+            ),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let to_holder = between(text, "RefinementMap_toHolder ==", "RefinementMap_fresh ==");
+        for read in [answered(1, "slot"), "obs.data.slot".to_string()] {
+            assert!(
+                to_holder.contains(&read),
+                "missing {read:?} in\n{to_holder}"
+            );
+        }
+        assert!(
+            to_holder.contains("\\E sentOut1 \\in obs.sent : "),
+            "{to_holder}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-11: a field of what was sent
+    /// is held to a value of its own kind, and each other is refused by the
+    /// field and the event, as a condition's comparison is. Turns red if a
+    /// text field is compared with an integer, an enum field with a string
+    /// (an event's name), or a text field that is no optional value with
+    /// `null`.
+    #[test]
+    fn a_field_of_what_was_sent_is_held_to_a_value_of_its_kind() {
+        let mut documents = keeping();
+        let maps = &mut documents
+            .properties
+            .model
+            .refinement
+            .as_mut()
+            .expect("a refinement")
+            .maps;
+        for (at, fields) in [
+            (2, "answer: 1"),
+            (3, "kind: 'person'"),
+            (4, "holder_id: null"),
+        ] {
+            maps[at].cases[0].when = format!("sent('#asker', 'keeper.answer', {{{fields}}})");
+        }
+        let found = refusals_of(&documents).join("\n");
+        for expected in [
+            "`KEEPER-1` (<sce:refines>): the map of `toHolder`: the field `answer` of the \
+             event `keeper.answer`: compares a string[10] with an integer, which are of no \
+             one type",
+            "the map of `fresh`: the field `kind` of the event `keeper.answer`: compares a \
+             value of the enum `Kind` with an event name, which are of no one type",
+            "the map of `renewed`: the field `holder_id` of the event `keeper.answer`: \
+             compares a string[4] with null, the absent value of an optional value alone",
+        ] {
+            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
     /// docs/adr/0156, D6: a map gives values of one type, its cases are
     /// conditions, and it reads the observation it maps and no history.
     /// Turns red if any of these is taken, or refused without the map's name.

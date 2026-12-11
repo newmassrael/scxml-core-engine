@@ -3574,10 +3574,15 @@ impl Observed<'_> {
 
     /// Whether the macrostep the observation ends told a send of `event` out
     /// of the session to `destination`, its data holding each of `fields`
-    /// (docs/adr/0214, D4). The destination is the send's `target` as
-    /// written, or its `type` for a send that names none; a field is one of
-    /// the event's schema that is an integer or a boolean, held to the
-    /// expression written for it, which `values` reads; `bound` is the name
+    /// (docs/adr/0214, D4, and its amendment of 2026-12-11). The destination
+    /// is the send's `target` as written, or its `type` for a send that names
+    /// none. A field is one of the event's schema, of any kind the model
+    /// holds, compared with the expression written for it, which `values`
+    /// reads, as a condition compares a value of that kind
+    /// (`document_model::compare_terms`): a string as a value of the field's
+    /// kind and `null` as the absent value of an optional field
+    /// (`document_model::translate_against`), so each is compared in the one
+    /// form the model holds it in (docs/adr/0156, D17). `bound` is the name
     /// the send is bound by, one of its own for each `sent()` of a condition.
     fn sent<S: Scope<Var = Tla>>(
         &self,
@@ -3600,47 +3605,31 @@ impl Observed<'_> {
             ));
         }
         let tag = tla_string(&event_tag(event));
+        let data = world
+            .carriage
+            .data(&format!("VariantGetUnsafe({tag}, {bound}.event)"));
         let mut holds = vec![
             format!("<<{bound}.to, {bound}.via>> \\in {{{}}}", made.join(", ")),
             format!("VariantTag({bound}.event) = {tag}"),
         ];
         for (field, value) in fields {
-            let held = world
+            let Some(held) = world
                 .payloads
                 .get(event)
                 .and_then(|declared| declared.iter().find(|(name, _)| name == field))
-                .map(|(_, held)| held);
-            let expected = match held {
-                Some(Held::Integer(_)) => Ty::Int,
-                Some(Held::Boolean) => Ty::Bool,
-                Some(_) => {
-                    return Err(format!(
-                        "the field `{field}` of the event `{event}` is neither an integer nor \
-                         a boolean, and sent() reads those alone of what a send carries"
-                    ))
-                }
-                None => {
-                    return Err(format!(
-                        "`{field}` is no field of the data the event `{event}` carries"
-                    ))
-                }
-            };
-            let given = document_model::translate(value, values)?;
-            if given.ty != expected {
+                .map(|(_, held)| held)
+            else {
                 return Err(format!(
-                    "the field `{field}` of the event `{event}` is {}, and sent() holds it to \
-                     {}",
-                    expected.word(),
-                    given.ty.word()
+                    "`{field}` is no field of the data the event `{event}` carries"
                 ));
-            }
-            holds.push(format!(
-                "{}.{field} = ({})",
-                world
-                    .carriage
-                    .data(&format!("VariantGetUnsafe({tag}, {bound}.event)")),
-                given.term.written().text
-            ));
+            };
+            let carried = reads(Tla::atom(format!("{data}.{field}")), Ty::of_held(held));
+            let equal = document_model::translate_against(value, &carried.ty, values)
+                .and_then(|given| {
+                    document_model::compare_terms(Comparison::Equal, carried, given, values)
+                })
+                .map_err(|why| format!("the field `{field}` of the event `{event}`: {why}"))?;
+            holds.push(equal.term.written().operand());
         }
         Ok(reads(
             Tla::atom(format!(
@@ -7282,17 +7271,17 @@ mod tests {
              /\\ sending' = sending \\cup StepSends\n",
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#ledger\", \
              \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_ledger_2ereserve\" /\\ \
-             VariantGetUnsafe(\"Ev_ledger_2ereserve\", sentOut1.event).seat = (obs.data.seat))",
+             (VariantGetUnsafe(\"Ev_ledger_2ereserve\", sentOut1.event).seat = obs.data.seat))",
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#clerk\", \
              \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_desk_2eanswer\" /\\ \
-             VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).seat = (1))",
+             (VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).seat = 1))",
             // D5: a fact said into the journal is read by the journal's
             // processor, the send naming no target.
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"\", \
              \"sce:journal\">>} /\\ VariantTag(sentOut1.event) = \"Ev_desk_2esettled\" /\\ \
-             VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).seat = (1) /\\ \
-             VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).granted = \
-             (obs.data.granted))",
+             (VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).seat = 1) /\\ \
+             (VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).granted = \
+             obs.data.granted))",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -7473,11 +7462,12 @@ mod tests {
     }
 
     /// docs/adr/0214, D4: `sent()` reads a send the machine makes, by a
-    /// field of its data that is an integer or a boolean, in a guarantee;
-    /// each other use is refused by what is wrong with it. Turns red if a
-    /// send the machine never makes is read as one never told (which would
-    /// pass for nothing), a field the event does not carry or of another
-    /// kind is read, or an assumption reads what the machine sent.
+    /// field of its data compared as a condition compares a value of its
+    /// kind, in a guarantee; each other use is refused by what is wrong with
+    /// it. Turns red if a send the machine never makes is read as one never
+    /// told (which would pass for nothing), a field the event does not carry
+    /// is read or one is held to a value of another kind, or an assumption
+    /// reads what the machine sent.
     #[test]
     fn sent_reads_a_send_the_machine_makes_and_nothing_else() {
         let always = |conds: &[&str]| {
@@ -7494,7 +7484,7 @@ mod tests {
         .expect("a module");
         assert!(
             granted.text.contains(
-                "VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).granted = (TRUE))"
+                "(VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).granted = TRUE))"
             ),
             "{}",
             granted.text
@@ -7513,8 +7503,8 @@ mod tests {
                  `#nobody`, so sent() of it reads nothing",
                 "`S-2` (<sce:always>): `row` is no field of the data the event \
                  `ledger.reserve` carries",
-                "`S-3` (<sce:always>): the field `seat` of the event `ledger.reserve` is an \
-                 integer, and sent() holds it to a boolean",
+                "`S-3` (<sce:always>): the field `seat` of the event `ledger.reserve`: compares \
+                 an integer with a boolean, which ECMAScript converts",
                 "`S-4` (<sce:always>): sent() takes where a send goes and its event, each \
                  written as a string, and after them the fields its data must have, written \
                  as an object",
@@ -7971,10 +7961,10 @@ mod tests {
         for expected in [
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"\", \
              \"x-desk-console\">>} /\\ VariantTag(sentOut1.event) = \"Ev_console_2eanswer\" /\\ \
-             VariantGetUnsafe(\"Ev_console_2eanswer\", sentOut1.event).seat = (obs.data.seat))",
+             (VariantGetUnsafe(\"Ev_console_2eanswer\", sentOut1.event).seat = obs.data.seat))",
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"board\", \
              \"x-desk-console\">>} /\\ VariantTag(sentOut1.event) = \"Ev_console_2enote\" /\\ \
-             VariantGetUnsafe(\"Ev_console_2enote\", sentOut1.event).seat = (1))",
+             (VariantGetUnsafe(\"Ev_console_2enote\", sentOut1.event).seat = 1))",
         ] {
             assert!(
                 desk.text.contains(expected),

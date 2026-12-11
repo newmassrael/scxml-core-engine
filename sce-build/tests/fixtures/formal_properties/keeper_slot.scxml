@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The slot keeper.scxml keeps and tells with each answer (docs/adr/0156,
+     D17): how many times it was taken, and whether it is open. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="keeper_slot"
+       sce:event-name="keeper.slot">
+  <datamodel>
+    <data id="number" sce:type="uint8" sce:direction="in"/>
+    <data id="open" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

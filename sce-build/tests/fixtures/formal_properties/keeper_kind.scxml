@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Whoever holds keeper.scxml (docs/adr/0214, D4; docs/adr/0156, D17): a
+     person or a robot. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="keeper_kind"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="person" value="0"/>
+      <sce:variant name="robot" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

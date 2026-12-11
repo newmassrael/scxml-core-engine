@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: a request to give keeper.scxml back, from whoever asks:
+     its id and its kind. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="keeper_give"
+       sce:event-name="keeper.give">
+  <sce:import kind="enum" src="keeper_kind.scxml" as="Kind"/>
+  <datamodel>
+    <data id="holder_id" sce:type="string[4]" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+  </datamodel>
+</scxml>
