@@ -52107,6 +52107,28 @@ fn c11_written_call(
     }))
 }
 
+/// The C11 return of `rhs`, whole a call of a generated algorithm that returns
+/// a record or an optional record (docs/adr/0175, D11,
+/// [`expr::transpile_c11_written_call`]): the call, handed this body's own
+/// [`C11_OUT`], the caller's place, which the call writes, and the return that
+/// says it was written ([`ReturnChannel::c11_written`]). `None` on every
+/// other backend and for any other value, which the return lowers as it lowers
+/// any value.
+fn c11_returned_call(
+    ctx: &AlgorithmLowerCtx<'_>,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    pad: &str,
+    (rhs, site): (&str, &ExpressionSite<'_>),
+    slot: crate::forge::types::InferredType,
+) -> Result<Option<String>, ForgeError> {
+    if ctx.lang != crate::generator::Language::C11 {
+        return Ok(None);
+    }
+    let written = expr::transpile_c11_written_call(rhs, type_ctx, ctx.renames, slot, C11_OUT)
+        .map_err(|refusal| site.place(refusal))?;
+    Ok(written.map(|call| ctx.channel.c11_written(pad, &call.text, call.can_fail)))
+}
+
 /// The map `map` a C11 algorithm is lent, with the C type of its key and of its
 /// value (`None` for a set), each the type the machine that lends it holds the
 /// part in ([`c11_map_part_type`]): what a statement and a walk of it name.
@@ -55275,40 +55297,61 @@ fn lower_algorithm_stmt(
                     channel.value(pad, &l.local_id(rhs.trim()), false)
                 }
                 // A record return (SCE_FORGE.md §4.12): the returned value is
-                // a record parameter or local of the same schema, by name —
-                // there is no record expression to lower otherwise.
+                // a record parameter or local of the same schema, by name, or
+                // the whole call of an imported algorithm that returns a record
+                // of it, the value the call answers — there is no record
+                // expression to lower otherwise.
                 Some(rhs) if return_value.and_then(|t| t.record_alias()).is_some() => {
                     let alias = return_value
                         .and_then(|t| t.record_alias())
                         .expect("guarded by the arm");
                     let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
                     let name = rhs.trim();
+                    let record = resolve_record(imports, alias, None, "<sce:return>")?;
                     if records.get(name).map(String::as_str) != Some(alias) {
-                        let at = site.locate(Some(0..name.len()));
-                        let refusal: ForgeError =
-                            crate::forge::error::ExprError::UnsupportedConstruct {
-                                construct: format!(
-                                    "a record:{alias} return that is not a record:{alias} \
-                                     parameter or local (v1 returns a record by name)"
-                                ),
-                                observed: at.observed(),
-                            }
-                            .into();
-                        return Err(at.place(refusal));
-                    }
-                    // A foreach item is a borrow of the caller's element, so a
-                    // Rust record that holds text is cloned out of it; a
-                    // parameter or a local is the body's own and moves. The
-                    // value of a codec is lent to a parameter by reference
-                    // (docs/adr/0205, D1), and is cloned out of it too.
-                    let cloned =
-                        resolve_record(imports, alias, None, "<sce:return>")?.held_by_clone();
-                    let returned = if borrowed_records.contains(name) {
-                        owned_record(lang, &l.local_id(name), cloned)
+                        if expr::whole_call_callee(rhs).is_none() {
+                            let at = site.locate(Some(0..name.len()));
+                            let refusal: ForgeError =
+                                crate::forge::error::ExprError::UnsupportedConstruct {
+                                    construct: format!(
+                                        "a record:{alias} return that is neither a \
+                                         record:{alias} parameter or local nor the whole call \
+                                         of an algorithm that returns one (a record is \
+                                         returned by name or as the value of a call)"
+                                    ),
+                                    observed: at.observed(),
+                                }
+                                .into();
+                            return Err(at.place(refusal));
+                        }
+                        // The call's value is held to this record by the typed
+                        // pipeline, as a record local's init from a call is.
+                        // docs/adr/0175, D11: C11 hands the call this body's own
+                        // out pointer, which the call writes.
+                        let slot = InferredType::Record(record.id);
+                        if let Some(returned) =
+                            c11_returned_call(ctx, type_ctx, pad, (rhs, &site), slot)?
+                        {
+                            out.push_str(&returned);
+                            return Ok(());
+                        }
+                        let value =
+                            expr::transpile_into(rhs, l.expr_target(), type_ctx, renames, slot)
+                                .map_err(|refusal| site.place(refusal))?;
+                        channel.value(pad, &value, false)
                     } else {
-                        l.local_id(name)
-                    };
-                    channel.value(pad, &returned, false)
+                        // A foreach item is a borrow of the caller's element, so a
+                        // Rust record that holds text is cloned out of it; a
+                        // parameter or a local is the body's own and moves. The
+                        // value of a codec is lent to a parameter by reference
+                        // (docs/adr/0205, D1), and is cloned out of it too.
+                        let returned = if borrowed_records.contains(name) {
+                            owned_record(lang, &l.local_id(name), record.held_by_clone())
+                        } else {
+                            l.local_id(name)
+                        };
+                        channel.value(pad, &returned, false)
+                    }
                 }
                 // A text built in a text buffer (docs/adr/0184, D3): the returned
                 // value is the buffer, by name, which is the caller's destination
@@ -55402,17 +55445,10 @@ fn lower_algorithm_stmt(
                     // assignability — passing the explicit type lets
                     // every emitter route through its own coerce path.
                     let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
-                    // docs/adr/0175, D11: a record or an optional record a call
-                    // returns whole is written by the call through this body's own
-                    // out pointer, which is the caller's place.
-                    let written = if lang == Language::C11 {
-                        expr::transpile_c11_written_call(rhs, type_ctx, renames, return_ty, C11_OUT)
-                            .map_err(|refusal| site.place(refusal))?
-                    } else {
-                        None
-                    };
-                    if let Some(call) = written {
-                        out.push_str(&channel.c11_written(pad, &call.text, call.can_fail));
+                    if let Some(returned) =
+                        c11_returned_call(ctx, type_ctx, pad, (rhs, &site), return_ty)?
+                    {
+                        out.push_str(&returned);
                         return Ok(());
                     }
                     // An optional enum or record is returned whole, in the type the

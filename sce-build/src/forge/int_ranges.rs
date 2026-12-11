@@ -659,7 +659,8 @@ struct Analysis<'c, 'a> {
     ret: Option<InferredType>,
     /// Whether the declared return is a record or a union, which a return
     /// hands back by the name that holds it (SCE_FORGE.md §4.12;
-    /// docs/adr/0092): no value, and nothing in it to judge.
+    /// docs/adr/0092): no value, and nothing in it to judge. A record is
+    /// returned as the whole call of an algorithm too, which is judged.
     returns_by_name: bool,
     /// Each build-time array's declared length.
     arrays: BTreeMap<String, i128>,
@@ -964,8 +965,14 @@ impl Analysis<'_, '_> {
                 // (SCE_FORGE.md §4.12; docs/adr/0184, D3): there is nothing in it
                 // to judge, and the typed pipeline, which refuses a buffer used
                 // as a value, would leave the whole body unjudged.
-                // A record or a union is returned by name as well.
-                let by_name = |e: &&str| self.returns_by_name || self.ctx.names_buffer(e);
+                // A record or a union is returned by name as well; a record
+                // returned as the whole call of an algorithm is judged as any
+                // call is, its arguments computing as a record local's init
+                // from a call does.
+                let by_name = |e: &&str| {
+                    (self.returns_by_name && crate::forge::expr::whole_call_callee(e).is_none())
+                        || self.ctx.names_buffer(e)
+                };
                 if let Some(e) = expr.as_deref().filter(|e| !by_name(e)) {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
                 }

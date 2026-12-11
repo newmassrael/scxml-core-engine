@@ -263,6 +263,32 @@ fn documents() -> Vec<(&'static str, String)> {
     <sce:return expr="0"/>"#,
             ),
         ),
+        (
+            "page_stamped",
+            algorithm(
+                "page_stamped",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="record:Page"/>"#,
+                r#"    <sce:var name="made" type="record:Page">
+      <sce:set name="text" expr="page.text"/>
+      <sce:set name="count" expr="stamp"/>
+    </sce:var>
+    <sce:return expr="made"/>"#,
+            ),
+        ),
+        (
+            "page_restamped",
+            algorithm(
+                "page_restamped",
+                &[("page_stamped", "stamped")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="record:Page"/>"#,
+                r#"    <sce:return expr="stamped(page, stamp + 1)"/>"#,
+            ),
+        ),
     ]
 }
 
@@ -377,6 +403,29 @@ fn a_c11_algorithm_that_may_fail_hands_its_place_on_to_the_algorithm_it_returns_
         !text.contains("page_relayed_take("),
         "a record has no take:\n{text}"
     );
+    // Every other lane returns the value the call answers (SCE_FORGE.md
+    // §4.12, the record's return).
+    let rust = generated("page_relayed", Language::Rust)
+        .unwrap_or_else(|why| panic!("Rust returns the call's record: {why}"));
+    holds(&rust, "page_kept(");
+}
+
+/// A record returned as the whole call of an algorithm is judged as any call
+/// is: an argument that can overflow, in an algorithm that declares no
+/// `may-fail`, is refused on every lane, as it is in a record local's init.
+/// Pinned by the record return of `int_ranges::Analysis::statement`
+/// (`sce-build/src/forge/int_ranges.rs`), which reads a record returned by
+/// name as no value and the call as one.
+#[test]
+fn a_record_returned_as_a_call_has_its_arguments_judged() {
+    for language in [Language::C11, Language::Rust] {
+        let why = generated("page_restamped", language)
+            .expect_err("the argument can overflow and the algorithm declares no may-fail");
+        assert!(
+            why.contains("`stamp + 1` can overflow (uint32)") && why.contains("may-fail"),
+            "{language:?}: the refusal names the argument: {why}"
+        );
+    }
 }
 
 /// A number returned by one that may fail: written through the place, and taken by
