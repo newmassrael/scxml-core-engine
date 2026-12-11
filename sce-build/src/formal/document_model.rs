@@ -11536,6 +11536,13 @@ CameDue(n) == \\E i \\in 1..DelayedCapacity : Due(i) /\\ MarkAt(i) = n
 \\* @type: Int => Bool;
 TimedCameDue(n) == \\E i \\in 1..DelayedCapacity : TimedDue(i) /\\ MarkAt(i) = n
 
+\\* A send pending holds the mark n. A step marks a send with the least mark
+\\* free of the sends pending as it began and as it runs (Effects.tla's
+\\* FreeMark), so a mark held in two states in a row is one send's, and a
+\\* mark held for ever is one send's for ever.
+\\* @type: Int => Bool;
+MarkHeld(n) == \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ MarkAt(i) = n
+
 \\* ENABLED <<CameDue(n)>>_vars as a predicate of the state: the send of the
 \\* mark n is pending, and the environment may give it (the flat module's
 \\* DueReady, which holds a send to the internal queue to the end of a
@@ -11557,22 +11564,29 @@ InterpreterFair == []<>(~StepEnabled) \\/ []<><<TimedStep>>_timedVars
 \\* @type: Bool;
 CallFair == []<>(~CanInvoke) \\/ []<><<TimedCall>>_timedVars
 
-\\* The clock is not stopped: WF of Tick.
+\\* The clock is not stopped: SF of Tick, with TickReady for its enabledness,
+\\* so time passes though the steps of the machine and the events from
+\\* outside take its turn away each time it comes.
 \\* @type: Bool;
-TickFair == []<>(~TickReady) \\/ []<><<Tick>>_timedVars
+TickFair == <>[](~TickReady) \\/ []<><<Tick>>_timedVars
 
-\\* Each send that is due comes due: WF of TimedCameDue(n), each mark apart.
+\\* Each send that is due comes due: TimedCameDue(n) strongly fair to each
+\\* send, by its mark, with DueNowEnabled for its enabledness. A send held
+\\* for ever is from some point never one that may come due, however often
+\\* the steps between take that away; a send cancelled and made again is a
+\\* new one.
 \\* @type: Bool;
-DueFair == \\A n \\in Marks : []<>(~DueNowEnabled(n)) \\/ []<><<TimedCameDue(n)>>_timedVars
+DueFair == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueNowEnabled(n))
 
 \\* @type: Bool;
 TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair
 
 \\* What the module with the clock earns of the module's fairness: each send
-\\* pending comes due, WF of CameDue(n) for each mark, the interpreter is not
-\\* starved, and the calls a macrostep left to make are made.
+\\* pending comes due, CameDue(n) strongly fair to each send by its mark, with
+\\* DueEnabled for its enabledness, the interpreter is not starved, and the
+\\* calls a macrostep left to make are made.
 \\* @type: Bool;
-SendsComeDue == \\A n \\in Marks : []<>(~DueEnabled(n)) \\/ []<><<CameDue(n)>>_vars{excused}
+SendsComeDue == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueEnabled(n)){excused}
 \\* @type: Bool;
 UntimedFair ==
     /\\ []<>(~StepEnabled) \\/ []<><<Step>>_vars
@@ -14766,8 +14780,11 @@ topology:
     /// stops reading the clock by an instance, composes over an operator the
     /// flat module or the module does not define for every document, reads
     /// of the clock an operator Clock.tla does not define, leaves the calls a
-    /// macrostep left to make out of its steps or its fairness, or enables a
-    /// send to the internal queue other than as the flat module's DueReady.
+    /// macrostep left to make out of its steps or its fairness, enables a
+    /// send to the internal queue other than as the flat module's DueReady,
+    /// or owes the clock its ticks or a send its coming due only while
+    /// nothing takes their turn away (docs/adr/0115, the amendment of
+    /// 2026-12-11).
     #[test]
     fn a_timed_module_puts_the_clock_beside_the_flat_modules_steps() {
         let model = modelled(BARE);
@@ -14827,6 +14844,13 @@ topology:
             "\nTimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair\n",
             "\n    /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars\n    /\\ SendsComeDue\n",
             "\nDueEnabled(n) == \\E i \\in 1..DelayedCapacity : DueReady(i) /\\ MarkAt(i) = n\n",
+            // docs/adr/0115, the amendment of 2026-12-11: the clock is owed
+            // its ticks and each send its coming due though the steps between
+            // take their turn away each time it comes.
+            "\nMarkHeld(n) == \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ MarkAt(i) = n\n",
+            "\nTickFair == <>[](~TickReady) \\/ []<><<Tick>>_timedVars\n",
+            "\nDueFair == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueNowEnabled(n))\n",
+            "\nSendsComeDue == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueEnabled(n))\n",
         ] {
             assert!(timed.contains(owed), "missing {owed:?} in\n{timed}");
         }
@@ -20132,7 +20156,8 @@ topology:
              /\\ UNCHANGED vars\n",
             "\nDueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n) /\\ \
              (Settled => ClockOnAMoment)\n",
-            " \\/ []<><<CameDue(n)>>_vars \\/ <>[]LeftAtClockEnd(n)\n",
+            "\nSendsComeDue == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueEnabled(n)) \
+             \\/ <>[]LeftAtClockEnd(n)\n",
             "\nTimeWaitsForSettling == [][(DocClock!Ticking \\/ clockNow' # clockNow) => \
              Settled]_timedVars\n",
         ] {

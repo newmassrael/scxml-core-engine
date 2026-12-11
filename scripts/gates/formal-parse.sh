@@ -103,6 +103,8 @@ parse_properties bounded_wait_properties.scxml bounded_wait_exploration.scxml 0
 parse_properties bounded_wait_properties.scxml bounded_wait_open_exploration.scxml 0
 parse_properties settled_wait_counted_properties.scxml settled_wait_counted_exploration.scxml 0
 parse_properties settled_wait_properties.scxml settled_wait_exploration.scxml 0
+parse_properties supply_properties.scxml supply_exploration.scxml 0
+parse_properties supply_rearmed_properties.scxml supply_rearmed_exploration.scxml 0
 parse_properties echo_properties.scxml echo_exploration.scxml 0
 parse_properties volley_properties.scxml volley_exploration.scxml 0
 parse_properties volley_properties.scxml volley_exploration.scxml 0 --deploy "$PROPERTIES/volley_tight_deploy.yaml"

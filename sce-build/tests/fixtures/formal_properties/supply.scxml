@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, the amendment of 2026-12-11: a guard of a supply whose
+     voltage comes from outside. Each `supply.sag` and `supply.rise` is taken
+     by a transition of `supply` that targets nothing: it keeps the reading
+     and raises `supply.judge`, which the state the guard is in judges. A
+     sag leads `ok` into `dipping`, whose entry sends `supply.timeout` to
+     `#_internal` after a delay, cancelled only as `dipping` is left; a rise
+     leads `dipping` back to `ok`, and the timeout into `low`. A sag that
+     comes while the guard dips is judged and changes nothing, so it never
+     cancels the timeout: however often sags come, each as soon as the
+     machine settles, the timeout comes in the end, since time passes.
+     supply_rearmed.scxml is the same guard with each sag in `dipping`
+     leaving it and entering it again. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="supply" initial="idle">
+  <datamodel>
+    <data id="high" sce:type="bool" expr="true"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="supply.start" target="supply"/>
+  </state>
+  <state id="supply" initial="ok">
+    <transition event="supply.sag">
+      <assign location="high" expr="false"/>
+      <raise event="supply.judge"/>
+    </transition>
+    <transition event="supply.rise">
+      <assign location="high" expr="true"/>
+      <raise event="supply.judge"/>
+    </transition>
+    <state id="ok">
+      <transition event="supply.judge" cond="!high" target="dipping"/>
+    </state>
+    <state id="dipping">
+      <onentry>
+        <send event="supply.timeout" target="#_internal" id="dip" delay="100ms"/>
+      </onentry>
+      <onexit>
+        <cancel sendid="dip"/>
+      </onexit>
+      <transition event="supply.timeout" target="low"/>
+      <transition event="supply.judge" cond="high" target="ok"/>
+    </state>
+    <state id="low"/>
+  </state>
+</scxml>

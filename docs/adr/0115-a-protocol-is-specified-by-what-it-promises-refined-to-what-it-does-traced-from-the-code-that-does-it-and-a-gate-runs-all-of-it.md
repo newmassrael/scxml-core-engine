@@ -34,6 +34,10 @@
   search's memory and processors: the searches a judgement plans are made up to `--jobs` at the same time, each given
   an equal share of the processors and memory the judge was given, and what each found is said in the plan's order
   (section D15, "Searches made at once").
+- Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's guard whose deadline a
+  leads-to was reported violated on a run in which events from outside came one after another, each as the machine
+  settled: a send pending is owed its coming due strongly, by the send and not by its mark, and the clock its ticks
+  strongly (section D15, "A send is owed its coming due however often its turn is taken away").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -893,8 +897,9 @@ is a property of every model, so a machine that stops it is found and not assume
 
 **The timed module refines the untimed one** (amended 2026-12-04, at a consumer's transport statechart, whose
 handshake, lease and keep-alive are all delayed sends). A document's module stays untimed: a delayed send is due at
-any moment after it is made, under weak fairness to each entry (ADR 0156, "Amended for delayed sends and their
-cancellation"), which is sound for safety and for liveness over every timing. Where every delay a document writes is
+any moment after it is made, under fairness to each entry (ADR 0156, "Amended for delayed sends and their
+cancellation"; strong to each send since the amendment of 2026-12-11 below), which is sound for safety and for liveness
+over every timing. Where every delay a document writes is
 a constant or an expression of bounded values, a second module is generated beside it in explicit time (Abadi and
 Lamport 1994; Lamport 2005, "Real Time is Really Simple"). Each pending entry holds the integer time left until it is
 due, in the document's least unit of delay, and not an absolute deadline, so the state stays finite and needs no
@@ -907,6 +912,42 @@ judged of the untimed module holds of the timed one; what only time decides ("th
 lease runs out") is stated in a properties document over the timed module, as an order of observations. That time can
 always go on is checked of it as of every model. A delay the module cannot bound is refused there by name, and the
 untimed module still judges the document.
+
+**A send is owed its coming due however often its turn is taken away** (amended 2026-12-11, at a consumer's guard of a
+supply). The guard's dipping state sends a timeout to `#_internal` after 100 ms on entry and cancels it only on exit;
+each reading of the voltage comes from outside and is taken by a transition that targets nothing, which keeps the
+reading and raises a judgement that leaves the state as it is. Judged under `<sce:arrival when="settled"/>`, its
+leads-to from dipping to a verdict was reported violated by readings that came one after another, each as the machine
+settled. Under the element `Arrive` and `Due` both wait for `Settled`, and each arrival takes the timeout's
+enabledness away until the machine settles again; the fairness written then, weak to each send by its mark
+(`WF(DueMarked(n))`), owes a send its coming due only where it stays enabled, so it let the timeout wait for ever while
+readings kept coming. That run puts infinitely many events within one delay: time stops in it (a Zeno run, Abadi and
+Lamport 1994), and no host makes it.
+
+- **Strong fairness to each send.** For each mark `n` the environment is held to
+  `[]<>(~MarkHeld(n)) \/ <>[](~ENABLED <<DueMarked(n)>>_v)`: a send held for ever is from some point never one that
+  may come due. A step marks a send with the least mark free of the sends pending as it began and as it runs
+  (`FreeMark`), so a mark held in two states in a row is one send's, and a mark held for ever one send's for ever: the
+  formula is SF of that send's coming due (Lamport 2002, 8.9.1), stated of the send. The properties module writes it
+  as `TimeGoesOn`, of each child's delayed sends alike, and `docs/formal/TimerFairness.tla` shows the difference: an
+  event from outside that comes each time the machine settles breaks the deadline under weak fairness
+  (`TimerFairness_weak.cfg`) and not under strong.
+- **Not strong fairness to each mark.** `SF(DueMarked(n))` is unsound here, since marks are taken again: a send
+  cancelled and made again in one step takes another mark, and the next one the first again, so each mark is held and
+  enabled again and again by sends each held for a while. Strong fairness to the mark would make one of them come due,
+  though each event from outside may come before its delay ends; a guard that each reading arms again would be judged
+  to reach its verdict, which time passing does not promise. Of the sends, each is held only for a while, and nothing is
+  owed. The fixture's `supply.scxml` judges the guard (holds of the whole space) and `supply_rearmed.scxml` the guard
+  each sag arms again (violated).
+- **What it changes of the verdicts.** It implies weak fairness to each mark (a send enabled for ever is held for ever),
+  so every verdict that held holds still; a violation found only on a run it rules out holds now. It asks only of the
+  environment's own step, as the weak fairness did, so it adds no safety (machine closure, D9).
+- **The timed module.** A tick waits for `Settled` too, so the clock is owed its ticks strongly
+  (`<>[](~TickReady) \/ []<><<Tick>>_timedVars`), and each send its coming due strongly by its mark, over
+  `DueNowEnabled` (`DueFair`). What the timed module earns of the untimed one's fairness (`SendsComeDue`, which
+  `TimedRefines` checks) is the same form over `DueEnabled`: a send held for ever that may come due again and again is
+  given ticks until none is left to it, and then comes due by `DueFair`. A machine that never settles leaves the clock
+  stopped under either fairness; the guarantee that the machine settles again is what rules that out under the element.
 
 **What has no translation is refused by name** (D7): a real number, a text or a byte string the exploration gives no
 finite values to, a host operation whose answers it does not name, an algorithm construct with no operator. A document

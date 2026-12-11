@@ -2072,7 +2072,13 @@
         {
           "config": "TimerFairness.cfg",
           "expect": "holds",
-          "states": 8
+          "states": 16
+        },
+        {
+          "config": "TimerFairness_weak.cfg",
+          "expect": "violates",
+          "property": "Expires",
+          "against": "the strong fairness of LiveSpec to each send pending by its mark"
         },
         {
           "config": "TimerFairness_any_send.cfg",

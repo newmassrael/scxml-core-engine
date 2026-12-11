@@ -56,6 +56,10 @@ pub(crate) const HAND_ACTION: &str = "PHand";
 pub(crate) const CHILD_ACTION: &str = "PChild";
 pub(crate) const CHILD_DUE_ACTION: &str = "PChildDue";
 
+/// The operator that a mark is held by a delayed send of a copy, which its
+/// fairness reads (docs/adr/0115, the amendment of 2026-12-11).
+const CHILD_MARK_HELD: &str = "PChildMarkHeld";
+
 /// The action of the properties module that takes a step inside the
 /// machine, of a child or between it and a child (S27): a product takes it
 /// as a step of the member that puts nothing on a wire.
@@ -1079,7 +1083,14 @@ impl Composition<'_> {
             text.push_str(&format!(
                 "\\* A delayed send of the child `{}` comes due.\n\
                  {CHILD_DUE_ACTION}{n}(i) == {gate} /\\ C{n}!Due(i) /\\ Answered{n}(TRUE)\n\n\
-                 {CHILD_DUE_ACTION}Any{n} == \\E i \\in 1..{slots} : {CHILD_DUE_ACTION}{n}(i)\n\n",
+                 {CHILD_DUE_ACTION}Any{n} == \\E i \\in 1..{slots} : {CHILD_DUE_ACTION}{n}(i)\n\n\
+                 \\* A delayed send of the child `{0}` holds the mark cm.\n\
+                 {CHILD_MARK_HELD}{n}(cm) ==\n    \
+                 \\E ci \\in 1..{slots} : ci <= c{n}_delayed.len /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm\n\n\
+                 \\* The delayed send of the child `{0}` of the mark cm comes due.\n\
+                 {CHILD_DUE_ACTION}Marked{n}(cm) ==\n    \
+                 \\E ci \\in 1..{slots} :\n        \
+                 ci <= c{n}_delayed.len /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm /\\ {CHILD_DUE_ACTION}{n}(ci)\n\n",
                 child.invoke.id
             ));
             inside.push(format!("{CHILD_DUE_ACTION}Any{n}"));
@@ -1146,8 +1157,8 @@ impl Composition<'_> {
             if child.model.tables.delays {
                 let slots = child.model.tables.capacities.delayed.slots;
                 fair.push(format!(
-                    "\\A cm \\in 1..(2 * {slots}) :\n           WF_pvars(\\E ci \\in 1..{slots} : ci <= c{n}_delayed.len\n                \
-                     /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm /\\ {CHILD_DUE_ACTION}{n}(ci))"
+                    "\\A cm \\in 1..(2 * {slots}) :\n           \
+                     []<>(~{CHILD_MARK_HELD}{n}(cm)) \\/ <>[](~ENABLED <<{CHILD_DUE_ACTION}Marked{n}(cm)>>_pvars)"
                 ));
             }
         }
