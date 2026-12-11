@@ -1,0 +1,122 @@
+# ADR 0224 — A set prints an admission its chains state alike once, and a view keeps its chain's entries by one judge its table of slots instructs
+
+- Status: Accepted (2026-12-11, at a downstream consumer's request, under the owner's standing rule: the most
+  long-term correct structure, textbook in its foundations, cost ignored; decided, not asked).
+- Date: 2026-12-11
+- Requested by: a downstream consumer, 2026-12-11, measuring the size of its image. The generated Rust codecs of
+  one of its builds grew two images by about 2.5 KB each, and two parts of that growth were measured: (S1) the
+  `static` admission of each chain, 27 of 64 bytes each, ten of them holding one value (no known identity, one
+  reserved value) and two others another; (S2) the judge each printed view declares beside its scan to keep the
+  entries it names a field for, one monomorphic `Judge` impl per view and per form, 144 to 222 bytes each.
+- Scope: the Rust generator's chain views (`sce-build/src/forge/generator.rs`,
+  `sce-build/src/forge/generator/rust_view.rs`), the count of a generated set
+  (`sce-build/src/forge/body_reads.rs`, `sce-build/src/forge/shared_admissions.rs`), the Rust codec template
+  (`tools/codegen/templates/forge/rust/codec.rs.jinja2`) and the Rust runtime's chain scan
+  (`backends/rust/forge-runtime/src/chain.rs`).
+- Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
+  chain's admission is printed).
+- Related: docs/adr/0137 (a fact of the set is counted once and handed to each generation); docs/adr/0140 (a hot
+  body is printed a second time as a form held in place); docs/adr/0195 (the judge is a value the scan is handed);
+  docs/adr/0199 (admission sets, reserved values, bodies, features).
+
+## Context
+
+A chain that states which entries it admits is judged by a `ChainAdmit` its view's scan table points at
+(docs/adr/0173, decision 5). Each chain printed its own `static`, named after its codec and field. A Rust
+`static` is an item with an address of its own, which the compiler and the linker never merge with another of
+equal content, so a set whose chains state one admission held that one value once per chain. The admission is a
+value of the chain's entries, not of the chain's site: two chains of one entry codec that state the same known
+identities, the same spans and the same reserved value judge every entry alike.
+
+A printed view keeps the last entry of each identity it names a field for (`<sce:known keep>`,
+docs/adr/0180, D6) in the one scan of the chain its read makes. The scan is handed one judge as a trait object
+(docs/adr/0195), and each view declared a struct of its own, `Noted`, whose `judge` read the entry's identity
+and compared it with each kept identity in turn. Every such struct is a type, and its `judge` an instance, of its
+own; a hot body is printed a second time as a form held in place (docs/adr/0140), which declared a second one. What
+differed between the instances was data: which identities a view keeps, and in which of its locals.
+
+A second question was asked: whether the loop that fills the kept slots and the `Noted` judge are two linked
+mechanisms of which one makes the other redundant. They are one: the two places in a generated module that fill
+kept slots are the `Noted` of the view's read and the `Noted` of its form held in place, the one text printed
+twice. A view its table reads keeps an entry by a different mechanism, the `KeptEntry` places its `ChainAdmit` carries,
+which the runtime's walker copies the entry into (docs/adr/0180, D6); a printed view does not use it, and this
+decision does not change it.
+
+## Decision
+
+### D1. An admission two chains of a set state alike is printed once, in its entry codec's module
+
+What the chains of a generated set state alike is a fact of the set, counted once with the sites its bodies are
+read from (`BodyReadSites::count`, docs/adr/0137) and handed to each generation. For each chain of a codec
+generated with its view whose admission resolves over an entry codec of the set, the count takes the admission's
+value (`SharedAdmission`): its known identities, ascending, each with its repeat rule and the build feature it is
+known under; the identity's shift and mask; the mandatory mark's bit; the reserved range and value; and, where a set
+of the chain's document reads a body of it by a codec of its own, the byte bodies start at. Nothing of the chain's
+site is part of it: not its codec, its field, or the fields it keeps entries in.
+
+An admission two chains or more of one entry codec state is printed once, in that entry codec's module, as
+`pub(super) static CHAIN_ADMIT_<digest>` with its rules `CHAIN_RULES_<digest>` where it has any. The digest is
+the first 64 bits of the SHA-256 of the value's canonical text, so the name of an admission does not move when a
+chain joins or leaves the set. Every chain over an entry codec already names its module as a sibling
+(`super::<entry>`), which is where the chain's scan table and keep name the shared admission; the chain prints
+no `static` of its own. Two values of one entry whose digests agree are both left with their chains.
+
+An admission one chain states stays with that chain, as it was: moving it would save nothing. An admission that
+reads a body by a codec its document names is never shared, since the read is a function of that chain's own
+module. A document generated alone is a set of one and shares nothing. The shared `static` is `#[allow(dead_code)]`:
+a chain whose view the build states as a table judges by the table's own constants and names none, so a build may
+hold a shared admission no chain names, which the linker removes.
+
+### D2. A view keeps its chain's entries by one judge its table of slots instructs
+
+The runtime holds the one judge that keeps entries, `KeepByIdentity<'n, E>`, generic over the entry type only. A
+view states its keep as data: the admission an identity is read by, the place of the carrier it is read off, a
+`&'static [(u64, usize)]` of each kept identity, whole, and the slot it is kept in, and the slots, a
+`[Maybe<E>; N]` local. An identity known only in a build with a feature has its row under the feature's `cfg`,
+as it has in its admission (docs/adr/0199, D3), which replaces the `knows` check each kept step made. After the
+scan each slot is taken into the local of its field, so the view's value is built as before.
+
+A site whose scan only keeps hands the keep alone and declares no struct and no impl. A site that also judges by
+the list's law, notes a later gate's kind or keeps the list's first entry declares `Noted` as before, which holds
+the keep as a field and hands it each entry. A view's read and its form held in place hand the one judge, so the
+answer to the second question is that both places keep by one function, and nothing is left to remove.
+
+## Alternatives
+
+- **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
+  `static` has an address of its own and is never merged by the toolchain, and a text pass would decide a fact of
+  the set after the generation that owns it.
+- **Print every admission as a `const` and let the compiler promote it.** Rejected: a promoted constant is placed
+  where each use is and is merged only when the compiler sees both uses in one unit, which it does not for sibling
+  modules of a crate compiled in parts, and the scan table that points at it needs one address.
+- **Number the shared admissions of an entry in order.** Rejected: a number moves when a chain joins the set, and
+  every chain that names one moves with it. A digest moves only with the value.
+- **Keep a closure per view.** Rejected: each closure is a type of its own and its call an instance of its own, the
+  cost measured.
+
+## Tests
+
+- `backends/rust/forge-runtime/src/chain.rs`, `tests`: the keep keeps the last entry of each named identity in
+  its slot and nothing of another; it keeps by the identity whole, its mandatory mark among its bits; two keeps with
+  different tables keep by one function.
+- `sce-build/src/forge/shared_admissions.rs`, `tests`: an admission two chains state is shared and one a single
+  chain states is not; the name is the digest of the value, and each part of the value moves it; an admission that
+  reads a body by a codec its document names is never shared.
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs`: a set of two chains of one admission
+  and one of another prints one admission in the entry's module, which both chains' scans and keep name, and the
+  third prints its own; a set where one chain states it and a document generated alone share nothing; the set
+  compiles with `rustc` and its chains are judged by the shared admission as each would be by its own.
+- `sce-build/tests/a_chain_states_which_entries_it_admits.rs` and
+  `sce-build/tests/a_chain_is_admitted_by_a_set_its_reader_chooses.rs`: a view that only keeps declares no judge,
+  and its keep's table holds each kept identity whole, in its slot, a featured one under its `cfg`.
+- `backends/rust/forge-conformance`'s `forge_chain_admission` and `forge_chain_admission_sets` read the views
+  that keep, with and without the `gated-known` feature.
+
+## Consequences
+
+- A generated tree whose set holds two chains or more of one admission over one entry codec moves: the entry's
+  module gains the shared admission and each such chain loses its own. No golden of the tree holds such a set.
+- Every printed view that keeps an entry moves: its `Noted` is gone or holds the keep, and its kept locals are
+  slots.
+- A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
+  doc comment says where it is.
