@@ -257,7 +257,8 @@ fn a_list_whose_entries_say_the_flag_it_hands_them_follows_a_uniform_law() {
             bound,
             Bound {
                 least: 0,
-                most: Some(4)
+                most: Some(4),
+                late: None,
             }
         );
         assert_eq!(
@@ -285,7 +286,8 @@ fn a_chain_whose_entries_say_the_entry_before_follows_that_law_and_holds_one_ent
             bound,
             Bound {
                 least: 1,
-                most: Some(4)
+                most: Some(4),
+                late: None,
             }
         );
         // Every entry says the flag the chain hands all of them, and each says

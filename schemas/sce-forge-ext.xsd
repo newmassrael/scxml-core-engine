@@ -2898,6 +2898,27 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0222: `<sce:build-limit name="N"/>`, a child of a positional
+       codec document's root: the limit `N` (a limit's name, as
+       `sce:max-size="N=D"` writes it) is fixed by the build that compiles the
+       generated tree, not at generation. The `sce:max-size="N=D"` of each
+       `tail` or `length-ref` byte string or text that names it is bounded by
+       the constant that build supplies, `D` where it supplies none; every field
+       that names it writes one `D`. Declared once per name, and named by at
+       least one such field. A backend with no constant a build supplies
+       refuses the codec by name. -->
+  <xs:element name="build-limit">
+    <xs:complexType>
+      <xs:attribute name="name" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:NCName">
+            <xs:pattern value="[a-z][a-z0-9_]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+    </xs:complexType>
+  </xs:element>
+
   <!-- docs/adr/0199, D1: `<sce:admission-set name="N" unknown-mandatory="…"
        reserved="…" unread-body="…"/>`, a child of a codec document's root: a
        set of rules a read's hook may hand the chains that state which entries

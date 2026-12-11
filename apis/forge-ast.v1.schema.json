@@ -1863,6 +1863,10 @@
             "null"
           ]
         },
+        "max_size_at_build": {
+          "description": "Whether the limit [`Self::max_size_limit`] names is one the document declares fixed by the build that compiles the generated tree (`<sce:build-limit>`, docs/adr/0222): the bound is then the constant that build supplies, `max_size` is its default, and no analysis reads the default as the bound ([`Self::bound_at_build`]). Set by [`CodecModel::mark_bounds_at_build`]. `false` serializes as nothing, so a document that declares no build limit keeps its `--emit-ast` bytes.",
+          "type": "boolean"
+        },
         "max_size_limit": {
           "description": "The limit `sce:max-size` names, written `name=N` (docs/adr/0077, section 8): `max_size` is the number a build gives the name, or `N` where it gives none. `None` for a bare number.",
           "type": [
@@ -3945,6 +3949,13 @@
               "description": "The admission sets the document names (`<sce:admission-set>`, docs/adr/0199, D1), in the order it names them. Empty for a document that names none, which keeps its AST.",
               "items": {
                 "$ref": "#/definitions/AdmissionSetDecl"
+              },
+              "type": "array"
+            },
+            "build_limits": {
+              "description": "The limits the document declares fixed by the build that compiles the generated tree (`<sce:build-limit name=\"...\"/>`, docs/adr/0222), in the order it declares them: each is named by the `sce:max-size=\"name=N\"` of a byte string or a text, whose bound is the constant that build supplies, `N` where it supplies none. Empty for a document that declares none, which keeps its AST.",
+              "items": {
+                "type": "string"
               },
               "type": "array"
             },

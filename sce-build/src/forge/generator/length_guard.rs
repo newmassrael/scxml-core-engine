@@ -16,7 +16,7 @@
 //! through [`Guard`], so no path is without it.
 
 use crate::forge::codec_failure::CodecFailure;
-use crate::forge::model::{BitSize, CodecField, CountRef, LengthBound, SceType};
+use crate::forge::model::{BitSize, CodecField, CountRef, LateLimit, LengthBound, SceType};
 use crate::generator::Language;
 
 /// What a value outside the bound is: a byte or text length, or a count of
@@ -100,6 +100,9 @@ impl Guard {
     /// The condition, in `lang`, under which `value` (held as `held`) is
     /// outside the accepted range; `None` where no value can be.
     fn condition(&self, lang: Language, value: &str, held: Held) -> Option<String> {
+        if let Some(limit) = self.bound.late {
+            return Some(self.late_condition(lang, value, held, limit));
+        }
         let literal = |n: u64| -> String {
             match lang {
                 Language::Kotlin => match held {
@@ -170,6 +173,38 @@ impl Guard {
                 };
                 Some(format!("{b}{or}{a}"))
             }
+        }
+    }
+
+    /// [`Self::condition`] against a bound the build that compiles the tree
+    /// fixes, the constant `limit` names (docs/adr/0222). It is always written:
+    /// no carrier proves a value within a bound no number states. Only Rust
+    /// reads such a constant, every other backend refusing the codec by name
+    /// before it renders. The comparison is in `u64`, which every carried value
+    /// and the constant widen to without loss, so the constant is never
+    /// narrowed to a carrier it might be past, and the value is compared before
+    /// any conversion to a host length.
+    fn late_condition(&self, lang: Language, value: &str, held: Held, limit: LateLimit) -> String {
+        assert!(
+            matches!(lang, Language::Rust),
+            "the build limit '{}' is refused on {lang:?} before its codec renders",
+            limit.name()
+        );
+        let wide = match held {
+            Held::Unsigned(64) => value.to_string(),
+            Held::Unsigned(_) | Held::HostInt => format!("{value} as u64"),
+        };
+        let constant = format!("{} as u64", limit.rust_path());
+        // The carried value whose length is the constant.
+        let hi = match self.bound.arith {
+            0 => constant,
+            a if a > 0 => format!("{constant} - {a}"),
+            a => format!("{constant} + {}", a.unsigned_abs()),
+        };
+        match self.lo {
+            Some(lo) if wide.contains(' ') => format!("!({lo}..={hi}).contains(&({wide}))"),
+            Some(lo) => format!("!({lo}..={hi}).contains(&{wide})"),
+            None => format!("{wide} > {hi}"),
         }
     }
 
@@ -298,7 +333,7 @@ pub(super) fn decode_refusals(fields: &[CodecField]) -> DecodeRefusals {
         let Some(guard) = Guard::of(field, fields) else {
             continue;
         };
-        let refuses = guard.lo.is_some() || guard.hi.is_some();
+        let refuses = guard.lo.is_some() || guard.hi.is_some() || guard.bound.late.is_some();
         match (guard.excess, &field.bit_size) {
             (Excess::Length, _) => out.length |= refuses,
             // A chain's frame says no count: the guard after its walk refuses.
@@ -333,6 +368,7 @@ mod tests {
                 max: Some(hi),
                 arith: 0,
                 carrier_largest: None,
+                late: None,
             },
         }
     }
@@ -370,5 +406,50 @@ mod tests {
         // No other language's host length is narrower than the bound it is held to.
         let rust = tail(None, 65_535).stmt(Language::Rust, "_n", Held::HostInt, "");
         assert!(rust.starts_with("if _n > 65535 {\n"), "{rust}");
+    }
+
+    /// A bound the build that compiles the tree fixes (docs/adr/0222) is
+    /// compared with the constant it names, in `u64`, whatever the carrier
+    /// says: a carrier whose every value is within the largest bound the build
+    /// may give is still checked, since the build may give less. Red if
+    /// [`Guard::condition`] drops the check where the carrier implies it, or
+    /// writes the number the analyses hold the bound at.
+    #[test]
+    fn a_bound_the_build_fixes_is_compared_with_its_constant_in_u64() {
+        let late = |lo: Option<u64>, arith: i32| Guard {
+            lo,
+            hi: None,
+            excess: Excess::Length,
+            bound: LengthBound {
+                min: lo.unwrap_or(0),
+                max: Some(255),
+                arith,
+                carrier_largest: Some(255),
+                late: Some(LateLimit::named("schema_max")),
+            },
+        };
+        let wide = late(None, 0).stmt(Language::Rust, "_len", Held::Unsigned(64), "");
+        assert!(
+            wide.starts_with("if _len > super::limits::SCHEMA_MAX as u64 {\n"),
+            "{wide}"
+        );
+        let narrow = late(None, 0).stmt(Language::Rust, "_len", Held::Unsigned(8), "");
+        assert!(
+            narrow.starts_with("if _len as u64 > super::limits::SCHEMA_MAX as u64 {\n"),
+            "{narrow}"
+        );
+        let offset = late(None, 1).stmt(Language::Rust, "_len", Held::Unsigned(64), "");
+        assert!(
+            offset.starts_with("if _len > super::limits::SCHEMA_MAX as u64 - 1 {\n"),
+            "{offset}"
+        );
+        let both = late(Some(1), -1).stmt(Language::Rust, "_n", Held::HostInt, "");
+        assert!(
+            both.starts_with(
+                "if !(1..=super::limits::SCHEMA_MAX as u64 + 1).contains(&(_n as u64)) {\n"
+            ),
+            "{both}"
+        );
+        assert!(!wide.contains("255"), "{wide}");
     }
 }

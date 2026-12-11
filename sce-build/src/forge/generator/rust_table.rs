@@ -1616,14 +1616,17 @@ fn number(ty: &SceType) -> Option<(u32, bool)> {
 
 /// The runtime's `Bound` of `bound`, a bound past which a frame states none
 /// held as the most a `u64` says.
+///
+/// A most the build that compiles the tree fixes (docs/adr/0222) is the
+/// constant it names, widened to `u64`.
 fn bound(bound: crate::forge::encode_plan::Bound) -> String {
-    format!(
-        "{RUNTIME_TABLE}::Bound::new({}, {})",
-        bound.least,
-        bound
+    let most = match bound.late {
+        Some(limit) => format!("{} as u64", limit.rust_path()),
+        None => bound
             .most
-            .map_or_else(|| "u64::MAX".to_string(), |most| most.to_string())
-    )
+            .map_or_else(|| "u64::MAX".to_string(), |most| most.to_string()),
+    };
+    format!("{RUNTIME_TABLE}::Bound::new({}, {most})", bound.least)
 }
 
 /// One derivation the encode writes into a row.

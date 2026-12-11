@@ -3109,6 +3109,7 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     })
@@ -3249,6 +3250,7 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     })
@@ -3308,6 +3310,7 @@ fn parse_grammar_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: Some(GrammarModel {
             sce_type,
             tokens,
@@ -3538,6 +3541,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     };
@@ -3549,6 +3553,9 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
                 name: undo(lw.get(1).copied().unwrap_or(""), line.number)?,
                 width: lw.get(3).and_then(|v| v.parse().ok()).unwrap_or(0),
             }),
+            Some("build-limit") => m
+                .build_limits
+                .push(undo(lw.get(1).copied().unwrap_or(""), line.number)?),
             Some("admission-set") => {
                 m.admission_sets
                     .push(parse_admission_set(&lw, &kids, line.number)?)
@@ -3566,6 +3573,9 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
             }
         }
     }
+    // docs/adr/0222: the fields whose bound a declared limit is, as the parser
+    // marks them.
+    m.mark_bounds_at_build();
     Ok(m)
 }
 
@@ -3722,6 +3732,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         endian: None,
         max_size: None,
         max_size_limit: None,
+        max_size_at_build: false,
         max_count_limit: None,
         // The limit a chain's depth names, written in its depth word.
         max_depth_limit: match w.get(size_at + 1..size_at + 4) {

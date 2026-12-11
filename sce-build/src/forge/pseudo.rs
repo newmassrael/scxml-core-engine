@@ -305,6 +305,7 @@
 //!       unread-body <refuse|read-past>
 //!       body <chain> <id> codec <alias> (one per body the set reads, nested)
 //!     flag-input <name> width <n>
+//!     build-limit <name> (one per limit the build that compiles the tree fixes)
 //!     field <id>: <type> at byte <n> [bit <n>] size <bit-size>
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
 //!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
@@ -5324,6 +5325,12 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
         }
         for fi in &m.flag_inputs {
             out.line(&format!("flag-input {} width {}", text(&fi.name), fi.width));
+        }
+        // docs/adr/0222: each limit the build that compiles the tree fixes, in
+        // the order the document declares them. A field's `max-size <name>=<n>`
+        // that names one is bounded by it.
+        for limit in &m.build_limits {
+            out.line(&format!("build-limit {}", text(limit)));
         }
         for f in &m.fields {
             render_codec_field(f, out);

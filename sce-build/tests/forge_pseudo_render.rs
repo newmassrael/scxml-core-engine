@@ -1024,6 +1024,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         // attribute writes it: the chain's depth in the size words, the
         // field's size on its own line.
         max_size_limit: Some("payload_max".to_string()),
+        max_size_at_build: false,
         max_count_limit: None,
         max_depth_limit: Some("depth".to_string()),
         // No `length-field`: the field a length is read from is part of a
@@ -1167,6 +1168,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         content_line: None,
         encode_may_fail: false,
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     };
@@ -1324,6 +1326,31 @@ max-count lines_max=4 separator , max-values values_max=8
     );
 }
 
+/// A limit the build that compiles the tree fixes (docs/adr/0222) is a line of
+/// its own after the codec's head, and reads back to the document's limit and
+/// to the field it bounds marked as bounded at the build, as the parser marks
+/// it. Red if the line is not rendered, or the mark is not made on reading it
+/// back.
+#[test]
+fn a_build_limit_reads_back_and_marks_the_field_it_bounds() {
+    let page = "codec env endian big
+  build-limit payload_max
+  field len: uint32 at byte 0 size fixed 32
+  field payload: bytes at byte 4 size length-ref
+    max-size payload_max=1024
+    length-field len
+";
+    let doc = unpseudo::parse(page).expect("the page reads back");
+    assert_eq!(render(&doc).expect("a codec renders"), page);
+    let ForgeDocument::Codec(m) = doc else {
+        panic!("a codec page reads back as a codec");
+    };
+    assert_eq!(m.build_limits, vec!["payload_max".to_string()]);
+    assert!(m.fields[1].max_size_at_build);
+    assert!(!m.fields[0].max_size_at_build);
+    assert_eq!(m.fields[1].bound(&m.fields), None);
+}
+
 /// A chain identifier that leaves flags out of its field: the field on the
 /// `entry-id` line, then one `entry-id-except` line per flag in the order the
 /// author listed them. The other shape of identifier — a single flag — is the
@@ -1393,6 +1420,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         endian: None,
         max_size: None,
         max_size_limit: None,
+        max_size_at_build: false,
         max_count_limit: None,
         max_depth_limit: None,
         flags: Vec::new(),
@@ -1437,6 +1465,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
             }],
             line: None,
         }],
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     };

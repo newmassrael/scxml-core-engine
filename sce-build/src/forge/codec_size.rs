@@ -108,6 +108,18 @@ pub enum Unbounded {
         alias: String,
         inner: Box<Unbounded>,
     },
+    /// A byte string or a text is bounded by a limit the build that compiles
+    /// the tree fixes (docs/adr/0222), so no number states the frame at
+    /// generation. The codec's own constant names the limit
+    /// ([`largest_frame_bytes_at_build`]); what needs a number (a slot of a
+    /// broadcast log, the bound of a length that counts the codec's frame, the
+    /// frame of a codec that holds it) has none.
+    AtBuild {
+        /// The field, and how it is declared.
+        subject: String,
+        /// The limit's name.
+        limit: String,
+    },
 }
 
 impl Unbounded {
@@ -137,6 +149,11 @@ impl fmt::Display for Unbounded {
             Self::Within { site, alias, inner } => write!(
                 f,
                 "{site} holds '{alias}', whose own size is unbounded: {inner}"
+            ),
+            Self::AtBuild { subject, limit } => write!(
+                f,
+                "{subject} is bounded by the build limit '{limit}', which the build that \
+                 compiles the tree fixes, so no number states it at generation"
             ),
         }
     }
@@ -429,14 +446,87 @@ fn payload_bytes(
     fields: &[CodecField],
     measure: Measure,
 ) -> Result<u64, Unbounded> {
-    measure.of(field, fields).ok_or_else(|| Unbounded::Missing {
-        subject: format!(
+    let subject = || {
+        format!(
             "field '{}' (sce:bit-size=\"{}\")",
             field.id,
             field.bit_size.as_attr()
-        ),
-        declaration: "sce:max-size",
-    })
+        )
+    };
+    measure
+        .of(field, fields)
+        .ok_or_else(|| match field.bound_at_build() {
+            Some(limit) => Unbounded::AtBuild {
+                subject: subject(),
+                limit: limit.name().to_string(),
+            },
+            None => Unbounded::Missing {
+                subject: subject(),
+                declaration: "sce:max-size",
+            },
+        })
+}
+
+/// The largest frame of a codec some of whose byte strings and texts are
+/// bounded by a limit the build that compiles the tree fixes (docs/adr/0222),
+/// as the build states it: `bytes` plus the constant of each limit as many
+/// times as `limits` says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SizeAtBuild {
+    /// The bytes no build limit moves.
+    pub bytes: u64,
+    /// Each limit the frame is counted at, by its name, and how many of the
+    /// codec's fields it bounds, each counted once at the limit's value.
+    pub limits: BTreeMap<String, u64>,
+}
+
+/// [`largest_frame_bytes_with`] of `m`, counted for `measure`, where a byte
+/// string or a text is counted at a limit the build that compiles the tree
+/// fixes (docs/adr/0222): the frame is the sum of what each field writes, so it
+/// is the frame with each such field written empty plus the limit's value for
+/// each. The one formula counts the empty frame; nothing here sizes a field
+/// of its own. A field the deployment gives a capacity is counted at it, a
+/// number, as it is everywhere. Where nothing is counted at a limit, the frame
+/// is the number [`largest_frame_bytes_with`] answers.
+///
+/// A codec that zero-fills up to a payload's offset (`sce:dma-burst-align`)
+/// writes no sum (a payload past the padding is counted from its offset), so
+/// such a codec with a field counted at a limit has no size, refused by the
+/// first such field: sound by refusal, as every size here.
+pub fn largest_frame_bytes_at_build(
+    m: &CodecModel,
+    measure: Measure,
+    held: &mut HeldFrames<'_>,
+) -> Result<SizeAtBuild, Unbounded> {
+    let counted = |field: &CodecField| {
+        field
+            .bound_at_build()
+            .filter(|_| measure.of(field, &m.fields).is_none())
+    };
+    let mut limits: BTreeMap<String, u64> = BTreeMap::new();
+    for limit in m.fields.iter().filter_map(counted) {
+        *limits.entry(limit.name().to_string()).or_default() += 1;
+    }
+    if limits.is_empty() {
+        return largest_frame_bytes_with(m, measure, held)
+            .map(|bytes| SizeAtBuild { bytes, limits });
+    }
+    if m.has_dma_aligned_fields() {
+        let field = m
+            .fields
+            .iter()
+            .find(|field| counted(field).is_some())
+            .expect("a field is counted at a limit");
+        return payload_bytes(field, &m.fields, measure).map(|_| SizeAtBuild::default());
+    }
+    let mut empty = m.clone();
+    for (field, written) in empty.fields.iter_mut().zip(&m.fields) {
+        if counted(written).is_some() {
+            field.max_size_at_build = false;
+            field.max_size = Some(0);
+        }
+    }
+    largest_frame_bytes_with(&empty, measure, held).map(|bytes| SizeAtBuild { bytes, limits })
 }
 
 /// What the codec that holds the import `alias` at `site` reads of the

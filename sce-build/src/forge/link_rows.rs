@@ -622,6 +622,14 @@ impl Views {
                     scalar => ValueType::Scalar(scalar.clone()),
                 }
             }
+            // docs/adr/0222: a bound the build that compiles the tree fixes is
+            // no number the record states.
+            BitSize::Tail | BitSize::LengthRef { .. } if field.bound_at_build().is_some() => {
+                return Err(unsupported(
+                    "is bounded by a limit the build that compiles the tree fixes, which the \
+                     record view does not hold yet",
+                ))
+            }
             BitSize::Tail | BitSize::LengthRef { .. } => match &field.sce_type {
                 SceType::String => ValueType::Text {
                     max: bound(field.declared_bound())?,

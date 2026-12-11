@@ -13133,6 +13133,95 @@ pub(crate) fn codec_largest_written_bytes(
     )
 }
 
+/// [`codec_largest_written_bytes`] of a codec some of whose byte strings and
+/// texts the build that compiles the tree bounds (docs/adr/0222): the frame as
+/// that build states it ([`crate::forge::codec_size::largest_frame_bytes_at_build`]),
+/// each codec `m` holds answered by its import's number, by the one formula.
+pub(crate) fn codec_largest_written_bytes_at_build(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<crate::forge::codec_size::SizeAtBuild, crate::forge::codec_size::Unbounded> {
+    crate::forge::codec_size::largest_frame_bytes_at_build(
+        m,
+        crate::forge::codec_size::Measure::WRITTEN,
+        &mut |alias: &str| {
+            imports
+                .iter()
+                .find(|import| import.alias == alias)
+                .and_then(|import| import.codec_largest_written_bytes.clone())
+        },
+    )
+}
+
+/// The Rust `usize` expression of a frame the build that compiles the tree
+/// sizes (docs/adr/0222): its bytes, plus the constant of each limit as many
+/// times as the frame counts it, each sum saturating, so a target whose
+/// `usize` holds no such frame states the largest `usize` and never a wrapped,
+/// smaller one. `None` where the bytes no limit moves are past what every
+/// target's size type states ([`crate::forge::model::frame_bytes_fit_every_target`]).
+fn rust_frame_at_build(size: &crate::forge::codec_size::SizeAtBuild) -> Option<String> {
+    if !crate::forge::model::frame_bytes_fit_every_target(size.bytes) {
+        return None;
+    }
+    let mut expr = format!("{}usize", size.bytes);
+    for (name, count) in &size.limits {
+        let constant = crate::forge::model::LateLimit::named(name).rust_path();
+        expr.push_str(&match *count {
+            1 => format!(".saturating_add({constant})"),
+            n => format!(".saturating_add({constant}.saturating_mul({n}))"),
+        });
+    }
+    Some(expr)
+}
+
+/// The limits the build that compiles the tree fixes of the codec `m`
+/// (docs/adr/0222), as the Rust codec states them: each limit a field of the
+/// build names, its constant's name and the default the document writes, and,
+/// for each field such a limit bounds, the check that the value the build gives
+/// is a bound of the field: at least 1 and at least the fewest bytes the field
+/// holds (a `sce:length-arith` of `+1` makes every length at least 1), and at
+/// most what its length field carries, at most `u32::MAX`
+/// ([`CodecField::length_bound`]). Below the fewest, the decode's comparison
+/// would subtract past zero; above the most, it would bound no length.
+fn rust_build_limits(m: &CodecModel) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let bounded = || {
+        m.fields
+            .iter()
+            .filter_map(|f| Some((f, f.bound_at_build()?)))
+    };
+    let limits = m
+        .build_limits
+        .iter()
+        .filter_map(|name| {
+            let limit = LateLimit::named(name);
+            let (field, _) = bounded().find(|(_, named)| *named == limit)?;
+            Some(serde_json::json!({
+                "name": limit.name(),
+                "constant": limit.constant(),
+                "default": field.max_size?,
+            }))
+        })
+        .collect();
+    let checks = bounded()
+        .map(|(field, limit)| {
+            let bound = field.length_bound(&m.fields);
+            let least = bound.map_or(1, |bound| bound.min.max(1));
+            let most = bound
+                .and_then(|bound| bound.max)
+                .unwrap_or(u64::from(u32::MAX));
+            serde_json::json!({
+                "name": limit.name(),
+                "constant": limit.constant(),
+                "field": field.id,
+                "least": least,
+                "most": most,
+                "codec": m.name,
+            })
+        })
+        .collect();
+    (limits, checks)
+}
+
 /// Whether the C++ backend prints `m` from its encode plan (docs/adr/0081 step
 /// 4): its plan uses only the forms the C++ printer lowers. Such a value
 /// presents its elements through accessors and is made by its constructor;
@@ -13778,8 +13867,15 @@ pub(crate) fn rust_bounded_text_type(
 /// `bound` as the const arguments of a Rust runtime type that holds a count of
 /// bytes or entries (`Bytes`, `Text`, `Bounded`, `Chain`): the most, and the
 /// fewest where that is not none, which the types default to.
+///
+/// A most the build that compiles the tree fixes (docs/adr/0222) is the
+/// constant it names, `{ super::limits::<NAME> }`, which the crate that
+/// compiles the tree supplies beside its modules.
 pub(crate) fn rust_bound_args(bound: crate::forge::encode_plan::Bound) -> String {
-    let most = rust_bound_most(bound.most);
+    let most = match bound.late {
+        Some(limit) => rust_build_limit(limit),
+        None => rust_bound_most(bound.most),
+    };
     match bound.least {
         0 => most,
         least => format!("{most}, {least}"),
@@ -13797,6 +13893,13 @@ pub(crate) fn rust_bound_most(most: Option<u64>) -> String {
         Some(most) => most.to_string(),
         None => "{ usize::MAX }".to_string(),
     }
+}
+
+/// A limit the build that compiles the tree fixes (docs/adr/0222) as a Rust
+/// `usize` const argument: the constant the crate supplies, braced, as a path
+/// in a const argument is.
+pub(crate) fn rust_build_limit(limit: crate::forge::model::LateLimit) -> String {
+    format!("{{ {} }}", limit.rust_path())
 }
 
 /// The bound of the list `f` as the const arguments of a Rust runtime list
@@ -14344,7 +14447,13 @@ pub(crate) fn rust_storage_fields(m: &CodecModel) -> Vec<serde_json::Value> {
                     _ => return None,
                 }
             };
-            Some(rust_storage_field(&m.name, &f.id, kind, capacity))
+            let mut entry = rust_storage_field(&m.name, &f.id, kind, capacity);
+            // docs/adr/0222: a field whose bound the build fixes, given no
+            // capacity, is held at that bound, the constant the crate supplies.
+            if let (None, Some(limit)) = (capacity, f.bound_at_build()) {
+                entry["capacity"] = rust_build_limit(limit).into();
+            }
+            Some(entry)
         })
         .collect()
 }
@@ -16823,6 +16932,16 @@ fn render_codec(
         )?;
         return crate::forge::grammar_codec::render_rust(env, m, imports, options);
     }
+    // docs/adr/0222: a byte string or a text whose bound the build that compiles
+    // the tree fixes is read from a constant that build supplies, which only Rust
+    // reads; every other backend refuses the codec by the sentence the
+    // conformance schedule reads, before anything sizes the field.
+    if let Some(why) = own_build_limit_refusal(lang, m) {
+        return Err(ForgeError::from(GenerateError::unsupported_at(
+            why,
+            m.source_location.clone(),
+        )));
+    }
     if matches!(lang, crate::generator::Language::C11) {
         c11_refuse_a_field_it_cannot_hold(m)?;
     }
@@ -19199,6 +19318,28 @@ fn render_codec(
             .is_some_and(crate::forge::model::frame_bytes_fit_every_target)
             .into(),
     );
+    // docs/adr/0222: a frame some of whose byte strings and texts the build that
+    // compiles the tree bounds is stated as that build states it, an expression
+    // of the constants it supplies; only Rust reads them, every other backend
+    // refusing such a codec. The encode reserves it where the build's frame
+    // fits `u32`, as it reserves a frame of numbers.
+    let at_build = (matches!(lang, crate::generator::Language::Rust)
+        && m.fields.iter().any(|f| f.bound_at_build().is_some()))
+    .then(|| codec_largest_written_bytes_at_build(m, imports).ok())
+    .flatten()
+    .filter(|size| !size.limits.is_empty())
+    .and_then(|size| rust_frame_at_build(&size));
+    ctx.insert("max_bytes_at_build".into(), at_build.is_some().into());
+    if matches!(lang, crate::generator::Language::Rust) {
+        let (limits, checks) = rust_build_limits(m);
+        ctx.insert("build_limits".into(), limits.into());
+        ctx.insert("build_limit_checks".into(), checks.into());
+    }
+    if let Some(expr) = at_build {
+        ctx.insert("max_bytes".into(), expr.into());
+        ctx.insert("max_bytes_stated".into(), true.into());
+        ctx.insert("max_bytes_fit".into(), true.into());
+    }
     ctx.insert("has_variable_fields".into(), m.has_variable_fields().into());
     // docs/adr/0111, amendment of 2026-12-08: a C11 codec that has a byte
     // string to lend declares the value that borrows it and the decode into
@@ -33256,7 +33397,32 @@ pub(crate) fn codec_construct_refusal(
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
+        .or_else(|| own_build_limit_refusal(lang, m))
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
+}
+
+/// [`codec_construct_refusal`] of a byte string or a text of `m` whose bound
+/// the build that compiles the tree fixes (`<sce:build-limit>`, docs/adr/0222),
+/// the first in wire order: the generated code reads the bound from a constant
+/// the crate that compiles the tree supplies, which only the Rust backend
+/// declares, so every other backend refuses the codec by name. `None` on Rust
+/// and for a codec that has no such field.
+fn own_build_limit_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    if matches!(lang, crate::generator::Language::Rust) {
+        return None;
+    }
+    m.fields.iter().find_map(|f| {
+        f.bound_at_build().map(|limit| {
+            format!(
+                "codec '{}': the field '{}' is bounded by the build limit '{}' \
+                 (<sce:build-limit>), which the build that compiles the tree fixes, and \
+                 has no {lang:?} lowering yet",
+                m.name,
+                f.id,
+                limit.name()
+            )
+        })
+    })
 }
 
 /// [`codec_construct_refusal`] of a chain of `m` that states which entries it

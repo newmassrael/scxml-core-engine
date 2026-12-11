@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge: the Zenoh encoding sub-codec of codec_zenoh_encoding, whose
+     schema bound the build that compiles the generated tree fixes
+     (docs/adr/0222).
+
+     zenoh 1.10.2 caps an encoding's schema at 255 bytes, the u8 length it
+     reads it with; zenoh-pico reads it with a VLE length and caps it at
+     nothing narrower. One committed tree serves both: the document declares
+     the limit `schema_max` with `<sce:build-limit>`, the schema's bound names
+     it with the default 255, and a crate that compiles the tree states the
+     limit in a `limits` module beside the tree's modules, or takes the
+     default from the codec's `build_limits` module.
+
+     Wire shape (1+ bytes), as codec_zenoh_encoding:
+       VLE bytes  : packed_id    (VLE u32, bit 0 = has_schema flag)
+       has_schema-gated:
+         VLE bytes: schema_len   (VLE u64 byte-count of schema)
+         bytes    : schema       (UTF-8 string, length-prefixed by
+                                  schema_len, at most the build's limit)
+
+     Not in tests/forge/conformance/fixtures.json: the limit is read from a
+     constant only a Rust build supplies, and every other backend refuses the
+     codec by name (generate/unsupported-feature). The Rust build is compiled
+     twice by forge_conformance.rs, at the default and at 4294967295. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_zenoh_encoding_build_limit">
+  <sce:build-limit name="schema_max"/>
+  <datamodel>
+    <sce:flags id="packed_id" sce:type="uint32" sce:byte="0" sce:bit-size="vle">
+      <sce:flag name="has_schema" bit="0"/>
+    </sce:flags>
+    <sce:field id="schema_len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"
+               sce:present-if="packed_id.has_schema"/>
+    <sce:field id="schema" sce:type="string" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="schema_len" sce:max-size="schema_max=255"
+               sce:present-if="packed_id.has_schema"/>
+  </datamodel>
+</scxml>

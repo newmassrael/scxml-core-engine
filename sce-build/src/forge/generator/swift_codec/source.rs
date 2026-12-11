@@ -2127,7 +2127,7 @@ pub(super) fn context(
                 Value::List { bound, .. } => ("SceCountBound", bound),
                 _ => return None,
             };
-            let Bound { least, most } = *bound;
+            let Bound { least, most, .. } = *bound;
             Some(serde_json::json!({
                 "name": bound_name(&field.id),
                 "field": field.id,

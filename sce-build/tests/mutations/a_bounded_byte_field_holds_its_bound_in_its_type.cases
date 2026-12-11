@@ -21,7 +21,7 @@ mutation_oracles sce-build/src/forge/codec_totality.rs
 
 mutation_case "no field holds its bound in its type" <<'PY'
 edit("sce-build/src/forge/codec_totality.rs",
-     r'''        max: field.bound(fields),''',
+     r'''        max: b.max.filter(|max| *max <= u64::from(u32::MAX)),''',
      r'''        max: None,''')
 PY
 

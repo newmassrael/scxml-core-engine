@@ -3425,6 +3425,15 @@ pub struct CodecField {
     /// none. `None` for a bare number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size_limit: Option<String>,
+    /// Whether the limit [`Self::max_size_limit`] names is one the document
+    /// declares fixed by the build that compiles the generated tree
+    /// (`<sce:build-limit>`, docs/adr/0222): the bound is then the constant that
+    /// build supplies, `max_size` is its default, and no analysis reads the
+    /// default as the bound ([`Self::bound_at_build`]). Set by
+    /// [`CodecModel::mark_bounds_at_build`]. `false` serializes as nothing, so
+    /// a document that declares no build limit keeps its `--emit-ast` bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub max_size_at_build: bool,
     /// Named bits — RFC §synth-5-B flags primitive. Empty for plain
     /// fields; populated when the field was authored as a `<sce:flags>`
     /// container with `<sce:flag name=... bit=N/>` children. Codegen
@@ -3709,7 +3718,15 @@ impl CodecField {
     /// `u32::MAX`, which no generated type or array states on every target, so
     /// such a field is held as one with no bound; and `None` for a field whose
     /// size is not a length.
+    ///
+    /// `None` too for a field whose bound the build that compiles the tree
+    /// fixes ([`Self::bound_at_build`], docs/adr/0222): no number states it at
+    /// generation, so nothing sized by a number is sized by it, and what is
+    /// (a frame's size, a buffer held in place) says so or names the constant.
     pub fn bound(&self, fields: &[CodecField]) -> Option<u64> {
+        if self.bound_at_build().is_some() {
+            return None;
+        }
         self.length_bound(fields)
             .and_then(|b| b.max)
             .filter(|max| *max <= u64::from(u32::MAX))
@@ -3769,14 +3786,22 @@ impl CodecField {
     /// length (a number, an embedded body).
     pub fn length_bound(&self, fields: &[CodecField]) -> Option<LengthBound> {
         let carried = |name: &str| LengthCarrier::resolve(name, fields);
+        // docs/adr/0222: a bound the build fixes is held, for every proof, at
+        // the most the build may give it, and names the constant it is.
+        let late = self.bound_at_build();
+        let declared = match late {
+            Some(_) => Some(u64::from(u32::MAX)),
+            None => self.declared_bound(),
+        };
+        let at_build = |bound: LengthBound| LengthBound { late, ..bound };
         match &self.bit_size {
             BitSize::LengthRef { length_field } => {
                 let carrier = carried(length_field.as_str());
-                Some(LengthBound::of(
+                Some(at_build(LengthBound::of(
                     carrier,
                     self.length_arith.unwrap_or(0),
-                    self.declared_bound(),
-                ))
+                    declared,
+                )))
             }
             BitSize::Repeat {
                 count_ref: CountRef::LengthField(count),
@@ -3785,12 +3810,70 @@ impl CodecField {
             | BitSize::Repeat {
                 count_ref: CountRef::UntilEof,
             }
-            | BitSize::TlvChain { .. } => Some(LengthBound::of(None, 0, self.declared_bound())),
+            | BitSize::TlvChain { .. } => Some(at_build(LengthBound::of(None, 0, declared))),
             BitSize::Fixed { .. }
             | BitSize::Vle { .. }
             | BitSize::QuicVarint { .. }
             | BitSize::Embed => None,
         }
+    }
+
+    /// The build limit this field's bound is, where the document declares the
+    /// limit its `sce:max-size` names fixed by the build that compiles the tree
+    /// (docs/adr/0222): only a `tail` or `length-ref` byte string or text
+    /// carries one. `None` for every other field.
+    pub fn bound_at_build(&self) -> Option<LateLimit> {
+        match self.bit_size {
+            BitSize::Tail | BitSize::LengthRef { .. } if self.max_size_at_build => {
+                self.max_size_limit.as_deref().map(LateLimit::named)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A limit the document declares fixed by the build that compiles the
+/// generated tree (`<sce:build-limit>`, docs/adr/0222), by its name.
+///
+/// It is held as a name interned for the life of the process, so a bound
+/// that carries one ([`LengthBound`], `encode_plan::Bound`) stays `Copy`:
+/// the names are the few a document declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LateLimit(&'static str);
+
+impl LateLimit {
+    /// The limit named `name`.
+    pub fn named(name: &str) -> Self {
+        use std::collections::BTreeSet;
+        use std::sync::{Mutex, OnceLock};
+        static NAMES: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+        let mut names = NAMES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(held) = names.get(name) {
+            return Self(*held);
+        }
+        let held: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        names.insert(held);
+        Self(held)
+    }
+
+    /// The name, as the document writes it.
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+
+    /// The name of the constant generated code reads the limit from: the name
+    /// in upper case (`schema_max` is `SCHEMA_MAX`).
+    pub fn constant(self) -> String {
+        self.0.to_ascii_uppercase()
+    }
+
+    /// The Rust path of the constant the crate that compiles the tree supplies:
+    /// `super::limits::<NAME>`, beside the tree's modules.
+    pub fn rust_path(self) -> String {
+        format!("super::limits::{}", self.constant())
     }
 }
 
@@ -3852,6 +3935,12 @@ pub struct LengthBound {
     pub arith: i32,
     /// The carrier's largest value, where the length has one.
     pub carrier_largest: Option<u64>,
+    /// The build limit the length is bounded by, where the build that compiles
+    /// the tree fixes the bound (docs/adr/0222): the generated code compares
+    /// with that constant, and `max` is the largest value the build may give
+    /// it, the most the carrier says and at most `u32::MAX`, so every proof
+    /// made with `max` holds whatever the build gives.
+    pub late: Option<LateLimit>,
 }
 
 impl LengthBound {
@@ -3871,6 +3960,7 @@ impl LengthBound {
             max,
             arith,
             carrier_largest,
+            late: None,
         }
     }
 
@@ -4137,6 +4227,14 @@ pub struct CodecModel {
     /// order it names them. Empty for a document that names none, which keeps its AST.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admission_sets: Vec<AdmissionSetDecl>,
+    /// The limits the document declares fixed by the build that compiles the
+    /// generated tree (`<sce:build-limit name="..."/>`, docs/adr/0222), in the
+    /// order it declares them: each is named by the `sce:max-size="name=N"` of a
+    /// byte string or a text, whose bound is the constant that build supplies,
+    /// `N` where it supplies none. Empty for a document that declares none, which
+    /// keeps its AST.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_limits: Vec<String>,
     /// The arms of gate groups this build leaves out (docs/adr/0201). It is no
     /// fact of the document: the parser leaves it empty, and
     /// [`CodecModel::without_feature`] fills it in the model of the build
@@ -4792,6 +4890,21 @@ pub fn fields_lay_out_by_byte(fields: &[CodecField]) -> bool {
 }
 
 impl CodecModel {
+    /// Mark each field whose `sce:max-size` names a limit of
+    /// [`Self::build_limits`] as bounded by the build that compiles the tree
+    /// (docs/adr/0222), and clear the mark of every other. The one reading of
+    /// which bounds are fixed at the build: the parser and the reader of the
+    /// review page both call it, so the two cannot disagree.
+    pub fn mark_bounds_at_build(&mut self) {
+        let declared = &self.build_limits;
+        for field in &mut self.fields {
+            field.max_size_at_build = field
+                .max_size_limit
+                .as_deref()
+                .is_some_and(|name| declared.iter().any(|limit| limit == name));
+        }
+    }
+
     /// Take from `capacities` what the deployment says of this codec's fields
     /// (docs/adr/0077 §7). A capacity is refused where it names no field of the
     /// codec, a field a form stores nothing of, nothing at all, or more than the
