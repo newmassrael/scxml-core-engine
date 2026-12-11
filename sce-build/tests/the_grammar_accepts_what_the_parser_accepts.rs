@@ -251,6 +251,37 @@ fn a_named_codec_bound_is_a_document_the_grammar_accepts() {
     );
 }
 
+/// `<sce:build-limit name="..."/>` (docs/adr/0222), a child of a positional
+/// codec's root that leaves the bound a `sce:max-size="name=N"` names to the
+/// build that compiles the tree. The grammar declares it with the parser's name
+/// rule, so a document the parser takes reaches it, and the field it names is
+/// marked. Red if the element is left out of the grammar, or narrowed past the
+/// names a limit has.
+#[test]
+fn a_build_limit_is_a_document_the_grammar_accepts() {
+    let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="late_size" version="1.0">
+  <sce:build-limit name="frame_max_2"/>
+  <datamodel>
+    <sce:field id="len" sce:type="uint32" sce:byte="0" sce:bit-size="32"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="frame_max_2=1024"/>
+  </datamodel>
+</scxml>"##;
+    match parse_forge(xml, label("late_size")) {
+        Ok(Some(ForgeDocument::Codec(codec))) => {
+            assert_eq!(codec.build_limits, vec!["frame_max_2".to_string()]);
+            assert!(codec.fields[1].max_size_at_build);
+        }
+        Ok(_) => panic!("the document is a codec"),
+        Err(refused) => panic!(
+            "a build limit must reach the parser, not libxml2: {:?}",
+            refused.error
+        ),
+    }
+}
+
 /// Whether `ty` is a value of the enum the document imports as `Status`.
 fn is_status(ty: &AlgorithmValueType) -> bool {
     matches!(ty, AlgorithmValueType::Scalar(SceType::Enum(r)) if r.alias == "Status")

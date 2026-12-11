@@ -6998,6 +6998,7 @@ fn parse_cbor_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     })
@@ -7381,6 +7382,7 @@ fn parse_content_line_codec(
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: None,
         unbuilt: Vec::new(),
     })
@@ -7832,6 +7834,7 @@ fn parse_grammar_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         admission_sets: Vec::new(),
+        build_limits: Vec::new(),
         grammar: Some(GrammarModel {
             sce_type,
             tokens,
@@ -8351,7 +8354,11 @@ fn parse_codec(
     // gate so the parser surface stays uniform across closures.
     let test_vectors = parse_codec_test_vectors(root, &fields, label)?;
 
-    Ok(CodecModel {
+    // docs/adr/0222: the limits the build that compiles the tree fixes, each
+    // the bound of the byte strings and texts that name it.
+    let build_limits = parse_build_limits(root, label.diagnostic_label, &fields)?;
+
+    let mut model = CodecModel {
         name: label.identifier.to_string(),
         default_endian,
         input_length,
@@ -8366,8 +8373,11 @@ fn parse_codec(
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
         grammar: None,
         admission_sets: parse_admission_sets(root, label.diagnostic_label)?,
+        build_limits,
         unbuilt: Vec::new(),
-    })
+    };
+    model.mark_bounds_at_build();
+    Ok(model)
 }
 /// RFC flag inversion — parse the optional codec-level
 /// `<sce:flag-inputs>` block containing `<sce:flag-input name="X"
@@ -10496,6 +10506,7 @@ pub fn parse_codec_field_from_node(
         endian,
         max_size,
         max_size_limit,
+        max_size_at_build: false,
         max_count_limit: None,
         max_depth_limit: None,
         flags: Vec::new(),
@@ -11298,6 +11309,7 @@ fn parse_codec_repeat_from_node(
         endian: None,
         max_size: None,
         max_size_limit: None,
+        max_size_at_build: false,
         max_count_limit,
         max_depth_limit: None,
         flags: Vec::new(),
@@ -11808,6 +11820,113 @@ fn parse_admission_sets(
     Ok(sets)
 }
 
+/// The limits a positional codec document declares fixed by the build that
+/// compiles the generated tree (`<sce:build-limit name="..."/>`, children of
+/// its root, docs/adr/0222), in the order it declares them. Each is a limit's
+/// name (`crate::limits`), declared once, and the `sce:max-size="name=N"` of at
+/// least one `tail` or `length-ref` byte string or text of the document names
+/// it; every field that names it writes one default `N`, which the length
+/// field of each can carry. A `max-count` or `max-depth` that names it is
+/// refused: the build fixes the bound of a byte string or a text, and a list's
+/// count is the multiplier of a frame's size, which no number states then.
+fn parse_build_limits(
+    root: &roxmltree::Node,
+    doc_name: &str,
+    fields: &[CodecField],
+) -> Result<Vec<String>, Located<ForgeError>> {
+    let mut names: Vec<String> = Vec::new();
+    for node in sce_children(root, "build-limit") {
+        let name = node.attribute("name").unwrap_or_default().trim();
+        let refuse = |rule: String| {
+            located(
+                &node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:build-limit>".into(),
+                    attr: "name".into(),
+                    value: name.to_string(),
+                    rule,
+                },
+            )
+        };
+        if !crate::limits::is_name(name) {
+            return Err(refuse(
+                "a lowercase ASCII letter, then lowercase ASCII letters, digits and `_`: the \
+                 name a `sce:max-size=\"name=N\"` writes, whose upper case names the constant \
+                 the build supplies"
+                    .into(),
+            ));
+        }
+        if names.iter().any(|declared| declared == name) {
+            return Err(refuse(
+                "a name no other <sce:build-limit> of the document has".into(),
+            ));
+        }
+        if let Some(list) = fields.iter().find(|f| {
+            f.max_count_limit.as_deref() == Some(name) || f.max_depth_limit.as_deref() == Some(name)
+        }) {
+            return Err(refuse(format!(
+                "the name of the bound of a byte string or a text: the field '{}' names it as \
+                 the bound of a list, which the build does not fix",
+                list.id
+            )));
+        }
+        let named: Vec<&CodecField> = fields
+            .iter()
+            .filter(|f| f.max_size_limit.as_deref() == Some(name))
+            .collect();
+        let Some(first) = named.first() else {
+            return Err(refuse(
+                "a name the `sce:max-size=\"name=N\"` of a byte string or a text of the \
+                 document writes"
+                    .into(),
+            ));
+        };
+        for &field in &named {
+            if !matches!(field.sce_type, SceType::Bytes | SceType::String)
+                || !matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef { .. })
+            {
+                return Err(refuse(format!(
+                    "the name of the bound of a byte string or a text: the field '{}' is no \
+                     `tail` or `length-ref` byte string or text",
+                    field.id
+                )));
+            }
+            if field.max_size != first.max_size {
+                return Err(refuse(format!(
+                    "one default for the constant: the field '{}' writes {} and the field '{}' \
+                     writes {}",
+                    first.id,
+                    first.max_size.unwrap_or_default(),
+                    field.id,
+                    field.max_size.unwrap_or_default()
+                )));
+            }
+            // The most the build may give the limit for this field: what its
+            // length field carries, at most `u32::MAX`. The default is one of
+            // the values the build may give, so the generated tree's own
+            // assertion holds of it.
+            let at_build = CodecField {
+                max_size_at_build: true,
+                ..field.clone()
+            };
+            let most = at_build.length_bound(fields).and_then(|bound| bound.max);
+            let default = field.max_size.map(u64::from);
+            if let (Some(most), Some(default)) = (most, default) {
+                if default > most {
+                    return Err(refuse(format!(
+                        "a default the length of the field '{}' can carry: it writes {default}, \
+                         and its length field carries at most {most}",
+                        field.id
+                    )));
+                }
+            }
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
 /// The bodies the admission set `set`, the element `node`, reads by a codec of its own
 /// (`<sce:body chain="..." id="..." codec="..."/>`, docs/adr/0199, amendment of 2026-12-10), in
 /// the order it names them: each names a chain of the document by its id, an identity as the
@@ -12256,6 +12375,7 @@ fn parse_codec_tlv_chain_from_node(
         endian: None,
         max_size: None,
         max_size_limit: None,
+        max_size_at_build: false,
         max_count_limit: None,
         max_depth_limit,
         flags: Vec::new(),
@@ -12396,6 +12516,7 @@ fn parse_codec_embed_from_node(
         endian: None,
         max_size: None,
         max_size_limit: None,
+        max_size_at_build: false,
         max_count_limit: None,
         max_depth_limit: None,
         flags: Vec::new(),

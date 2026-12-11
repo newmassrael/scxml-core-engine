@@ -8813,6 +8813,189 @@ fn forge_c11_codec_zenoh_encoding() {
     assert_standalone_forge_c("codec_zenoh_encoding", "codec_zenoh_encoding.c.h");
 }
 
+// docs/adr/0222: `codec_zenoh_encoding_build_limit` is `codec_zenoh_encoding`
+// whose schema bound the build that compiles the tree fixes. Its Rust tree is
+// compiled as a consumer compiles it: `limits` beside the tree's modules, the
+// test module beside them.
+
+/// The schema of 256 bytes a frame of `codec_zenoh_encoding_build_limit`
+/// carries, one past the default 255: `packed_id` with `has_schema` set, the
+/// length as a VLE (`0x80 0x02`), then the schema.
+const BUILD_LIMIT_FRAME: &str = r#"
+use crate::codec_zenoh_encoding_build_limit::CodecZenohEncodingBuildLimit as Encoding;
+use ::sce_forge_runtime::codec::SceCursor;
+
+/// `packed_id` with `has_schema` set, a schema of `len` bytes, `len` below
+/// 16384, so its length is a VLE of two bytes.
+fn frame(len: usize) -> ::std::vec::Vec<u8> {
+    let mut frame = ::std::vec![0x01, (len & 0x7F) as u8 | 0x80, (len >> 7) as u8];
+    frame.resize(3 + len, b'a');
+    frame
+}
+"#;
+
+/// The tree of `codec_zenoh_encoding_build_limit` with `limits` beside its
+/// modules and the test module `harness` beside them, as a crate that compiles
+/// the tree holds them.
+fn build_limit_tree(limits: &str, harness: &str) -> Vec<(String, String)> {
+    let mut files = generate_files_for_codec_set(
+        &resource_dir(),
+        &["codec_zenoh_encoding_build_limit.scxml"],
+        sce_build::generator::Language::Rust,
+    )
+    .expect("the Rust tree of a codec whose bound the build fixes is generated");
+    files.push(("limits.rs".to_string(), limits.to_string()));
+    files.push((
+        "schema_bound_test.rs".to_string(),
+        format!("{BUILD_LIMIT_FRAME}{harness}"),
+    ));
+    files
+}
+
+/// A crate that states no value of the limit takes the default the document
+/// writes from the codec's `build_limits` module: a schema of 256 bytes is
+/// refused as a length past the bound, before it is held, and one of 255 is
+/// read whole and written back to the same bytes. The frame the build states is
+/// the frame a tree with the number states (269 bytes for
+/// `codec_zenoh_encoding`). Red if the guard compares with anything but the
+/// constant, or if the default module is not generated.
+#[test]
+fn a_build_limit_left_to_its_default_refuses_a_schema_past_it() {
+    const HARNESS: &str = r#"
+#[test]
+fn a_schema_past_the_default_is_refused() {
+    assert_eq!(crate::limits::SCHEMA_MAX, 255);
+    assert_eq!(Encoding::MAX_ENCODED_BYTES, 269);
+    let past = frame(256);
+    assert_eq!(
+        Encoding::decode(&mut SceCursor::new(&past)).err(),
+        Some(::sce_forge_runtime::codec::CodecError::LengthOutOfRange)
+    );
+    let within = frame(255);
+    let value = Encoding::decode(&mut SceCursor::new(&within)).expect("a schema at the bound");
+    assert_eq!(value.encode_to_vec(), within);
+}
+"#;
+    let limits = "//! The limits of the build: each the default its codec states.\n\
+                  pub use super::codec_zenoh_encoding_build_limit::build_limits::*;\n";
+    rustc_run_generated_set(
+        build_limit_tree(limits, HARNESS),
+        "build_limit_default",
+        "test",
+        RustcProfile::Alloc,
+    )
+    .expect("a build that keeps the default refuses a schema past 255 and reads one of 255");
+}
+
+/// The same tree compiled with the limit at `4294967295`, the most a VLE u64
+/// length may give a bound: the frame of a 256-byte schema the default refuses
+/// is read whole and written back to the same bytes, and the frame the build
+/// states moves with the constant. The tree is the same file as the one the
+/// default build compiles; only `limits` differs. Red if any read of the
+/// schema's bound is a number of the generation.
+#[test]
+fn a_build_limit_the_crate_raises_reads_a_schema_past_the_default() {
+    const HARNESS: &str = r#"
+#[test]
+fn a_schema_past_the_default_is_read_whole_and_written_back() {
+    assert_eq!(Encoding::MAX_ENCODED_BYTES, 14 + 4_294_967_295);
+    let past = frame(256);
+    let value = Encoding::decode(&mut SceCursor::new(&past))
+        .expect("a schema of 256 bytes is within the build's limit");
+    assert_eq!(value.encode_to_vec(), past);
+}
+"#;
+    let limits = "//! The limits of the build: a schema as long as its length says.\n\
+                  pub const SCHEMA_MAX: usize = 4_294_967_295;\n";
+    rustc_run_generated_set(
+        build_limit_tree(limits, HARNESS),
+        "build_limit_raised",
+        "test",
+        RustcProfile::Alloc,
+    )
+    .expect("a build that raises the limit reads a schema of 256 bytes");
+}
+
+/// A value of the limit that bounds no length of the field, `0` or one past
+/// what its VLE u64 length field may give a bound (`u32::MAX`), is refused by
+/// the build that compiles the tree, at the generated assertion that names the
+/// limit, the field and the codec. Red if the assertion is not generated or
+/// checks another range.
+#[test]
+fn a_build_limit_of_zero_or_past_its_length_field_does_not_compile() {
+    for (value, id) in [
+        ("0", "build_limit_zero"),
+        ("4_294_967_296", "build_limit_past"),
+    ] {
+        let limits = format!("pub const SCHEMA_MAX: usize = {value};\n");
+        let refusal = rustc_run_generated_set(
+            build_limit_tree(&limits, ""),
+            id,
+            "build",
+            RustcProfile::Alloc,
+        )
+        .expect_err("a limit that bounds no length of the field does not compile");
+        assert!(
+            refusal.contains(
+                "the build limit `schema_max` of the field `schema` of the codec \
+                 `codec_zenoh_encoding_build_limit` is 1 to 4294967295"
+            ),
+            "{value}: {refusal}"
+        );
+    }
+}
+
+/// A tree that declares no build limit is the tree it was: no `limits` is read,
+/// no default module is written, and the golden of `codec_zenoh_encoding` holds
+/// it byte for byte (`forge_rust_codec_zenoh_encoding`). Red if the generator
+/// writes any of it for a codec that declares no limit.
+#[test]
+fn a_tree_that_declares_no_build_limit_names_none() {
+    let files = generate_files_for_codec_set(
+        &resource_dir(),
+        &["codec_zenoh_encoding.scxml"],
+        sce_build::generator::Language::Rust,
+    )
+    .expect("the Rust tree of codec_zenoh_encoding is generated");
+    for (name, text) in &files {
+        assert!(
+            !text.contains("super::limits") && !text.contains("build_limits"),
+            "{name} names a build limit its document does not declare"
+        );
+    }
+}
+
+/// Every backend but Rust refuses a codec whose bound the build fixes by name,
+/// `generate/unsupported-feature`, naming the field and the limit: none has a
+/// constant a crate that compiles the tree supplies. Red if one writes the
+/// codec with the default as a number.
+#[test]
+fn a_build_limit_is_refused_by_name_on_every_other_backend() {
+    use sce_build::generator::Language;
+    for lang in [
+        Language::Cpp,
+        Language::C11,
+        Language::Kotlin,
+        Language::Go,
+        Language::Python,
+        Language::Swift,
+    ] {
+        let refusal = generate_files_for_codec_set_with(
+            &resource_dir(),
+            &["codec_zenoh_encoding_build_limit.scxml"],
+            lang,
+            golden_options(lang),
+        )
+        .expect_err("a codec whose bound the build fixes is refused");
+        assert!(
+            refusal.contains("UnsupportedFeature")
+                && refusal
+                    .contains("the field 'schema' is bounded by the build limit 'schema_max'"),
+            "{lang:?}: {refusal}"
+        );
+    }
+}
+
 // ── RFC §synth-5-B — sub-codec atomic
 // `codec_zenoh_msg_put` mirrors zenoh-pico `_z_put_encode/decode`
 // (message.c:369-379) which delegates to `_z_push_body_encode/decode`

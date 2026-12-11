@@ -463,8 +463,13 @@ pub fn byte_bound(field: &CodecField, fields: &[CodecField]) -> Option<LengthBou
     {
         return None;
     }
+    // The bound the type holds is the language's largest length, as
+    // [`CodecField::bound`] states it, or, for a bound the build that compiles
+    // the tree fixes (docs/adr/0222), the most the build may give it: every
+    // proof made of the type holds whatever the build gives, and the type names
+    // the constant ([`LengthBound::late`]).
     field.length_bound(fields).map(|b| LengthBound {
-        max: field.bound(fields),
+        max: b.max.filter(|max| *max <= u64::from(u32::MAX)),
         ..b
     })
 }
@@ -2022,6 +2027,40 @@ mod tests {
                  the import 'body_codec'"
             ) && unread[0].contains("closes a cycle of imports"),
             "{unread:?}"
+        );
+    }
+
+    /// docs/adr/0222: a body whose rest is bounded by a limit the build that
+    /// compiles the tree fixes has no largest frame at generation, so a length
+    /// that counts it is held to no number, whatever default the document
+    /// writes, and the refusal names the limit. A proof made at the default
+    /// would not hold of a build that raises it.
+    ///
+    /// Turns red where the size of such a body answers the default (the rest
+    /// of 1 would then fit one byte), or where the reason drops the limit.
+    #[test]
+    fn an_encoded_length_of_a_body_bounded_at_the_build_is_held_to_no_default() {
+        let body = sized(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t">
+                 <sce:build-limit name="rest_max"/>
+                 <datamodel>
+                 <sce:field id="a" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+                 <sce:field id="rest" sce:type="bytes" sce:byte="1" sce:bit-size="tail"
+                            sce:max-size="rest_max=1"/>
+               </datamodel></scxml>"#,
+            Vec::new(),
+        );
+        let parent = counting(ONE_BYTE);
+        assert_eq!(
+            out_of_range(&parent, &mut holding(body)),
+            vec![
+                "the number may be past 255, the largest its field holds: field 'body' holds \
+                 'body_codec', whose own size is unbounded: field 'rest' (sce:bit-size=\"tail\") \
+                 is bounded by the build limit 'rest_max', which the build that compiles the \
+                 tree fixes, so no number states it at generation"
+                    .to_string()
+            ]
         );
     }
 

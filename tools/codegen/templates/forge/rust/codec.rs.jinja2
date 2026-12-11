@@ -16,7 +16,10 @@
     can state, and otherwise grows to what is written: a codec with no largest
     frame has nothing to reserve, and a frame past `u32` (a field at its
     length's whole width, docs/adr/0077 §7) is no buffer to reserve. #}
-{%- set encode_vec = "Vec::with_capacity(Self::MAX_ENCODED_BYTES)" if max_bytes_fit else "Vec::new()" %}
+{#- A frame the build that compiles the tree sizes (docs/adr/0222) is reserved
+    where that build's frame fits `u32`, as a frame of numbers is; a frame
+    stated at the largest `usize` by a narrow target is reserved nothing. #}
+{%- set encode_vec = ("Vec::with_capacity(if Self::MAX_ENCODED_BYTES < u32::MAX as usize { Self::MAX_ENCODED_BYTES } else { 0 })" if max_bytes_at_build else "Vec::with_capacity(Self::MAX_ENCODED_BYTES)") if max_bytes_fit else "Vec::new()" %}
 {#- The variant enum by its own name, which a path built at any profile names:
     `{Codec}VariantIn` where the codec takes a profile, `{Codec}Variant` where it
     takes none. #}
@@ -80,6 +83,31 @@ const _: () = assert!(
     "RFC §synth-5-B B3: codec field '{{ field.id }}' offset must be {{ field.dma_burst_align }}-aligned"
 );
 {% endif %}{% endfor %}
+{% endif %}
+{% if build_limits %}
+
+/// The default of each limit the build that compiles this tree fixes
+/// (docs/adr/0222): what a crate whose `limits` module, beside the tree's
+/// modules, takes from here by a glob `pub use` of this module gives each
+/// limit it states no value of its own.
+pub mod build_limits {
+{% for limit in build_limits %}
+    /// `{{ limit.name }}`, at the default the document writes.
+    pub const {{ limit.constant }}: usize = {{ limit.default }};
+{% endfor %}
+}
+{% for check in build_limit_checks %}
+
+// docs/adr/0222: the value the build gives `{{ check.name }}` bounds the field
+// `{{ check.field }}`, which holds at least {{ check.least }} and whose length field carries at
+// most {{ check.most }}. A value outside that is no bound of the field, so the build is
+// refused here.
+#[allow(clippy::assertions_on_constants)]
+const _: () = assert!(
+    super::limits::{{ check.constant }} as u64 >= {{ check.least }} && {{ check.most }} >= super::limits::{{ check.constant }} as u64,
+    "the build limit `{{ check.name }}` of the field `{{ check.field }}` of the codec `{{ check.codec }}` is {{ check.least }} to {{ check.most }}"
+);
+{% endfor %}
 {% endif %}
 
 {% if has_variant %}

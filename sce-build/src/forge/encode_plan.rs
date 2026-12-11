@@ -759,6 +759,10 @@ pub struct Bound {
     pub least: u64,
     /// The most, or `None` where the protocol states none (docs/adr/0077 §7).
     pub most: Option<u64>,
+    /// The limit the build that compiles the tree fixes the most at, where it
+    /// does (docs/adr/0222): `most` is then the largest value the build may
+    /// give it, and a type that holds the bound names the limit's constant.
+    pub late: Option<crate::forge::model::LateLimit>,
 }
 
 /// The law the entries of a list follow (docs/adr/0065 §6 R8): an automaton for
@@ -1063,6 +1067,7 @@ pub fn byte_bound(field: &CodecField, fields: &[CodecField]) -> Bound {
     Bound {
         least: bound.min,
         most: bound.max,
+        late: bound.late,
     }
 }
 
@@ -1072,6 +1077,7 @@ pub fn list_bound(field: &CodecField, fields: &[CodecField]) -> Bound {
     Bound {
         least: codec_totality::list_least(field),
         most: codec_totality::list_bound(field, fields),
+        late: None,
     }
 }
 

@@ -47,7 +47,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// docs/adr/0185, D8). Of Rust's own conformance fixtures, four hold what Rust alone prints and
 /// every other backend refuses by name: a chain's known entry kept in a field of the view
 /// (docs/adr/0180, D6), a chain whose parts place its entries by identity (docs/adr/0199, D7),
-/// and a gated arm whose fields name a build feature (docs/adr/0201).
+/// and a gated arm whose fields name a build feature (docs/adr/0201). One codec of the resources
+/// bounds a text by a limit the build that compiles the tree fixes, a constant Rust alone reads
+/// (docs/adr/0222).
 const REFUSED: &[(&str, &str)] = &[
     (
         "../backends/rust/forge-conformance/fixtures/codec_admission_push.scxml",
@@ -109,6 +111,10 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_variant_tag_except_plain.scxml",
         r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
+    ),
+    (
+        "../tests/forge/resources/codec_zenoh_encoding_build_limit.scxml",
+        "is bounded by the build limit 'schema_max'",
     ),
     (
         "tests/fixtures/formal_properties/lift_release_text.scxml",

@@ -194,6 +194,7 @@ fn held(
             let bound = Bound {
                 least: 0,
                 most: e.size_bound().map(u64::from),
+                late: None,
             };
             before.push_str(&bounded_class(struct_name, &e.id, &class, &bound, true));
             classed(class)
@@ -204,10 +205,12 @@ fn held(
                 (true, Some(length)) => Bound {
                     least: u64::from(length),
                     most: Some(u64::from(length)),
+                    late: None,
                 },
                 _ => Bound {
                     least: 0,
                     most: e.size_bound().map(u64::from),
+                    late: None,
                 },
             };
             before.push_str(&bounded_class(struct_name, &e.id, &class, &bound, false));
@@ -221,6 +224,7 @@ fn held(
             let bound = Bound {
                 least: 0,
                 most: Some(u64::from(*max)),
+                late: None,
             };
             before.push_str(&bounded_list_of(
                 struct_name,

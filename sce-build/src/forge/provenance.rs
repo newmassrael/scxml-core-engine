@@ -621,6 +621,7 @@ mod tests {
                 content_line: None,
                 encode_may_fail: false,
                 admission_sets: Vec::new(),
+                build_limits: Vec::new(),
                 grammar: None,
                 unbuilt: Vec::new(),
             }),
