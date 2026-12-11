@@ -13,14 +13,24 @@
 #      `mps2-an386` (backends/c/mcu/). An undefined symbol fails the gate and is
 #      named: that is the proof that the core calls nothing hosted (D1).
 #   2. WEIGH. `.text`, `.rodata`, `.data` and `.bss` of the machine's own objects
-#      (the runtime is header-only, so what it pulls in is in them), held to
-#      backends/c/mcu/footprint.budget in both directions; the linked image's
-#      sections and the libgcc members its map file names are reported beside.
+#      (its tables, its behaviour and its doors, with the header-only runtime it
+#      pulls in), held to backends/c/mcu/footprint.budget in both directions; the
+#      one engine every machine runs on (docs/adr/0224), compiled once into an
+#      archive the image takes only the units its tables reach from, is weighed
+#      once and held to the same budget, and one machine's share of an image,
+#      its objects and the engine's units it links, to the figure it cost when
+#      it carried its engine inline, within the growth the budget states; the
+#      linked image's sections and the libgcc members its map file names are
+#      reported beside.
 #   3. RUN. The machine's replay scenario, turned into a C table when the machine
 #      is generated (`sce-codegen scenario-table`), so the program reads no file,
 #      run under QEMU with semihosting; a unit generated alone runs the program
 #      that drives it. QEMU's exit status is the verdict, and a run past
 #      RUN_SECONDS fails.
+#   4. PAIR. docs/adr/0224's probe: the first machine of PAIR is linked again
+#      with the second beside it, and what the second adds to the image is held
+#      to its own objects: a second machine costs its tables and its behaviour,
+#      and nothing of the engine the first already linked.
 #
 # What it measured goes to target/c11-mcu/report.md: the toolchain, the flags,
 # the board and each figure, which a consumer cites for its own image.
@@ -62,12 +72,22 @@ C11_MCU_SET=(
     "lent_map_any_above|algorithm|sce-build/tests/fixtures/static_datamodel/algorithm_any_above.scxml|backends/c/mcu/lent_map_main.c"
 )
 
+# docs/adr/0224, the probe: the first machine is linked again with the second
+# beside it, and what the second adds is held to its own objects. Two machines
+# of the set that import nothing, so their units name no symbol in common.
+PAIR=(static_counter plain_footprint_probe)
+# What linking the second machine beside the first may add beyond the second's
+# own objects: the alignment the linker pads a section to, never an engine unit.
+PAIR_SLACK_BYTES=16
+
 # D3's flags, exactly: every object of an image is compiled with them.
 CFLAGS=(-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -std=c11 -ffreestanding -nostdlib -Os
         -ffunction-sections -fdata-sections -Wall -Wextra -Wpedantic -Werror)
 INCLUDES=(-I backends/c/runtime/include -I backends/c/forge-runtime/include -I "$MCU_DIR")
 # The board's own sources, linked beside each machine and weighed with none.
 BOARD_SOURCES=("$MCU_DIR/startup.c" "$MCU_DIR/semihosting.c" "$MCU_DIR/seams.c")
+# The one engine every C11 machine runs on (docs/adr/0224), every unit of it.
+ENGINE_DIR="backends/c/runtime/engine"
 
 # The Arm GNU Toolchain release, read from the one line that pins it, and its
 # `bin/` where the install script puts it: ARM_GNU_TOOLCHAIN_ROOT when it is
@@ -79,7 +99,7 @@ ARM_GNU_TOOLCHAIN_REV="$(sed -n 's/^ARM_GNU_TOOLCHAIN_REV="\(.*\)"$/\1/p' script
 ARM_GNU_TOOLCHAIN_ROOT="${ARM_GNU_TOOLCHAIN_ROOT:-$HOME/.local/share/arm-gnu-toolchain/$ARM_GNU_TOOLCHAIN_REV}"
 PATH="$ARM_GNU_TOOLCHAIN_ROOT/bin:$PATH"
 
-for tool in arm-none-eabi-gcc arm-none-eabi-size qemu-system-arm timeout; do
+for tool in arm-none-eabi-gcc arm-none-eabi-size arm-none-eabi-ar qemu-system-arm timeout; do
     command -v "$tool" >/dev/null 2>&1 \
         || sce_gate_cannot_run "$tool is not on PATH. The compiler is Arm GNU Toolchain $ARM_GNU_TOOLCHAIN_REV under $ARM_GNU_TOOLCHAIN_ROOT, installed by scripts/install_arm_gnu_toolchain.sh (the gate's image holds it; a build machine without docker: [platform.linux.tools.arm-none-eabi-gcc] of bx.toml, bx-provision <alias> --apply); QEMU is the package qemu-system-arm, which the gate's image installs"
 done
@@ -131,6 +151,38 @@ compile "$MCU_DIR/memory.c" "$OUT/board/memory.o" -fno-tree-loop-distribute-patt
     || sce_gate_fail "the board's memory functions do not compile"
 BOARD_OBJECTS+=("$OUT/board/memory.o")
 
+# The engine, once for every image: each unit compiled with D3's flags into one
+# archive, from which a link takes only the units a machine's tables reach (the
+# walk they name, and the history and parallel procedures only a document with
+# a <history> or a <parallel> names), as a deployment's linker would.
+ENGINE_OBJECTS=()
+mkdir -p "$OUT/engine"
+for source in "$ENGINE_DIR"/*.c; do
+    object="$OUT/engine/$(basename "${source%.c}").o"
+    compile "$source" "$object" || sce_gate_fail "the engine's $source does not compile for the target with D3's flags"
+    ENGINE_OBJECTS+=("$object")
+done
+(( ${#ENGINE_OBJECTS[@]} > 0 )) || sce_gate_fail "$ENGINE_DIR holds no unit of the engine"
+ENGINE_ARCHIVE="$OUT/engine/libsce_c_engine.a"
+arm-none-eabi-ar rcs "$ENGINE_ARCHIVE" "${ENGINE_OBJECTS[@]}" || sce_gate_fail "the engine's archive could not be written"
+
+# The engine's units an image links, as objects of $OUT/engine: the members of
+# the archive its map file names.
+engine_members() {
+    local map="$1"
+    grep -o 'libsce_c_engine\.a([^)]*)' "$map" | sed 's/^libsce_c_engine\.a(//; s/)$//' | sort -u |
+        while read -r member; do printf '%s\n' "$OUT/engine/$member"; done
+}
+
+# Link the image `$1` with its map `$2` from the objects that follow, the
+# board's and the engine's archive; the log is `$3`.
+link_image() {
+    local elf="$1" map="$2" log="$3"
+    shift 3
+    arm-none-eabi-gcc "${CFLAGS[@]}" -nostdlib -T "$MCU_DIR/mps2_an386.ld" -Wl,-Map="$map" -o "$elf" \
+        "$@" "${BOARD_OBJECTS[@]}" "$ENGINE_ARCHIVE" -lgcc >"$log" 2>&1
+}
+
 {
     printf '# The C11 MCU gate (docs/adr/0110, D3)\n\n'
     printf -- '- Board: QEMU `%s` (Cortex-M4 with FPv4-SP), semihosting\n' "$BOARD"
@@ -143,14 +195,35 @@ BOARD_OBJECTS+=("$OUT/board/memory.o")
     else
         printf -- '- Budget: `%s` (unmeasured; to be measured with: %s)\n\n' "$BUDGET" "${MEASURED_WITH:-unnamed}"
     fi
-    printf '| Machine | .text | .rodata | .data | .bss | image .text | image .rodata | image .data | image .bss | libgcc members | run |\n'
-    printf '|---|---|---|---|---|---|---|---|---|---|---|\n'
+    printf '| Machine | .text | .rodata | .data | .bss | engine units (.text/.rodata) | image .text | image .rodata | image .data | image .bss | libgcc members | run |\n'
+    printf '|---|---|---|---|---|---|---|---|---|---|---|---|\n'
 } >"$REPORT"
+
+# The engine, weighed once: every unit of the archive, whichever images link it.
+read -r engine_text engine_rodata engine_data engine_bss < <(sections "${ENGINE_OBJECTS[@]}")
 
 MEASURED=()
 OUT_OF_BAND=()
+# What each machine was linked from, by name, for the pair (step 4).
+declare -A MACHINE_OBJECTS_OF=()
+declare -A PROGRAM_OBJECTS_OF=()
 UNMEASURED=0
 RUN_FAILED=()
+
+# Hold the budget's figure `$1`, measured as `$2`: unmeasured while the budget
+# holds none, out of its band when it moved past the tolerance either way.
+hold_figure() {
+    local var="$1" got="$2" want
+    MEASURED+=("${var}=${got}")
+    want="${!var:-}"
+    if [[ -z "$want" || -z "${TOLERANCE_BYTES:-}" ]]; then
+        UNMEASURED=$(( UNMEASURED + 1 ))
+        return
+    fi
+    if (( got > want + TOLERANCE_BYTES || got < want - TOLERANCE_BYTES )); then
+        OUT_OF_BAND+=("$var is $got, budget $want (band $(( want - TOLERANCE_BYTES ))..$(( want + TOLERANCE_BYTES )))")
+    fi
+}
 
 for entry in "${C11_MCU_SET[@]}"; do
     IFS='|' read -r name kind document driver <<<"$entry"
@@ -201,10 +274,8 @@ for entry in "${C11_MCU_SET[@]}"; do
     # 2. Link: an undefined symbol is a call the core makes to something no
     # freestanding image has, and each one is named.
     elf="$dir/$name.elf"
-    if ! arm-none-eabi-gcc "${CFLAGS[@]}" -nostdlib -T "$MCU_DIR/mps2_an386.ld" \
-        -Wl,-Map="$dir/$name.map" -o "$elf" \
-        "${machine_objects[@]}" ${program_objects[@]+"${program_objects[@]}"} "${BOARD_OBJECTS[@]}" -lgcc \
-        >"$dir/link.log" 2>&1; then
+    if ! link_image "$elf" "$dir/$name.map" "$dir/link.log" \
+        "${machine_objects[@]}" ${program_objects[@]+"${program_objects[@]}"}; then
         undefined="$(grep -o "undefined reference to \`[^']*'" "$dir/link.log" | sed "s/undefined reference to \`//; s/'\$//" | sort -u | tr '\n' ' ' || true)"
         cat "$dir/link.log" >&2
         if [[ -n "$undefined" ]]; then
@@ -213,30 +284,37 @@ for entry in "${C11_MCU_SET[@]}"; do
         sce_gate_fail "$name: the image does not link"
     fi
 
+    MACHINE_OBJECTS_OF[$name]="${machine_objects[*]}"
+    PROGRAM_OBJECTS_OF[$name]="${program_objects[*]+${program_objects[*]}}"
+
     # 3. Weigh.
     read -r text rodata data bss < <(sections "${machine_objects[@]}")
     read -r itext irodata idata ibss < <(sections "$elf")
+    mapfile -t members < <(engine_members "$dir/$name.map")
+    etext=0
+    erodata=0
+    if (( ${#members[@]} > 0 )); then
+        read -r etext erodata _ _ < <(sections "${members[@]}")
+    fi
+    units="$(for member in ${members[@]+"${members[@]}"}; do basename "${member%.o}"; done | tr '\n' ' ')"
+    # docs/adr/0224: one machine's share of its image, its objects and the
+    # engine's units it links, against what it cost when it carried its engine
+    # inline, within the growth the budget states.
+    inline_var="$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_INLINE_CODE"
+    inline="${!inline_var:-}"
+    share=$(( text + rodata + etext + erodata ))
+    if [[ -n "$inline" ]]; then
+        if (( share > inline + ONE_MACHINE_GROWTH_BYTES )); then
+            OUT_OF_BAND+=("$name's share of its image (.text and .rodata of its objects and of the engine's units $units) is $share, more than $inline_var $inline plus ONE_MACHINE_GROWTH_BYTES $ONE_MACHINE_GROWTH_BYTES")
+        fi
+    fi
     libgcc="$(grep -o 'libgcc\.a([^)]*)' "$dir/$name.map" | sed 's/^libgcc\.a(//; s/)$//' | sort -u | tr '\n' ' ' || true)"
     key="$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
-    for figure in TEXT RODATA DATA BSS; do
-        case "$figure" in
-            TEXT) got="$text" ;;
-            RODATA) got="$rodata" ;;
-            DATA) got="$data" ;;
-            BSS) got="$bss" ;;
-        esac
-        var="${key}_${figure}"
-        MEASURED+=("${var}=${got}")
-        want="${!var:-}"
-        if [[ -z "$want" || -z "${TOLERANCE_BYTES:-}" ]]; then
-            UNMEASURED=$(( UNMEASURED + 1 ))
-            continue
-        fi
-        if (( got > want + TOLERANCE_BYTES || got < want - TOLERANCE_BYTES )); then
-            OUT_OF_BAND+=("$var is $got, budget $want (band $(( want - TOLERANCE_BYTES ))..$(( want + TOLERANCE_BYTES )))")
-        fi
-    done
-    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
+    hold_figure "${key}_TEXT" "$text"
+    hold_figure "${key}_RODATA" "$rodata"
+    hold_figure "${key}_DATA" "$data"
+    hold_figure "${key}_BSS" "$bss"
+    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; engine units: ${units:-none} ($etext/$erodata); image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
 
     # 4. Run.
     rc=0
@@ -251,9 +329,59 @@ for entry in "${C11_MCU_SET[@]}"; do
     if (( rc != 0 )); then
         cat "$dir/run.log" >&2
     fi
-    printf '| %s | %d | %d | %d | %d | %d | %d | %d | %d | %s | %s |\n' \
-        "$name" "$text" "$rodata" "$data" "$bss" "$itext" "$irodata" "$idata" "$ibss" "${libgcc:-none}" "$verdict" >>"$REPORT"
+    printf '| %s | %d | %d | %d | %d | %s(%d/%d) | %d | %d | %d | %d | %s | %s |\n' \
+        "$name" "$text" "$rodata" "$data" "$bss" "${units:-none}" "$etext" "$erodata" "$itext" "$irodata" "$idata" "$ibss" \
+        "${libgcc:-none}" "$verdict" >>"$REPORT"
 done
+
+# The engine's figures, held to the budget as a machine's are.
+hold_figure SHARED_ENGINE_TEXT "$engine_text"
+hold_figure SHARED_ENGINE_RODATA "$engine_rodata"
+hold_figure SHARED_ENGINE_DATA "$engine_data"
+hold_figure SHARED_ENGINE_BSS "$engine_bss"
+sce_gate_step "the engine: .text $engine_text .rodata $engine_rodata .data $engine_data .bss $engine_bss"
+
+# The pair (docs/adr/0224): the first machine of PAIR linked again with the
+# second's objects beside it. The second is reached by no call, and the link
+# keeps every section of an object it is given, so what the image grows by is
+# what the second machine costs a program that already runs one: its own
+# objects, and no unit of the engine, which the first already linked.
+first="${PAIR[0]}"
+second="${PAIR[1]}"
+[[ -n "${MACHINE_OBJECTS_OF[$first]:-}" && -n "${MACHINE_OBJECTS_OF[$second]:-}" ]] \
+    || sce_gate_fail "the pair ${PAIR[*]} names a machine the set does not weigh"
+pair_dir="$OUT/pair"
+mkdir -p "$pair_dir"
+read -r -a first_objects <<<"${MACHINE_OBJECTS_OF[$first]} ${PROGRAM_OBJECTS_OF[$first]}"
+read -r -a second_objects <<<"${MACHINE_OBJECTS_OF[$second]}"
+if ! link_image "$pair_dir/pair.elf" "$pair_dir/pair.map" "$pair_dir/link.log" \
+    "${first_objects[@]}" "${second_objects[@]}"; then
+    cat "$pair_dir/link.log" >&2
+    sce_gate_fail "the pair ${PAIR[*]} does not link into one image"
+fi
+read -r one_text one_rodata one_data one_bss < <(sections "$OUT/$first/$first.elf")
+read -r two_text two_rodata two_data two_bss < <(sections "$pair_dir/pair.elf")
+read -r own_text own_rodata own_data own_bss < <(sections "${second_objects[@]}")
+added=$(( (two_text - one_text) + (two_rodata - one_rodata) + (two_data - one_data) + (two_bss - one_bss) ))
+own=$(( own_text + own_rodata + own_data + own_bss ))
+added_units="$(comm -13 <(engine_members "$OUT/$first/$first.map") <(engine_members "$pair_dir/pair.map") | tr '\n' ' ')"
+sce_gate_step "pair: $second beside $first adds $added bytes; its own objects are $own bytes; engine units it adds: ${added_units:-none}"
+{
+    printf '\nThe pair (docs/adr/0224): `%s` linked again with `%s` beside it.\n\n' "$first" "$second"
+    printf '| Image | .text | .rodata | .data | .bss |\n|---|---|---|---|---|\n'
+    printf '| %s alone | %d | %d | %d | %d |\n' "$first" "$one_text" "$one_rodata" "$one_data" "$one_bss"
+    printf '| %s and %s | %d | %d | %d | %d |\n' "$first" "$second" "$two_text" "$two_rodata" "$two_data" "$two_bss"
+    printf '| the objects of %s | %d | %d | %d | %d |\n' "$second" "$own_text" "$own_rodata" "$own_data" "$own_bss"
+    printf '\nThe second machine added %d bytes, its own objects are %d, and it added the engine units: %s.\n' \
+        "$added" "$own" "${added_units:-none}"
+} >>"$REPORT"
+if [[ -n "$added_units" ]]; then
+    PAIR_FAILED="$second beside $first linked engine units the first did not: $added_units; the pair is two machines whose tables reach the same units"
+elif (( added > own + PAIR_SLACK_BYTES )); then
+    PAIR_FAILED="$second beside $first adds $added bytes to the image, more than its own objects' $own and the $PAIR_SLACK_BYTES bytes of alignment: a second machine pays for more than its tables and its behaviour"
+else
+    PAIR_FAILED=""
+fi
 
 {
     printf '\nWhat each run wrote (its last line says how many steps and expectations held, and what it left to the host C11 lane):\n\n'
@@ -264,6 +392,9 @@ done
 } >>"$REPORT"
 sce_gate_step "report: $REPORT"
 
+if [[ -n "$PAIR_FAILED" ]]; then
+    sce_gate_fail "the pair: $PAIR_FAILED"
+fi
 if (( ${#RUN_FAILED[@]} > 0 )); then
     sce_gate_fail "on the target: ${RUN_FAILED[*]}"
 fi
@@ -278,4 +409,4 @@ if (( ${#OUT_OF_BAND[@]} > 0 )); then
     printf '  [c11-mcu] re-pin the budget in %s if the change is meant, and say in the commit message what the bytes bought.\n' "$BUDGET" >&2
     sce_gate_fail "a C11 machine's cost on the target is outside its budget"
 fi
-echo "c11-mcu: ${#C11_MCU_SET[@]} unit(s) linked with no C library, weighed within budget and run on $BOARD"
+echo "c11-mcu: ${#C11_MCU_SET[@]} unit(s) linked with no C library, weighed within budget and run on $BOARD; a second machine costs its own objects"

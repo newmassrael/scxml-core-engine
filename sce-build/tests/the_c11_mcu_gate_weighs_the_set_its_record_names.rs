@@ -16,7 +16,7 @@
 //! vocabulary and to its machine as every committed scenario is, so the table the
 //! gate generates from it is one the generator accepts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const GATE: &str = include_str!("../../scripts/gates/c11-mcu.sh");
@@ -29,6 +29,10 @@ const RECORD: &str = include_str!(
 
 /// The four figures the budget holds for each machine.
 const FIGURES: &[&str] = &["TEXT", "RODATA", "DATA", "BSS"];
+
+/// The budget's name for the one engine every machine of an image shares
+/// (docs/adr/0224), weighed once, whose figures name no machine of the set.
+const SHARED_ENGINE: &str = "shared_engine";
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -84,9 +88,9 @@ fn record_set() -> BTreeSet<String> {
     names
 }
 
-/// The machines the budget holds a figure for, lower-cased, each with the
-/// figures it holds.
-fn budget_set() -> Vec<(String, String)> {
+/// What the budget holds a figure for, lower-cased, each with the figures it
+/// holds: the machines and the shared engine.
+fn budget_figures() -> Vec<(String, String)> {
     BUDGET
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -97,6 +101,35 @@ fn budget_set() -> Vec<(String, String)> {
                     .map(|machine| (machine.to_lowercase(), (*figure).to_string()))
             })
         })
+        .collect()
+}
+
+/// The machines the budget holds a figure for, each with the figures it holds.
+fn budget_set() -> Vec<(String, String)> {
+    budget_figures()
+        .into_iter()
+        .filter(|(machine, _)| machine != SHARED_ENGINE)
+        .collect()
+}
+
+/// The names the budget holds with `suffix`, lower-cased and without it.
+fn budget_names_ending(suffix: &str) -> BTreeSet<String> {
+    BUDGET
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .filter_map(|(name, _)| name.strip_suffix(suffix).map(str::to_lowercase))
+        .collect()
+}
+
+/// The machines of the gate's `PAIR=( ... )`.
+fn gate_pair() -> Vec<String> {
+    GATE.lines()
+        .find_map(|line| line.trim().strip_prefix("PAIR=("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .expect("scripts/gates/c11-mcu.sh declares PAIR=( ... ) on one line")
+        .split_whitespace()
+        .map(str::to_string)
         .collect()
 }
 
@@ -132,6 +165,60 @@ fn the_gate_the_budget_and_the_record_name_one_set() {
                 "the budget holds no {figure} of {machine}"
             );
         }
+    }
+}
+
+/// docs/adr/0224: the budget weighs the shared engine once, with every figure a
+/// machine has; each machine it holds an inline figure for is one the gate
+/// weighs, and the gate's pair is two distinct machines of its set.
+#[test]
+fn the_budget_weighs_the_shared_engine_once_and_the_pair_is_of_the_set() {
+    let engine: BTreeSet<String> = budget_figures()
+        .into_iter()
+        .filter(|(machine, _)| machine == SHARED_ENGINE)
+        .map(|(_, figure)| figure)
+        .collect();
+    let all: BTreeSet<String> = FIGURES.iter().map(|figure| (*figure).to_string()).collect();
+    assert_eq!(
+        engine, all,
+        "backends/c/mcu/footprint.budget holds every figure of the shared engine, SHARED_ENGINE_<FIGURE>"
+    );
+    assert!(
+        BUDGET
+            .lines()
+            .any(|line| line.starts_with("ONE_MACHINE_GROWTH_BYTES=")),
+        "the budget states what one machine alone may pay for the shared engine"
+    );
+
+    let machines: BTreeMap<String, String> = gate_entries()
+        .iter()
+        .map(|entry| (entry[0].clone(), entry[1].clone()))
+        .collect();
+    let inline = budget_names_ending("_INLINE_CODE");
+    assert!(
+        !inline.is_empty(),
+        "the budget keeps the inline code of the machines it weighed"
+    );
+    for machine in &inline {
+        assert_eq!(
+            machines.get(machine).map(String::as_str),
+            Some("machine"),
+            "{machine}'s inline code is held, and it is no machine the gate weighs"
+        );
+    }
+
+    let pair = gate_pair();
+    assert_eq!(pair.len(), 2, "the gate's pair is two machines: {pair:?}");
+    assert_ne!(
+        pair[0], pair[1],
+        "the gate's pair is two distinct machines: {pair:?}"
+    );
+    for machine in &pair {
+        assert_eq!(
+            machines.get(machine).map(String::as_str),
+            Some("machine"),
+            "the gate's pair names {machine}, which is no machine of its set"
+        );
     }
 }
 

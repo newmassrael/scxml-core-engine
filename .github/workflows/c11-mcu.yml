@@ -30,6 +30,7 @@ on:
     paths:
       - 'backends/c/mcu/**'
       - 'backends/c/runtime/include/**'
+      - 'backends/c/runtime/engine/**'
       - 'backends/c/forge-runtime/include/**'
       - 'tools/codegen/templates/c/**'
       - 'tools/codegen/templates/forge/c/**'
@@ -64,6 +65,7 @@ on:
     paths:
       - 'backends/c/mcu/**'
       - 'backends/c/runtime/include/**'
+      - 'backends/c/runtime/engine/**'
       - 'backends/c/forge-runtime/include/**'
       - 'tools/codegen/templates/c/**'
       - 'tools/codegen/templates/forge/c/**'
