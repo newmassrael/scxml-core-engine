@@ -53,7 +53,8 @@ The machine's enumerations are the rows' numbering: a state's enumerator is its 
 in document order, no longer alphabetical, and a state's bit in the configuration word is its id), a history's is its
 id plus one (`_HIST_NONE` stays 0), and an event's is its number in `rust_numbered_events` plus one, with
 `_EVENT_NONE`, 0, the null event that selects eventless transitions. The selection and candidate rows are
-renumbered so; a candidate cell list stays in ascending order of the event.
+renumbered so, and name each event by its enumerator (`<MACHINE>_EVENT_GO`), so the compiler holds every row to the
+enumeration the header declares; a state's candidate cells stay in ascending order of the event.
 
 ### 2. One library, compiled once: `sce_c_engine`
 
