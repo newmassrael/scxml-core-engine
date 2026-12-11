@@ -283,9 +283,13 @@ impl<K: MapKey, T, const N: usize, S: MapStorage, O> StripedMap<'_, K, T, N, S, 
         let at = self.map.find(key).position()?;
         Some(self.value_at(at))
     }
+}
 
+impl<K: MapKey, T, const N: usize, S: MapStorage, O: MapOrder<K>> StripedMap<'_, K, T, N, S, O> {
     /// Take the entry at `key` out of the map, the others keeping their order
     /// and their slots; the stripe of its slot is the next entry's to take it.
+    /// Under the order the map's own remove unlinks a slot by
+    /// ([`BoundedMap::remove`]).
     pub fn remove<Q: MapKey + ?Sized>(&mut self, key: &Q) -> RemoveOutcome {
         self.map.remove(key)
     }
