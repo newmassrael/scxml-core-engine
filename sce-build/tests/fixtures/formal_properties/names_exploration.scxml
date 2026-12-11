@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the two machines of names_deploy.yaml,
+     each named as the deployment names it, with the exploration it is judged
+     alone with; a wire holds one event at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="names_exploration">
+  <sce:deployment src="names_deploy.yaml"/>
+  <sce:member machine="gate" exploration="names_gate_exploration.scxml"/>
+  <sce:member machine="keeper" exploration="names_keeper_exploration.scxml"/>
+  <sce:wire most="1"/>
+</scxml>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: what the gate of names_deploy.yaml hands the keeper, a
+     name of at most 32 bytes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="names_kept"
+       sce:event-name="keeper.name">
+  <datamodel>
+    <data id="text" sce:type="string[32]" sce:direction="in"/>
+  </datamodel>
+</scxml>

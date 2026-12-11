@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and docs/adr/0156, D17 (amended 2026-12-09): the keeper
+     of names_deploy.yaml, which keeps the NFKC of each name `keeper.name`
+     hands it (`kept`, which it publishes). Judged alone, the name is the one
+     its exploration gives; in the product, each text the gate's sends of it
+     can give, which the table of `nfkc` is computed over. A name of at most
+     32 bytes has an NFKC of at most 352, eleven times 32 (docs/adr/0188, D6). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_keeper" initial="keeping">
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="kept" sce:type="string[352]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="keeping">
+    <transition event="keeper.name">
+      <assign location="kept" expr="nfkc(_event.data.text)"/>
+    </transition>
+  </state>
+</scxml>

@@ -23,20 +23,26 @@
 //! supplies or a `<sce:lift>` reads into, and each value a lift through a text
 //! codec reads a text the exploration names as; a field of an event's data,
 //! each value the exploration names for an event from outside, each value a
-//! send of the document gives it, and the empty text the data of another event
-//! is read as; a parameter of an algorithm, the texts of the argument each call
-//! hands it; and a local of one, every value each statement of its body writes
-//! it. Anything else is refused by name: a place the host, the journal, whoever
-//! opens the machine, a lift the model holds no choice for or a statement other
-//! than an `<assign>` and a lift writes; the refusal a lift writes; the data of
-//! an event a member of the product sends, a call of a seam answers or the
-//! platform gives; a variable a walk binds; a value read from itself; the text
-//! of an integer that is no literal; and more texts than [`TEXTS_HELD`].
+//! send of the document to its own queues gives it, each value a send of
+//! another party gives it, a member of the machine's product, a child its
+//! model composes or the parent of one, read in that party's document as its
+//! own operands are ([`Parties`]), and the empty text the data of another
+//! event is read as; a parameter of an algorithm, the texts of the argument
+//! each call hands it; and a local of one, every value each statement of its
+//! body writes it. Anything else is refused by name: a place the host, the
+//! journal, whoever opens the machine, a lift the model holds no choice for or
+//! a statement other than an `<assign>` and a lift writes; the refusal a lift
+//! writes; the data of an event another session sends where no document of it
+//! is read, a party whose document has no model sends, a call of a seam
+//! answers or the platform gives; a variable a walk binds; a value read from
+//! itself, in one document or across parties; the text of an integer that is
+//! no literal; and more texts than [`TEXTS_HELD`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
+use crate::forge::model::ExploredValues;
 use crate::forge::normal_form::{Formed, NormalForm};
 
 use super::static_terms::{self, Computation};
@@ -59,14 +65,38 @@ pub struct Written {
     pub trigger: Option<String>,
 }
 
+/// Where a send of a document takes its event (docs/adr/0214, D1, D5 and the
+/// amendment of 2026-12-09, S17): the session's own queues, by no target,
+/// `#_internal` or the session's own id; the session's journal, which raises
+/// the fact on its internal queue too; out of the session, to the target by
+/// the processor as the send writes them; or to an instance of the open
+/// machine `machine`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SentTo {
+    Here,
+    Journal,
+    Out { to: String, via: String },
+    Instance { machine: String },
+}
+
+impl SentTo {
+    /// Whether the session itself takes the event a send that goes so
+    /// gives: one to its own queues, and a fact said into its journal (D5).
+    fn here(&self) -> bool {
+        matches!(self, SentTo::Here | SentTo::Journal)
+    }
+}
+
 /// A field of the data of an event a send of the document gives: the event,
-/// the field, the value, and the event the send runs on.
+/// the field, the value, the event the send runs on, and where the send
+/// takes the event.
 #[derive(Debug, Clone)]
-pub struct Sent {
+pub struct SentField {
     pub event: String,
     pub field: String,
     pub value: Computation,
     pub trigger: Option<String>,
+    pub to: SentTo,
 }
 
 /// An expression of the document that applies a form or calls an algorithm
@@ -103,12 +133,14 @@ pub type Summaries = BTreeMap<String, Summary>;
 /// the exploration names, of a place the deployment supplies by the place and
 /// of the data of an event from outside by the event; each value a lift may
 /// read into a place, by the place; why the data of each event another party
-/// gives is not traced; and the algorithms' summaries.
+/// gives is not traced; the algorithms' summaries; and every text the build
+/// knows the document may hold, with whether it joins a text that is no
+/// literal, which the ids of every party stay apart from ([`Parties`]).
 #[derive(Debug, Default)]
 pub struct Gathered {
     pub sites: Vec<Site>,
     pub writes: Vec<Written>,
-    pub sent: Vec<Sent>,
+    pub sent: Vec<SentField>,
     pub untraced: BTreeMap<Vec<String>, String>,
     pub given: BTreeMap<String, Vec<Json>>,
     pub outside: BTreeMap<String, Vec<Json>>,
@@ -119,14 +151,169 @@ pub struct Gathered {
     pub lifted: BTreeMap<String, Vec<Json>>,
     pub foreign: BTreeMap<String, &'static str>,
     pub summaries: Summaries,
+    pub texts: Texts,
+    pub joins: bool,
 }
 
-/// Where a computation is read: in the document, on the event of its
-/// transition where it stands on one; or in the body of an algorithm a call
-/// enters, with the arguments the call hands it, read where the call is.
+impl Gathered {
+    /// Takes the values the exploration names for the data of each event
+    /// from outside, `payloads`, and for each value the deployment supplies,
+    /// `deployed`, in the saved form, and each text one holds at any depth,
+    /// a text the document may hold.
+    pub fn take_named(&mut self, payloads: &[ExploredValues], deployed: &[ExploredValues]) {
+        let read = |named: &ExploredValues| -> Vec<Json> {
+            named
+                .values
+                .iter()
+                .filter_map(|written| serde_json::from_str(written).ok())
+                .collect()
+        };
+        for named in payloads {
+            let values = read(named);
+            values
+                .iter()
+                .for_each(|value| texts_in(value, &mut self.texts));
+            self.outside
+                .entry(named.name.clone())
+                .or_default()
+                .extend(values);
+        }
+        for named in deployed {
+            let values = read(named);
+            values
+                .iter()
+                .for_each(|value| texts_in(value, &mut self.texts));
+            self.given
+                .entry(named.name.clone())
+                .or_default()
+                .extend(values);
+        }
+    }
+}
+
+/// Takes into `texts` each text `value`, in the saved form, holds at any
+/// depth.
+fn texts_in(value: &Json, texts: &mut Texts) {
+    match value {
+        Json::String(text) => {
+            texts.insert(text.clone());
+        }
+        Json::Array(items) => items.iter().for_each(|item| texts_in(item, texts)),
+        Json::Object(fields) => fields.values().for_each(|field| texts_in(field, texts)),
+        Json::Null | Json::Bool(_) | Json::Number(_) => {}
+    }
+}
+
+/// A party of the sessions a machine's model is judged with, as the tables
+/// of the normal forms read it (docs/adr/0214, D6 and the amendment of
+/// 2026-12-09, S20): a member of a product, a family of sessions being one,
+/// or a child a session's model composes. How a refusal names it ("the
+/// member `gate`"); what the build gathered of its document written with
+/// nothing given, and whether that writing gave a model, without which the
+/// party's sends are not known; and each way another party's sends come to
+/// it.
+#[derive(Debug)]
+pub struct Party {
+    pub name: String,
+    pub gathered: Gathered,
+    pub modelled: bool,
+    pub senders: BTreeSet<Sender>,
+}
+
+/// The sends of the party at `party` among the parties that go `to`, each of
+/// whose events comes to the party that holds it among its senders.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Sender {
+    pub party: usize,
+    pub to: SentTo,
+}
+
+/// The parties a machine's model is judged with, every text one of them may
+/// hold, and whether one joins a text that is no literal. A text one holds
+/// may come to another, over a wire, off a journal, in a change of a group or
+/// between a session and its child, so the ids each generates stay apart from
+/// each (docs/adr/0156, D17).
+#[derive(Debug)]
+pub struct Parties {
+    pub parties: Vec<Party>,
+    pub texts: Texts,
+    pub joins: bool,
+}
+
+impl Parties {
+    /// The parties `parties`, with every text each holds: those the build
+    /// knows of its document, and each text a table of a normal form it
+    /// applies answers, read over the parties.
+    pub fn new(parties: Vec<Party>) -> Self {
+        let mut all = Parties {
+            parties,
+            texts: Texts::new(),
+            joins: false,
+        };
+        let mut texts = Texts::new();
+        let mut joins = false;
+        for (at, party) in all.parties.iter().enumerate() {
+            let gathered = &party.gathered;
+            texts.extend(gathered.texts.iter().cloned());
+            joins |= gathered.joins;
+            let mut reader = Reader::new(gathered).within(Among { parties: &all, at });
+            for site in &gathered.sites {
+                // A form whose texts are not known is refused where the
+                // party's module is written; what the others answer is held
+                // all the same.
+                let _ = reader.applied(&site.value, &Scope::document(site.trigger.as_deref()));
+            }
+            texts.extend(written(&reader.tables(), "", false).1);
+        }
+        all.texts = texts;
+        all.joins = joins;
+        all
+    }
+}
+
+/// The parties a machine's model is judged with, and which of them the
+/// document written is.
+#[derive(Debug, Clone, Copy)]
+pub struct Among<'p> {
+    pub(crate) parties: &'p Parties,
+    pub(crate) at: usize,
+}
+
+impl<'p> Among<'p> {
+    /// Each send of a party that gives the party at `to` the event `event`,
+    /// with the place of the party that sends it; or the name of a sender
+    /// whose document has no model, whose sends are not known.
+    fn sends_to(self, to: usize, event: &str) -> Result<Vec<(usize, &'p SentField)>, &'p str> {
+        let parties = &self.parties.parties;
+        let mut sends = Vec::new();
+        let Some(receiver) = parties.get(to) else {
+            return Ok(sends);
+        };
+        for sender in &receiver.senders {
+            let from = &parties[sender.party];
+            if !from.modelled {
+                return Err(from.name.as_str());
+            }
+            sends.extend(
+                from.gathered
+                    .sent
+                    .iter()
+                    .filter(|sent| sent.to == sender.to && sent.event == event)
+                    .map(|sent| (sender.party, sent)),
+            );
+        }
+        Ok(sends)
+    }
+}
+
+/// Where a computation is read: in a document, on the event of its
+/// transition where it stands on one, the document written or the party at
+/// `party` among those it is judged with; or in the body of an algorithm a
+/// call enters, with the arguments the call hands it, read where the call is.
 #[derive(Debug, Clone, Copy)]
 pub enum Scope<'s> {
     Document {
+        party: Option<usize>,
         trigger: Option<&'s str>,
     },
     Algorithm {
@@ -136,11 +323,24 @@ pub enum Scope<'s> {
     },
 }
 
+impl<'s> Scope<'s> {
+    /// In the document written, on the event `trigger`.
+    pub fn document(trigger: Option<&'s str>) -> Self {
+        Scope::Document {
+            party: None,
+            trigger,
+        }
+    }
+}
+
 /// Reads the texts each form is applied to ([`Self::applied`]), each place
-/// of the document read once.
+/// of a document read once: of the document written, and of each party that
+/// sends it an event (docs/adr/0214, D6 and the amendment of 2026-12-09,
+/// S20).
 pub struct Reader<'g> {
     gathered: &'g Gathered,
-    known: BTreeMap<Vec<String>, Texts>,
+    among: Option<Among<'g>>,
+    known: BTreeMap<(Option<usize>, Vec<String>), Texts>,
     /// What is being read, outermost first: a value read again while it is
     /// is written from itself.
     reading: Vec<String>,
@@ -151,9 +351,42 @@ impl<'g> Reader<'g> {
     pub fn new(gathered: &'g Gathered) -> Self {
         Self {
             gathered,
+            among: None,
             known: BTreeMap::new(),
             reading: Vec::new(),
             tables: BTreeMap::new(),
+        }
+    }
+
+    /// The reader of the document written as the party `among` names: the
+    /// data of an event another party sends it is each value the sender's
+    /// sends of it can give, read in the sender's document as its own are.
+    pub fn within(mut self, among: Among<'g>) -> Self {
+        self.among = Some(among);
+        self
+    }
+
+    /// The party at `at` as a scope names it: none for the document
+    /// written, whose places and events are read once whoever reads them.
+    fn party(&self, at: usize) -> Option<usize> {
+        (self.among.map(|among| among.at) != Some(at)).then_some(at)
+    }
+
+    /// What the build gathered of the document of the party `party`: the
+    /// document written where none.
+    fn doc(&self, party: Option<usize>) -> &'g Gathered {
+        match (party, self.among) {
+            (Some(at), Some(among)) => &among.parties.parties[at].gathered,
+            _ => self.gathered,
+        }
+    }
+
+    /// The words a refusal names a place of the document of the party
+    /// `party` by after the place: none for the document written.
+    fn whose(&self, party: Option<usize>) -> String {
+        match (party, self.among) {
+            (Some(at), Some(among)) => format!(" of {}", among.parties.parties[at].name),
+            _ => String::new(),
         }
     }
 
@@ -272,7 +505,7 @@ impl<'g> Reader<'g> {
         fields.reverse();
         match at {
             Computation::Data(id) => match *scope {
-                Scope::Document { .. } => self.place(path(id, fields)),
+                Scope::Document { party, .. } => self.place(party, path(id, fields)),
                 Scope::Algorithm {
                     summary,
                     args,
@@ -326,15 +559,18 @@ impl<'g> Reader<'g> {
         }
     }
 
-    /// Every text the place `path` of the document can hold: each value each
-    /// write of it, or of a record around it, computes, each value the
-    /// exploration names for it, and each value a lift may read into it.
-    fn place(&mut self, path: Vec<String>) -> Result<Texts, String> {
-        if let Some(known) = self.known.get(&path) {
+    /// Every text the place `path` of the document of the party `party` can
+    /// hold: each value each write of it, or of a record around it, computes,
+    /// each value the exploration names for it, and each value a lift may
+    /// read into it.
+    fn place(&mut self, party: Option<usize>, path: Vec<String>) -> Result<Texts, String> {
+        let at = (party, path);
+        if let Some(known) = self.known.get(&at) {
             return Ok(known.clone());
         }
-        let name = format!("`{}`", path.join("."));
-        let gathered = self.gathered;
+        let path = &at.1;
+        let name = format!("`{}`{}", path.join("."), self.whose(party));
+        let gathered = self.doc(party);
         if let Some((_, why)) = gathered
             .untraced
             .iter()
@@ -351,6 +587,7 @@ impl<'g> Reader<'g> {
                 .filter(|write| path.starts_with(&write.path))
             {
                 let scope = Scope::Document {
+                    party,
                     trigger: write.trigger.as_deref(),
                 };
                 let value = projected(&write.value, &path[write.path.len()..]);
@@ -367,41 +604,69 @@ impl<'g> Reader<'g> {
             }
             Ok(texts)
         })?;
-        self.known.insert(path, texts.clone());
+        self.known.insert(at, texts.clone());
         Ok(texts)
     }
 
     /// Every text the field `path` of the data of the event `scope` is read
     /// on can be: the empty text the data of another event a transition on it
     /// reads it as, each value the exploration names for it where it comes
-    /// from outside, and each value a send of the document gives it.
+    /// from outside, each value a send of the document to its own queues
+    /// gives it, and each value a send of another party gives it, read in the
+    /// sender's document (docs/adr/0214, D6 and the amendment of 2026-12-09,
+    /// S20). A party whose document has no model may send it, and its texts
+    /// are then not known.
     fn event(&mut self, scope: &Scope<'_>, path: Vec<String>) -> Result<Texts, String> {
-        let Scope::Document { trigger } = *scope else {
+        let Scope::Document { party, trigger } = *scope else {
             return Err("the data of an event, which no algorithm reads".to_string());
         };
         let Some(event) = trigger else {
             return Ok(Texts::new());
         };
-        let name = format!("the data `{}` of the event `{event}`", path.join("."));
+        let name = format!(
+            "the data `{}` of the event `{event}`{}",
+            path.join("."),
+            self.whose(party)
+        );
         if matches!(event.split('.').next(), Some("done" | "error")) {
             return Err(format!("{name}, which the platform gives"));
         }
-        let gathered = self.gathered;
+        let gathered = self.doc(party);
         if let Some(why) = gathered.foreign.get(event) {
             return Err(format!("{name}, {why}"));
         }
+        let peers = match self.among {
+            Some(among) => among
+                .sends_to(party.unwrap_or(among.at), event)
+                .map_err(|sender| {
+                    format!(
+                        "{name}, which {sender} may send, whose document has no model written \
+                         with nothing given"
+                    )
+                })?,
+            None => Vec::new(),
+        };
+        let peers: Vec<(Option<usize>, &SentField)> = peers
+            .into_iter()
+            .map(|(from, sent)| (self.party(from), sent))
+            .collect();
         let key = format!("the event {name}");
         self.entered(key, &name, |reader| {
             let mut texts = Texts::from([String::new()]);
             for value in gathered.outside.get(event).into_iter().flatten() {
                 named_texts(value, &path, &mut texts)?;
             }
-            for sent in gathered
+            let own = gathered
                 .sent
                 .iter()
-                .filter(|sent| sent.event == event && path.first() == Some(&sent.field))
-            {
+                .filter(|sent| sent.to.here())
+                .map(|sent| (party, sent));
+            for (from, sent) in own.chain(peers) {
+                if sent.event != event || path.first() != Some(&sent.field) {
+                    continue;
+                }
                 let scope = Scope::Document {
+                    party: from,
                     trigger: sent.trigger.as_deref(),
                 };
                 let value = projected(&sent.value, &path[1..]);
@@ -616,7 +881,10 @@ mod tests {
         }
     }
 
-    const DOCUMENT: Scope<'static> = Scope::Document { trigger: None };
+    const DOCUMENT: Scope<'static> = Scope::Document {
+        party: None,
+        trigger: None,
+    };
 
     /// A place holds each text each write of it computes: a literal, either
     /// side of a choice, a field of a record written whole, and a join held
@@ -683,10 +951,12 @@ mod tests {
     }
 
     /// The data of an event is each value the exploration names for it, each
-    /// value a send of the document gives it, and the empty text the data of
-    /// another event is read as; a field of the record read whole is read
-    /// alike. Turns red if a source is left out, or an absent value is read
-    /// as a text.
+    /// value a send of the document to its own queues or a fact it says into
+    /// its journal gives it, and the empty text the data of another event is
+    /// read as; a field of the record read whole is read alike. Turns red if a
+    /// source is left out, an absent value is read as a text, or a send out of
+    /// the session or to an instance of an open machine is read as one the
+    /// session takes (`SentTo::here`).
     #[test]
     fn the_data_of_an_event_is_each_value_named_or_sent() {
         let gathered = Gathered {
@@ -697,17 +967,22 @@ mod tests {
                     serde_json::json!({"text": null}),
                 ],
             )]),
-            sent: vec![Sent {
-                event: "text.given".to_string(),
-                field: "text".to_string(),
-                value: text("s"),
-                trigger: None,
-            }],
+            sent: vec![
+                sent_of("text.given", text("s"), None, SentTo::Here),
+                sent_of("text.given", text("j"), None, SentTo::Journal),
+                sent_of("text.given", text("o"), None, out("#peer")),
+                sent_of(
+                    "text.given",
+                    text("i"),
+                    None,
+                    SentTo::Instance {
+                        machine: "peer".to_string(),
+                    },
+                ),
+            ],
             ..Gathered::default()
         };
-        let on = Scope::Document {
-            trigger: Some("text.given"),
-        };
+        let on = Scope::document(Some("text.given"));
         let mut reader = Reader::new(&gathered);
         let payload = Computation::Payload {
             record: "r".to_string(),
@@ -724,7 +999,7 @@ mod tests {
             .applied(&formed(NormalForm::IsNfc, whole), &on)
             .expect("the data of `text.given`");
         let tables = reader.tables();
-        let expected = texts(&["", "\u{FB01}", "s"]);
+        let expected = texts(&["", "\u{FB01}", "j", "s"]);
         assert_eq!(tables.get(&NormalForm::IsStabilized), Some(&expected));
         assert_eq!(tables.get(&NormalForm::IsNfc), Some(&expected));
         let (module, answers) = written(&tables, "Doc", false);
@@ -802,6 +1077,257 @@ mod tests {
         assert_eq!(
             reader.tables().get(&NormalForm::Nfkc),
             Some(&texts(&["\u{FB01}", "b", "x", "y", "z"]))
+        );
+    }
+
+    /// The party named `name`, of `gathered`, whose document has a model,
+    /// that takes each event the sends `senders` names give.
+    fn party(name: &str, gathered: Gathered, senders: &[Sender]) -> Party {
+        Party {
+            name: name.to_string(),
+            gathered,
+            modelled: true,
+            senders: senders.iter().cloned().collect(),
+        }
+    }
+
+    /// A send of the event `event` whose field `text` is `value`, on the
+    /// event `trigger`, that goes `to`.
+    fn sent_of(event: &str, value: Computation, trigger: Option<&str>, to: SentTo) -> SentField {
+        SentField {
+            event: event.to_string(),
+            field: "text".to_string(),
+            value,
+            trigger: trigger.map(str::to_string),
+            to,
+        }
+    }
+
+    /// Out of the session to `to` by the SCXML Event I/O Processor.
+    fn out(to: &str) -> SentTo {
+        SentTo::Out {
+            to: to.to_string(),
+            via: String::new(),
+        }
+    }
+
+    /// The sends of the party at `party` that go `to`.
+    fn from(party: usize, to: SentTo) -> Sender {
+        Sender { party, to }
+    }
+
+    /// The field `text` of the data of the event a transition takes.
+    fn payload() -> Computation {
+        Computation::Payload {
+            record: "r".to_string(),
+            field: "text".to_string(),
+        }
+    }
+
+    /// The texts `nfkc` of the field `text` of the data of the event
+    /// `event` is applied to, read as the party at `at` of `parties`; or why
+    /// they are not known.
+    fn nfkc_among(parties: &Parties, at: usize, event: &str) -> Result<Texts, String> {
+        let mut reader = Reader::new(&parties.parties[at].gathered).within(Among { parties, at });
+        reader.applied(
+            &formed(NormalForm::Nfkc, payload()),
+            &Scope::document(Some(event)),
+        )?;
+        Ok(reader
+            .tables()
+            .remove(&NormalForm::Nfkc)
+            .unwrap_or_default())
+    }
+
+    /// docs/adr/0214, D6 and docs/adr/0156, D17, amended 2026-12-09: in a
+    /// product, the data of an event another member sends a member is each
+    /// text the sender's sends of it to that member can give, read in the
+    /// sender's document as its own places are, and a text the sender holds
+    /// no finite set of is refused by why; the parties hold every text a
+    /// party holds and each a table answers, and whether one joins. Turns
+    /// red if the sender's sends are not read (`Among::sends_to`), a send to
+    /// another member or to the sender's own queues is read, a sender's
+    /// place is read in the receiver's document (`Reader::doc`), or a
+    /// party's texts are left out of the parties (`Parties::new`).
+    #[test]
+    fn the_data_a_member_sends_another_is_each_text_the_sender_s_sends_give() {
+        let gate = Gathered {
+            writes: vec![
+                written_at(&["t"], text("x"), None),
+                written_at(&["t"], text("y"), Some("go")),
+            ],
+            sent: vec![
+                sent_of(
+                    "keeper.name",
+                    Computation::Join(vec![data("t"), text("!")]),
+                    None,
+                    out("#keeper"),
+                ),
+                sent_of("keeper.name", text("z"), None, out("#other")),
+                sent_of("keeper.name", text("w"), None, SentTo::Here),
+                sent_of(
+                    "keeper.count",
+                    Computation::IntegerText(Box::new(data("n"))),
+                    None,
+                    out("#keeper"),
+                ),
+            ],
+            texts: texts(&["x", "y", "!"]),
+            joins: true,
+            ..Gathered::default()
+        };
+        let keeper = Gathered {
+            writes: vec![written_at(&["t"], text("q"), None)],
+            sites: vec![Site {
+                value: formed(NormalForm::Nfkc, payload()),
+                trigger: Some("keeper.name".to_string()),
+                text: "nfkc(_event.data.text)".to_string(),
+            }],
+            ..Gathered::default()
+        };
+        let parties = Parties::new(vec![
+            party("the member `gate`", gate, &[]),
+            party("the member `keeper`", keeper, &[from(0, out("#keeper"))]),
+        ]);
+        assert_eq!(
+            nfkc_among(&parties, 1, "keeper.name"),
+            Ok(texts(&["", "x!", "y!"]))
+        );
+        assert_eq!(
+            nfkc_among(&parties, 1, "keeper.count"),
+            Err(
+                "`nfkc` of the text of an integer that is no literal, whose texts the build \
+                 holds no finite set of"
+                    .to_string()
+            )
+        );
+        assert!(parties.joins);
+        assert!(
+            ["x", "y", "!", "x!", "y!"]
+                .iter()
+                .all(|text| parties.texts.contains(*text)),
+            "{:?}",
+            parties.texts
+        );
+    }
+
+    /// docs/adr/0214, D5, D6 and the amendment of 2026-12-09, S17 and S20:
+    /// each way a send goes gives the data of its event to the party it
+    /// reaches and to no other: a send to an instance of an open machine and
+    /// a fact said into a journal to the member that holds the instances or
+    /// follows the journal, a change in a causal group to a member of its
+    /// view, a send to `#_<id>` to the child, and one to `#_parent` to the
+    /// parent; and a fact to the session that says it too. Turns red if a
+    /// sender's sends are read whatever way they go (`Among::sends_to`), or
+    /// a fact is not the session's own (`SentTo::here`).
+    #[test]
+    fn each_way_a_send_goes_gives_its_data_to_the_party_it_reaches() {
+        let pool = SentTo::Instance {
+            machine: "pool".to_string(),
+        };
+        let hub = Gathered {
+            sent: vec![
+                sent_of("e", text("inst"), None, pool.clone()),
+                sent_of("e", text("fact"), None, SentTo::Journal),
+                sent_of("e", text("down"), None, out("#_kid")),
+                sent_of("e", text("change"), None, out("#view")),
+                sent_of("e", text("stray"), None, out("#other")),
+            ],
+            ..Gathered::default()
+        };
+        let kid = Gathered {
+            sent: vec![sent_of("e", text("up"), None, out("#_parent"))],
+            ..Gathered::default()
+        };
+        let parties = Parties::new(vec![
+            party("the member `hub`", hub, &[from(2, out("#_parent"))]),
+            party(
+                "the member `pool`",
+                Gathered::default(),
+                &[from(0, pool), from(0, SentTo::Journal)],
+            ),
+            party(
+                "the child `kid` of the member `hub`",
+                kid,
+                &[from(0, out("#_kid"))],
+            ),
+            party(
+                "the member `reader`",
+                Gathered::default(),
+                &[from(0, out("#view"))],
+            ),
+        ]);
+        assert_eq!(nfkc_among(&parties, 0, "e"), Ok(texts(&["", "fact", "up"])));
+        assert_eq!(
+            nfkc_among(&parties, 1, "e"),
+            Ok(texts(&["", "fact", "inst"]))
+        );
+        assert_eq!(nfkc_among(&parties, 2, "e"), Ok(texts(&["", "down"])));
+        assert_eq!(nfkc_among(&parties, 3, "e"), Ok(texts(&["", "change"])));
+    }
+
+    /// docs/adr/0214, D6 and docs/adr/0156, D17, amended 2026-12-09: two
+    /// members each of which sends the other a text made of what the other
+    /// sent it hold no finite set of texts, refused where the reading comes
+    /// back to the event it began at. Turns red if the reading of another
+    /// party's event is not among what is being read (`Reader::entered`), or
+    /// the document written is read under a second name when a party reads
+    /// it (`Reader::party`).
+    #[test]
+    fn texts_two_members_make_of_each_other_s_are_refused_by_why() {
+        let a = Gathered {
+            sent: vec![sent_of("to.b", payload(), Some("to.a"), out("#b"))],
+            ..Gathered::default()
+        };
+        let b = Gathered {
+            sent: vec![sent_of(
+                "to.a",
+                Computation::Join(vec![payload(), text("a")]),
+                Some("to.b"),
+                out("#a"),
+            )],
+            ..Gathered::default()
+        };
+        let parties = Parties::new(vec![
+            party("the member `a`", a, &[from(1, out("#a"))]),
+            party("the member `b`", b, &[from(0, out("#b"))]),
+        ]);
+        assert_eq!(
+            nfkc_among(&parties, 1, "to.b"),
+            Err(
+                "`nfkc` of the data `text` of the event `to.b`, written from a value read from \
+                 itself, whose texts the build holds no finite set of"
+                    .to_string()
+            )
+        );
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: the data of an event a party
+    /// whose document has no model may send is not known, and is refused by
+    /// the event and the party. Turns red if the sends of such a party are
+    /// read as none (`Among::sends_to`).
+    #[test]
+    fn a_sender_whose_document_has_no_model_is_refused_by_name() {
+        let parties = Parties::new(vec![
+            party(
+                "the member `m`",
+                Gathered::default(),
+                &[from(1, out("#_parent"))],
+            ),
+            Party {
+                name: "the child `kid` of the member `m`".to_string(),
+                gathered: Gathered::default(),
+                modelled: false,
+                senders: BTreeSet::new(),
+            },
+        ]);
+        assert_eq!(
+            nfkc_among(&parties, 0, "kid.said"),
+            Err(
+                "`nfkc` of the data `text` of the event `kid.said`, which the child `kid` of the \
+                 member `m` may send, whose document has no model written with nothing given"
+                    .to_string()
+            )
         );
     }
 
@@ -894,10 +1420,7 @@ mod tests {
         };
         let why = |value: Computation, trigger: Option<&str>| {
             Reader::new(&gathered)
-                .applied(
-                    &formed(NormalForm::Nfkc, value),
-                    &Scope::Document { trigger },
-                )
+                .applied(&formed(NormalForm::Nfkc, value), &Scope::document(trigger))
                 .expect_err("texts the build cannot list")
         };
         let payload = || Computation::Payload {

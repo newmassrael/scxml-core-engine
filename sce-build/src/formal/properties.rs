@@ -94,6 +94,7 @@ use super::document_model::{
     CUT_TO_TLC, DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
 use super::static_terms::{self, At, Computation, Printer, Relation};
+use super::text_forms;
 use super::FormalError;
 
 mod children;
@@ -1555,6 +1556,43 @@ struct AsMember<'a> {
     /// reads: the product holds an open machine, or a member reads
     /// `_event.origin` (docs/adr/0214, the amendment of 2026-12-09, S13).
     originated: bool,
+    /// The parties of the product as the tables of the normal forms read
+    /// them, and which of them the machine is, its children after it
+    /// ([`document_model::Options::product`]).
+    product: Option<text_forms::Among<'a>>,
+}
+
+/// The model of the machine `documents` names written with no event from
+/// outside given, and what the build gathered of its document for the
+/// tables of the normal forms (docs/adr/0156, D17, amended 2026-12-09): its
+/// sends are the document's whatever its environment gives it
+/// (docs/adr/0214, D6), and the parties it is judged with read the data of
+/// what it sends them by what it gathers ([`text_forms::Party`]). A send to
+/// a child its `<invoke>`s start stays inside it (docs/adr/0214, the
+/// amendment of 2026-12-09, S20).
+pub(super) fn written_with_nothing_given(
+    documents: &Documents,
+) -> Result<(DocumentModel, text_forms::Gathered), FormalError> {
+    let exploration = &documents.exploration.model;
+    let machine_label = documents.machine.path.display().to_string();
+    let exploration_label = documents.exploration.path.display().to_string();
+    let (model, _, gathered) = document_model::write_gathering(
+        &documents.machine.model,
+        &machine_label,
+        document_model::Options {
+            given: document_model::Given {
+                manifest: &exploration_label,
+                payloads: &[],
+                deployed: &exploration.deployed,
+                sampled: &exploration.sampled,
+                origins: &[],
+                decoded: &exploration.decoded,
+            },
+            children: true,
+            ..document_model::Options::default()
+        },
+    )?;
+    Ok((model, gathered))
 }
 
 /// The module of `documents`' properties as [`write_meeting`] writes it, of
@@ -1576,6 +1614,32 @@ fn write_as(
         .cloned()
         .chain(children::sent_up(&documents.children, None))
         .collect();
+    // docs/adr/0156, D17, amended 2026-12-09: the tables of the normal forms
+    // read the data of an event a child sends the machine in the child's
+    // document, as a member of a product reads its peers'. A machine judged
+    // alone whose model composes children is the first of its parties, its
+    // children after it.
+    let alone_parties;
+    let product = match member.product {
+        Some(product) => Some(product),
+        None if documents.children.is_empty() => None,
+        None => {
+            let (_, mut gathered) = written_with_nothing_given(documents)?;
+            gathered.take_named(&exploration.payloads, &[]);
+            let machine = text_forms::Party {
+                name: format!("the machine `{}`", documents.machine.model.name),
+                gathered,
+                modelled: true,
+                senders: BTreeSet::new(),
+            };
+            alone_parties =
+                text_forms::Parties::new(children::parties(machine, &documents.children, 0));
+            Some(text_forms::Among {
+                parties: &alone_parties,
+                at: 0,
+            })
+        }
+    };
     // The events the exploration lets come from outside are events of the
     // machine's table of names, which `NameMatch` reads them by; the values
     // it names are those the environment gives (docs/adr/0115, D15).
@@ -1588,6 +1652,7 @@ fn write_as(
             wired: &machine_wired,
             originated: member.originated,
             children: true,
+            product,
             given: document_model::Given {
                 manifest: &exploration_label,
                 payloads: &exploration.payloads,
@@ -1639,6 +1704,7 @@ fn write_as(
         &machine,
         &documents.children,
         member.originated,
+        product,
         &mut writer.refusals,
     )?;
 
@@ -7988,6 +8054,33 @@ mod tests {
             config.contains("INVARIANT\n    NoOverflow\n    CopiesNoOverflow\n"),
             "{config}"
         );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 and docs/adr/0156,
+    /// D17, amended 2026-12-09: a machine judged alone whose model composes
+    /// a child normalises the texts the child sends it `#_parent`, read in
+    /// the child's document: `Kid`, and the empty text. Turns red if a
+    /// machine judged alone with children reads no parties (`write_as`),
+    /// the child's send to `#_parent` is not among the machine's senders
+    /// (`children::parties`), or the data of the child's event is refused
+    /// as wired (`WIRED_DATA` given the parties).
+    #[test]
+    fn a_machine_normalises_the_texts_its_child_sends_it() {
+        let documents = read(
+            &fixture("names_parent_properties.scxml"),
+            &fixture("names_parent_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        assert_eq!(documents.children.len(), 1);
+        let written = write(&documents).expect("a module");
+        let model = format!("{}{}", written.machine.text, written.machine.flat);
+        for arm in [
+            "TextFormArg = <<>> -> <<>>",
+            "TextFormArg = <<75, 105, 100>> -> <<75, 105, 100>>",
+        ] {
+            assert!(model.contains(arm), "missing {arm:?} in\n{model}");
+        }
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09, S28: a machine with

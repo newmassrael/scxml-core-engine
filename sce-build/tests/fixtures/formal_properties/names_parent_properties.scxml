@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D16 and docs/adr/0156, D17 (amended 2026-12-09): what the
+     keeper names_parent.scxml promises judged alone: it keeps on keeping
+     (NAMES-2). Its model composes the child it starts, and reads the NFKC of
+     each name the child sends it from a table the build computes over the
+     texts the child's sends can give. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="names_parent_properties">
+  <sce:machine src="names_parent.scxml"/>
+  <sce:guarantee>
+    <sce:always req="NAMES-2" cond="In('keeping')"/>
+  </sce:guarantee>
+</scxml>

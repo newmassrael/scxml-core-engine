@@ -37,6 +37,7 @@ use super::super::document_flat::{DELAYED_CAPACITY, QUEUE_CAPACITY, STARTS};
 use super::super::document_model::{
     self, child_src, tla_string, ChildInvoke, DocumentModel, SEND_TAG,
 };
+use super::super::text_forms::{self, Party, Sender, SentTo};
 use super::super::FormalError;
 use super::{beside, read_statechart, Read, Unread};
 
@@ -227,6 +228,77 @@ fn sent_to_parent(model: &SCXMLModel) -> BTreeSet<String> {
     names
 }
 
+/// The place among the parties a machine is judged with of the child at
+/// `child` among those its model composes, in pre-order after the machine's
+/// own place, `machine`.
+fn party(machine: usize, child: usize) -> usize {
+    machine + 1 + child
+}
+
+/// How many parties a machine whose model composes the children `read` is
+/// with them ([`parties`]): itself and each child.
+pub(super) fn party_count(read: &[ReadChild]) -> usize {
+    party(0, read.len())
+}
+
+/// The parties of a machine and of the children its model composes, as the
+/// tables of the normal forms read them (docs/adr/0156, D17, amended
+/// 2026-12-09): the machine's own, `machine`, at `at` among the parties
+/// it is judged with, then each child `read` holds, in pre-order ([`party`]).
+/// A child takes each event its parent sends `#_<id>`, and a parent each
+/// event a child it starts sends `#_parent` (S20). What the build gathers of
+/// a child's document is of its model written with nothing given, as it is
+/// given nothing from outside (S21); a child whose document has none, or
+/// that invokes itself, sends what no table reads.
+pub(super) fn parties(mut machine: Party, read: &[ReadChild], at: usize) -> Vec<Party> {
+    let mut children: Vec<Party> = Vec::with_capacity(read.len());
+    for (place, child) in read.iter().enumerate() {
+        let parent = child.parent.map_or(at, |parent| party(at, parent));
+        let parent_name = match child.parent {
+            None => machine.name.as_str(),
+            Some(parent) => children[parent].name.as_str(),
+        };
+        let name = format!("the child `{}` of {parent_name}", child.id);
+        let gathered = child.document.as_ref().and_then(|document| {
+            document_model::write_gathering(
+                &document.model,
+                &document.path.display().to_string(),
+                document_model::Options {
+                    children: true,
+                    ..document_model::Options::default()
+                },
+            )
+            .ok()
+        });
+        children.push(Party {
+            name,
+            modelled: gathered.is_some(),
+            gathered: gathered
+                .map(|(_, _, gathered)| gathered)
+                .unwrap_or_default(),
+            senders: BTreeSet::from([Sender {
+                party: parent,
+                to: SentTo::Out {
+                    to: format!("#_{}", child.id),
+                    via: String::new(),
+                },
+            }]),
+        });
+        let up = Sender {
+            party: party(at, place),
+            to: SentTo::Out {
+                to: PARENT_TARGET.to_string(),
+                via: String::new(),
+            },
+        };
+        match child.parent {
+            None => machine.senders.insert(up),
+            Some(parent) => children[parent].senders.insert(up),
+        };
+    }
+    std::iter::once(machine).chain(children).collect()
+}
+
 /// A child the machine's model composes, written: the copy `C<number>` over
 /// the variables `c<number>_...`.
 #[derive(Debug, Clone)]
@@ -244,14 +316,18 @@ pub struct ChildModel {
 
 /// The models of the children `read` holds, the machine's own written as
 /// `machine`, each of the module named after the machine's and its number
-/// and carrying its events' origin as the machine does (`originated`). What
-/// a child does that no copy holds is pushed onto `refusals` by name (S20,
-/// S21); a child whose document refuses its model is pushed there with the
-/// document's own refusals.
+/// and carrying its events' origin as the machine does (`originated`), and
+/// each reading the data of the events of the parties the machine is judged
+/// with as the party [`parties`] places it at after the machine's,
+/// `product` (docs/adr/0156, D17, amended 2026-12-09). What a child does
+/// that no copy holds is pushed onto `refusals` by name (S20, S21); a child
+/// whose document refuses its model is pushed there with the document's own
+/// refusals.
 pub(super) fn write(
     machine: &DocumentModel,
     read: &[ReadChild],
     originated: bool,
+    product: Option<text_forms::Among<'_>>,
     refusals: &mut Vec<String>,
 ) -> Result<Vec<ChildModel>, FormalError> {
     let mut written: Vec<Option<ChildModel>> = Vec::with_capacity(read.len());
@@ -306,6 +382,10 @@ pub(super) fn write(
                     wired: &wired,
                     originated,
                     children: true,
+                    product: product.map(|among| text_forms::Among {
+                        parties: among.parties,
+                        at: party(among.at, at),
+                    }),
                     ..document_model::Options::default()
                 },
             ) {
@@ -1291,7 +1371,7 @@ mod tests {
             document: None,
         }];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
         assert!(written.is_empty(), "{written:?}");
         assert!(
             refusals
@@ -1316,7 +1396,7 @@ mod tests {
         assert_eq!(sent_up(&read, None), ["tick"]);
         assert!(sent_up(&read, Some(0)).is_empty());
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
         assert_eq!(written.len(), 1, "{refusals:#?}");
         let copy = &written[0];
         assert_eq!(
@@ -1360,6 +1440,7 @@ mod tests {
             &machine(),
             &[child("kid", None, &kid(false), "kid.scxml")],
             false,
+            None,
             &mut refusals,
         )
         .expect("written");
@@ -1428,7 +1509,7 @@ mod tests {
             child("grand", Some(0), GRAND, "grand.scxml"),
         ];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
         assert!(refusals.is_empty(), "{refusals:#?}");
         assert_eq!(
             written
@@ -1453,5 +1534,61 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09 and docs/adr/0214, the
+    /// amendment of 2026-12-09, S20: the parties of a machine are its own,
+    /// then each child in pre-order from the machine's place among the
+    /// parties it is judged with, each named after its parent; a child takes
+    /// what its parent sends `#_<id>` and its parent what it sends
+    /// `#_parent`; and a child with no document is held as one whose sends
+    /// are not known. Turns red if a child is placed otherwise (`party`), a
+    /// send between a session and its child is not among the receiver's
+    /// senders, or a child with no document is held as one with a model.
+    #[test]
+    fn the_parties_of_a_machine_hold_each_child_after_it_with_the_sends_between_them() {
+        let read = [
+            child("kid", None, NESTING, "kid.scxml"),
+            ReadChild {
+                id: "grand".to_string(),
+                parent: Some(0),
+                path: PathBuf::from("grand.scxml"),
+                document: None,
+            },
+        ];
+        let machine = Party {
+            name: "the member `m`".to_string(),
+            gathered: text_forms::Gathered::default(),
+            modelled: true,
+            senders: BTreeSet::new(),
+        };
+        let parties = parties(machine, &read, 3);
+        let out = |party: usize, to: &str| Sender {
+            party,
+            to: SentTo::Out {
+                to: to.to_string(),
+                via: String::new(),
+            },
+        };
+        assert_eq!(
+            parties
+                .iter()
+                .map(|party| (party.name.as_str(), party.modelled))
+                .collect::<Vec<_>>(),
+            [
+                ("the member `m`", true),
+                ("the child `kid` of the member `m`", true),
+                (
+                    "the child `grand` of the child `kid` of the member `m`",
+                    false
+                ),
+            ]
+        );
+        assert_eq!(parties[0].senders, BTreeSet::from([out(4, "#_parent")]));
+        assert_eq!(
+            parties[1].senders,
+            BTreeSet::from([out(3, "#_kid"), out(5, "#_parent")])
+        );
+        assert_eq!(parties[2].senders, BTreeSet::from([out(4, "#_grand")]));
     }
 }

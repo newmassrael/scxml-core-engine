@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8: what the deployment names_deploy.yaml promises of its
+     two machines together: the keeper keeps on keeping (NAMES-1). It is
+     judged over the product of the two, which reads the NFKC of each name
+     the gate hands the keeper from a table the build computes over the texts
+     the gate's sends can give (docs/adr/0156, D17, amended 2026-12-09). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="names_properties">
+  <sce:deployment src="names_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="NAMES-1" cond="keeper.In('keeping')"/>
+  </sce:guarantee>
+</scxml>

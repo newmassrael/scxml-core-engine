@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3 and D7: the keeper of names_deploy.yaml, searched with at
+     most one name arriving. Judged alone, the name is an event from outside,
+     `zz`. In the product of names_exploration.scxml the gate is a member and
+     sends the name itself, so the name named here is left out there, and no
+     table of the keeper's reads it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="names_keeper_exploration">
+  <sce:machine src="names_keeper.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="keeper.name">
+      <sce:value>{"text": "zz"}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

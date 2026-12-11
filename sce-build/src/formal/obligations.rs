@@ -759,6 +759,7 @@ pub fn derive_written(
                 given: document_model::Given::default(),
                 originated: false,
                 children: false,
+                product: None,
             },
         )
         .map_err(Unread::Formal)?;

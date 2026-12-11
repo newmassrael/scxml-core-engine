@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S20, and docs/adr/0156, D17
+     (amended 2026-12-09): a keeper that starts the child names_kid.scxml and
+     keeps the NFKC of each name the child sends it (`keeper.name` to
+     `#_parent`). Judged alone, its model composes the child, and the table
+     of `nfkc` is computed over each text the child's sends can give. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_parent" initial="keeping">
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="kept" sce:type="string[352]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="keeping">
+    <invoke id="kid" type="scxml" src="names_kid.scxml"/>
+    <transition event="keeper.name">
+      <assign location="kept" expr="nfkc(_event.data.text)"/>
+    </transition>
+  </state>
+</scxml>

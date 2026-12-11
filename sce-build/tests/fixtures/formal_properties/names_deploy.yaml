@@ -1,0 +1,16 @@
+# docs/adr/0214, D6 and docs/adr/0156, D17 (amended 2026-12-09): a gate that
+# hands on each name it is given, marked, and the keeper it hands it to, which
+# keeps the name's NFKC. What the gate sends `#keeper` goes over the wire this
+# binding declares, so the texts the keeper normalises are those the gate's
+# sends can give, and no name the keeper's own exploration gives it.
+version: "1.0"
+topology:
+  desk:
+    machines:
+      gate:
+        source: names_gate.scxml
+        bindings:
+          "#keeper":
+            transport: local
+      keeper:
+        source: names_keeper.scxml

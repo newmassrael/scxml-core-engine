@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: a gate that hands each name it is given from outside
+     (`name.given`) to the keeper of names_deploy.yaml, marked with `!`, as
+     `keeper.name` to `#keeper`, and says it has handed one on (`named`). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_gate" initial="open">
+  <sce:import kind="event-schema" src="names_given.scxml" as="Given"/>
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="named" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="name.given">
+      <assign location="named" expr="true"/>
+      <send target="#keeper" event="keeper.name">
+        <param name="text" expr="_event.data.text + '!'"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

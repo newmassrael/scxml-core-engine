@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: what the gate of names_deploy.yaml is given from
+     outside, a name of at most 16 bytes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="names_given"
+       sce:event-name="name.given">
+  <datamodel>
+    <data id="text" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

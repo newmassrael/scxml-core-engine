@@ -96,6 +96,7 @@ use crate::formal::document_model::{
     SEND_TAG, TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
 use crate::formal::static_terms::code_points;
+use crate::formal::text_forms::{self, SentTo};
 use crate::formal::FormalError;
 use crate::mesh::deploy::{
     parse_deploy, DeliveryMode, OrderingRequirement, ReceiptMode, SessionKeySource, SessionsConfig,
@@ -1449,34 +1450,17 @@ pub(super) struct Sends {
     /// Whether its document reads `_event.origin` (S13): a model judged
     /// alone carries the origin only then.
     pub(super) reads_origin: bool,
+    /// What the build gathered of its document for the tables of the normal
+    /// forms, which the parties of the product read the data of what it
+    /// sends by (docs/adr/0156, D17, amended 2026-12-09).
+    pub(super) gathered: text_forms::Gathered,
 }
 
 /// What `member` sends out of its session, read from its model written
 /// with no event given: the sends are the document's, whatever its
-/// environment gives it.
+/// environment gives it ([`super::written_with_nothing_given`]).
 pub(super) fn sends_of(member: &Member) -> Result<Sends, FormalError> {
-    let documents = &member.documents;
-    let exploration = &documents.exploration.model;
-    let machine_label = documents.machine.path.display().to_string();
-    let exploration_label = documents.exploration.path.display().to_string();
-    let (model, _) = document_model::write_with_facts(
-        &documents.machine.model,
-        &machine_label,
-        document_model::Options {
-            given: document_model::Given {
-                manifest: &exploration_label,
-                payloads: &[],
-                deployed: &exploration.deployed,
-                sampled: &exploration.sampled,
-                origins: &[],
-                decoded: &exploration.decoded,
-            },
-            // docs/adr/0214, the amendment of 2026-12-09, S20: a send to a
-            // child the member's <invoke>s start stays inside the member.
-            children: true,
-            ..document_model::Options::default()
-        },
-    )?;
+    let (model, gathered) = super::written_with_nothing_given(&member.documents)?;
     let child = |sent: &Sent| {
         sent.via.is_empty()
             && sent
@@ -1494,7 +1478,22 @@ pub(super) fn sends_of(member: &Member) -> Result<Sends, FormalError> {
             .cloned()
             .collect(),
         instances: model.tables.instance_sends,
+        gathered,
     })
+}
+
+/// How a send out of the session a member makes goes, as the parties of the
+/// product read the sends of one by ([`text_forms::Sender`]): a fact said
+/// into its journal, or to the target by the processor as it writes them.
+fn sent_to(sent: &Sent) -> SentTo {
+    if is_fact(sent) {
+        SentTo::Journal
+    } else {
+        SentTo::Out {
+            to: sent.to.clone(),
+            via: sent.via.clone(),
+        }
+    }
 }
 
 /// Whether the members at `from` and at `to` hold the data of `event`,
@@ -1556,6 +1555,11 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut wires: BTreeSet<Wire> = BTreeSet::new();
     let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut wired: Vec<BTreeSet<String>> = vec![BTreeSet::new(); members.len()];
+    // docs/adr/0156, D17, amended 2026-12-09: beside each event that comes
+    // to a member from another, the sends it comes by, each by the member
+    // that makes them and the way they go, which the tables of the normal
+    // forms read the event's data by ([`text_forms::Sender`]).
+    let mut heard: Vec<BTreeSet<(usize, SentTo)>> = vec![BTreeSet::new(); members.len()];
     let mut viewed: BTreeMap<String, Group> = BTreeMap::new();
     for (from, member) in members.iter().enumerate() {
         for sent in sends[from].out.iter().filter(|sent| sent.via.is_empty()) {
@@ -1589,6 +1593,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 continue;
             };
             wired[to].insert(sent.event.clone());
+            heard[to].insert((from, sent_to(sent)));
             if !seen.insert((from, to)) {
                 continue;
             }
@@ -1645,6 +1650,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 continue;
             };
             wired[to].insert(sent.event.clone());
+            heard[to].insert((
+                from,
+                SentTo::Instance {
+                    machine: sent.machine.clone(),
+                },
+            ));
             if !taken.insert(to) {
                 continue;
             }
@@ -1747,6 +1758,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                     .filter(|sent| sent.via.is_empty() && routes.contains(&sent.to))
                 {
                     wired[reader].insert(sent.event.clone());
+                    heard[reader].insert((*author, sent_to(sent)));
                 }
             }
         }
@@ -1780,6 +1792,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             let mut says = false;
             for fact in sends[kept_by].out.iter().filter(|sent| is_fact(sent)) {
                 wired[followed_by].insert(fact.event.clone());
+                heard[followed_by].insert((kept_by, sent_to(fact)));
                 says = true;
             }
             if !says {
@@ -1949,7 +1962,19 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     // peers send it come off their wires, and the facts of a journal it
     // follows off the journal, so its exploration's own naming of them,
     // which stands for the peers where it is judged alone, is left out.
-    let mut written = Vec::with_capacity(members.len());
+    //
+    // docs/adr/0156, D17, amended 2026-12-09: the tables of the normal forms
+    // read the data of an event one session of the product sends another in
+    // the sender's document, over the parties of the product: each member,
+    // then each child its model composes (`children::parties`).
+    let mut first_party = Vec::with_capacity(members.len());
+    let mut count = 0;
+    for member in members {
+        first_party.push(count);
+        count += super::children::party_count(&member.documents.children);
+    }
+    let mut alones = Vec::with_capacity(members.len());
+    let mut parties = Vec::with_capacity(count);
     for (at, member) in members.iter().enumerate() {
         // An event an observed stream the member follows gives as well stays
         // its environment's too: no member is the stream.
@@ -1958,6 +1983,33 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         let explored = &mut alone.exploration.model;
         explored.outside.retain(|event| !off(event));
         explored.payloads.retain(|given| !off(&given.name));
+        // The member's own sends were read with no event from outside given
+        // (`sends_of`); the data of the events its environment gives it in
+        // the product are the values its exploration names.
+        let mut gathered = std::mem::take(&mut sends[at].gathered);
+        gathered.take_named(&explored.payloads, &[]);
+        let machine = text_forms::Party {
+            name: format!("the member `{}`", member.name),
+            gathered,
+            modelled: true,
+            senders: heard[at]
+                .iter()
+                .map(|(from, to)| text_forms::Sender {
+                    party: first_party[*from],
+                    to: to.clone(),
+                })
+                .collect(),
+        };
+        parties.extend(super::children::parties(
+            machine,
+            &member.documents.children,
+            first_party[at],
+        ));
+        alones.push(alone);
+    }
+    let parties = text_forms::Parties::new(parties);
+    let mut written = Vec::with_capacity(members.len());
+    for (at, (member, alone)) in members.iter().zip(alones).enumerate() {
         let module = format!("{}Member{}", alone.machine.model.name, at + 1);
         let names: Vec<String> = wired[at].iter().cloned().collect();
         let module_written = write_as(
@@ -1967,6 +2019,10 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 module: Some(&module),
                 wired: &names,
                 originated,
+                product: Some(text_forms::Among {
+                    parties: &parties,
+                    at: first_party[at],
+                }),
             },
         )?;
         // docs/adr/0214, the amendment of 2026-12-09: an event a link the
@@ -5181,6 +5237,40 @@ mod tests {
         };
         assert_ne!(model_of(&double, 2), model_of(&product, 2));
         assert_eq!(model_of(&double, 0), model_of(&product, 0));
+    }
+
+    /// docs/adr/0214, D6 and docs/adr/0156, D17, amended 2026-12-09: in the
+    /// product, the texts a member normalises from the data of an event
+    /// another member sends it are those the sender's sends can give, read
+    /// in the sender's document: the gate's `_event.data.text + '!'` over
+    /// the names its own exploration gives it, and the empty text. The name
+    /// the keeper's exploration gives it judged alone comes off the wire in
+    /// the product, and no table reads it. Turns red if the data of a wired
+    /// event is refused (`WIRED_DATA` given the parties), the sends that
+    /// come to the keeper are not among its senders (`heard`), the sender's
+    /// place or event is read in the receiver's document, or the names left
+    /// out of a member's exploration are read (`Gathered::take_named`).
+    #[test]
+    fn a_member_normalises_the_texts_another_member_sends_it() {
+        let product = write(&deployed(
+            "names_properties.scxml",
+            "names_exploration.scxml",
+        ))
+        .expect("a product");
+        let keeper = &product.members[1].written.machine;
+        let model = format!("{}{}", keeper.text, keeper.flat);
+        for arm in [
+            "TextFormArg = <<>> -> <<>>",
+            "TextFormArg = <<33>> -> <<33>>",
+            "TextFormArg = <<97, 33>> -> <<97, 33>>",
+            "TextFormArg = <<64257, 33>> -> <<102, 105, 33>>",
+        ] {
+            assert!(model.contains(arm), "missing {arm:?} in\n{model}");
+        }
+        assert!(
+            !model.contains("<<122, 122>>"),
+            "the keeper's own name is read in\n{model}"
+        );
     }
 
     /// docs/adr/0214, D8: an `<sce:always>` of a deployment is an invariant

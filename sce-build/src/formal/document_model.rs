@@ -73,7 +73,7 @@ use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
     Untranslated, INSTANT_DATA,
 };
-use super::text_forms::{self, Gathered, Sent, Site, Written};
+use super::text_forms::{self, Gathered, SentField, SentTo, Site, Written};
 use super::FormalError;
 
 mod seam_calls;
@@ -306,6 +306,16 @@ pub struct Options<'a> {
     /// child. Every other model refuses such an `<invoke>`, as one of one
     /// session.
     pub children: bool,
+    /// The parties the document's machine is judged with, as the tables of
+    /// the normal forms read them, and which of them it is (docs/adr/0156,
+    /// D17, amended 2026-12-09): the members of its product and the children
+    /// a member's model composes (docs/adr/0214, D6 and the amendment of
+    /// 2026-12-09, S20). The data of an event another party sends it is each
+    /// text the sender's sends can give, and the ids it generates stay apart
+    /// from every text a party holds. None where no other party's document is
+    /// read, the data of whose events from `wired` holds texts no table
+    /// reads.
+    pub product: Option<text_forms::Among<'a>>,
 }
 
 /// The values an exploration names for what the environment gives
@@ -965,6 +975,18 @@ pub(super) fn write_with_facts(
     document: &str,
     options: Options<'_>,
 ) -> Result<(DocumentModel, Facts), FormalError> {
+    write_gathering(model, document, options).map(|(written, facts, _)| (written, facts))
+}
+
+/// [`write_with_facts`], and what the build gathered of the document for
+/// the tables of the normal forms ([`text_forms::Gathered`]), which the
+/// parties a machine is judged with read the data of an event the document
+/// sends another by ([`text_forms::Parties`]).
+pub(super) fn write_gathering(
+    model: &SCXMLModel,
+    document: &str,
+    options: Options<'_>,
+) -> Result<(DocumentModel, Facts, Gathered), FormalError> {
     let refused = |refusals: Vec<Refusal>| FormalError::NoTranslation {
         document: document.to_string(),
         refusals: refusals.iter().map(Refusal::to_string).collect(),
@@ -990,6 +1012,7 @@ pub(super) fn write_with_facts(
     writer.values.carriage = writer.carriage;
     writer.values.reads_origin = writer.reads_origin;
     writer.composes = options.children;
+    writer.product = options.product;
     writer.read_algorithms(document);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
@@ -1001,7 +1024,11 @@ pub(super) fn write_with_facts(
     for name in options.wired {
         writer.named_event("the events a member of the product sends", name);
         writer.environment.insert(name.to_string());
-        writer.forms.foreign.insert(name.to_string(), WIRED_DATA);
+        // docs/adr/0156, D17, amended 2026-12-09: where the parties are read
+        // the tables read what the sender's sends of it give.
+        if options.product.is_none() {
+            writer.forms.foreign.insert(name.to_string(), WIRED_DATA);
+        }
     }
     for named in options.given.origins {
         let at = named
@@ -1053,6 +1080,9 @@ pub(super) fn write_with_facts(
     }
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
+        let mut gathered = std::mem::take(&mut writer.forms);
+        gathered.texts.extend(std::mem::take(&mut writer.texts));
+        gathered.joins |= writer.joins;
         Ok((
             DocumentModel {
                 module: module.to_string(),
@@ -1063,6 +1093,7 @@ pub(super) fn write_with_facts(
                 tables: std::mem::take(&mut writer.values),
             },
             facts,
+            gathered,
         ))
     } else {
         Err(refused(writer.refusals))
@@ -3977,8 +4008,9 @@ const ID_PREFIX: &str = "_sce_";
 /// ([`Writer::text_forms`]).
 const TEXT_FORMS_PLACE: &str = "the texts a normal form is applied to";
 
-/// Why the texts of the data of an event a member of the product sends are
-/// not known: the member computes them ([`text_forms`]).
+/// Why the texts of the data of an event another session sends are not
+/// known where no document of the sender is read; where the parties are,
+/// they are read from the sender's sends ([`text_forms::Parties`]).
 const WIRED_DATA: &str = "which a member of the product sends";
 
 /// What every id the machine generates for a send of a document whose
@@ -4440,6 +4472,8 @@ struct Writer<'m> {
     /// What the tables of the normal forms the document applies are read
     /// from, gathered as the document is translated ([`Self::text_forms`]).
     forms: Gathered,
+    /// The parties the machine is judged with ([`Options::product`]).
+    product: Option<text_forms::Among<'m>>,
 }
 
 impl<'m> Writer<'m> {
@@ -4491,6 +4525,7 @@ impl<'m> Writer<'m> {
             sends_child: false,
             sends_own_now: false,
             forms: Gathered::default(),
+            product: None,
         }
     }
 
@@ -8121,33 +8156,30 @@ impl<'m> Writer<'m> {
     /// is written. Every text a table answers is a text the machine may hold,
     /// which no id it generates may begin as ([`id_prefix`]).
     fn text_forms(&mut self, typed: bool) -> String {
+        // What the parties a machine is judged with read of the document is
+        // gathered whether or not the document applies a form itself
+        // ([`write_gathering`]).
+        self.forms.untraced = self.untraced_places();
+        let given = self.given;
+        self.forms.take_named(given.payloads, given.deployed);
+        // docs/adr/0156, D17, amended 2026-12-09: a text another party holds
+        // may come to the machine, so the ids it generates stay apart from
+        // each.
+        if let Some(product) = self.product {
+            self.texts.extend(product.parties.texts.iter().cloned());
+            self.joins |= product.parties.joins;
+        }
         if self.forms.sites.is_empty() {
             return String::new();
-        }
-        self.forms.untraced = self.untraced_places();
-        let read = |written: &String| serde_json::from_str::<serde_json::Value>(written).ok();
-        let given = self.given;
-        for named in given.payloads {
-            self.forms
-                .outside
-                .entry(named.name.clone())
-                .or_default()
-                .extend(named.values.iter().filter_map(read));
-        }
-        for named in given.deployed {
-            self.forms
-                .given
-                .entry(named.name.clone())
-                .or_default()
-                .extend(named.values.iter().filter_map(read));
         }
         let mut refused: BTreeSet<(String, String)> = BTreeSet::new();
         let tables = {
             let mut reader = text_forms::Reader::new(&self.forms);
+            if let Some(product) = self.product {
+                reader = reader.within(product);
+            }
             for site in &self.forms.sites {
-                let scope = text_forms::Scope::Document {
-                    trigger: site.trigger.as_deref(),
-                };
+                let scope = text_forms::Scope::document(site.trigger.as_deref());
                 if let Err(why) = reader.applied(&site.value, &scope) {
                     refused.insert((site.text.clone(), why));
                 }
@@ -9723,6 +9755,24 @@ impl<'m> Writer<'m> {
         let (action, trigger, d) = (making.action, making.trigger, making.d);
         self.named_event(place, name);
         let tag = tla_string(&event_tag(name));
+        // Where the send takes its event, which the parties a machine is
+        // judged with read the data a session sends another by
+        // ([`text_forms::Sender`]).
+        let sent_to = match destination {
+            Destination::Own | Destination::Internal => SentTo::Here,
+            Destination::Journal => SentTo::Journal,
+            Destination::Out(target) => SentTo::Out {
+                to: target.to_string(),
+                via: String::new(),
+            },
+            Destination::Served { to, via } => SentTo::Out {
+                to: to.to_string(),
+                via: via.to_string(),
+            },
+            Destination::Instance { machine, .. } => SentTo::Instance {
+                machine: machine.to_string(),
+            },
+        };
         // docs/adr/0214, D2: a `<content>` that names a record a place holds
         // carries each field of it as the pair of its name, read from the
         // place, as every lane's send does ([`Action::payload_pairs`]); any
@@ -9808,11 +9858,12 @@ impl<'m> Writer<'m> {
                     };
                     match fitted(held, &got) {
                         Some(value) => {
-                            self.forms.sent.push(Sent {
+                            self.forms.sent.push(SentField {
                                 event: name.to_string(),
                                 field: field.clone(),
                                 value: value.clone(),
                                 trigger: trigger.map(str::to_string),
+                                to: sent_to.clone(),
                             });
                             values.push((field.clone(), value));
                         }

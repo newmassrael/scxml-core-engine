@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the keeper names_parent.scxml searched with nothing
+     from outside: each name it keeps comes from the child it starts. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="names_parent_exploration">
+  <sce:machine src="names_parent.scxml"/>
+</scxml>
