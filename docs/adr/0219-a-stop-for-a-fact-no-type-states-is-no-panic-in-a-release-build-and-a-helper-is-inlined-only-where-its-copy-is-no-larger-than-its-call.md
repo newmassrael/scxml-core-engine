@@ -5,11 +5,17 @@
   only where the copy is no larger than the call. The construction is the textbook one where one exists, decided
   without asking; where none exists the reason is recorded, with the alternatives.)
 - Date: 2026-12-10
+- Amended (2026-12-11, on the same consumer's request): no attribute forces a proven read out of line; whether it is
+  a call is the build's optimization level's to decide (D4 as amended). The generated Rust compares an index with a
+  length in `usize`, so the read's test is the guard's and the optimizer removes it where it copies the read (D7).
+  The probe holds that the algorithm it builds reaches no stop (D5 as amended).
 - Scope: `backends/rust/forge-runtime/src/stop.rs` (new: the one stop), `algorithm.rs` (`proven`), `bounded.rs`
   (`CountedEntries`, the write of a walked run), `law.rs`, `codec.rs` (`Measured::write_into`, the slot a list
   gives up); the hint the Rust templates of an algorithm, a transform and a condition print
   (`tools/codegen/templates/forge/rust/`, `sce-build/src/forge/generator.rs`, `expr::operation_count`); the
-  `nostd-mcu` gate's codec probe (`scripts/codec_frame_probe.sh`, `backends/rust/probes/nostd-codec-frame`).
+  Rust spelling of a comparison of an index with a length (`sce-build/src/forge/expr.rs`, `types.rs`,
+  `algorithm_reads.rs`, D7); the `nostd-mcu` gate's codec probe (`scripts/codec_frame_probe.sh`,
+  `backends/rust/probes/nostd-codec-frame`).
 - Related: SCE_FORGE.md §3.4.1 (the integer contract and the interval analysis whose proofs a body reads) and
   §4.12 (the proven append), docs/adr/0061 §3 (an accessor is a read of a value), docs/adr/0065 (a total encode
   returns its sink's error), docs/adr/0110 D1 (`SCE_UNREACHED`: C stops with a trap and calls no library),
@@ -49,8 +55,8 @@ earlier `return` where the two lengths differ. No comparison at the read exists 
 there is the very test this ADR is about. So no construction removes the branch for every proof the analysis makes,
 and what can be built is a branch that holds no panic.
 
-Where the guard is in the same function as the read, the optimizer sees both and removes the test. Elsewhere the
-test is the read's one check, and its failing side is the stop of D2.
+Where the guard is in the same function as the read and is the comparison the read's test makes (D7), the optimizer
+sees both and removes the test. Elsewhere the test is the read's one check, and its failing side is the stop of D2.
 
 Rejected:
 
@@ -132,10 +138,16 @@ The principle is the consumer's: a body no larger than the call it replaces is i
 
 In the runtime:
 
-- The proven read is a test, a load and a call of the stop: larger than a call. `proven::at` and `proven::at_ref`
-  are thin `#[inline(always)]` entries that take the index to a `usize` and call an out-of-line read,
-  `value_at::<T>` and `element_at::<T>`. That makes one body for each element type, generic over nothing else. An
-  index no `usize` holds becomes `usize::MAX`, at which no slice holds an element.
+- The proven read is a test, a load and a call of the stop where its test stays, and a load alone where the optimizer
+  removes the test (D7). `proven::at` and `proven::at_ref` are thin `#[inline(always)]` entries that take the index
+  to a `usize` and call `value_at::<T>` and `element_at::<T>`, one body for each element type, generic over nothing
+  else. The two carry `#[inline]`, a hint and no more: whether a read is copied or called is the build's optimization
+  level's to decide, as for any small function. An index no `usize` holds becomes `usize::MAX`, at which no slice
+  holds an element.
+- As first decided the two were `#[inline(never)]`, a call at every read. That kept the guard of a loop in the
+  caller and the read's test in the callee, where no optimizer sees both, so the test was never removed and a loop
+  paid a call, a test and a branch for each element. Amended 2026-12-11: the attribute is gone, and under the guard
+  D7 writes a copied read is one load.
 - The proven arithmetic is one instruction. `proven::appended` is a test and a call of the cold stop. Both stay
   `#[inline(always)]`.
 
@@ -164,8 +176,9 @@ How a case is judged on the target, which is what the proxy above stands for:
    or `call` (x86-64) and its argument moves.
 4. A helper is outlined where the bytes of its copies, summed, are more than as many call sequences.
 
-The probe of D5 holds the runtime's half of this to the image it builds: its algorithm root reaches
-`proven::value_at` as a call, so the proven read is one body and not a copy at each read.
+The probe of D5 holds the runtime's half of this to the image it builds: its algorithm root reaches no stop, so
+every proven read of that root lost its test (D7). Whether a read is copied is not held; that is the optimization
+level's.
 
 ### D5. The `nostd-mcu` gate refuses a panic reachable from the generated code
 
@@ -176,7 +189,11 @@ The probe of D5 holds the runtime's half of this to the image it builds: its alg
   the walked encode, the gated list's writes and the two owned projections.
 - It stages the `algorithm_bytes_equal` golden, whose loop reads two proven indexes, as a new root, and refuses a
   panic reachable from it too.
-- It requires that root to reach `proven::value_at`.
+- It refuses a call of the runtime's stop (`sce_forge_runtime::stop::`) reachable from that root: the call a proven
+  read's bounds test makes where the test stays (D7). As first decided it required the root to reach
+  `proven::value_at` as a call (D4); amended 2026-12-11. A second control,
+  `sce_codec_frame_control_proven_read`, reads a slice by `proven::at` at an index nothing in the call bounds and
+  must be read as a call of the stop, so a root read as clear proves something.
 
 The control the script already had, an unchecked slice index that must be read as a call of the bounds-check panic,
 keeps showing that the reading finds a panic where there is one. The probe is a staticlib of its own, so the property
@@ -197,6 +214,65 @@ broken proof is the language's own, and none adds a mechanism the program would 
 | Python | `IndexError`. | As Kotlin. |
 | Swift | The checked subscript: a trap. | As Kotlin. |
 
+### D7. Rust compares an index with a length in `usize`, so the read's test is the guard's
+
+The read's test is `xs.get(i)`, `i <u xs.len()` in `usize`. The guard as first written narrowed the length to the
+index's type, `i < xs.len() as u32`. On a 32-bit target the two are one comparison; on a 64-bit one the narrowed
+length is another value, and no optimizer can read the one test from the other. So the generated Rust writes the
+guard in the read's own terms, and the test becomes redundant wherever the optimizer sees both.
+
+What is proven, and by whom:
+
+- The generator proves each index read in range: the interval analysis of SCE_FORGE.md §3.4.1, whose proof the
+  read's `proven::` spelling stands on. Nothing here changes it. A broken proof still stops (D2) and never reads past
+  the end.
+- rustc proves the read's test redundant where a comparison it can match dominates the read, and only there:
+  - the same comparison on the same values: `(i as usize) < xs.len()` guards `xs.get(i as usize)`, and the
+    dominated test folds (global value numbering, early common-subexpression elimination);
+  - a comparison on another length that an earlier exit made equal: `a.len() != b.len()` returns, so `b.len()` is
+    `a.len()` past it, and `(i as usize) < a.len()` guards `b.get(i as usize)` (equality propagation);
+  - a bound checked before the loop: `e as usize > k.len()` returns, then `(i as usize) < e as usize` guards
+    `k.get(i as usize)` (constraint elimination).
+  Where it proves none, the test and its cold stop stay: correct and larger. The probe (D5) holds the property on the
+  golden it builds, at the bare-metal release profile.
+
+The shapes written in `usize`, on the Rust backend only:
+
+1. A comparison, `<`, `<=`, `>`, `>=`, `===` or `!==`, whose operands are judged in an unsigned integer type of at
+   most 32 bits and one side of which is `len(s)` of a sequence (a byte string, a text, a list or a buffer of one).
+   The length is `s.len()`, an integer literal its digits, and any other side its value at the operands' type
+   widened `as usize`. The widening is exact: a `usize` holds every value of a 32-bit type on every target the
+   generated Rust is built for, which the runtime asserts where it compiles (`usize::BITS >= u32::BITS`), and the
+   length is never narrowed.
+2. A local that holds the length of a parameter: `<sce:var name="n" type="uint32" init="len(k)"/>`, where `k` is a
+   text, byte string or list parameter that is not `inout` (a read-only view, whose length nothing in the body
+   changes), `n` is a `uint32` (which holds every length, SCE_FORGE.md §3.4.1, so the local is the length and no
+   narrowing of it), and no statement writes `n` (a name is declared once in a body). A comparison of shape 1's
+   type with `n` whole as a side is written against `k.len()`, as shape 1 writes it: the same value. A local that is
+   then read nowhere else is said to be unread on purpose (`let _ = &n;`), as any unread local is.
+
+Left as they are:
+
+- A 64-bit unsigned index is compared in `u64` (`i < xs.len() as u64`), which holds every length on every target,
+  so the comparison is exact; on a 64-bit target the conversion is no instruction.
+- A signed index keeps the length converted to its type (`i < xs.len() as i32`): a negative index has no `usize`,
+  and the read converts it with `try_into`, whose test the optimizer removes only where it proves the index at least
+  0.
+- Two lengths compared, `a.len() != b.len()`, are already in `usize`.
+- A local that holds the length of another local, of a field, of an `inout` parameter, or is declared another type
+  or written again, is read as the local.
+- Every other backend. C11 and C++ read unchecked (D6); the compilers of Go, Kotlin, Swift and Python remove their
+  own tests or keep them, and the spelling of their comparisons is not this decision's.
+
+Rejected:
+
+- Narrowing the read's index to the guard's terms instead (`proven::at` taking a `u32` and comparing with
+  `xs.len() as u32`): it would make the read's test wrong for a slice past `u32::MAX` on a 64-bit host, which the
+  runtime cannot rule out from the slice alone.
+- A branded or unchecked read under the guard: D1's reasons hold.
+- Leaving the read out of line and letting a later link-time pass see the guard: no pass reads a test inside a callee
+  as redundant with a comparison in its caller.
+
 ## Consequences
 
 - A build with debug assertions keeps each stop's panic and its message, so the runtime's tests that ask for a stop
@@ -204,8 +280,13 @@ broken proof is the language's own, and none adds a mechanism the program would 
   A broken proof there halts (no `std`) or aborts (`std`) rather than run the image's panic handler.
 - A halt cannot be observed by a test in the same process. The release half of the property is held by the probe
   (D5), on the object a consumer links.
-- A proven read is one call in a release image. A hot loop pays a call for each element, which is the trade the
-  size rule makes.
+- A proven read under a guard D7 writes is one load where the release build copies it, and one call of its body
+  for its element type where it does not. A read whose guard the optimizer cannot match keeps its test and the cold
+  stop.
+- Amended 2026-12-11: every committed tree whose Rust compares an unsigned index with a length is regenerated, the
+  comparison spelled in `usize` (the algorithm goldens `algorithm_bytes_equal` and `algorithm_cobs_encode`, the
+  mesh library's `causal_cut` and `dedup_admit`). No size budget in this repository holds the change; the size of the
+  probe's algorithm root (`nm --print-size`) and a consumer's census of its copies are where it is measured.
 - Five algorithm goldens lose their `#[inline]`: `algorithm_bytes_equal`, `algorithm_checked_arith`,
   `algorithm_crc16`, `algorithm_crc16_table` and the body of `algorithm_cobs_encode`. So does every committed
   tree's algorithm whose body is larger than one short expression. The trees are generated output and are
