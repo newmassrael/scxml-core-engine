@@ -5256,20 +5256,100 @@ mod tests {
             "names_exploration.scxml",
         ))
         .expect("a product");
+        assert_keeper_normalises(&product, '!');
+    }
+
+    /// Turns red unless the keeper of a fixture of names, the member at 1 of
+    /// `product`, normalises each text its sender's sends can give, the name
+    /// its sender is given (`a`, U+FB01, or none) with `mark` after it, and
+    /// reads no name its own exploration gives it (`zz`).
+    fn assert_keeper_normalises(product: &Product, mark: char) {
         let keeper = &product.members[1].written.machine;
         let model = format!("{}{}", keeper.text, keeper.flat);
+        let mark = u32::from(mark);
         for arm in [
-            "TextFormArg = <<>> -> <<>>",
-            "TextFormArg = <<33>> -> <<33>>",
-            "TextFormArg = <<97, 33>> -> <<97, 33>>",
-            "TextFormArg = <<64257, 33>> -> <<102, 105, 33>>",
+            "TextFormArg = <<>> -> <<>>".to_string(),
+            format!("TextFormArg = <<{mark}>> -> <<{mark}>>"),
+            format!("TextFormArg = <<97, {mark}>> -> <<97, {mark}>>"),
+            format!("TextFormArg = <<64257, {mark}>> -> <<102, 105, {mark}>>"),
         ] {
-            assert!(model.contains(arm), "missing {arm:?} in\n{model}");
+            assert!(model.contains(&arm), "missing {arm:?} in\n{model}");
         }
         assert!(
             !model.contains("<<122, 122>>"),
             "the keeper's own name is read in\n{model}"
         );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S18 and docs/adr/0156,
+    /// D17, amended 2026-12-09: a member a product holds as an open machine
+    /// normalises the texts another member sends an instance of it, read in
+    /// the sender's document, as it does those a wire to its name brings: the
+    /// gate of the fixture of names sending `mesh://keeper/1` where it sent
+    /// `#keeper`. Turns red if a send to an instance is not among the
+    /// receiver's senders (`heard` in the loop over `Sends::instances`), or
+    /// the sender's sends are read by another way than the one they go
+    /// (`SentTo::Instance`).
+    #[test]
+    fn a_member_normalises_the_texts_another_sends_an_instance_of_it() {
+        let mut documents = deployed("names_properties.scxml", "names_exploration.scxml");
+        documents.members[1].family = Some(Family {
+            sessions: 1,
+            keyed: Keyed::Opened,
+            max_instances: Some(1),
+        });
+        let gate = &mut documents.members[0].documents.machine.model;
+        // The parser names error.communication among the events of a
+        // document that computes a target.
+        gate.events.insert(ERROR_COMMUNICATION.to_string());
+        let send = gate
+            .states
+            .get_mut("open")
+            .expect("the state open")
+            .transitions[0]
+            .actions
+            .iter_mut()
+            .find(|action| action.event == "keeper.name")
+            .expect("the gate's send");
+        send.target.clear();
+        send.targetexpr = "'mesh://keeper/1'".to_string();
+        send.targets = vec!["mesh://keeper/{instance}".to_string()];
+        let product = write(&documents).expect("a product");
+        assert_eq!(product.sessions, ["gate", "keeper[1]"]);
+        assert_keeper_normalises(&product, '!');
+    }
+
+    /// docs/adr/0214, D6 and docs/adr/0156, D17, amended 2026-12-09: a member
+    /// of a causal group's view normalises the texts of each change another
+    /// member makes in the group, read in the maker's document: the crier's
+    /// `_event.data.text + '?'`. Turns red if a change is not among the
+    /// reader's senders (`heard` in the loop over the groups' readers), or
+    /// is read as a send to another route than the one the maker wrote.
+    #[test]
+    fn a_member_normalises_the_texts_of_the_changes_another_makes_in_its_group() {
+        let product = write(&deployed(
+            "names_group_properties.scxml",
+            "names_group_exploration.scxml",
+        ))
+        .expect("a product");
+        assert_keeper_normalises(&product, '?');
+    }
+
+    /// docs/adr/0214, D5 and docs/adr/0156, D17, amended 2026-12-09: a member
+    /// that follows another's journal normalises the texts of each fact the
+    /// other says into it, read in the teller's document: its
+    /// `_event.data.text + '.'`. Turns red if a fact is not among the
+    /// follower's senders (`heard` in the loop over the journals), or is
+    /// read as a send to a wire (`sent_to`'s arm of a fact,
+    /// `SentTo::Journal`).
+    #[test]
+    fn a_member_normalises_the_texts_of_the_facts_of_a_journal_it_follows() {
+        let product = write(&deployed(
+            "names_journal_properties.scxml",
+            "names_journal_exploration.scxml",
+        ))
+        .expect("a product");
+        assert_keeper_normalises(&product, '.');
     }
 
     /// docs/adr/0214, D8: an `<sce:always>` of a deployment is an invariant

@@ -1,0 +1,18 @@
+# docs/adr/0214, D5 and docs/adr/0156, D17 (amended 2026-12-09): a teller
+# that says each name it is given, marked, into its journal, and the keeper of
+# names_keeper.scxml, which follows the journal and keeps the name's NFKC.
+# What the teller says comes to the keeper off the journal, so the texts the
+# keeper normalises are those the teller's facts can give, and no name the
+# keeper's own exploration gives it. Each is a pool of one session.
+version: "1.0"
+topology:
+  desk:
+    machines:
+      teller:
+        source: names_teller.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        journal: true
+      keeper:
+        source: names_keeper.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        follows: [teller]

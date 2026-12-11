@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5: a teller that says each name it is given from outside
+     (`name.given`), marked with `.`, into its journal as the fact
+     `keeper.name`, and says it has told one (`told`). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_teller" initial="open">
+  <sce:import kind="event-schema" src="names_given.scxml" as="Given"/>
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="told" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="name.given">
+      <assign location="told" expr="true"/>
+      <send type="sce:journal" event="keeper.name">
+        <param name="text" expr="_event.data.text + '.'"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

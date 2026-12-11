@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0214, D3 and D7: the keeper of names_deploy.yaml, searched with at
      most one name arriving. Judged alone, the name is an event from outside,
-     `zz`. In the product of names_exploration.scxml the gate is a member and
-     sends the name itself, so the name named here is left out there, and no
-     table of the keeper's reads it. -->
+     `zz`. In each product it is a member of (names_exploration.scxml,
+     names_group_exploration.scxml, names_journal_exploration.scxml) another
+     member sends the name itself, by a wire, a causal group or a journal, so
+     the name named here is left out there, and no table of the keeper's
+     reads it. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="exploration" name="names_keeper_exploration">

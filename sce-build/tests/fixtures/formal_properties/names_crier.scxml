@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: a crier that hands each name it is given from outside
+     (`name.given`), marked with `?`, as the change `keeper.name` in the
+     causal group of names_group_deploy.yaml (`#names`), and says it has
+     handed one on (`cried`). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_crier" initial="open">
+  <sce:import kind="event-schema" src="names_given.scxml" as="Given"/>
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="cried" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="name.given">
+      <assign location="cried" expr="true"/>
+      <send target="#names" event="keeper.name">
+        <param name="text" expr="_event.data.text + '?'"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

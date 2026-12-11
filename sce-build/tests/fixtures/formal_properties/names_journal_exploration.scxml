@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D7: the product of the two machines of
+     names_journal_deploy.yaml, each named as the deployment names it, with
+     the exploration it is judged alone with; the journal holds one entry at
+     most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="names_journal_exploration">
+  <sce:deployment src="names_journal_deploy.yaml"/>
+  <sce:member machine="teller" exploration="names_teller_exploration.scxml"/>
+  <sce:member machine="keeper" exploration="names_keeper_exploration.scxml"/>
+  <sce:journal most="1"/>
+</scxml>

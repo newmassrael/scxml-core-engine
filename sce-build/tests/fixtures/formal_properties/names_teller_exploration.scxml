@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3 and D7: the teller of names_journal_deploy.yaml,
+     searched with at most one name arriving from outside: `a`, or the
+     ligature U+FB01, whose NFKC is `fi`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="names_teller_exploration">
+  <sce:machine src="names_teller.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="name.given">
+      <sce:value>{"text": "a"}</sce:value>
+      <sce:value>{"text": "\ufb01"}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>
