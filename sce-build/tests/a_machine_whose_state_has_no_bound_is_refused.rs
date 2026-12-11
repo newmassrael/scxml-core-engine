@@ -158,8 +158,10 @@ fn a_raise_that_leads_back_to_itself_is_refused_on_every_lane() {
             record.code
         );
         assert!(matches!(record.stage, Stage::Validation), "{why}");
+        // `generated` writes the text as relay.scxml, and a machine is
+        // named by its file.
         for held in [
-            "machine 'raise_unproven'",
+            "machine 'relay'",
             "with no bound",
             "announce",
             "docs/adr/0169, D2",
