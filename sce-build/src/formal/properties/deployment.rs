@@ -5399,14 +5399,31 @@ mod tests {
         ] {
             assert!(possible.contains(expected), "{expected} in\n{possible}");
         }
-        // The label is given the predicate of every variable of the product,
-        // which are those its tuple of variables names.
-        let tuple = regex::Regex::new(r"\nproductVars == <<([^>]*)>>")
+        // The label is given the predicate of every variable of the product:
+        // those its tuple of variables names, each tuple it names (a
+        // machine's `mvars`) read out into the variables it names in turn.
+        let tuples: BTreeMap<&str, Vec<&str>> = regex::Regex::new(r"(?m)^(\w+) == <<([^>]*)>>$")
             .expect("a valid expression")
-            .captures(&product.text)
-            .map(|found| found[1].to_string())
-            .unwrap_or_else(|| panic!("a tuple of variables in\n{}", product.text));
-        let named: BTreeSet<&str> = tuple.split(',').map(str::trim).collect();
+            .captures_iter(&product.text)
+            .map(|found| {
+                let (_, [name, names]) = found.extract();
+                (name, names.split(',').map(str::trim).collect())
+            })
+            .collect();
+        let mut named = BTreeSet::new();
+        let mut unread = vec!["productVars"];
+        while let Some(name) = unread.pop() {
+            match tuples.get(name) {
+                Some(names) => unread.extend(names),
+                None => {
+                    named.insert(name);
+                }
+            }
+        }
+        assert!(
+            named.len() > tuples["productVars"].len(),
+            "the tuple names a machine's tuple: {named:?}"
+        );
         let instance = possible
             .lines()
             .find(|line| line.starts_with("PossibleAt("))
