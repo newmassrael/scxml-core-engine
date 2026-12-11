@@ -626,24 +626,30 @@ mod tests {
     }
 
     /// The attributes on the lines above the declaration of the function
-    /// `name` in `source`, among the comments written there.
-    fn attributes_of<'s>(source: &'s str, name: &str) -> Vec<&'s str> {
-        let lines: Vec<&str> = source.lines().collect();
-        let declared = format!("fn {name}<");
-        let at = lines
-            .iter()
-            .position(|line| line.contains(&declared))
+    /// `name` in `source`, among the comments written there, nearest
+    /// first. The crate is `no_std` and its tests allocate nothing, so the
+    /// lines are walked in place.
+    fn attributes_of<'s>(source: &'s str, name: &str) -> impl Iterator<Item = &'s str> {
+        let declares = |line: &str| {
+            line.trim_start()
+                .strip_prefix("pub ")
+                .unwrap_or(line.trim_start())
+                .strip_prefix("fn ")
+                .and_then(|rest| rest.strip_prefix(name))
+                .is_some_and(|rest| rest.starts_with('<'))
+        };
+        let at = source
+            .lines()
+            .position(declares)
             .unwrap_or_else(|| panic!("`fn {name}` is declared"));
-        let mut attributes: Vec<&str> = lines[..at]
-            .iter()
+        let before = source.lines().count() - at;
+        source
+            .lines()
             .rev()
-            .copied()
+            .skip(before)
             .map(str::trim)
             .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
             .filter(|line| line.starts_with("#["))
-            .collect();
-        attributes.reverse();
-        attributes
     }
 
     /// No attribute forces a proven read out of line or into its caller:
@@ -659,12 +665,13 @@ mod tests {
             .next()
             .unwrap_or(source);
         for name in ["value_at", "element_at"] {
-            let attributes = attributes_of(built, name);
+            let mut attributes = attributes_of(built, name);
             assert_eq!(
-                attributes,
-                ["#[inline]"],
-                "`{name}` is a hint and no more: {attributes:?}"
+                attributes.next(),
+                Some("#[inline]"),
+                "`{name}` is a hint and no more"
             );
+            assert_eq!(attributes.next(), None, "`{name}` carries one attribute");
         }
     }
 

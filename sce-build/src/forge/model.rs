@@ -3852,7 +3852,7 @@ impl LateLimit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(held) = names.get(name) {
-            return Self(*held);
+            return Self(held);
         }
         let held: &'static str = Box::leak(name.to_owned().into_boxed_str());
         names.insert(held);
