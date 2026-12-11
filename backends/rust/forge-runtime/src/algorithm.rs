@@ -335,6 +335,15 @@ pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError
         .ok_or(AlgorithmError::OutOfRange)
 }
 
+// A generated Rust body compares an unsigned index of at most 32 bits with the
+// length of the collection it reads in `usize`, `(i as usize) < xs.len()`, so
+// that the comparison that guards a read and the read's own test are one
+// comparison the optimizer removes the second of (docs/adr/0219, D7). The
+// widening is exact where a `usize` holds every `u32`, as on every target
+// the generated Rust is built for; a target whose `usize` is narrower is
+// refused here, where the guard would otherwise drop an index's high bits.
+const _: () = assert!(usize::BITS >= u32::BITS);
+
 /// The operations of an algorithm that does not declare `may-fail`, whose
 /// interval analysis proved, while the document was built, that none of them
 /// reaches a failure of the integer arithmetic contract (SCE_FORGE.md §3.4.1):
@@ -360,10 +369,13 @@ pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError
 /// where they are off, so a release image reaches no panic from here. A
 /// broken proof stops the program and never reads past the end.
 ///
-/// An index read is out of line, one body for each element type, because a
-/// test, a load and a call of the stop are more than the call that replaces
-/// them at each read (docs/adr/0219, D4). The arithmetic is one instruction
-/// and inlined.
+/// No attribute here forces an index read out of line: whether its body is
+/// copied where it is read is the build's optimization level's to decide, as
+/// for any small function (docs/adr/0219, D4 as amended, and D7). The
+/// generated Rust compares the index with the collection's own `usize` length
+/// where it guards the read, so the optimizer that copies the read sees the
+/// guard beside the test and removes the test. The arithmetic is one
+/// instruction and inlined.
 ///
 /// That stop is the answer of a body that has no failure to return. A body
 /// that declares `may-fail` has one, so the generator reads each index there,
@@ -441,14 +453,14 @@ pub mod proven {
 
     /// The element of `xs` at `i`, `i` proven at least 0 and below the
     /// length. The index is taken at its own type, as [`super::at`] takes it,
-    /// and read by `value_at`, out of line.
+    /// and read by `value_at`.
     #[inline(always)]
     pub fn at<T: Copy, I: TryInto<usize>>(xs: &[T], i: I) -> T {
         value_at(xs, index(i))
     }
 
     /// [`at`] for an element that is not `Copy`, handed back by reference,
-    /// read by `element_at`, out of line.
+    /// read by `element_at`.
     #[inline(always)]
     pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> &T {
         element_at(xs, index(i))
@@ -464,16 +476,18 @@ pub mod proven {
         i.try_into().unwrap_or(usize::MAX)
     }
 
-    /// The read of [`at`]: one body for each element type, called from every
-    /// proven read of it, since the test, the load and the call of the stop
-    /// are more than the call (docs/adr/0219, D4).
-    #[inline(never)]
+    /// The read of [`at`]: one body for each element type, generic over
+    /// nothing else, which the build copies where it is read or calls as its
+    /// optimization level decides (docs/adr/0219, D4 as amended). Copied
+    /// under a guard that compares the same `usize` index with the same
+    /// length, its test is the guard's and the optimizer removes it (D7).
+    #[inline]
     fn value_at<T: Copy>(xs: &[T], i: usize) -> T {
         *element(xs, i)
     }
 
-    /// The read of [`at_ref`], out of line as [`value_at`] is.
-    #[inline(never)]
+    /// The read of [`at_ref`], left to the build as [`value_at`] is.
+    #[inline]
     fn element_at<T>(xs: &[T], i: usize) -> &T {
         element(xs, i)
     }
@@ -609,6 +623,49 @@ mod tests {
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_below_zero_panics_and_reads_nothing_from_the_end() {
         let _ = proven::at_ref(&[3u8, 5, 7], -1i32);
+    }
+
+    /// The attributes on the lines above the declaration of the function
+    /// `name` in `source`, among the comments written there.
+    fn attributes_of<'s>(source: &'s str, name: &str) -> Vec<&'s str> {
+        let lines: Vec<&str> = source.lines().collect();
+        let declared = format!("fn {name}<");
+        let at = lines
+            .iter()
+            .position(|line| line.contains(&declared))
+            .unwrap_or_else(|| panic!("`fn {name}` is declared"));
+        let mut attributes: Vec<&str> = lines[..at]
+            .iter()
+            .rev()
+            .copied()
+            .map(str::trim)
+            .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
+            .filter(|line| line.starts_with("#["))
+            .collect();
+        attributes.reverse();
+        attributes
+    }
+
+    /// No attribute forces a proven read out of line or into its caller:
+    /// whether its body is copied where it is read is the build's
+    /// optimization level's to decide (docs/adr/0219, D4 as amended), and a
+    /// copy is what lets the optimizer see the guard the generated code
+    /// writes beside the read's own test, and remove the test (D7).
+    #[test]
+    fn no_attribute_forces_where_a_proven_read_is_made() {
+        let source = include_str!("algorithm.rs");
+        let built = source
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap_or(source);
+        for name in ["value_at", "element_at"] {
+            let attributes = attributes_of(built, name);
+            assert_eq!(
+                attributes,
+                ["#[inline]"],
+                "`{name}` is a hint and no more: {attributes:?}"
+            );
+        }
     }
 
     /// A proven division and remainder compute what the operators compute.
