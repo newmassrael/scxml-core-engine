@@ -1042,19 +1042,17 @@ impl<'a> CodecChainHasTaggedView<'a> {
         {
             struct Noted<'n> {
                 notes: &'n mut ::sce_forge_runtime::codec::ChainNotes<2>,
-                first: &'n mut Option<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView>,
+                first: ::sce_forge_runtime::codec::KeepFirst<'n, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView>,
             }
             impl<'n> ::sce_forge_runtime::codec::Judge<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> for Noted<'n> {
                 fn judge(&mut self, _e: &super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView) {
                     self.notes.note([u64::from(_e.entry_type) == 7u64, u64::from(_e.entry_type) == 9u64]);
-                    if self.first.is_none() {
-                    *self.first = Some(_e.clone());
-                }
+                    ::sce_forge_runtime::codec::Judge::judge(&mut self.first, _e);
                 }
             }
             let _rest = cursor.rest();
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, Some(&mut Noted { notes: &mut _notes_entries, first: &mut _first }));
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, Some(&mut Noted { notes: &mut _notes_entries, first: ::sce_forge_runtime::codec::KeepFirst::new(&mut _first) }));
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         let _has_entries_7 = _notes_entries.has(0);

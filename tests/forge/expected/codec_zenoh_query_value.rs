@@ -753,20 +753,18 @@ impl<'a> CodecZenohQueryValueView<'a> {
         {
             struct Noted<'n, 'v, L> {
                 law: &'n mut L,
-                first: &'n mut Option<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>>,
+                first: ::sce_forge_runtime::codec::KeepFirst<'n, super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>>,
             }
             impl<'n, 'v, L: ::sce_forge_runtime::codec::Judge<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>>> ::sce_forge_runtime::codec::Judge<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>> for Noted<'n, 'v, L> {
                 fn judge(&mut self, _e: &super::codec_zenoh_value_entry::CodecZenohValueEntryView<'v>) {
                     ::sce_forge_runtime::codec::Judge::judge(&mut *self.law, _e);
-                    if self.first.is_none() {
-                    *self.first = Some(_e.clone());
-                }
+                    ::sce_forge_runtime::codec::Judge::judge(&mut self.first, _e);
                 }
             }
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecZenohQueryValueExtsLaw, _>::new(());
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, Some(&mut Noted { law: &mut _law, first: &mut _first }));
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, Some(&mut Noted { law: &mut _law, first: ::sce_forge_runtime::codec::KeepFirst::new(&mut _first) }));
             exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {
