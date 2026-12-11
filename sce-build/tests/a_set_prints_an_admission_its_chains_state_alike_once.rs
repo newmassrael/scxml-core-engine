@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! docs/adr/0224, D1: an admission two chains or more of a generated set state
+//! docs/adr/0225, D1: an admission two chains or more of a generated set state
 //! alike over one entry codec is printed once, in the entry codec's module,
 //! named by the digest of its value, and each such chain's scan and keep name
 //! it there; a chain whose admission no other chain of its set states, and
@@ -164,7 +164,7 @@ fn shared_names(entry: &str) -> Vec<String> {
 /// A set whose two chains state one admission prints it once, in the entry
 /// codec's module, and each of the two names it there, in its scan and its
 /// keep; the chain that states another prints its own, and no chain declares a
-/// judge of its own (docs/adr/0224, D2).
+/// judge of its own (docs/adr/0225, D2).
 ///
 /// Turns red where `SetAdmissions::count` of `shared_admissions.rs` counts
 /// a chain under another entry or not at all, where `SharedAdmission::of`

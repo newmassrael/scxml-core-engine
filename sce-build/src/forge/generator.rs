@@ -18163,7 +18163,7 @@ fn render_codec(
                                     m.source_location.clone(),
                                 )));
                             }
-                            // docs/adr/0224, D1: an admission two chains or more of
+                            // docs/adr/0225, D1: an admission two chains or more of
                             // the set state alike over this entry codec is printed
                             // once, in the entry codec's module, and the chain's
                             // scan and keep name it there.
@@ -19365,7 +19365,7 @@ fn render_codec(
         let (limits, checks) = rust_build_limits(m);
         ctx.insert("build_limits".into(), limits.into());
         ctx.insert("build_limit_checks".into(), checks.into());
-        // docs/adr/0224, D1: the admissions two chains or more of the set state
+        // docs/adr/0225, D1: the admissions two chains or more of the set state
         // alike over this codec as their entry, printed once here.
         let shared_admissions: Vec<serde_json::Value> = options
             .body_reads

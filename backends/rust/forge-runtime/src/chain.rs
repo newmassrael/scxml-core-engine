@@ -33,7 +33,7 @@
 //! trait object) and no type of it, so the notes of one chain's site make no
 //! instance of their own (docs/adr/0195). It is the scan's one indirect call,
 //! and its callees are the law's [`crate::law::Judging`], the keep of a view's
-//! entries by identity ([`KeepByIdentity`], docs/adr/0224), and the struct a
+//! entries by identity ([`KeepByIdentity`], docs/adr/0225), and the struct a
 //! generated read declares beside its scan where it notes more than it keeps,
 //! none of which reads the frame, so a tool that bounds the stack resolves it
 //! by the impls of [`Judge`] a generated tree holds. A chain whose rule is no such data is scanned by
@@ -792,7 +792,7 @@ impl ChainAdmit {
 }
 
 /// What a printed view's scan of one chain keeps (docs/adr/0180, D6;
-/// docs/adr/0224, D2): the entry of each known identity the view names a field
+/// docs/adr/0225, D2): the entry of each known identity the view names a field
 /// for, the last of it the chain holds, in that field's slot. The view states
 /// it as data: the admission whose [`ChainAdmit::identity`] reads an entry's
 /// identity, the place of the carrier the identity is read off
@@ -2115,7 +2115,7 @@ mod tests {
     }
 
     /// The table of a view that keeps identity 1 in its first slot and 2 in
-    /// its second, as a printed view states it (docs/adr/0224, D2).
+    /// its second, as a printed view states it (docs/adr/0225, D2).
     static KEPT_ONE_TWO: [(u64, usize); 2] = [(1, 0), (2, 1)];
 
     /// The heads of the entries the slots `slots` hold, none where a slot
@@ -2189,7 +2189,7 @@ mod tests {
     }
 
     /// Two views that keep different identities of chains of one entry type
-    /// keep them by one function, each by its own table (docs/adr/0224, D2):
+    /// keep them by one function, each by its own table (docs/adr/0225, D2):
     /// what differs between them is data, and neither declares a judge.
     #[test]
     fn two_views_keep_their_entries_by_one_function_and_two_tables() {

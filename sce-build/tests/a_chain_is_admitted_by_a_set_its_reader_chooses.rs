@@ -678,7 +678,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 /// docs/adr/0199, D3: an identity known only in a build with a feature is
 /// under the feature's cfg in its admission's table, and the view keeps its
 /// entry where the build knows it, its row of the keep's table under the same
-/// cfg (docs/adr/0224, D2); its field is in every build.
+/// cfg (docs/adr/0225, D2); its field is in every build.
 ///
 /// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` drops the
 /// known identity's `cfg`, or where `ChainNotes::keep` in `rust_view.rs`

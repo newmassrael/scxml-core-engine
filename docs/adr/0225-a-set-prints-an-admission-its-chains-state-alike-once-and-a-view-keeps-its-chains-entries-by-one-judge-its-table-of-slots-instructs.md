@@ -1,4 +1,4 @@
-# ADR 0224 — A set prints an admission its chains state alike once, and a view keeps its chain's entries by one judge its table of slots instructs
+# ADR 0225 — A set prints an admission its chains state alike once, and a view keeps its chain's entries by one judge its table of slots instructs
 
 - Status: Accepted (2026-12-11, at a downstream consumer's request, under the owner's standing rule: the most
   long-term correct structure, textbook in its foundations, cost ignored; decided, not asked).

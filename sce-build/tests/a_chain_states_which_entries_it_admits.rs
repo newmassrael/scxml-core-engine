@@ -368,7 +368,7 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
     }
 }
 
-/// docs/adr/0180, D6 and docs/adr/0224, D2: the view keeps each entry it
+/// docs/adr/0180, D6 and docs/adr/0225, D2: the view keeps each entry it
 /// names a field for by the runtime's one keep, handed its admission, the
 /// place of the carrier, its table of each kept identity and slot, and the
 /// slots, each taken into its field after the scan.
@@ -405,7 +405,7 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     }
 }
 
-/// docs/adr/0224, D2: a view whose scan of a chain only keeps entries declares
+/// docs/adr/0225, D2: a view whose scan of a chain only keeps entries declares
 /// no judge of its own: no struct beside its scan and no impl of the
 /// runtime's `Judge`, which the runtime's keep is the one impl of.
 ///

@@ -1282,7 +1282,7 @@ pub(super) struct ChainNotes<'a> {
     /// where the view keeps an entry of the chain ([`chain_slots_local`]).
     pub slots: String,
     /// The chain's admission, by the path of the `static` the view's scan reads
-    /// it by, its own or the one its set shares (docs/adr/0224, D1), and the
+    /// it by, its own or the one its set shares (docs/adr/0225, D1), and the
     /// place of the carrier an entry's identity is read off, where the view
     /// keeps an entry of the chain.
     pub admit: Option<(String, u8)>,
@@ -1301,7 +1301,7 @@ pub(super) fn chain_notes_local(chain: &str) -> String {
 
 /// The local a view's read holds the slots of the entries it keeps of the
 /// chain `chain` in ([`ChainNotes::slots`]), one per kept field in the order
-/// the admission states them (docs/adr/0224, D2).
+/// the admission states them (docs/adr/0225, D2).
 pub(super) fn chain_slots_local(chain: &str) -> String {
     format!(
         "_slots_{}",
@@ -1397,7 +1397,7 @@ impl ChainNotes<'_> {
     /// `Noted`, a struct the read declares in the scan's block with an impl of
     /// the runtime's `Judge` for the entry's view; `plain`, the judgement alone,
     /// where it notes nothing. The entries the view keeps are kept by the
-    /// runtime's `KeepByIdentity` ([`Self::keep`], docs/adr/0224, D2), handed
+    /// runtime's `KeepByIdentity` ([`Self::keep`], docs/adr/0225, D2), handed
     /// alone where the site notes nothing else and held by `Noted` where it
     /// does, so a site that only keeps declares no judge. The scan's routine is
     /// handed no function: the struct holds the locals it fills, and its
@@ -1449,7 +1449,7 @@ impl ChainNotes<'_> {
                 .to_string(),
             );
         }
-        // docs/adr/0224, D2: what the view keeps of the chain is data its scan
+        // docs/adr/0225, D2: what the view keeps of the chain is data its scan
         // hands the runtime's one keep, which no site declares a judge for. A
         // site that keeps and notes nothing else hands it alone.
         let keep = self.keep();
@@ -1507,7 +1507,7 @@ impl ChainNotes<'_> {
         )
     }
 
-    /// The keep the view's scan hands the runtime (docs/adr/0224, D2), where
+    /// The keep the view's scan hands the runtime (docs/adr/0225, D2), where
     /// the view keeps an entry of the chain: the admission an entry's identity
     /// is read by, the place of the carrier it is read off, the table of each
     /// kept identity and its slot, in the order the admission states them, an

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The admissions the chains of a generated set state alike, each printed once
-//! (docs/adr/0224, D1).
+//! (docs/adr/0225, D1).
 //!
 //! A chain that states which entries it admits is judged by a `ChainAdmit` its
 //! view's scan table points at (docs/adr/0173 decision 5). The admission is a
@@ -43,7 +43,7 @@ type SharedKnown = (u64, bool, Option<String>);
 
 /// The admission of a chain, whole, as its set compares it with another's: what
 /// the printed `ChainAdmit` and its `ChainRules` are made of, and nothing of the
-/// chain's site (docs/adr/0224, D1).
+/// chain's site (docs/adr/0225, D1).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SharedAdmission {
     /// The identities the chain knows, ascending ([`AdmissionSpans::known`]).
@@ -185,7 +185,7 @@ impl SharedAdmission {
 }
 
 /// The admissions the chains of a set state, by the name of their entry codec,
-/// each with the number of chains that state it (docs/adr/0224, D1).
+/// each with the number of chains that state it (docs/adr/0225, D1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetAdmissions {
     by_entry: BTreeMap<String, BTreeMap<SharedAdmission, u32>>,

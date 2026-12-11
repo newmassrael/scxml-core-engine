@@ -123,7 +123,7 @@ pub struct BodyReadSites {
     /// (docs/adr/0203).
     shapes: BTreeMap<String, CodecShape>,
     /// The admissions the chains of the set state, by their entry codec, each
-    /// two chains or more state printed once (docs/adr/0224, D1).
+    /// two chains or more state printed once (docs/adr/0225, D1).
     admissions: SetAdmissions,
 }
 
@@ -407,14 +407,14 @@ impl BodyReadSites {
 
     /// The admissions the module of the entry codec `entry` prints for the
     /// chains of the set over it, each two chains or more state alike
-    /// (docs/adr/0224, D1): none in a set of one.
+    /// (docs/adr/0225, D1): none in a set of one.
     pub(crate) fn shared_admissions(&self, entry: &str) -> Vec<&SharedAdmission> {
         self.admissions.shared_of(entry)
     }
 
     /// The name, in the module of the entry codec `entry`, of the admission a
     /// chain that states `admission` is judged by where its set shares it
-    /// (docs/adr/0224, D1); `None` where the chain prints its own.
+    /// (docs/adr/0225, D1); `None` where the chain prints its own.
     pub(crate) fn shared_admission(
         &self,
         entry: &str,
