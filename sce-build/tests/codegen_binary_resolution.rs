@@ -123,6 +123,46 @@ fn nothing_outside_the_locators_names_the_release_profile() {
     );
 }
 
+/// Whether `line` reaches into the build profile `profile_dir` for a
+/// generator: it names the profile, and every place it names a file in it
+/// is the generator, or it names none (a directory handed to a search, as
+/// CMake's `find_program` takes it). A line that names another program in
+/// the profile, as an image that builds a dependency from source copies
+/// `target/release/zenohd` out, resolves no generator.
+fn reaches_into_the_profile_for_a_generator(
+    line: &str,
+    profile_dir: &str,
+    generator: &str,
+) -> bool {
+    let prefix = format!("{profile_dir}/");
+    let mut named = line
+        .match_indices(&prefix)
+        .map(|(at, _)| {
+            line[at + prefix.len()..]
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .next()
+                .unwrap_or("")
+        })
+        .peekable();
+    if named.peek().is_none() {
+        return line.contains(profile_dir);
+    }
+    named.any(|name| name.is_empty() || name == generator)
+}
+
+#[test]
+fn a_line_that_names_another_program_in_the_profile_resolves_no_generator() {
+    let reaches =
+        |line| reaches_into_the_profile_for_a_generator(line, "target/release", "sce-codegen");
+    assert!(reaches("  PATHS ${ROOT}/target/release"));
+    assert!(reaches("cp target/release/sce-codegen /usr/local/bin"));
+    assert!(reaches("ls target/release/ ; cp target/release/zenohd ."));
+    assert!(!reaches(
+        "&& cp /tmp/zenohd/src/target/release/zenohd /opt/zenohd/bin/zenohd \\"
+    ));
+    assert!(!reaches("cargo build -p sce-build --bin sce-codegen"));
+}
+
 /// The same ban, in the spelling the check above cannot see.
 ///
 /// `nothing_outside_the_locators_names_the_release_profile` looks for
@@ -163,7 +203,7 @@ fn nothing_outside_the_locators_reaches_into_a_profile_directory() {
             continue;
         }
         for (lineno, line) in code_lines(&text) {
-            if line.contains(profile_dir) {
+            if reaches_into_the_profile_for_a_generator(line, profile_dir, generator) {
                 violations.push(format!("{rel}:{lineno}: {}", line.trim()));
             }
         }
