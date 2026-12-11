@@ -109,6 +109,27 @@ const _: () = assert!(
 );
 {% endfor %}
 {% endif %}
+{% for a in shared_admissions %}
+
+{# docs/adr/0224, D1: an admission two chains or more of the set state alike
+   over this codec as their entry, printed once, named by the digest of its
+   value; each such chain's scan and keep name it here. A chain whose view the
+   build states as a table judges by the table's own constants and names none,
+   so an admission no chain of the build names is no error. #}
+{% if a.rules %}
+/// What the chains of the set that share `{{ a.name }}` add to the identities
+/// they know (docs/adr/0199, D2), which it is ruled by.
+#[allow(dead_code)]
+const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ layout_table.chain_rules_new(a.rules) }};
+{% endif %}
+/// What the chains of the set over this codec that state it alike admit of the
+/// entries they read (docs/adr/0173 decision 5, docs/adr/0224 D1): the
+/// identities they know, ascending, each with what a second entry of it does;
+/// the bits of the entry's carrier an identity is; and the flag that marks an
+/// entry mandatory.
+#[allow(dead_code)]
+pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ layout_table.chain_admit_new(a) }};
+{% endfor %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -997,7 +1018,7 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
    constants, so no `static` of the chain is printed. #}
 {% if field.view_chain_scan is defined and not view_table_route %}
 {% set s = field.view_chain_scan %}
-{% if s.admit and s.admit.rules %}
+{% if s.admit and s.admit.rules and not s.admit.shared %}
 /// What the chain `{{ s.field }}` adds to the identities it knows (docs/adr/0199):
 /// the value of its entries' carrier it reserves and the read of each body a
 /// codec of its own reads, which its admission is ruled by.
@@ -1007,13 +1028,16 @@ const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_ta
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
 /// its depth, the bits of its entry's carrier that end it and the site its
 /// entries are shown to a hook at, as data the runtime's one scan reads.
-{% if s.admit %}
+{% if s.admit and not s.admit.shared %}
 /// What the chain `{{ s.field }}` admits of the entries it reads (docs/adr/0173):
 /// the identities it knows, ascending, each with what a second entry of it does;
 /// the bits of the entry's carrier an identity is; and the flag that marks an
 /// entry mandatory. A participant's read judges each entry by it before its
 /// hook is shown the entry.
 static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ layout_table.chain_admit_new(s.admit) }};
+{% elif s.admit %}
+/// What the chain `{{ s.field }}` admits is the admission other chains of its set
+/// state alike, printed once in its entry codec's module (docs/adr/0224, D1).
 {% endif %}
 static {{ s.name }}: {{ runtime_codec }}::ChainScanTable{% if s.admit %}<&'static {{ runtime_codec }}::ChainAdmit>{% endif %} = {{ layout_table.chain_scan_new(s) }}{% if s.admit %}
 .admitting(&{{ s.admit.name }}){% endif %};

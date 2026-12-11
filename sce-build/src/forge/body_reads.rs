@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
+use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
 use crate::DocumentLabel;
@@ -121,6 +122,9 @@ pub struct BodyReadSites {
     /// What the size model reads of each codec of the set, by its name
     /// (docs/adr/0203).
     shapes: BTreeMap<String, CodecShape>,
+    /// The admissions the chains of the set state, by their entry codec, each
+    /// two chains or more state printed once (docs/adr/0224, D1).
+    admissions: SetAdmissions,
 }
 
 impl BodyReadSites {
@@ -397,7 +401,26 @@ impl BodyReadSites {
             codecs,
             aliases,
             shapes,
+            admissions: SetAdmissions::count(set),
         }
+    }
+
+    /// The admissions the module of the entry codec `entry` prints for the
+    /// chains of the set over it, each two chains or more state alike
+    /// (docs/adr/0224, D1): none in a set of one.
+    pub(crate) fn shared_admissions(&self, entry: &str) -> Vec<&SharedAdmission> {
+        self.admissions.shared_of(entry)
+    }
+
+    /// The name, in the module of the entry codec `entry`, of the admission a
+    /// chain that states `admission` is judged by where its set shares it
+    /// (docs/adr/0224, D1); `None` where the chain prints its own.
+    pub(crate) fn shared_admission(
+        &self,
+        entry: &str,
+        admission: &SharedAdmission,
+    ) -> Option<String> {
+        self.admissions.shared(entry, admission)
     }
 
     /// [`Self::count`] of the codecs `documents` hold and every codec they

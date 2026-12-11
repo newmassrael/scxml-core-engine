@@ -18163,16 +18163,44 @@ fn render_codec(
                                     m.source_location.clone(),
                                 )));
                             }
+                            // docs/adr/0224, D1: an admission two chains or more of
+                            // the set state alike over this entry codec is printed
+                            // once, in the entry codec's module, and the chain's
+                            // scan and keep name it there.
+                            let shared_admit = scan_plan
+                                .as_ref()
+                                .ok()
+                                .and_then(rust_view::ChainScanPlan::admission)
+                                .and_then(|spans| {
+                                    crate::forge::shared_admissions::SharedAdmission::of(
+                                        spans,
+                                        crate::forge::shared_admissions::reads_a_body_by_a_set(
+                                            &m.admission_sets,
+                                            &f.id,
+                                        ),
+                                    )
+                                })
+                                .and_then(|admission| {
+                                    options
+                                        .body_reads
+                                        .shared_admission(&entry_import.document_name, &admission)
+                                })
+                                .map(|name| format!("{}::{name}", entry_import.module));
                             match &scan_plan {
                                 Ok(plan) => {
-                                    obj.insert(
-                                        "view_chain_scan".into(),
-                                        plan.context(
-                                            &scan_table,
-                                            (m.name.as_str(), f.id.as_str()),
-                                            &m.admission_sets,
-                                        ),
+                                    let mut context = plan.context(
+                                        &scan_table,
+                                        (m.name.as_str(), f.id.as_str()),
+                                        &m.admission_sets,
                                     );
+                                    let admit = context
+                                        .get_mut("admit")
+                                        .and_then(serde_json::Value::as_object_mut);
+                                    if let (Some(path), Some(admit)) = (&shared_admit, admit) {
+                                        admit.insert("name".into(), path.clone().into());
+                                        admit.insert("shared".into(), true.into());
+                                    }
+                                    obj.insert("view_chain_scan".into(), context);
                                 }
                                 Err(why) => {
                                     obj.insert(
@@ -18211,7 +18239,9 @@ fn render_codec(
                             let kept = rust_view::kept_fields(f, imports);
                             let admit = match &scan_plan {
                                 Ok(plan) if !kept.is_empty() => Some((
-                                    format!("{}_ADMIT", scan_table.trim_end_matches("_SCAN")),
+                                    shared_admit.unwrap_or_else(|| {
+                                        format!("{}_ADMIT", scan_table.trim_end_matches("_SCAN"))
+                                    }),
                                     plan.carrier(),
                                 )),
                                 _ => None,
@@ -19335,6 +19365,15 @@ fn render_codec(
         let (limits, checks) = rust_build_limits(m);
         ctx.insert("build_limits".into(), limits.into());
         ctx.insert("build_limit_checks".into(), checks.into());
+        // docs/adr/0224, D1: the admissions two chains or more of the set state
+        // alike over this codec as their entry, printed once here.
+        let shared_admissions: Vec<serde_json::Value> = options
+            .body_reads
+            .shared_admissions(&m.name)
+            .into_iter()
+            .map(crate::forge::shared_admissions::SharedAdmission::context)
+            .collect();
+        ctx.insert("shared_admissions".into(), shared_admissions.into());
     }
     if let Some(expr) = at_build {
         ctx.insert("max_bytes".into(), expr.into());

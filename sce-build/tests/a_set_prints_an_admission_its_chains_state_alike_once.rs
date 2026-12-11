@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0224, D1: an admission two chains or more of a generated set state
+//! alike over one entry codec is printed once, in the entry codec's module,
+//! named by the digest of its value, and each such chain's scan and keep name
+//! it there; a chain whose admission no other chain of its set states, and
+//! every chain of a document generated alone, prints its own.
+//!
+//! The set is written to a scratch folder: the entry codec of the tree's
+//! fixtures (`codec_chain_admit_entry`) and chains over it, two of which state
+//! one admission, one keeping entries and one not, and one of which states
+//! another. Its sites are counted as a build counts them
+//! ([`BodyReadSites::of_documents`]), and each document is generated with its
+//! view and the set's count, as `generate --with-imports --views` generates it.
+//! The set is then compiled with `rustc` and read, so the admission printed in
+//! one module judges the chains of the others.
+
+mod common;
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sce_build::forge::body_reads::BodyReadSites;
+use sce_build::generator::Language;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+/// The tree's fixtures, where the entry codec is.
+fn resources() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// The entry codec every chain of the set reads its entries by: `ext_id` at
+/// bits 0 to 3 of its header, the mark `M` at bit 4 and the flag `Z` that
+/// says another entry follows at bit 7, then one byte of value.
+const ENTRY: &str = "codec_chain_admit_entry";
+
+/// The chains of the set, each by its codec's name and the identities it
+/// knows: the first two state one admission, the first keeping entries and the
+/// second keeping none, which is no part of what it admits; the third states
+/// another.
+const CHAINS: [(&str, &str); 3] = [
+    (
+        "codec_twin_keeping",
+        r#"<sce:known id="0x1" mandatory="false" keep="ext_one"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse" keep="ext_two"/>"#,
+    ),
+    (
+        "codec_twin_bare",
+        r#"<sce:known id="0x1" mandatory="false"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
+    ),
+    (
+        "codec_other",
+        r#"<sce:known id="0x1" mandatory="false" keep="ext_one"/>
+      <sce:known id="0x3" mandatory="false"/>"#,
+    ),
+];
+
+/// A codec named `name` of a kind byte, a chain of the entry codec that knows
+/// the identities `known` and refuses an unknown one marked mandatory, and a
+/// trailer byte.
+fn chain_codec(name: &str, known: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <sce:import src="{ENTRY}.scxml" kind="codec" as="{ENTRY}"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="{ENTRY}" sce:byte="1"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      {known}
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// The documents of a set of the entry codec and the chains `chains`, each by
+/// its codec's name and its text.
+fn documents(chains: &[(&str, &str)]) -> Vec<(String, String)> {
+    let entry = std::fs::read_to_string(resources().join(format!("{ENTRY}.scxml")))
+        .expect("the entry codec is a fixture of the tree");
+    std::iter::once((ENTRY.to_string(), entry))
+        .chain(
+            chains
+                .iter()
+                .map(|(name, known)| (name.to_string(), chain_codec(name, known))),
+        )
+        .collect()
+}
+
+/// The Rust of each document of `set`, by its codec's name, each generated
+/// with its view, the set written to `dir` and its sites counted as one set
+/// where `as_a_set`, and as a document generated alone where not.
+fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(String, String)> {
+    let paths: Vec<String> = set
+        .iter()
+        .map(|(name, text)| {
+            let path = dir.join(format!("{name}.scxml"));
+            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
+            path.display().to_string()
+        })
+        .collect();
+    let body_reads = if as_a_set {
+        BodyReadSites::of_documents(&paths, &[], |_| true)
+    } else {
+        BodyReadSites::default()
+    };
+    let options = ForgeCompileOptions {
+        views: true,
+        body_reads,
+        ..ForgeCompileOptions::default()
+    };
+    set.iter()
+        .map(|(name, text)| {
+            let output = sce_build::compile_forge_with_imports(
+                text,
+                DocumentLabel::symmetric(name),
+                Language::Rust,
+                dir,
+                &options,
+            )
+            .unwrap_or_else(|e| panic!("{name} generates for Rust: {e:?}"));
+            let code: String = output
+                .files
+                .iter()
+                .filter(|(file, _)| file.ends_with(".rs"))
+                .map(|(_, code)| code.as_str())
+                .collect();
+            (name.clone(), code)
+        })
+        .collect()
+}
+
+/// The code of the document named `name` of `codes`, its whitespace read as
+/// one space.
+fn flat(codes: &[(String, String)], name: &str) -> String {
+    codes
+        .iter()
+        .find(|(document, _)| document == name)
+        .unwrap_or_else(|| panic!("the set holds {name}"))
+        .1
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The names of the admissions the entry codec's module `entry` prints.
+fn shared_names(entry: &str) -> Vec<String> {
+    entry
+        .split("pub(super) static ")
+        .skip(1)
+        .filter_map(|after| after.split(':').next())
+        .filter(|name| name.starts_with("CHAIN_ADMIT_"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A set whose two chains state one admission prints it once, in the entry
+/// codec's module, and each of the two names it there, in its scan and its
+/// keep; the chain that states another prints its own, and no chain declares a
+/// judge of its own (docs/adr/0224, D2).
+///
+/// Turns red where `SetAdmissions::count` of `shared_admissions.rs` counts
+/// a chain under another entry or not at all, where `SharedAdmission::of`
+/// takes a part of the chain's site (its kept fields, its name) into the
+/// value, or where `codec.rs.jinja2` prints a shared chain's own `static`.
+#[test]
+fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(dir.path(), &documents(&CHAINS), true);
+    let entry = flat(&codes, ENTRY);
+    let names = shared_names(&entry);
+    assert_eq!(
+        names.len(),
+        1,
+        "the entry codec prints one admission for its set:\n{entry}"
+    );
+    let shared = format!("super::{ENTRY}::{}", names[0]);
+    for (twin, own) in [
+        ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS"),
+        ("codec_twin_bare", "CODEC_TWIN_BARE_EXTENSIONS"),
+    ] {
+        let code = flat(&codes, twin);
+        assert!(
+            code.contains(&format!(".admitting(&{shared});")),
+            "{twin} does not scan by the admission its set shares:\n{code}"
+        );
+        assert!(
+            !code.contains(&format!("static {own}_ADMIT"))
+                && !code.contains(&format!("const {own}_RULES"))
+                && !code.contains(&format!("&{own}_ADMIT")),
+            "{twin} prints an admission of its own:\n{code}"
+        );
+    }
+    let keeping = flat(&codes, "codec_twin_keeping");
+    let keep = format!(
+        "::sce_forge_runtime::codec::KeepByIdentity::new(&{shared}, 0, &[(0x1, 0), (0x2, 1)], \
+         &mut _slots_extensions)"
+    );
+    assert!(
+        keeping.contains(&keep),
+        "codec_twin_keeping does not keep by the admission its set shares:\n{keeping}"
+    );
+    let other = flat(&codes, "codec_other");
+    assert!(
+        other.contains(
+            "static CODEC_OTHER_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
+        ) && other.contains(".admitting(&CODEC_OTHER_EXTENSIONS_ADMIT);")
+            && !other.contains("CHAIN_ADMIT_"),
+        "codec_other, whose admission no other chain states, does not print its own:\n{other}"
+    );
+    for (name, code) in &codes {
+        assert!(
+            !code.contains("struct Noted") && !code.contains("Judge<"),
+            "{name} declares a judge of its own:\n{code}"
+        );
+    }
+}
+
+/// An admission one chain of the set states is its own, though the set holds
+/// other chains of the entry codec; and a document generated alone, a set of
+/// one, shares nothing.
+///
+/// Turns red where `SetAdmissions::shared_of` of `shared_admissions.rs`
+/// shares an admission one chain states, or where the generator names a shared
+/// admission its set did not count.
+#[test]
+fn an_admission_one_chain_states_is_printed_with_its_chain() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let once = documents(&[CHAINS[0], CHAINS[2]]);
+    let codes = generated(dir.path(), &once, true);
+    assert_eq!(
+        shared_names(&flat(&codes, ENTRY)),
+        Vec::<String>::new(),
+        "an admission one chain states is shared"
+    );
+    assert!(flat(&codes, "codec_twin_keeping").contains(
+        "static CODEC_TWIN_KEEPING_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
+    ));
+    let alone = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(alone.path(), &documents(&CHAINS), false);
+    assert_eq!(shared_names(&flat(&codes, ENTRY)), Vec::<String>::new());
+    for (twin, admit) in [
+        ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS_ADMIT"),
+        ("codec_twin_bare", "CODEC_TWIN_BARE_EXTENSIONS_ADMIT"),
+    ] {
+        let code = flat(&codes, twin);
+        assert!(
+            code.contains(&format!("static {admit}: ")) && !code.contains("CHAIN_ADMIT_"),
+            "{twin}, generated alone, does not print its own admission:\n{code}"
+        );
+    }
+}
+
+/// The set compiles, and the admission printed once judges both chains that
+/// share it as each would judge by its own: a second entry of 0x2 refuses the
+/// frame of either, and is read past by the chain that does not know 0x2; the
+/// chain that keeps entries keeps them by it.
+///
+/// Turns red where `codec.rs.jinja2` prints the shared `static` where a sibling
+/// module cannot name it, or where `SharedAdmission::context` writes a known
+/// identity, its repeat rule or a span other than the chain's own.
+#[test]
+fn the_chains_that_share_an_admission_are_judged_by_it() {
+    let present = Command::new("rustc")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !present {
+        assert!(
+            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
+            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
+        );
+        eprintln!("not run: rustc is not installed here");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(dir.path(), &documents(&CHAINS), true);
+    let mut program = String::new();
+    for (name, code) in &codes {
+        writeln!(
+            program,
+            "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"
+        )
+        .expect("write a module");
+    }
+    // The kind byte, an entry of 0x1 with Z set, an entry of 0x2, the trailer;
+    // and the same frame with a second entry of 0x2 in place of the first.
+    program.push_str(
+        r#"
+use ::sce_forge_runtime::codec::SceCursor;
+
+fn verdict<T, E: core::fmt::Debug>(read: Result<T, E>) -> String {
+    match read {
+        Ok(_) => "ok".to_string(),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+fn main() {
+    let kept = [0x00u8, 0x81, 0xAA, 0x02, 0xBB, 0x07];
+    let repeated = [0x00u8, 0x82, 0x01, 0x02, 0x02, 0x07];
+    let view = codec_twin_keeping::CodecTwinKeepingView::decode(&mut SceCursor::new(&kept))
+        .expect("the keeping twin reads the frame");
+    println!("kept {} {}", view.ext_one.is_some(), view.ext_two.is_some());
+    println!(
+        "keeping {}",
+        verdict(codec_twin_keeping::CodecTwinKeepingView::decode(&mut SceCursor::new(&repeated)))
+    );
+    println!(
+        "bare {}",
+        verdict(codec_twin_bare::CodecTwinBareView::decode(&mut SceCursor::new(&repeated)))
+    );
+    println!(
+        "other {}",
+        verdict(codec_other::CodecOtherView::decode(&mut SceCursor::new(&repeated)))
+    );
+}
+"#,
+    );
+    let build = dir.path().join("build");
+    std::fs::create_dir_all(&build).expect("a build folder");
+    std::fs::write(build.join("main.rs"), program).expect("write the program");
+    let compiled = Command::new("rustc")
+        .args(["--edition", "2021", "main.rs", "-o", "probe"])
+        .args(common::rust_runtime::rustc_flags(&build.join("runtime")))
+        .current_dir(&build)
+        .output()
+        .expect("run rustc");
+    assert!(
+        compiled.status.success(),
+        "the set does not compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(build.join("probe"))
+        .output()
+        .expect("run the probe");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "kept true true",
+            "keeping ChainEntryRefused",
+            "bare ChainEntryRefused",
+            "other ok",
+        ]
+    );
+}

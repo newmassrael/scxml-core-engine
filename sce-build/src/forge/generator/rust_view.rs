@@ -1875,10 +1875,7 @@ impl ChainScanPlan {
                     })
                 })
                 .collect();
-            let set_reads = sets
-                .iter()
-                .flat_map(|set| &set.bodies)
-                .any(|body| body.chain == site.1);
+            let set_reads = crate::forge::shared_admissions::reads_a_body_by_a_set(sets, site.1);
             let reads = !bodies.is_empty() || set_reads;
             let rules = (spans.reserved.is_some() || reads).then(|| {
                 let rules = format!("{}_RULES", name.trim_end_matches("_SCAN"));
