@@ -402,6 +402,14 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "ITIM-EXT-2 (<sce:possible>): violated"
     judge_properties deployed_delay_properties.scxml deployed_delay_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0115, D9, the amendment of 2026-12-11: a beacon one deployment
+    # turns on and another leaves off. Asked from where it is on, a lit state
+    # can be reached (AG (on => EF lit)), within the values the exploration
+    # names; asked from every state, the state of the deployment that leaves
+    # it off reaches none, which those values may be what cut.
+    judge_properties beacon_properties.scxml beacon_exploration.scxml 1 \
+        "BEACON-1 (<sce:possible>): holds within: the values of \`cfg\` the exploration names (2) reached" \
+        "BEACON-2 (<sce:possible>): not judged: from a reachable state no state where it holds can be reached within the values of \`cfg\` the exploration names (2), which may be what cut the way"
     judge_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0 \
         "every property holds as judged"
     judge_properties held_values_properties.scxml held_values_exploration.scxml 0 \

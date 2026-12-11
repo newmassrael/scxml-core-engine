@@ -47,6 +47,10 @@ pub(crate) struct StateCheck<'a> {
     /// guarantee that holds (docs/adr/0115, D15, "Vacuity"). The graph
     /// answers it whatever; a judge with no graph does not ask it otherwise.
     pub(crate) while_held: Option<usize>,
+    /// Of an `AG EF`, the operator of the condition it is asked from: only
+    /// the states where that holds are asked to reach one where `name` does
+    /// (docs/adr/0115, D9, the amendment of 2026-12-11).
+    pub(crate) from: Option<&'a str>,
 }
 
 impl<'a> StateCheck<'a> {
@@ -57,6 +61,7 @@ impl<'a> StateCheck<'a> {
             name,
             over: Over::Every,
             while_held: None,
+            from: None,
         }
     }
 
@@ -67,8 +72,34 @@ impl<'a> StateCheck<'a> {
             name,
             over: Over::Possible,
             while_held: None,
+            from: None,
         }
     }
+}
+
+/// What the one graph of `checks` is asked, in their order: the predicates
+/// it carries, by their operators, and what is asked of each. The condition
+/// an `AG EF` is asked from is carried after the checks, once however many
+/// are asked from it, and asked of every state, which the graph answers at no
+/// cost and nothing reads.
+pub(crate) fn asked<'a>(checks: &[StateCheck<'a>]) -> (Vec<&'a str>, Vec<Over>) {
+    let mut names: Vec<&'a str> = checks.iter().map(|check| check.name).collect();
+    let mut over: Vec<Over> = checks.iter().map(|check| check.over).collect();
+    for (at, check) in checks.iter().enumerate() {
+        let (Over::Possible, Some(from)) = (check.over, check.from) else {
+            continue;
+        };
+        let carried = match names[checks.len()..].iter().position(|name| *name == from) {
+            Some(place) => checks.len() + place,
+            None => {
+                names.push(from);
+                over.push(Over::Every);
+                names.len() - 1
+            }
+        };
+        over[at] = Over::PossibleFrom(carried);
+    }
+    (names, over)
 }
 
 /// What was found of one check of the states.
@@ -115,21 +146,24 @@ impl Found {
 /// that writes the graph of a module carrying each predicate, given their
 /// names and what is asked of each in order; or, where it is not read, by
 /// `invariants`, runs that check the invariants they are given together
-/// ([`together::settle`]), and `possible`, `AG EF` of one predicate over a
-/// graph of its own.
+/// ([`together::settle`]), and `possible`, `AG EF` of one predicate, from
+/// the condition it is asked from where it is, over a graph of its own.
 pub(crate) fn decide<'a, E>(
     checks: &[StateCheck<'a>],
     graph: impl FnOnce(&[&'a str], &[Over]) -> Result<Result<Vec<bool>, String>, E>,
     mut invariants: impl FnMut(&[&'a str]) -> Result<tlc::Answer, E>,
-    mut possible: impl FnMut(&'a str) -> Result<Result<bool, String>, E>,
+    mut possible: impl FnMut(&'a str, Option<&'a str>) -> Result<Result<bool, String>, E>,
 ) -> Result<Vec<Found>, E> {
     if checks.is_empty() {
         return Ok(Vec::new());
     }
-    let names: Vec<&'a str> = checks.iter().map(|check| check.name).collect();
-    let over: Vec<Over> = checks.iter().map(|check| check.over).collect();
+    let (names, over) = asked(checks);
     if let Ok(held) = graph(&names, &over)? {
-        return Ok(held.into_iter().map(Found::Held).collect());
+        return Ok(held
+            .into_iter()
+            .take(checks.len())
+            .map(Found::Held)
+            .collect());
     }
     let mut found: Vec<Option<Found>> = vec![None; checks.len()];
     // The place in the plan of the invariants of each check that is one.
@@ -163,7 +197,7 @@ pub(crate) fn decide<'a, E>(
             .while_held
             .is_none_or(|held| found[held].as_ref().is_some_and(Found::holds));
         found[at] = Some(if asked {
-            match possible(check.name)? {
+            match possible(check.name, check.from)? {
                 Ok(held) => Found::Held(held),
                 Err(why) => Found::Unread(Unread::Graph(why)),
             }
@@ -230,7 +264,7 @@ mod tests {
                 Ok::<_, String>(Ok(vec![false, true, false, false, true, false]))
             },
             |checks| panic!("an invariant was run apart from the graph: {checks:?}"),
-            |name| panic!("a possibility was decided apart from the graph: {name}"),
+            |name, _| panic!("a possibility was decided apart from the graph: {name}"),
         )
         .expect("decided");
         assert_eq!(
@@ -272,7 +306,7 @@ mod tests {
                     _ => answer(3, tlc::HOLDS, ""),
                 })
             },
-            |name| {
+            |name, _| {
                 possibles.push(name.to_string());
                 Ok(match name {
                     "Guarantee2" => Ok(true),
@@ -319,10 +353,85 @@ mod tests {
                     "Error: Evaluating invariant Guarantee1 failed.\n",
                 ))
             },
-            |name| panic!("{name} is no possibility"),
+            |name, _| panic!("{name} is no possibility"),
         )
         .expect("decided");
         let why = found[0].held("the property").expect_err("not answered");
         assert!(why.contains("75") || why.contains("Evaluating"), "{why}");
+    }
+
+    /// docs/adr/0115, D9, the amendment of 2026-12-11: a possibility asked
+    /// from a condition is asked of the graph from the place its condition is
+    /// carried at, after the checks and once for every check asked from it,
+    /// and only the checks are answered; where the graph is not read, its
+    /// graph of its own is asked from the same condition. Turns red if the
+    /// condition is not carried, is carried twice, is asked from the wrong
+    /// place, is answered among the checks, or is left out of a possibility
+    /// decided alone.
+    #[test]
+    fn a_possibility_is_asked_from_the_condition_it_names() {
+        let checks = [
+            StateCheck::every("Guarantee1"),
+            StateCheck {
+                from: Some("Guarantee2From"),
+                ..StateCheck::possible("Guarantee2")
+            },
+            StateCheck {
+                while_held: Some(1),
+                from: Some("Guarantee2From"),
+                ..StateCheck::possible("Guarantee2Stronger1")
+            },
+            StateCheck {
+                while_held: Some(1),
+                from: Some("Guarantee2Stronger2From"),
+                ..StateCheck::possible("Guarantee2Stronger2")
+            },
+        ];
+        let (names, over) = asked(&checks);
+        assert_eq!(
+            names,
+            [
+                "Guarantee1",
+                "Guarantee2",
+                "Guarantee2Stronger1",
+                "Guarantee2Stronger2",
+                "Guarantee2From",
+                "Guarantee2Stronger2From"
+            ]
+        );
+        assert_eq!(
+            over,
+            [
+                Over::Every,
+                Over::PossibleFrom(4),
+                Over::PossibleFrom(4),
+                Over::PossibleFrom(5),
+                Over::Every,
+                Over::Every
+            ]
+        );
+        let found = decide(
+            &checks,
+            |_, over| Ok::<_, String>(Ok(vec![true; over.len()])),
+            |checks| panic!("an invariant was run apart from the graph: {checks:?}"),
+            |name, _| panic!("a possibility was decided apart from the graph: {name}"),
+        )
+        .expect("decided");
+        assert_eq!(found.len(), checks.len());
+        let mut alone = Vec::new();
+        decide(
+            &checks[1..2],
+            |_, _| Ok::<_, String>(Err("no graph".to_string())),
+            |checks| panic!("{checks:?} are no invariants"),
+            |name, from| {
+                alone.push((name.to_string(), from.map(str::to_string)));
+                Ok(Ok(true))
+            },
+        )
+        .expect("decided");
+        assert_eq!(
+            alone,
+            [("Guarantee2".to_string(), Some("Guarantee2From".to_string()))]
+        );
     }
 }

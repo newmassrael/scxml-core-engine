@@ -1596,6 +1596,7 @@ mod tests {
                 part: "post.In('shut')".to_string(),
                 by: true,
                 operator: "Joined1Stronger1".to_string(),
+                from: None,
             }],
             through: Vec::new(),
         }

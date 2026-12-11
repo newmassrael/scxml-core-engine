@@ -141,7 +141,9 @@ observer calls no host: an `<sce:action>` of one is refused.
   `<sce:leads-to>` temporal properties under the interpreter's fairness and time's (a delayed send that is due comes,
   however often the steps between take its turn away: the environment is strongly fair to each send pending, by its
   mark, `TimeGoesOn`, docs/adr/0115, the amendment of 2026-12-11);
-  `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`.
+  `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`, and with `from` `AG (from => EF cond)`: only
+  the states where `from` holds are asked to reach one where `cond` does (docs/adr/0115, D9, the amendment of
+  2026-12-11; `beacon_properties.scxml`).
 - A condition reads a value a `sce-static` machine publishes as the machine's model holds it, through the
   comparison the model compares its own values by (`static_terms::compare_read`), never a second encoding
   (docs/adr/0156, D17): a text is its code points (`holder === 'ann'` is `obs.data.holder = <<97, 110, 110>>`),

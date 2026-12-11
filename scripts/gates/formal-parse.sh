@@ -120,6 +120,7 @@ parse_properties timer_errors_properties.scxml timer_errors_exploration.scxml 0
 parse_properties internal_timer_properties.scxml internal_timer_exploration.scxml 0
 parse_properties internal_timer_external_properties.scxml internal_timer_external_exploration.scxml 0
 parse_properties deployed_delay_properties.scxml deployed_delay_exploration.scxml 0
+parse_properties beacon_properties.scxml beacon_exploration.scxml 0
 parse_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0
 parse_properties cantp_properties.scxml cantp_exploration.scxml 0
 parse_properties cantp_properties.scxml cantp_relay_exploration.scxml 0

@@ -687,6 +687,10 @@ pub struct Strengthened {
     pub by: bool,
     /// The operator that states the stronger guarantee.
     pub operator: String,
+    /// Of a `<sce:possible>` asked from a condition, the operator that
+    /// states the condition the stronger guarantee is asked from: the
+    /// guarantee's own where the part is of its `cond`.
+    pub from: Option<String>,
 }
 
 /// One guarantee as the module states it.
@@ -705,6 +709,10 @@ pub struct Guarantee {
     /// finds to break it reaches a state where it holds, which is the
     /// guarantee's witness.
     pub witness: Option<String>,
+    /// For a `<sce:possible>` asked from a condition, the operator that
+    /// states the condition: it is judged `AG (from => EF cond)` (docs/adr/0115,
+    /// D9, the amendment of 2026-12-11).
+    pub from: Option<String>,
 }
 
 /// The specification a run checks.
@@ -2070,6 +2078,7 @@ fn write_as(
             operator,
             strengthened: Vec::new(),
             witness: None,
+            from: None,
         });
     }
 
@@ -3352,6 +3361,21 @@ fn formula(form: &PropertyForm, texts: &[String], over: &Over<'_>) -> String {
     }
 }
 
+/// Whether a guarantee in `form` is asked from a condition: a
+/// `<sce:possible>` that writes `from` (docs/adr/0115, D9, the amendment
+/// of 2026-12-11).
+fn asked_from(form: &PropertyForm) -> bool {
+    matches!(form, PropertyForm::Possible { from: Some(_), .. })
+}
+
+/// The condition a guarantee [`asked_from`] one is asked from, over its
+/// conditions `texts` as [`formula`] reads them: the last, of the
+/// observation its condition is of, as the condition itself is read.
+fn precondition(texts: &[String], over: &Over<'_>) -> String {
+    let at = texts.len() - 1;
+    format!("({} /\\ ({}))", over.made[at], texts[at])
+}
+
 /// The statement of a guarantee of the order of sends whose condition is
 /// `text`, over the counts at a send (`p_sent`): at each send out of the
 /// session the step last taken told, after the counts as that step began and
@@ -3377,8 +3401,14 @@ fn at_each_send(text: &str, unheld: &[String]) -> String {
 /// observation before (`<sce:step>`).
 fn conditions(form: &PropertyForm) -> Vec<(&str, bool, bool)> {
     match form {
-        PropertyForm::Always { cond } | PropertyForm::Possible { cond } => {
-            vec![(cond.as_str(), true, false)]
+        PropertyForm::Always { cond } => vec![(cond.as_str(), true, false)],
+        // docs/adr/0115, D9: the guarantee is stronger asked from more states.
+        PropertyForm::Possible { cond, from } => {
+            let mut written = vec![(cond.as_str(), true, false)];
+            if let Some(from) = from {
+                written.push((from.as_str(), false, false));
+            }
+            written
         }
         PropertyForm::Step { cond } => vec![(cond.as_str(), true, true)],
         PropertyForm::Recurs { cond, unless } => {
@@ -3801,6 +3831,17 @@ impl Writer {
             statements.push_str(&format!("{name} == ~{operator}\n\n"));
             name
         });
+        // docs/adr/0115, D9, the amendment of 2026-12-11: the condition a
+        // possibility is asked from, a predicate of the state of its own.
+        let asked = asked_from(form);
+        let from = asked.then(|| {
+            let name = format!("{operator}From");
+            statements.push_str(&format!(
+                "{name} ==\n    {}\n\n",
+                precondition(&texts, &over)
+            ));
+            name
+        });
         let mut strengthened = Vec::new();
         let mut number = 0usize;
         for (index, slot) in slots.iter().enumerate() {
@@ -3815,10 +3856,23 @@ impl Writer {
                 replaced[index] = text;
                 let name = format!("{operator}Stronger{number}");
                 statements.push_str(&format!("{name} ==\n    {}\n\n", written(&replaced)));
+                // A part of the condition it is asked from makes a condition of
+                // its own; a part of its `cond` keeps the guarantee's.
+                let from = if asked && index == texts.len() - 1 {
+                    let from = format!("{name}From");
+                    statements.push_str(&format!(
+                        "{from} ==\n    {}\n\n",
+                        precondition(&replaced, &over)
+                    ));
+                    Some(from)
+                } else {
+                    from.clone()
+                };
                 strengthened.push(Strengthened {
                     part: atom.part.clone(),
                     by: !atom.positive,
                     operator: name,
+                    from,
                 });
             }
         }
@@ -3830,6 +3884,7 @@ impl Writer {
                 operator,
                 strengthened,
                 witness,
+                from,
             },
             texts,
         ))
@@ -8561,6 +8616,44 @@ mod tests {
                 .map(|s| (s.part.as_str(), s.by))
                 .collect::<Vec<_>>(),
             [("In('unlocked')", true), ("In('locked')", false)]
+        );
+    }
+
+    /// docs/adr/0115, D9, the amendment of 2026-12-11: a possibility asked
+    /// from a condition states the condition by an operator of its own, of
+    /// the observation as its `cond` is. A part of its `cond` made stronger
+    /// keeps that condition; a part of the condition made stronger, true
+    /// since the guarantee is stronger asked from more states, makes one of
+    /// its own. Turns red if the condition is not written, is written into
+    /// the guarantee's own operator, is made stronger the wrong way, or a
+    /// part made stronger is asked from another condition than its own.
+    #[test]
+    fn a_possibility_asked_from_a_condition_states_it_apart() {
+        let body = r#"<sce:guarantee>
+            <sce:possible req="TURN-6" from="coins &gt; 0" cond="In('locked')"/>
+        </sce:guarantee>"#;
+        let written = write(&documents(body, false, EXPLORATION)).expect("a module");
+        let text = &written.text;
+        for expected in [
+            "\\* TURN-6\nGuarantee1 ==\n    (obs.made /\\ (\"locked\" \\in obs.conf))\n",
+            "Guarantee1From ==\n    (obs.made /\\ (obs.data.coins > 0))\n",
+            "Guarantee1Stronger1 ==\n    (obs.made /\\ (FALSE))\n",
+            "Guarantee1Stronger2From ==\n    (obs.made /\\ (TRUE))\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let possible = &written.guarantees[0];
+        assert_eq!(possible.from.as_deref(), Some("Guarantee1From"));
+        assert_eq!(
+            possible
+                .strengthened
+                .iter()
+                .map(|s| (s.part.as_str(), s.by, s.from.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("In('locked')", false, Some("Guarantee1From")),
+                ("coins > 0", true, Some("Guarantee1Stronger2From")),
+            ]
         );
     }
 

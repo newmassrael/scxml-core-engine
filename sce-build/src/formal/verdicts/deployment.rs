@@ -28,11 +28,11 @@
 use std::num::NonZeroUsize;
 use std::path::Path;
 
-use super::states::{Found, StateCheck};
+use super::states::{self, Found, StateCheck};
 use super::together::{self, Outcome};
 use super::{
-    beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_verdict, push,
-    roots_over, search, show_violation, stage_module, stage_modules, state_verdict, unheld,
+    beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_by, possible_verdict,
+    push, roots_over, search, show_violation, stage_module, stage_modules, state_verdict, unheld,
     vacuous, vacuous_by, verdict_of, within_bound, within_integer_range, within_named,
     GuaranteeChecks, PropertyVerdict, Searched, Searches, Verdict,
 };
@@ -145,8 +145,12 @@ pub fn judge(
                 if guarantee.judged == Judged::Invariant
                     && found_states[place].held("the property") == Ok(false) =>
             {
-                let (verdict, run) =
-                    runner.alone(guarantee.judged, &guarantee.operator, &holding)?;
+                let (verdict, run) = runner.alone(
+                    guarantee.judged,
+                    &guarantee.operator,
+                    guarantee.from.as_deref(),
+                    &holding,
+                )?;
                 (verdict, broken(run))
             }
             (Some(place), _) => (
@@ -158,8 +162,12 @@ pub fn judge(
                 broken_head(&found[place], &what),
             ),
             (None, None) => {
-                let (verdict, run) =
-                    runner.alone(guarantee.judged, &guarantee.operator, &holding)?;
+                let (verdict, run) = runner.alone(
+                    guarantee.judged,
+                    &guarantee.operator,
+                    guarantee.from.as_deref(),
+                    &holding,
+                )?;
                 (verdict, broken(run))
             }
         };
@@ -172,7 +180,12 @@ pub fn judge(
                         found_states[planned.stronger[part]].holds()
                     }
                     Judged::Temporal | Judged::Refinement | Judged::Noninterference => runner
-                        .alone(guarantee.judged, &stronger.operator, &holding)?
+                        .alone(
+                            guarantee.judged,
+                            &stronger.operator,
+                            stronger.from.as_deref(),
+                            &holding,
+                        )?
                         .0
                         .holds(),
                 })
@@ -272,7 +285,7 @@ pub fn parse(
     let stage = WorkDir::new("properties")?;
     stage_product(stage.path(), &written)?;
     let questions = questions(&written);
-    let carried: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
+    let (carried, _) = states::asked(&questions.states);
     let roots = roots_over(
         stage.path(),
         &written.module,
@@ -456,20 +469,20 @@ impl Runner<'_> {
     /// is a run of the product's specification, a progress guarantee one of
     /// the specification with what progress is judged with, and a
     /// possibility `AG EF` over the graph of the product whose states carry
-    /// it, where a violation is said only of a space explored whole.
+    /// it, from `from` where it names a condition, where a violation is said
+    /// only of a space explored whole.
     fn alone(
         &self,
         judged: Judged,
         operator: &str,
+        from: Option<&str>,
         holding: &Verdict,
     ) -> Result<(Verdict, Option<usize>), FormalError> {
         let (answer, violated) = match judged {
             Judged::Invariant => (self.run(Check::Invariant(operator))?, tlc::SAFETY),
             Judged::Temporal => (self.run(Check::Property(operator))?, tlc::LIVENESS),
             Judged::Possible => {
-                let decided = self
-                    .graph(&[operator], &[Over::Possible])?
-                    .map(|each| each[0]);
+                let decided = possible_by(self, operator, from)?;
                 return Ok((possible_verdict(decided, holding), None));
             }
             // The properties of a deployment hold no refinement: one is of

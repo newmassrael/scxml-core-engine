@@ -2719,8 +2719,23 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
     match &property.form {
         PropertyForm::Always { cond }
         | PropertyForm::Step { cond }
-        | PropertyForm::Possible { cond } => {
+        | PropertyForm::Possible { cond, from: None } => {
             out.line(&format!("{head} cond {}", text(cond)));
+        }
+        // docs/adr/0115, D9: a line carries one condition, and last, so a
+        // possibility asked from a condition nests both, as a leads-to does.
+        PropertyForm::Possible {
+            cond,
+            from: Some(from),
+        } => {
+            out.line_of(vec![
+                Part::Word(Word::Possible),
+                Part::Text(text(&property.req).into_owned()),
+            ]);
+            out.nested(|out| {
+                out.line(&format!("from {}", text(from)));
+                out.line(&format!("cond {}", text(cond)));
+            });
         }
         PropertyForm::Recurs { cond, unless } => {
             out.line_of(vec![
@@ -6324,6 +6339,44 @@ mod block_heads_carry_their_words_tests {
             page.lines()
                 .any(|l| l == "  invariant paid_while_open cond coins >= 0"),
             "the invariant is not on the page:\n{page}"
+        );
+    }
+
+    /// docs/adr/0115, D9: a possibility asked from a condition nests the
+    /// condition it is asked from and its own under the word that names it,
+    /// each last on its line; one asked from every state stays one line.
+    /// Turns red if `render_property` drops `from`, writes it on the line
+    /// of the condition, or opens a block with no word a shape closes it with.
+    #[test]
+    fn a_possibility_asked_from_a_condition_nests_both() {
+        let nodes = nodes_of(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:guarantee>
+    <sce:possible req="TURN-5" from="coins &gt; 0" cond="In('locked')"/>
+    <sce:possible req="TURN-6" cond="In('unlocked')"/>
+  </sce:guarantee>
+</scxml>"#,
+            "turnstile_properties",
+        );
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        let lines: Vec<&str> = page.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| *l == "    possible TURN-5")
+            .unwrap_or_else(|| panic!("the possibility is not on the page:\n{page}"));
+        assert_eq!(
+            lines[at + 1..at + 3],
+            ["      from coins > 0", "      cond In('locked')"],
+            "{page}"
+        );
+        assert!(
+            lines.contains(&"    possible TURN-6 cond In('unlocked')"),
+            "{page}"
         );
     }
 

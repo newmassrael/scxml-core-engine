@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D9, the amendment of 2026-12-11: the beacon searched with
+     nothing from outside, under the two deployments named here, one that
+     turns it on and one that leaves it off. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="beacon_exploration">
+  <sce:machine src="beacon.scxml"/>
+  <sce:deployed data="cfg">
+    <sce:value>{"enabled": true, "period_ms": 1000}</sce:value>
+    <sce:value>{"enabled": false, "period_ms": 1000}</sce:value>
+  </sce:deployed>
+</scxml>

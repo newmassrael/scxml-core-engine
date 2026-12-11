@@ -109,12 +109,12 @@ use super::children::{
 };
 use super::refinement::ModuleFacts;
 use super::{
-    atoms, beside, built_as, conditions, formula, named_words, outside_values, read_forge,
-    read_machine, read_statechart, same_file, sent_arguments, state_argument, strengthen,
-    together_text, unselected_variant, write_as, AsMember, Check, Guarantee, Judged, Named,
-    Observed, Over, PropertiesModule, Read, Slot, Spec, Strengthened, Unread, World, INTEGER_RANGE,
-    PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE, ROOT, SENT_SO_FAR,
-    WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    asked_from, atoms, beside, built_as, conditions, formula, named_words, outside_values,
+    precondition, read_forge, read_machine, read_statechart, same_file, sent_arguments,
+    state_argument, strengthen, together_text, unselected_variant, write_as, AsMember, Check,
+    Guarantee, Judged, Named, Observed, Over, PropertiesModule, Read, Slot, Spec, Strengthened,
+    Unread, World, INTEGER_RANGE, PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE,
+    ROOT, SENT_SO_FAR, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 
 /// What a sender's binding promises of the wire to its target
@@ -2373,6 +2373,19 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 " /\\ "
             },
         };
+        // docs/adr/0115, D9, the amendment of 2026-12-11: a possibility asked
+        // from a condition is of one choice of sessions, since the element
+        // says nothing of how the choices of the two conditions meet.
+        let asked = asked_from(&property.form);
+        if asked && statement.choices.len() > 1 {
+            refusals.push(format!(
+                "{place}: a possibility asked from a condition over a family of more than one \
+                 session, which has no translation: the element does not say whether each \
+                 session is asked from where its own condition holds or one from where any \
+                 holds"
+            ));
+            continue;
+        }
         let Some(text) = statement.written(&stated, None, &mut refusals) else {
             continue;
         };
@@ -2380,6 +2393,16 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             "\\* {}\n{operator} ==\n    {text}\n\n",
             property.req
         ));
+        let from = if asked {
+            let Some(text) = statement.precondition(&stated, None, &mut refusals) else {
+                continue;
+            };
+            let name = format!("{operator}From");
+            statements.push_str(&format!("{name} ==\n    {text}\n\n"));
+            Some(name)
+        } else {
+            None
+        };
         let mut strengthened = Vec::new();
         let mut number = 0usize;
         for (index, one) in stated.iter().enumerate() {
@@ -2393,10 +2416,25 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 };
                 let name = format!("{operator}Stronger{number}");
                 statements.push_str(&format!("{name} ==\n    {text}\n\n"));
+                // A part of the condition it is asked from makes a condition of
+                // its own; a part of its `cond` keeps the guarantee's.
+                let from = if asked && index == stated.len() - 1 {
+                    let Some(text) =
+                        statement.precondition(&stated, Some((index, &stronger)), &mut refusals)
+                    else {
+                        continue;
+                    };
+                    let from = format!("{name}From");
+                    statements.push_str(&format!("{from} ==\n    {text}\n\n"));
+                    Some(from)
+                } else {
+                    from.clone()
+                };
                 strengthened.push(Strengthened {
                     part: part.part.clone(),
                     by: !part.positive,
                     operator: name,
+                    from,
                 });
             }
         }
@@ -2409,6 +2447,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             operator,
             strengthened,
             witness: None,
+            from,
         });
     }
     if !refusals.is_empty() {
@@ -4594,6 +4633,33 @@ impl Statement<'_> {
         stronger: Option<(usize, &Expr)>,
         refusals: &mut Vec<String>,
     ) -> Option<String> {
+        self.of_each_choice(stated, stronger, refusals, |texts, over| {
+            formula(self.form, texts, over)
+        })
+    }
+
+    /// The condition a possibility [`asked_from`] one is asked from, over its
+    /// conditions `stated` as [`Statement::written`] reads them (docs/adr/0115,
+    /// D9, the amendment of 2026-12-11).
+    fn precondition(
+        &self,
+        stated: &[Stated],
+        stronger: Option<(usize, &Expr)>,
+        refusals: &mut Vec<String>,
+    ) -> Option<String> {
+        self.of_each_choice(stated, stronger, refusals, precondition)
+    }
+
+    /// What `of` writes over the conditions `stated` of each choice, one of
+    /// them replaced where `stronger` names it, joined, or `None` with the
+    /// refusal of a condition recorded.
+    fn of_each_choice(
+        &self,
+        stated: &[Stated],
+        stronger: Option<(usize, &Expr)>,
+        refusals: &mut Vec<String>,
+        of: impl Fn(&[String], &Over<'_>) -> String,
+    ) -> Option<String> {
         let mut each = Vec::with_capacity(self.choices.len());
         for chosen in &self.choices {
             let numbers: Vec<usize> = self
@@ -4623,8 +4689,7 @@ impl Statement<'_> {
                 .map(|one| made(&one.read, &numbers, "obs"))
                 .collect();
             let before = made(&stated[0].read, &numbers, "before.observation");
-            each.push(formula(
-                self.form,
+            each.push(of(
                 &texts,
                 &Over {
                     made: &observed,
@@ -7587,6 +7652,58 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
+    }
+
+    /// docs/adr/0115, D9, the amendment of 2026-12-11: a possibility of a
+    /// deployment asked from a condition states the condition by an operator
+    /// of its own, guarded by the machines it reads as its `cond` is, and a
+    /// part of it made stronger makes one of its own; over a family of more
+    /// than one session it is refused by name, since the element does not
+    /// say how the sessions of the two conditions meet. Turns red if the
+    /// condition is not written or is guarded by another machine, a part
+    /// made stronger is asked from another condition than its own, or the
+    /// sessions of a family are joined as if the element said how.
+    #[test]
+    fn a_possibility_of_a_deployment_is_asked_from_its_condition() {
+        let body = r#"<sce:guarantee>
+                <sce:possible req="HOLDERS-7" from="first.In('asking')" cond="ledger.held"/>
+            </sce:guarantee>"#;
+        let product = write(&judged_by(body)).expect("a product");
+        let text = &product.text;
+        for expected in [
+            "\\* HOLDERS-7\nGuarantee1 ==\n    ((m3_obs.made) /\\ (m3_obs.data.held))\n\n",
+            "Guarantee1From ==\n    ((m1_obs.made) /\\ (\"asking\" \\in m1_obs.conf))\n\n",
+            "Guarantee1Stronger2From ==\n    ((m1_obs.made) /\\ (TRUE))\n\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let possible = &product.guarantees[0];
+        assert_eq!(possible.from.as_deref(), Some("Guarantee1From"));
+        let from: Vec<Option<&str>> = possible
+            .strengthened
+            .iter()
+            .map(|made| made.from.as_deref())
+            .collect();
+        assert_eq!(
+            from,
+            [Some("Guarantee1From"), Some("Guarantee1Stronger2From")]
+        );
+
+        let mut family = judged_by(body);
+        family.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+            max_instances: None,
+        });
+        assert_eq!(
+            untranslated(&family),
+            [
+                "`HOLDERS-7` (<sce:possible>): a possibility asked from a condition over a \
+                 family of more than one session, which has no translation: the element does not \
+                 say whether each session is asked from where its own condition holds or one from \
+                 where any holds"
+            ]
+        );
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09, S4 and S8: what a family

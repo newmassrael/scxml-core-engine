@@ -322,14 +322,16 @@ pub enum Word {
     /// D4).
     Outcome,
     /// A properties document's head, its assumptions and its guarantees,
-    /// and the two forms of a property whose conditions are nested under it
-    /// (docs/adr/0115, D15). Each opens a block, so its line names the word a
+    /// and the forms of a property whose conditions are nested under it
+    /// (docs/adr/0115, D15): a possibility is, where it is asked from a
+    /// condition (D9). Each opens a block, so its line names the word a
     /// shape closes it with.
     Properties,
     Assume,
     Guarantee,
     Recurs,
     LeadsTo,
+    Possible,
     /// The refinement a properties document declares, each map of it, each
     /// case of a map and each prophecy (docs/adr/0156, D6). Each opens a
     /// block, so its line names the word a shape closes it with. A case's
@@ -602,6 +604,7 @@ impl Word {
         Word::Guarantee,
         Word::Recurs,
         Word::LeadsTo,
+        Word::Possible,
         Word::Refines,
         Word::Map,
         Word::Case,
@@ -861,6 +864,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Guarantee => "guarantee",
         Word::Recurs => "recurs",
         Word::LeadsTo => "leads-to",
+        Word::Possible => "possible",
         Word::Refines => "refines",
         Word::Map => "map",
         Word::Case => "case",
@@ -1533,6 +1537,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Guarantee => "보장",
         Word::Recurs => "되풀이",
         Word::LeadsTo => "이어짐",
+        Word::Possible => "가능성",
         Word::Refines => "정제",
         Word::Map => "대응",
         Word::Case => "경우",

@@ -9272,7 +9272,7 @@
           "type": "object"
         },
         {
-          "description": "`<sce:possible cond>`: from every reachable state a state where the condition holds can still be reached.",
+          "description": "`<sce:possible cond from>`: from every reachable state a state where the condition holds can still be reached; with `from`, from every reachable state where `from` holds.",
           "properties": {
             "cond": {
               "type": "string"
@@ -9282,6 +9282,12 @@
                 "possible"
               ],
               "type": "string"
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

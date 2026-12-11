@@ -1052,7 +1052,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  again",
                 "five forms, each named by the sce:req token it states (req): <sce:always cond>, \
                  <sce:step cond> (previous(...) reads the observation before), <sce:recurs cond \
-                 unless>, <sce:leads-to from to> and <sce:possible cond>",
+                 unless>, <sce:leads-to from to> and <sce:possible cond from> (from where \
+                 from holds, where it is written)",
                 "a condition reads In('s') of the machine, a value the machine publishes by its \
                  <data> id, the name of the event the macrostep took as _event.name, and an \
                  observer as id.In('s') or id.x; an assumption reads only the event that comes",

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D9, the amendment of 2026-12-11: what the deployment of
+     beacon.scxml supplies, whether its beacon is on and how long each of its
+     phases lasts. An event schema used as a record type: no machine sends
+     `beacon.config`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="beacon_config"
+       sce:event-name="beacon.config">
+  <datamodel>
+    <data id="enabled" sce:type="bool" sce:direction="in"/>
+    <data id="period_ms" sce:type="int32" sce:direction="in"/>
+  </datamodel>
+</scxml>

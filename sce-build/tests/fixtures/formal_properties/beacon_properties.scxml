@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D9, the amendment of 2026-12-11: wherever the beacon is on
+     it can be lit again (BEACON-1), which holds within the deployments
+     explored. Asked from every state (BEACON-2), the deployment that leaves
+     it off is a state from which no lit one can be reached; within the
+     values the exploration names that is not judged, as a possibility a
+     bound of the search may have cut is not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="beacon_properties">
+  <sce:machine src="beacon.scxml"/>
+  <sce:guarantee>
+    <sce:possible req="BEACON-1" from="on" cond="In('lit')"/>
+    <sce:possible req="BEACON-2" cond="In('lit')"/>
+  </sce:guarantee>
+</scxml>
