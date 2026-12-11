@@ -7,9 +7,11 @@
  * states, the walk stack, and the procedures one walk calls of another.
  *
  * Each feature is a unit of its own, reached from a machine only through its
- * tables: the general walk (general_walk.c), the row walk (row_walk.c), the
- * `<history>` procedures (history.c) and the `<parallel>` procedures
- * (parallel.c). A program none of whose tables names one links none of it,
+ * tables or its doors: the general walk (general_walk.c), the row walk
+ * (row_walk.c), the `<history>` procedures (history.c), the `<parallel>`
+ * procedures (parallel.c) and the polling of delayed sends (tick.c), over the
+ * microstep (microstep.c) and the main event loop (main_loop.c), which every
+ * machine uses. A program none of whose machines names one links none of it,
  * since an archive's member is linked only when a symbol of it is referenced,
  * and within a member `-ffunction-sections` with `--gc-sections` drops
  * what nothing reaches.
@@ -19,6 +21,7 @@
 #define SCE_ENGINE_INTERNAL_H
 
 #include <sce/engine/engine.h>
+#include <sce/engine/loop.h>
 #include <sce/portability.h>
 
 #include <stdbool.h>
@@ -254,5 +257,44 @@ uint16_t sce_engine_compute_exit_set(const sce_document_tables_t *tables, const 
 /** Whether the exit sets of two transitions, read off `configuration`, share a state. */
 bool sce_engine_scopes_meet(const sce_document_tables_t *tables, uint16_t one, uint16_t other,
                             const sce_state_word_t *configuration, uint16_t words);
+
+/* ── What the main event loop reads and writes of a machine ─────────── */
+
+/*
+ * The loop (main_loop.c, tick.c) reads a machine's numbers at the offsets its
+ * layout names (`sce_loop_layout_t`, sce/engine/loop.h): each is a member of
+ * the type the layout says, read and written as that type.
+ */
+
+static inline void *sce_loop_member(void *machine, uint32_t offset) {
+    return (unsigned char *)machine + offset;
+}
+
+static inline bool sce_loop_running(const sce_loop_t *loop, void *machine) {
+    return *(const bool *)sce_loop_member(machine, loop->layout->running);
+}
+
+static inline bool sce_loop_ended(const sce_loop_t *loop, void *machine) {
+    return *(const bool *)sce_loop_member(machine, loop->layout->ended);
+}
+
+static inline bool *sce_loop_truncated(const sce_loop_t *loop, void *machine) {
+    return (bool *)sce_loop_member(machine, loop->layout->macrostep_truncated);
+}
+
+static inline uint32_t *sce_loop_microsteps(const sce_loop_t *loop, void *machine) {
+    return (uint32_t *)sce_loop_member(machine, loop->layout->microsteps_taken);
+}
+
+static inline uint16_t sce_loop_internal_pending(const sce_loop_t *loop, void *machine) {
+    return *(const uint16_t *)sce_loop_member(machine, loop->layout->internal_pending);
+}
+
+static inline uint16_t sce_loop_external_pending(const sce_loop_t *loop, void *machine) {
+    return *(const uint16_t *)sce_loop_member(machine, loop->layout->external_pending);
+}
+
+/** A run that ended tells its host's completion callback, when it has one. */
+void sce_loop_tell_completion(const sce_loop_t *loop, void *machine);
 
 #endif /* SCE_ENGINE_INTERNAL_H */

@@ -253,20 +253,23 @@ target_include_directories(sce_c_runtime
 # ── The engine: sce_c_engine (STATIC — the one engine of every machine) ──
 # docs/adr/0224: Appendix D's procedures, compiled once for a program however
 # many machines it holds, over the tables each machine's file carries
-# (`sce/engine/tables.h`, `sce/engine/engine.h`). Freestanding and
+# (`sce/engine/tables.h`, `sce/engine/engine.h`), and the main event loop they
+# run under (`sce/engine/loop.h`). Freestanding and
 # allocation-free (docs/adr/0110, D1), so it is no requirement a machine states
 # but part of the tier every machine is compiled against: `sce_c_runtime`
 # links it, and so does every target `sce_c_link_runtime` links.
 #
 # One unit for each feature a document may use (the general walk, the row
-# walk, the <history> and the <parallel> procedures), each reached only through
-# the tables that name it, so an archive's member a program names nothing of is
+# walk, the <history> and the <parallel> procedures, the polling of delayed
+# sends), each reached only through the tables or the door that names it, so an archive's member a program names nothing of is
 # not linked, and `-ffunction-sections` with the consumer's `--gc-sections`
 # drops what a linked member holds that nothing reaches. Its headers are the
 # header tier's own, so it names that directory itself rather than linking the
 # tier that links it.
 add_library(sce_c_engine STATIC
     engine/microstep.c
+    engine/main_loop.c
+    engine/tick.c
     engine/general_walk.c
     engine/row_walk.c
     engine/history.c
