@@ -760,7 +760,13 @@ fn judge_written(
                     // A statement of two runs is decided on the self-composition,
                     // as its own run decides it (docs/adr/0151, D7 and D10).
                     Judged::Temporal | Judged::Refinement | Judged::Noninterference => runner
-                        .alone(property.judged, &stronger.operator, holding, false)?
+                        .alone(
+                            property.judged,
+                            &stronger.operator,
+                            stronger.from.as_deref(),
+                            holding,
+                            false,
+                        )?
                         .0
                         .holds(),
                 })
@@ -868,7 +874,7 @@ pub(super) fn roots<'a>(
     of: &str,
 ) -> Vec<ParseRoot<'a>> {
     let questions = questions(written);
-    let carried: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
+    let (carried, _) = states::asked(&questions.states);
     roots_over(
         sources,
         &written.module,
@@ -1027,7 +1033,10 @@ fn guarantee_checks<'a>(
     let mut checks = GuaranteeChecks::default();
     let own = match guarantee.judged {
         Judged::Invariant => StateCheck::every(&guarantee.operator),
-        Judged::Possible => StateCheck::possible(&guarantee.operator),
+        Judged::Possible => StateCheck {
+            from: guarantee.from.as_deref(),
+            ..StateCheck::possible(&guarantee.operator)
+        },
         Judged::Temporal => {
             checks.property = Some(push(properties, guarantee.operator.as_str()));
             return checks;
@@ -1042,6 +1051,7 @@ fn guarantee_checks<'a>(
         let part = StateCheck {
             name: &stronger.operator,
             while_held: Some(at),
+            from: stronger.from.as_deref(),
             ..own
         };
         checks.stronger.push(push(states, part));
@@ -1212,7 +1222,13 @@ fn judge_coverage(
                     None,
                 ),
                 Judged::Possible => (
-                    Some(push(&mut states, StateCheck::possible(&guarantee.operator))),
+                    Some(push(
+                        &mut states,
+                        StateCheck {
+                            from: guarantee.from.as_deref(),
+                            ..StateCheck::possible(&guarantee.operator)
+                        },
+                    )),
                     None,
                 ),
                 Judged::Temporal => (
@@ -1233,7 +1249,13 @@ fn judge_coverage(
                 (None, Some(at)) => verdict_of(&found[at], &holding),
                 (None, None) => {
                     runner
-                        .alone(guarantee.judged, &guarantee.operator, &holding, false)?
+                        .alone(
+                            guarantee.judged,
+                            &guarantee.operator,
+                            guarantee.from.as_deref(),
+                            &holding,
+                            false,
+                        )?
                         .0
                 }
             };
@@ -1626,12 +1648,22 @@ fn states_by(
         checks,
         |names, over| searches.graph(names, over),
         |invariants| searches.invariants(invariants),
-        |name| {
-            Ok(searches
-                .graph(&[name], &[Over::Possible])?
-                .map(|each| each[0]))
-        },
+        |name, from| possible_by(searches, name, from),
     )
+}
+
+/// `AG EF` of `name`, from the condition `from` where it is asked from
+/// one, over a graph of its own made by `searches` ([`states::asked`]).
+fn possible_by(
+    searches: &impl Searches,
+    name: &str,
+    from: Option<&str>,
+) -> Result<Result<bool, String>, FormalError> {
+    let (names, over) = states::asked(&[StateCheck {
+        from,
+        ..StateCheck::possible(name)
+    }]);
+    Ok(searches.graph(&names, &over)?.map(|each| each[0]))
 }
 
 impl Searches for Runner<'_> {
@@ -1685,6 +1717,16 @@ impl Runner<'_> {
         states_by(checks, self)
     }
 
+    /// `AG EF` of `name`, from the condition `from` where it is asked from
+    /// one, over a graph of its own ([`possible_by`]).
+    fn possible(
+        &self,
+        name: &str,
+        from: Option<&str>,
+    ) -> Result<Result<bool, String>, FormalError> {
+        possible_by(self, name, from)
+    }
+
     /// Every invariant of `plan` made by as few runs of the safe
     /// specification as TLC's answers allow ([`together::settle`]).
     fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
@@ -1727,8 +1769,13 @@ impl Runner<'_> {
         if let Some(at) = checks.state {
             if guarantee.judged == Judged::Invariant && states[at].held("the property") == Ok(false)
             {
-                let (verdict, run) =
-                    self.alone(guarantee.judged, &guarantee.operator, holding, true)?;
+                let (verdict, run) = self.alone(
+                    guarantee.judged,
+                    &guarantee.operator,
+                    guarantee.from.as_deref(),
+                    holding,
+                    true,
+                )?;
                 return Ok((verdict, broken(run)));
             }
             return Ok((state_verdict(&states[at], guarantee.judged, holding), None));
@@ -1739,7 +1786,13 @@ impl Runner<'_> {
                 broken_head(&found[at], &what),
             ));
         }
-        let (verdict, run) = self.alone(guarantee.judged, &guarantee.operator, holding, true)?;
+        let (verdict, run) = self.alone(
+            guarantee.judged,
+            &guarantee.operator,
+            guarantee.from.as_deref(),
+            holding,
+            true,
+        )?;
         Ok((verdict, broken(run)))
     }
 
@@ -2031,11 +2084,13 @@ impl Runner<'_> {
     /// of the run that found the violation it says, where it says one: a
     /// refinement, judged under a specification of its own, and a part of a
     /// temporal guarantee made stronger, which TLC would not name broken
-    /// among others.
+    /// among others. A possibility is asked from `from` where it names a
+    /// condition.
     fn alone(
         &self,
         judged: Judged,
         operator: &str,
+        from: Option<&str>,
         holding: &Verdict,
         scenario: bool,
     ) -> Result<(Verdict, Option<usize>), FormalError> {
@@ -2071,9 +2126,7 @@ impl Runner<'_> {
                 return Ok((verdict, run));
             }
             Judged::Possible => {
-                let decided = self
-                    .graph(&[operator], &[Over::Possible])?
-                    .map(|each| each[0]);
+                let decided = self.possible(operator, from)?;
                 return Ok((possible_verdict(decided, holding), None));
             }
         };
@@ -4045,6 +4098,7 @@ mod tests {
             part: name.to_string(),
             by: false,
             operator: format!("{name}Stronger"),
+            from: None,
         };
         let parts = [part("a"), part("b"), part("c")];
         let mut asked = Vec::new();
@@ -4118,8 +4172,7 @@ mod tests {
                 resources,
             };
             let questions = questions(&written);
-            let names: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
-            let over: Vec<Over> = questions.states.iter().map(|check| check.over).collect();
+            let (names, over) = states::asked(&questions.states);
             let decided = runner
                 .graph(&names, &over)
                 .expect("the run is made")
@@ -4138,10 +4191,10 @@ mod tests {
                         );
                         answer.status == tlc::HOLDS
                     }
-                    Over::Possible => runner
-                        .graph(&[check.name], &[Over::Possible])
+                    Over::Possible | Over::PossibleFrom(_) => runner
+                        .possible(check.name, check.from)
                         .expect("the run is made")
-                        .expect("the graph is read")[0],
+                        .expect("the graph is read"),
                 };
                 assert_eq!(decided, alone, "{properties}: {}", check.name);
             }
@@ -4217,7 +4270,13 @@ mod tests {
             );
             for (guarantee, verdict) in written.guarantees.iter().zip(&judged.verdicts) {
                 let (alone, _) = runner
-                    .alone(guarantee.judged, &guarantee.operator, &holding, true)
+                    .alone(
+                        guarantee.judged,
+                        &guarantee.operator,
+                        guarantee.from.as_deref(),
+                        &holding,
+                        true,
+                    )
                     .expect("the run is made");
                 match &verdict.verdict {
                     Verdict::Vacuous { part, .. } => {
@@ -4228,7 +4287,13 @@ mod tests {
                             .find(|stronger| &stronger.part == part)
                             .expect("the part made stronger");
                         let (stronger_alone, _) = runner
-                            .alone(guarantee.judged, &stronger.operator, &holding, false)
+                            .alone(
+                                guarantee.judged,
+                                &stronger.operator,
+                                stronger.from.as_deref(),
+                                &holding,
+                                false,
+                            )
                             .expect("the run is made");
                         assert!(
                             stronger_alone.holds(),

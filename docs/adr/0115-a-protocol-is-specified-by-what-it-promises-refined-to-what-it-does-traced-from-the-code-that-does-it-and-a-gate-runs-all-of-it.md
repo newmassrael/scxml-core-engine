@@ -38,6 +38,9 @@
   leads-to was reported violated on a run in which events from outside came one after another, each as the machine
   settled: a send pending is owed its coming due strongly, by the send and not by its mark, and the clock its ticks
   strongly (section D15, "A send is owed its coming due however often its turn is taken away").
+- Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
+  deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
+  `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -348,6 +351,23 @@ are its environment's alone, so one behaviour of the model fixes the inputs of a
   module states each with a name, and the manifest declares it.
 - Strategic properties (`ATL`) have no place: no document here states one.
 
+**Amended 2026-12-11: what stays possible from where a condition holds.** A consumer explored a machine under three
+values of its deployment, in one of which a feature is off. From the states of that deployment the feature's states are
+never reached, so `AG EF` over the whole graph fails, and rightly: the document could not say that they stay possible
+wherever the feature is on. The textbook form is `AG (from => EF cond)` (Clarke, Grumberg and Peled, *Model Checking*,
+1999): from every reachable state where `from` holds, a state where `cond` holds can be reached. `<sce:possible>` takes
+it as an optional `from`, the word `<sce:leads-to from to>` already gives the condition an obligation starts from; the
+`unless` of `<sce:recurs>` excuses a guarantee from some moment on, and the `when` of `<sce:arrival>` is a moment of
+the environment, so neither names this. `from` is a condition as `cond` is, read over the same observation (a value the
+machine publishes, its states, an observer), and `previous()` in it is refused as in every form but `<sce:step>`. The
+graph that decides `AG EF` decides it: the module that labels each state carries `from` beside `cond`, and every state
+where `from` holds must be in the backward closure of those where `cond` holds. Without `from` every state is asked, as
+before. A part of `from` made stronger is made true (the guarantee is stronger asked from more states), so a `from` that
+no reachable state meets leaves `cond` vacuous and is said so. A witness, and a verdict not judged because a bound may
+have cut the way, are said as for every `<sce:possible>`. Over a family of more than one session of a deployment
+(ADR 0214, the amendment of 2026-12-09, S6) the element does not say whether each session is asked from its own
+condition or one from any, and it is refused by name.
+
 ### D10. An algorithm's contract is checked by Verus
 
 An `algorithm` is a pure, bounded, total function: the shape a deductive checker is best at, and a construct of SCE's
@@ -512,7 +532,7 @@ observer would say.
 | `<sce:step>` | a condition holds between an observation and the one before it | an invariant, with the observation before kept |
 | `<sce:recurs>` | a condition holds again and again, unless from some moment another always does | simple reactivity |
 | `<sce:leads-to>` | after a condition, another comes | `<sce:recurs>` of an observer that waits for it |
-| `<sce:possible>` | from every reachable state a condition can still be reached | `AG EF` (D9) |
+| `<sce:possible>` | from every reachable state, or each where `from` holds, a condition can still be reached | `AG EF`, `AG (from => EF cond)` (D9) |
 
 The fifth is of branching time and says nothing of what the machine does; it says the document has not shut something
 out (D9). A property of two runs compared (that what one viewer may not see changes nothing another sees) is no property

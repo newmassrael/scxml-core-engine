@@ -3809,9 +3809,16 @@ fn read_properties_of(
                 from: text("from")?,
                 to: text("to")?,
             },
-            _ => PropertyForm::Possible {
-                cond: text("cond")?,
-            },
+            _ => {
+                let from = match node.attribute("from") {
+                    Some(_) => Some(text("from")?),
+                    None => None,
+                };
+                PropertyForm::Possible {
+                    cond: text("cond")?,
+                    from,
+                }
+            }
         };
         properties.push(Property {
             req,

@@ -764,9 +764,29 @@ pub fn labelled(graph: impl BufRead, over: &[Over]) -> Result<Labelled, String> 
     let possible: Vec<Option<usize>> = over
         .iter()
         .map(|over| {
-            (*over == Over::Possible).then(|| {
+            matches!(over, Over::Possible | Over::PossibleFrom(_)).then(|| {
                 asked_possible += 1;
                 asked_possible - 1
+            })
+        })
+        .collect();
+    // The place of each predicate another is asked `AG EF` from among
+    // those that are.
+    if let Some(beyond) = over.iter().find_map(|asked| match asked {
+        Over::PossibleFrom(from) if *from >= over.len() => Some(*from),
+        _ => None,
+    }) {
+        return Err(format!(
+            "a predicate is asked from the one at place {beyond}, and {} are carried",
+            over.len()
+        ));
+    }
+    let mut asked_from = 0;
+    let preconditions: Vec<Option<usize>> = (0..over.len())
+        .map(|n| {
+            over.contains(&Over::PossibleFrom(n)).then(|| {
+                asked_from += 1;
+                asked_from - 1
             })
         })
         .collect();
@@ -775,6 +795,7 @@ pub fn labelled(graph: impl BufRead, over: &[Over]) -> Result<Labelled, String> 
     let mut places: HashMap<i64, u32> = HashMap::new();
     let mut written = Bits::default();
     let mut holds: Vec<Bits> = (0..asked_possible).map(|_| Bits::default()).collect();
+    let mut given: Vec<Bits> = (0..asked_from).map(|_| Bits::default()).collect();
     let mut steps: Vec<(u32, u32)> = Vec::new();
     let mut states = 0u64;
     while let Some(record) = graph.next_record()? {
@@ -806,6 +827,9 @@ pub fn labelled(graph: impl BufRead, over: &[Over]) -> Result<Labelled, String> 
                     if let (true, Some(at), Some(k)) = (held, at, *possible) {
                         holds[k].set(at);
                     }
+                    if let (true, Some(at), Some(k)) = (held, at, preconditions[n]) {
+                        given[k].set(at);
+                    }
                 }
             }
         }
@@ -815,7 +839,13 @@ pub fn labelled(graph: impl BufRead, over: &[Over]) -> Result<Labelled, String> 
         .iter()
         .enumerate()
         .map(|(n, possible)| match (possible, &before) {
-            (Some(k), Some(before)) => before.always_possible(&written, &holds[*k]),
+            (Some(k), Some(before)) => {
+                let from = match over[n] {
+                    Over::PossibleFrom(from) => preconditions[from].map(|k| &given[k]),
+                    Over::Every | Over::Possible => None,
+                };
+                before.always_possible(&written, from, &holds[*k])
+            }
             _ => everywhere[n],
         })
         .collect();
@@ -882,8 +912,10 @@ impl Before {
 
     /// `AG EF` of the predicate that holds in the states of `holds`, over the
     /// states of `written`, the graph's own: every one is in the backward
-    /// closure of those where it holds, and there is one.
-    fn always_possible(&self, written: &Bits, holds: &Bits) -> bool {
+    /// closure of those where it holds, and there is one. Where it is asked
+    /// from the states of `from`, `AG (from => EF cond)`: every one of
+    /// those is (docs/adr/0115, D9, the amendment of 2026-12-11).
+    fn always_possible(&self, written: &Bits, from: Option<&Bits>, holds: &Bits) -> bool {
         let count = self.starts.len() - 1;
         let mut seen = Bits::default();
         let mut reach = Vec::new();
@@ -906,9 +938,10 @@ impl Before {
                 }
             }
         }
+        let asked = |at: u32| written.get(at) && from.is_none_or(|from| from.get(at));
         any && (0..count)
             .map(|at| at as u32)
-            .all(|at| !written.get(at) || seen.get(at))
+            .all(|at| !asked(at) || seen.get(at))
     }
 }
 
@@ -2004,6 +2037,11 @@ pub enum Over {
     /// That from every reachable state a state where it holds can be
     /// reached: `AG EF` (docs/adr/0115, D9).
     Possible,
+    /// That from every reachable state where the predicate at this place
+    /// among those asked holds, a state where it holds can be reached:
+    /// `AG (from => EF cond)` (docs/adr/0115, D9, the amendment of
+    /// 2026-12-11).
+    PossibleFrom(usize),
 }
 
 /// Decide each of the predicates the module `carried` of
@@ -4283,6 +4321,41 @@ mod tests {
         .expect("a graph");
         assert_eq!(read.states, 3);
         assert_eq!(read.held, [true, false, false]);
+    }
+
+    /// docs/adr/0115, D9, the amendment of 2026-12-11: `AG (from => EF cond)`
+    /// asks only the states where `from` holds to reach one where `cond`
+    /// does. The second predicate holds in `-2` alone, the last state `3`
+    /// reaches none where it holds, and the first predicate holds in `1` and
+    /// `-2`, the third in `3`. Turns red if the states a possibility is asked
+    /// from are not read of the predicate it names, if every state is asked
+    /// whatever `from` says, or if a place no predicate is at is let pass.
+    #[test]
+    fn a_possibility_is_asked_only_from_the_states_its_condition_names() {
+        let held = [
+            [true, false, false],
+            [true, true, false],
+            [false, false, true],
+        ];
+        let one_way = three_states(&held, &[(1, -2), (-2, 3)]);
+        let asked = |over: &[Over]| labelled(one_way.as_slice(), over).expect("a graph").held;
+        assert_eq!(
+            asked(&[Over::Every, Over::PossibleFrom(0), Over::Every]),
+            [false, true, false]
+        );
+        assert_eq!(
+            asked(&[Over::Every, Over::PossibleFrom(2), Over::Every]),
+            [false, false, false]
+        );
+        assert_eq!(
+            asked(&[Over::Every, Over::Possible, Over::Every]),
+            [false, false, false]
+        );
+        assert!(labelled(
+            one_way.as_slice(),
+            &[Over::Every, Over::PossibleFrom(3), Over::Every]
+        )
+        .is_err());
     }
 
     #[test]

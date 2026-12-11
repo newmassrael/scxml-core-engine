@@ -3020,6 +3020,7 @@ impl Together<'_> {
                     part: atom.part.clone(),
                     by: !atom.positive,
                     operator,
+                    from: None,
                 });
             }
         }
@@ -5084,6 +5085,7 @@ mod tests {
             part: part.to_string(),
             by,
             operator: format!("Joined{number}Stronger{at}"),
+            from: None,
         };
         let premises = vec![(0, "KEEPER-1".to_string()), (1, "HOLDER-1".to_string())];
         assert_eq!(
@@ -5250,6 +5252,7 @@ mod tests {
             part: part.to_string(),
             by,
             operator: format!("Joined1Stronger{at}"),
+            from: None,
         };
         assert_eq!(
             written.guarantees,
@@ -5353,11 +5356,13 @@ mod tests {
                         part: "keeper.In('free')".to_string(),
                         by: true,
                         operator: "Joined1Stronger1".to_string(),
+                        from: None,
                     },
                     Strengthened {
                         part: "holder.holds".to_string(),
                         by: true,
                         operator: "Joined1Stronger2".to_string(),
+                        from: None,
                     },
                 ],
                 through: Vec::new(),

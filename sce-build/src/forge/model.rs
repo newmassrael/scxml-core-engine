@@ -9904,9 +9904,14 @@ pub enum PropertyForm {
     /// `<sce:leads-to from to>`: after an observation where `from` holds, one
     /// comes where `to` does.
     LeadsTo { from: String, to: String },
-    /// `<sce:possible cond>`: from every reachable state a state where the
-    /// condition holds can still be reached.
-    Possible { cond: String },
+    /// `<sce:possible cond from>`: from every reachable state a state where the
+    /// condition holds can still be reached; with `from`, from every
+    /// reachable state where `from` holds.
+    Possible {
+        cond: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
 }
 
 impl PropertyForm {

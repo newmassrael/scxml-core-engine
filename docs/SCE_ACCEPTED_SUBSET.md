@@ -662,7 +662,9 @@ identifier no `req` of the document takes. A document that states an invariant, 
 declares a refinement, may leave `<sce:guarantee>` out. Each block holds properties in
 five forms, each named by the `sce:req` token it states in `req`, unique in the
 document: `<sce:always cond>`, `<sce:step cond>`, `<sce:recurs cond unless>`,
-`<sce:leads-to from to>` and `<sce:possible cond>`.
+`<sce:leads-to from to>` and `<sce:possible cond from>`, `from` optional: a possibility is asked from every
+reachable state, or with `from` from each where `from` holds (`AG (from => EF cond)`, docs/adr/0115, D9, the
+amendment of 2026-12-11), `from` a condition read as `cond` is.
 `<sce:guarantee>` may also hold, or hold alone, statements of two runs
 (docs/adr/0151, D7 and D10), each named by its `req` as a property is:
 `<sce:noninterference req view>`, two runs whose relations give a viewer the same rows
@@ -751,7 +753,8 @@ in the binding's group, whatever its route names, and comes to each other member
 the group's view once and after each change its maker had delivered (docs/adr/0214,
 D6); a member of the group is judged with taking the changes the others make. An
 `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`, `_event` in a condition, a
-`previous()` outside an `<sce:step>` or inside another, and a member that follows the
+`previous()` outside an `<sce:step>` or inside another, an `<sce:possible from>` whose conditions read a family
+of more than one session, and a member that follows the
 journal of another from a pool keyed by a field of an entry's data
 (`sessions.key_from: data.<field>`) are refused by name (`formal/no-translation`).
 

@@ -1220,10 +1220,13 @@
           <xs:attribute name="to" type="xs:string"/>
         </xs:complexType>
       </xs:element>
+      <!-- `from`, where it is written, is the condition of the states the
+           possibility is asked from (D9, the amendment of 2026-12-11). -->
       <xs:element name="possible">
         <xs:complexType>
           <xs:attribute name="req" type="xs:string"/>
           <xs:attribute name="cond" type="xs:string"/>
+          <xs:attribute name="from" type="xs:string"/>
         </xs:complexType>
       </xs:element>
     </xs:choice>

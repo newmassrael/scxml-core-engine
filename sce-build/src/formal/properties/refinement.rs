@@ -751,8 +751,10 @@ pub(super) fn write(
                 part: format!("every step of {module}"),
                 by: false,
                 operator: REFINEMENT_STILL.to_string(),
+                from: None,
             }],
             witness: None,
+            from: None,
         },
         refinement: Refinement {
             req: declared.req.clone(),
@@ -864,8 +866,10 @@ mod tests {
                     part: "every step of TurnstileService".to_string(),
                     by: false,
                     operator: REFINEMENT_STILL.to_string(),
+                    from: None,
                 }],
                 witness: None,
+                from: None,
             })
         );
         let refinement = written.refinement.as_ref().expect("the refinement");

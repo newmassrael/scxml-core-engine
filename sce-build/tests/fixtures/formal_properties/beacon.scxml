@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D9, the amendment of 2026-12-11: a beacon a deployment
+     turns on or leaves off. On, it publishes `on` and goes dark and lit in
+     turn, each phase a delayed send to its internal queue of the period the
+     deployment supplies; off, it rests in `off` and is never lit. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="beacon" initial="start">
+  <sce:import kind="event-schema" src="beacon_config.scxml" as="Config"/>
+  <datamodel>
+    <data id="cfg" sce:type="record:Config" sce:from="deployment"/>
+    <data id="on" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="start">
+    <onentry>
+      <assign location="on" expr="cfg.enabled"/>
+    </onentry>
+    <transition cond="on" target="dark"/>
+    <transition target="off"/>
+  </state>
+  <state id="dark">
+    <onentry>
+      <send event="beacon.flash" target="#_internal" delayexpr="cfg.period_ms + 'ms'"/>
+    </onentry>
+    <transition event="beacon.flash" target="lit"/>
+  </state>
+  <state id="lit">
+    <onentry>
+      <send event="beacon.fade" target="#_internal" delayexpr="cfg.period_ms + 'ms'"/>
+    </onentry>
+    <transition event="beacon.fade" target="dark"/>
+  </state>
+  <state id="off"/>
+</scxml>
