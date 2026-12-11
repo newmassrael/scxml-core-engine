@@ -54,6 +54,14 @@ call in `sce_codec_frame_control_index`, which indexes a slice its caller gives 
 value is held at `Owner` because `Inline` holds an extension's byte body at the bound the protocol states, which no
 32-bit target has room for.
 
+One more calls an algorithm, `sce_codec_frame_algorithm_bytes_equal`, the committed `algorithm_bytes_equal` golden,
+whose loop reads two slices at an index the interval analysis proved below their lengths. Like every entry point it may
+reach no panic (docs/adr/0219, D5), and it may reach no stop of the runtime (`sce_forge_runtime::stop::`), the call a
+proven read's bounds test makes where it stays: the generated Rust compares the index with each slice's own `usize`
+length, so the release build removes the test wherever it copies the read, and whether it copies it is the
+optimization level's to decide (D4 as amended, D7). The script trusts that reading only once it has found the stop in
+`sce_codec_frame_control_proven_read`, which reads a slice by `proven::at` at an index nothing in the call bounds.
+
 The `nostd-mcu` gate runs it. `scripts/codec_frame_probe.sh --at <rev>` stages the goldens committed at `<rev>`
 instead and prints their frames without refusing, which records the shape an earlier commit took against the
 runtime of the tree.

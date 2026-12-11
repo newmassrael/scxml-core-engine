@@ -57,9 +57,13 @@
 //! (`algorithm`, `bytes_equal`). The script reads every entry point for a call
 //! of any panic entry point and refuses one that reaches it (docs/adr/0219,
 //! D5): a stop of the runtime panics only where debug assertions are on, and
-//! this crate is built for release. It also requires the algorithm to reach
-//! the out-of-line proven read, one body for each element type, as a call
-//! (docs/adr/0219, D4).
+//! this crate is built for release. It also refuses an algorithm that reaches
+//! the runtime's stop, the call a proven read's bounds test makes where it
+//! stays: the generated Rust compares each index with the length of the slice
+//! it reads in `usize`, so the release build removes the test wherever it
+//! copies the read (docs/adr/0219, D7), and whether it copies it is its
+//! optimization level's to decide (D4 as amended). A control reads a slice by
+//! `proven::at` at an index nothing bounds and must reach the stop.
 //!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
@@ -602,4 +606,22 @@ pub unsafe extern "C" fn sce_codec_frame_control_index(
     at: usize,
 ) -> u8 {
     core::slice::from_raw_parts(bytes, len)[at]
+}
+
+/// The control of the algorithm's reading: a proven read of a slice whose
+/// length the caller gives at an index nothing in the call bounds, so its
+/// bounds test stays and calls the runtime's stop. The script trusts a reading
+/// of the algorithm that finds no stop only where it finds that call here
+/// (docs/adr/0219, D7).
+///
+/// # Safety
+///
+/// `bytes` points at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_control_proven_read(
+    bytes: *const u8,
+    len: usize,
+    at: u32,
+) -> u8 {
+    sce_forge_runtime::algorithm::proven::at(core::slice::from_raw_parts(bytes, len), at)
 }

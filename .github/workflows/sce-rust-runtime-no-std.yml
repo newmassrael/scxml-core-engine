@@ -36,7 +36,7 @@ name: sce-rust-runtime no_std MCU target build
 #
 # It also reads the stack frame of four codecs' lent `decode_into`, and of a
 # reply's encode, on thumbv7em, the calls two owned projections reach, and
-# whether any of them or an algorithm's proven reads reach a panic
+# whether any of them reaches a panic or an algorithm's proven read can stop
 # (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`,
 # docs/adr/0219): the committed goldens it reads, the runtime and the probe
 # trigger it.
