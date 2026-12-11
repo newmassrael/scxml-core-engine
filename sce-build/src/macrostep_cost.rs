@@ -6,22 +6,32 @@
 //! declares or the default of a macrostep, and to the budget of a reaction the
 //! deployment it runs in declares.
 //!
-//! A macrostep takes at most `(1 + D) x (1 + E)` microsteps
+//! A macrostep takes at most `L = (1 + D) x (1 + E)` microsteps
 //! ([`MacrostepLength`], read from the bound of the internal queue): the
 //! microstep of the event it takes and the eventless ones after it, and as many
 //! for each of the at most `E` internal events it takes. A microstep runs each
 //! block of its exit set and its entry set at most once, since both are sets,
-//! takes at most `enabled` transitions, one for each atomic state of the
-//! configuration, and selects at most twice, once for an eventless transition
-//! and once for an event, each selection testing each transition's condition
-//! at most once for each state of the configuration. So a macrostep costs at
-//! most
+//! and takes at most `enabled` transitions, one for each atomic state of the
+//! configuration; a selection tests each condition of the transitions it reads
+//! at most once for each state of the configuration. Appendix D's main event
+//! loop says which microstep reads which transitions (docs/adr/0169, the
+//! amendment of 2026-12-11), so a macrostep costs at most
 //!
-//! `(1 + D) x (1 + E) x (blocks + enabled x taken + 2 x configuration x tests)`
+//! `first + (L - 1) x later`
 //!
-//! with `blocks` the sum of what every block of content but a transition's
-//! costs, `taken` the most one transition's content costs and `tests` the sum
-//! of what every transition's test costs: an upper bound, never an estimate. A statement costs what the same statement of an algorithm does
+//! where `later`, what each microstep after the first costs, is the larger of
+//! an eventless microstep, its selection of the eventless transitions and the
+//! most `enabled` of them take, and the microstep of each event the internal
+//! queue can hold, a selection of the eventless transitions that found none,
+//! its selection of the transitions that take that event and the most
+//! `enabled` of those take; and `first` is the largest of the ways a
+//! macrostep starts, each with the selection of the eventless transitions that
+//! ends it: an external event, its `<finalize>`, its selection of every
+//! transition that takes an event and the most `enabled` of them take; the
+//! start of the machine, its data and its first configuration; and an event a
+//! delayed `<send>` puts on the internal queue between macrosteps. Every
+//! microstep runs `blocks`, the sum of what every block of content but a
+//! transition's costs: an upper bound, never an estimate. A statement costs what the same statement of an algorithm does
 //! ([`crate::forge::cost_term`]), a call of an imported algorithm the
 //! callee's term read at its arguments; a `<send>` and a `<cancel>` what their
 //! contracts declare over the delayed sends pending at once, a `<log>` over the
@@ -34,6 +44,7 @@
 
 use std::path::Path;
 
+use crate::event_descriptor::attribute_matches;
 use crate::forge::cost_term::{
     contract, held, imports_cost, length, over_budget, record_fields, record_of,
     unbounded_under_budget, Budget, ContentCost, ImportCost, Shape,
@@ -42,9 +53,13 @@ use crate::forge::error::ValidationError;
 use crate::forge::exemption;
 use crate::forge::intrinsic_registry::Operation;
 use crate::forge::term::{Atom, Term};
-use crate::internal_queue_bound::{as_lowered, MacrostepLength};
+use crate::internal_queue_bound::{as_lowered, InternalEvents, MacrostepLength};
 use crate::microstep_bounds::MicrostepBounds;
-use crate::model::{Action, ContentSite, DoneDataContent, Param, SCXMLModel};
+use crate::model::{Action, ContentSite, DoneDataContent, Invoke, Param, SCXMLModel, Transition};
+
+/// How far a macrostep reaches: its length and the events of its internal
+/// queue.
+type Reach = (MacrostepLength, InternalEvents);
 
 /// What the length of a `<send>`'s and a `<cancel>`'s walk is named: the delayed
 /// sends pending at once.
@@ -59,9 +74,15 @@ const DATA: &str = "data";
 /// What a macrostep of a statechart costs.
 #[derive(Debug, Clone)]
 pub struct MacrostepCost {
-    /// The most one microstep costs: every block of its exit and entry sets,
-    /// the transitions it takes and two selections.
-    pub microstep: Term,
+    /// The most the microstep that starts a macrostep costs, with the
+    /// selection of the eventless transitions that ends the macrostep: the
+    /// largest of the one an external event starts, the start of the machine,
+    /// and one an event a delayed `<send>` puts on the internal queue starts.
+    pub first: Term,
+    /// The most each microstep after the first costs: an eventless one, or one
+    /// an event the internal queue holds starts, with the selections before
+    /// it.
+    pub later: Term,
     /// How many microsteps a macrostep takes at most, or why that has no
     /// bound.
     pub length: Result<MacrostepLength, String>,
@@ -111,8 +132,7 @@ impl MacrostepCost {
 
         let received = model.received_events();
         let mut blocks = Term::zero();
-        let mut taken = Term::zero();
-        let mut tests = Term::zero();
+        let mut charged = Vec::new();
         let mut transitions = Vec::new();
         for block in model.content_blocks() {
             let Some(transition) = block.transition() else {
@@ -131,24 +151,52 @@ impl MacrostepCost {
             let test = Term::constant(1).plus(&walk.written(&transition.cond));
             let content = walk.block(&transition.actions);
             walk.content.release(mark);
-            if let ContentSite::Transition(index) = block.site {
-                transitions.push(TransitionCost {
-                    state: block.state.to_string(),
-                    event: transition.event.clone(),
-                    index,
-                    term: test.plus(&content),
-                });
-            }
-            tests = tests.plus(&test);
-            taken = taken.max(&content);
+            // The transition of an <initial> or a <history>'s default runs
+            // where its state is entered, as an entry block does, and no
+            // selection reads it.
+            let ContentSite::Transition(index) = block.site else {
+                blocks = blocks.plus(&content);
+                continue;
+            };
+            transitions.push(TransitionCost {
+                state: block.state.to_string(),
+                event: transition.event.clone(),
+                index,
+                term: test.plus(&content),
+            });
+            charged.push(Charged {
+                transition,
+                test,
+                content,
+            });
         }
+        // The data the machine starts with, each `<data>` stored once; a
+        // state's own, under late binding, where the state is first entered,
+        // which the blocks of its entry stand for.
+        let late = model.binding.trim() == "late";
+        let mut data = Term::zero();
+        for variable in &model.variables {
+            data = data.plus(&walk.initial(&variable.id, &variable.expr));
+        }
+        for state in model.states.values() {
+            for variable in &state.datamodel {
+                let initial = walk.initial(&variable.id, &variable.expr);
+                if late {
+                    blocks = blocks.plus(&initial);
+                } else {
+                    data = data.plus(&initial);
+                }
+            }
+        }
+        let mut finalize = Term::zero();
+        let mut forwards = Term::zero();
         for (id, state) in &model.states {
-            if let Some(data) = &state.donedata {
-                let content = match &data.content {
+            if let Some(done) = &state.donedata {
+                let content = match &done.content {
                     DoneDataContent::Expression(expr) => walk.written(expr),
                     DoneDataContent::None | DoneDataContent::InlineText(_) => Term::zero(),
                 };
-                blocks = data
+                blocks = done
                     .params
                     .iter()
                     .fold(blocks.plus(&content), |sum, param| {
@@ -160,28 +208,66 @@ impl MacrostepCost {
                         )
                     });
             }
-            for _ in &state.invokes {
+            for invoke in &state.invokes {
                 blocks = blocks.plus(&Term::atom(Atom::unbounded(&format!(
                     "the start of an <invoke> of `{id}`"
                 ))));
+                // An external event runs the <finalize> of the one invocation
+                // it came from, and is forwarded to each that asks for it.
+                if let Invoke::Scxml(info) = invoke {
+                    finalize = finalize.max(&walk.block(&info.finalize_actions));
+                }
+                if invoke.autoforward() {
+                    forwards = forwards.plus(&Term::atom(Atom::unbounded(&format!(
+                        "the forward of an external event to an <invoke> of `{id}`"
+                    ))));
+                }
             }
         }
         let bounds = MicrostepBounds::of(model);
-        let enabled = Term::constant(bounds.enabled as u128);
-        let selections = Term::constant(2 * bounds.configuration as u128);
+        let microstep = Microstep {
+            blocks,
+            enabled: Term::constant(bounds.enabled as u128),
+            configuration: Term::constant(bounds.configuration as u128),
+            charged: &charged,
+        };
+        let events = length.as_ref().ok().map(|(_, events)| events);
+        let later = microstep.later(events);
+        let first = microstep
+            .external(&finalize.plus(&forwards))
+            .max(&microstep.start(&data))
+            .max(&microstep.delayed(events));
         Self {
-            microstep: blocks
-                .plus(&enabled.times(&taken))
-                .plus(&selections.times(&tests)),
-            length,
+            first,
+            later,
+            length: length.map(|(length, _)| length),
             transitions,
         }
     }
 
-    /// The most a macrostep costs: `None` where its microsteps have no bound.
+    /// The most a macrostep costs, `first + (L - 1) x later`: `None` where
+    /// its microsteps have no bound.
     pub fn term(&self) -> Option<Term> {
-        let length = self.length.as_ref().ok()?;
-        Some(Term::constant(length.microsteps()).times(&self.microstep))
+        let after = self.length.as_ref().ok()?.microsteps().saturating_sub(1);
+        Some(self.first.plus(&Term::constant(after).times(&self.later)))
+    }
+
+    /// How the cost of a macrostep is made, as a refusal of it says it: the
+    /// microstep that starts it and each one after it, each at most what it
+    /// costs. Empty where a macrostep has no length.
+    pub fn parts(&self) -> String {
+        let Ok(length) = &self.length else {
+            return String::new();
+        };
+        let after = length.microsteps().saturating_sub(1);
+        if after == 0 {
+            return format!(" (one microstep, {})", at_most(&self.first));
+        }
+        format!(
+            " (the microstep that starts it {}, and each of the {after} after it {})",
+            at_most(&self.first),
+            at_most(&self.later)
+        )
     }
 
     /// The refusal of a macrostep of `model` past the budget its document
@@ -216,22 +302,157 @@ impl MacrostepCost {
             return unbounded;
         }
         let exempt = exemption::of(&model.exemptions, exemption::COST);
-        if let Err(refused) = held(&subject, term.as_ref(), own, exempt) {
+        let parts = self.parts();
+        if let Err(refused) = held(&subject, term.as_ref(), &parts, own, exempt) {
             return Some(*refused);
         }
         let term = term?;
         model
             .reaction_budget
-            .and_then(|ticks| over_budget(&subject, &term, Budget::Reaction(ticks)))
+            .and_then(|ticks| over_budget(&subject, &term, &parts, Budget::Reaction(ticks)))
     }
 }
 
-/// How many microsteps a macrostep of `model` takes at most, and the delayed
-/// sends pending at once, each read from the model as the static lowering
-/// leaves it ([`as_lowered`]), so the verdict is alike on every lane.
-fn lowered_length(model: &SCXMLModel) -> (Result<MacrostepLength, String>, Term) {
+/// `term` as a part of a refusal says it: `at most 4103`, or
+/// `at most `2*|frame| + 3` = 35` where it reads a bound, or with no value.
+fn at_most(term: &Term) -> String {
+    match term.at_build() {
+        Some(value) if term.atoms().is_empty() => format!("at most {value}"),
+        Some(value) => format!("at most `{term}` = {value}"),
+        None => format!("at most `{term}`"),
+    }
+}
+
+/// A transition, with what its test and its content cost.
+struct Charged<'m> {
+    transition: &'m Transition,
+    test: Term,
+    content: Term,
+}
+
+/// What a microstep of one machine is made of: the blocks every microstep runs,
+/// the most transitions one selection enables, the most states a configuration
+/// holds and each transition, from which each microstep Appendix D's main event
+/// loop runs is costed by the transitions it reads.
+struct Microstep<'c, 'm> {
+    blocks: Term,
+    enabled: Term,
+    configuration: Term,
+    charged: &'c [Charged<'m>],
+}
+
+impl Microstep<'_, '_> {
+    /// A selection of the transitions `reads` admits: each of their tests at
+    /// most once for each state of the configuration, and the most one of
+    /// them's content costs, which the microstep pays for each transition it
+    /// enables.
+    fn selection(&self, reads: impl Fn(&Transition) -> bool) -> (Term, Term) {
+        let mut tests = Term::zero();
+        let mut most = Term::zero();
+        for charged in self.charged.iter().filter(|c| reads(c.transition)) {
+            tests = tests.plus(&charged.test);
+            most = most.max(&charged.content);
+        }
+        (self.configuration.times(&tests), most)
+    }
+
+    /// The microstep the transitions `reads` admits take: their selection,
+    /// the blocks and the content of each transition it enables.
+    fn taking(&self, reads: impl Fn(&Transition) -> bool) -> Term {
+        let (tests, most) = self.selection(reads);
+        tests.plus(&self.blocks).plus(&self.enabled.times(&most))
+    }
+
+    /// The selection of the eventless transitions, which runs before each
+    /// microstep after the first and once more to end the macrostep.
+    fn eventless_selection(&self) -> Term {
+        self.selection(eventless).0
+    }
+
+    /// What each microstep after the first costs at most: an eventless one, or
+    /// the microstep of an event `events` says the internal queue can hold,
+    /// after the selection of the eventless transitions that found none. Where
+    /// the events are not known, the microstep of any event.
+    fn later(&self, events: Option<&InternalEvents>) -> Term {
+        let eventless = self.taking(eventless);
+        match events {
+            Some(events) => events.held.iter().fold(eventless, |most, event| {
+                most.max(&self.internal(|t| takes(t, event)))
+            }),
+            None => eventless.max(&self.internal(evented)),
+        }
+    }
+
+    /// The microstep an event of the internal queue starts, `reads` the
+    /// transitions that take it: the selection of the eventless transitions
+    /// that found none, and the microstep the event's transitions take.
+    fn internal(&self, reads: impl Fn(&Transition) -> bool) -> Term {
+        self.eventless_selection().plus(&self.taking(reads))
+    }
+
+    /// The first microstep of a macrostep an external event starts:
+    /// `finalize`, the `<finalize>` it runs and its forward to the invocations
+    /// that ask for it, the microstep of every transition that takes an event,
+    /// and the selection of the eventless transitions that ends the
+    /// macrostep.
+    fn external(&self, finalize: &Term) -> Term {
+        finalize
+            .plus(&self.taking(evented))
+            .plus(&self.eventless_selection())
+    }
+
+    /// The start of the machine: `data`, its data stored, the blocks of the
+    /// first configuration's entry, and the selection of the eventless
+    /// transitions that ends the macrostep.
+    fn start(&self, data: &Term) -> Term {
+        data.plus(&self.blocks).plus(&self.eventless_selection())
+    }
+
+    /// The first microstep of a macrostep an event a delayed `<send>` puts on
+    /// the internal queue starts, and the selection that ends the macrostep:
+    /// that selection alone where no such `<send>` is known, and the
+    /// microstep of any event where one computes its event's name or the
+    /// events are not known.
+    fn delayed(&self, events: Option<&InternalEvents>) -> Term {
+        let starts = match events {
+            Some(events) if !events.delayed_computed => {
+                events.delayed.iter().fold(Term::zero(), |most, event| {
+                    most.max(&self.internal(|t| takes(t, event)))
+                })
+            }
+            _ => self.internal(evented),
+        };
+        starts.plus(&self.eventless_selection())
+    }
+}
+
+/// Whether `transition` is eventless.
+fn eventless(transition: &Transition) -> bool {
+    transition.event.is_empty()
+}
+
+/// Whether `transition` takes an event: any event, an external one among
+/// them.
+fn evented(transition: &Transition) -> bool {
+    !transition.event.is_empty()
+}
+
+/// Whether `transition` takes the event `event`.
+fn takes(transition: &Transition, event: &str) -> bool {
+    !transition.event.is_empty()
+        && (transition.matches_any_event || attribute_matches(&transition.event, event))
+}
+
+/// The most microsteps a macrostep of `model` takes, with the events its
+/// internal queue can hold, and the delayed sends pending at once, each read
+/// from the model as the static lowering leaves it ([`as_lowered`]), so the
+/// verdict is alike on every lane.
+fn lowered_length(model: &SCXMLModel) -> (Result<Reach, String>, Term) {
     match as_lowered(model) {
-        Ok(lowered) => (MacrostepLength::of(&lowered), pending_sends(&lowered)),
+        Ok(lowered) => (
+            MacrostepLength::with_events(&lowered),
+            pending_sends(&lowered),
+        ),
         Err(refused) => (
             Err(format!(
                 "the static lowering refuses the document ({refused}), so which of its \
@@ -301,6 +522,16 @@ impl Walk<'_> {
             Term::zero()
         } else {
             self.content.expr(text)
+        }
+    }
+
+    /// What storing the first value of the variable `id` costs: its store and
+    /// `expr`, where one is written, or the tick of its default.
+    fn initial(&self, id: &str, expr: &str) -> Term {
+        if expr.trim().is_empty() {
+            Term::constant(1)
+        } else {
+            self.content.store(id).plus(&self.content.expr(expr))
         }
     }
 

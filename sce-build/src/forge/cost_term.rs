@@ -195,12 +195,12 @@ impl Budget {
                  signature, <sce:budget ticks=\"N\"/>"
             }
             Self::Macrostep(_) => {
-                "make the work a macrostep does smaller, or declare the budget it needs as a \
-                 child of <scxml>, <sce:budget ticks=\"N\"/>"
+                "make the microstep that starts a macrostep, or each one after it, cost less, \
+                 or declare the budget it needs as a child of <scxml>, <sce:budget ticks=\"N\"/>"
             }
             Self::Reaction(_) => {
-                "make the work a macrostep does smaller, or raise the deployment's \
-                 reaction_budget_ticks"
+                "make the microstep that starts a macrostep, or each one after it, cost less, \
+                 or raise the deployment's reaction_budget_ticks"
             }
         }
     }
@@ -208,8 +208,15 @@ impl Budget {
 
 /// The refusal of `term`, the cost of what `subject` names, where its value at the
 /// build's limits passes `budget`; `None` where it is within it, and where it has no
-/// value at the build.
-pub fn over_budget(subject: &str, term: &Term, budget: Budget) -> Option<ValidationError> {
+/// value at the build. `parts` says what the cost is made of, after its value, as
+/// [`crate::macrostep_cost::MacrostepCost::parts`] says a macrostep's; empty for a
+/// cost read whole.
+pub fn over_budget(
+    subject: &str,
+    term: &Term,
+    parts: &str,
+    budget: Budget,
+) -> Option<ValidationError> {
     let value = term.at_build()?;
     if value <= u128::from(budget.ticks()) {
         return None;
@@ -220,6 +227,7 @@ pub fn over_budget(subject: &str, term: &Term, budget: Budget) -> Option<Validat
         term: term.to_string(),
         at: at_limits(term),
         value: value.to_string(),
+        parts: parts.to_string(),
         budget: budget.phrase(),
         remedy: budget.remedy().to_string(),
         by_deployment: matches!(budget, Budget::Reaction(_)),
@@ -231,14 +239,16 @@ pub fn over_budget(subject: &str, term: &Term, budget: Budget) -> Option<Validat
 /// nothing waives it, and of an exemption where the term is within the budget
 /// or has no value at the build, since it then waives nothing the generator
 /// derives. A cost with no term (a macrostep of no bounded length) has no
-/// value either.
+/// value either. `parts` is what a refusal says the cost is made of
+/// ([`over_budget`]).
 pub fn held(
     subject: &str,
     term: Option<&Term>,
+    parts: &str,
     budget: Budget,
     exempt: Option<&Exemption>,
 ) -> Result<(), Box<ValidationError>> {
-    let refusal = term.and_then(|term| over_budget(subject, term, budget));
+    let refusal = term.and_then(|term| over_budget(subject, term, parts, budget));
     match (refusal, exempt) {
         (Some(refusal), None) => Err(Box::new(refusal)),
         (Some(_), Some(_)) | (None, None) => Ok(()),
@@ -345,6 +355,7 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
     held(
         &format!("algorithm '{}'", m.name),
         Some(&cost.term),
+        "",
         Budget::Call(m.signature.budget.as_ref().map(|budget| budget.ticks)),
         exemption::of(&m.signature.exemptions, exemption::COST),
     )
@@ -402,6 +413,7 @@ pub fn check_generic(m: &AlgorithmModel) -> Result<(), Box<ValidationError>> {
     held(
         &subject,
         Some(&cost.term),
+        "",
         Budget::Call(declared.map(|budget| budget.ticks)),
         exempt,
     )

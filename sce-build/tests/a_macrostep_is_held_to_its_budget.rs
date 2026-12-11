@@ -2,10 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What a macrostep of a statechart costs is a term of the bounds its document
-//! states (docs/adr/0169, D2 item 5): the most microsteps the bound of its
-//! internal queue admits, each its exit and entry sets, the transitions it
-//! takes and two selections, every statement costed by the rules an
-//! algorithm's are, a call of an imported algorithm at the callee's term. Its
+//! states (docs/adr/0169, D2 item 5, and its amendment of 2026-12-11): the
+//! microstep that starts it, and each of the others the bound of its internal
+//! queue admits at what an eventless microstep or the microstep of an event
+//! that queue can hold costs, each its exit and entry sets, the transitions it
+//! takes and the selections Appendix D's main event loop runs before it, every
+//! statement costed by the rules an algorithm's are, a call of an imported
+//! algorithm at the callee's term. Its
 //! value at the build's limits is held to the budget the root declares
 //! (`<sce:budget ticks>`), or to the default of a macrostep, 2^26 ticks, and to
 //! the budget of a reaction the deployment declares (`reaction_budget_ticks`).
@@ -18,6 +21,10 @@
 //! * `macrostep_xor`: a call of 86 ticks, refused at `generate` by a
 //!   deployment whose budget of a reaction is below it, and generated under one
 //!   above it.
+//! * `burst` and `activation`, written here: an external event whose
+//!   transition is dear and raises internal events whose transitions are cheap,
+//!   held to the first at its own cost and to each later microstep at its own,
+//!   where the rule this replaced, every microstep at the dearest, refused them.
 //!
 //! A budget a document declares over a cost with no value at the build would
 //! bind nothing, and is refused (`obligation/budget-over-unbounded-cost`): a
@@ -521,4 +528,190 @@ fn a_text_of_an_events_payload_is_read_at_the_bound_its_schema_states() {
 #[test]
 fn a_variable_is_read_at_the_type_it_declares() {
     assert_eq!(paired_transition(2), Some(1 + 3 + 1 + 3));
+}
+
+/// The machine `text`, written beside the algorithm `pairs_budgeted`, which it
+/// imports as `Pairs`: its model and the cost of a macrostep of it.
+fn beside_pairs(text: &str) -> (sce_build::model::SCXMLModel, MacrostepCost) {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::copy(
+        fixture("pairs_budgeted"),
+        dir.path().join("pairs_budgeted.scxml"),
+    )
+    .expect("copy the import");
+    let path = dir.path().join("machine.scxml");
+    std::fs::write(&path, text).expect("write the machine");
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the machine is read: {e:?}\n{text}"));
+    let cost = MacrostepCost::of(&model, dir.path());
+    (model, cost)
+}
+
+/// A machine `name` under the budget `budget` declares (none where empty),
+/// which keeps `frame`, `bytes` bytes long, and `repeated`, whose transition
+/// on the external event `go` runs `go` and whose transition on the internal
+/// event `tick` runs `tick`.
+fn ticking(name: &str, budget: &str, bytes: u32, go: &str, tick: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="{name}">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+{budget}
+  <datamodel>
+    <data id="frame" sce:type="bytes[{bytes}]" expr="''"/>
+    <data id="repeated" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="a">
+    <transition event="go" type="internal">
+{go}
+    </transition>
+    <transition event="tick" type="internal">
+{tick}
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// The walk of every pair of `frame`, a call of `pairs_budgeted`: at 16 bytes
+/// `7*16^2 + 3*16 + 6` = 1846 ticks, the store of its answer and its own tick
+/// and the read of `frame` 3 more.
+const CALL: &str = r#"      <assign location="repeated" expr="Pairs(frame)"/>"#;
+
+/// `count` raises of `tick`, a tick each.
+fn raises(count: usize) -> String {
+    vec![r#"      <raise event="tick"/>"#; count].join("\n")
+}
+
+/// The value at the build of `term`.
+fn valued(term: &Term) -> u128 {
+    term.at_build()
+        .unwrap_or_else(|| panic!("the term {term} has a value at the build"))
+}
+
+/// A macrostep whose external event's transition is dear (the call, 1849, and
+/// three raises of `tick`) and whose three internal events' transition does
+/// nothing is held to the first microstep at its cost and to each of the three
+/// after it at its own: 1857 ticks, within the 4096 the machine declares, where
+/// every microstep read at the dearest, 4 * 1856 = 7424, is past it. Turns red
+/// if a later microstep is read at the dearest transition again
+/// (`Microstep::later`), or the external selection's or the content's cost
+/// is left out of the first (`Microstep::external`).
+#[test]
+fn a_dear_external_microstep_is_counted_once_and_each_cheap_one_after_it_once() {
+    let budget = r#"  <sce:budget ticks="4096"/>"#;
+    let (model, cost) = beside_pairs(&ticking(
+        "burst",
+        budget,
+        16,
+        &format!("{CALL}\n{}", raises(3)),
+        "",
+    ));
+    let length = cost
+        .length
+        .clone()
+        .unwrap_or_else(|why| panic!("burst: a macrostep has a length: {why}"));
+    assert_eq!(
+        length.microsteps(),
+        4,
+        "the external event and three ticks: {length:?}"
+    );
+    // The selection of both transitions on `go` (2), the call (1849) and three
+    // raises (3); no eventless transition ends it.
+    assert_eq!(valued(&cost.first), 2 + 1849 + 3);
+    // A tick: the selection of its one transition, which does nothing.
+    assert_eq!(valued(&cost.later), 1);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert_eq!(term.to_string(), "1857");
+    assert_eq!(valued(&term), 1854 + 3);
+    // The rule this replaced: four microsteps, each every block, the dearest
+    // transition's content and two selections of both transitions.
+    let replaced: u128 = 4 * (1849 + 3 + 2 * 2);
+    assert!(
+        replaced > 4096 && valued(&term) <= 4096,
+        "{replaced}, {term}"
+    );
+    if let Some(refused) = cost.refusal(&model) {
+        panic!("burst is within the budget it declares: {refused}");
+    }
+}
+
+/// A macrostep whose internal event's transition is the dear one pays it in
+/// each of the three microsteps after the first: the event's selection (1) and
+/// the call (1849), 1850 each, 1851 + 3 * 1850 = 7401 in all, past the 4096
+/// the machine declares, and the refusal says so part by part. Turns red if a
+/// later microstep is read at the transitions of the external event alone, or
+/// at no transition, or the refusal leaves the parts out
+/// (`MacrostepCost::parts`).
+#[test]
+fn a_dear_internal_microstep_is_counted_for_each_microstep_after_the_first() {
+    let budget = r#"  <sce:budget ticks="4096"/>"#;
+    let (model, cost) = beside_pairs(&ticking("burst", budget, 16, &raises(3), CALL));
+    assert_eq!(valued(&cost.later), 1 + 1849);
+    assert_eq!(valued(&cost.first), 2 + 1849);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert_eq!(valued(&term), 1851 + 3 * 1850);
+    let refused = cost
+        .refusal(&model)
+        .expect("a macrostep past the budget it declares is refused");
+    assert!(
+        matches!(refused, ValidationError::ObligationCostOverBudget { .. }),
+        "{refused:?}"
+    );
+    let why = refused.to_string();
+    for held in [
+        "7401 in all (the microstep that starts it at most 1851, and each of the 3 after it at \
+         most 1850)",
+        "the budget it declares, 4096",
+        "make the microstep that starts a macrostep, or each one after it, cost less",
+    ] {
+        assert!(why.contains(held), "no `{held}` in: {why}");
+    }
+}
+
+/// The start of a machine stores its data, with no event: a frame of 4096
+/// bytes stored at its declaration is the dearest way a macrostep of a machine
+/// whose transitions do nothing starts, 4097 for the store and 1 for its
+/// value, beside 2 for `repeated`. Turns red if the start is not a way a
+/// macrostep starts (`Microstep::start`), or its data is not stored there
+/// (`Walk::initial`).
+#[test]
+fn the_start_of_a_machine_is_a_macrostep_that_stores_its_data() {
+    let (_, cost) = beside_pairs(&ticking("started", "", 4096, "", ""));
+    assert_eq!(valued(&cost.first), 4097 + 1 + 2);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert_eq!(term.to_string(), "4100");
+}
+
+/// The shape of a machine of activation in miniature: an external event whose
+/// transition walks every pair of a 90-byte frame (`7*90^2 + 3*90 + 6` =
+/// 56976 ticks) and raises 1219 internal events, each taken by a transition
+/// that does nothing. A macrostep is 1220 microsteps; its first costs the
+/// selection (2), the call with its store (56979) and the raises (1219), each
+/// later one its selection (1): 59419 in all, within the default budget of a
+/// macrostep, where 1220 microsteps each at the dearest, 1220 * 58202 =
+/// 71006440, is past it. Turns red if a later microstep is read at the dearest
+/// transition, or the first is counted more than once.
+#[test]
+fn a_machine_of_activation_in_miniature_is_within_the_default_budget() {
+    let go = format!("{CALL}\n{}", raises(1219));
+    let (model, cost) = beside_pairs(&ticking("activation", "", 90, &go, ""));
+    let length = cost
+        .length
+        .clone()
+        .unwrap_or_else(|why| panic!("activation: a macrostep has a length: {why}"));
+    assert_eq!(length.microsteps(), 1220, "{length:?}");
+    assert_eq!(valued(&cost.first), 2 + 56979 + 1219);
+    assert_eq!(valued(&cost.later), 1);
+    let term = cost.term().expect("a macrostep with a length has a term");
+    assert_eq!(term.to_string(), "59419");
+    let replaced: u128 = 1220 * (56979 + 1219 + 2 * 2);
+    assert_eq!(replaced, 71_006_440);
+    assert!(replaced > u128::from(DEFAULT_MACROSTEP_BUDGET));
+    if let Some(refused) = cost.refusal(&model) {
+        panic!("activation is within the default budget of a macrostep: {refused}");
+    }
 }

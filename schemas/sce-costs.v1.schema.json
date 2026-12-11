@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-costs.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE cost listing (wire schema v1)",
-  "description": "What a call of each algorithm and a macrostep of each statechart of a set of documents costs at most, in ticks (docs/adr/0169, D2 item 5, and its amendment of 2026-12-09 on the cost of a call and of a macrostep): written by `sce-codegen --error-format=json formal costs` on stdout as one line, from sce-build/src/formal/costs.rs. Each cost is a term over the bounds its document states, the term's value at the build's limits, each bound the term reads with its value, and each budget it is held to with whether the value is within it. A statechart's macrostep is listed with the most microsteps the bound of its internal queue admits, or why it has no bound, what one microstep costs, and what each transition costs when it is tested and taken, by its state and its event. A value is written in decimal as a string, for it may pass 2^53. The listing judges nothing: `generate` and `check` refuse a cost past its budget (`obligation/cost-over-budget`). The listing is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a call of each algorithm and a macrostep of each statechart of a set of documents costs at most, in ticks (docs/adr/0169, D2 item 5, and its amendment of 2026-12-09 on the cost of a call and of a macrostep): written by `sce-codegen --error-format=json formal costs` on stdout as one line, from sce-build/src/formal/costs.rs. Each cost is a term over the bounds its document states, the term's value at the build's limits, each bound the term reads with its value, and each budget it is held to with whether the value is within it. A statechart's macrostep is listed with the most microsteps the bound of its internal queue admits, or why it has no bound, what the microstep that starts it and each one after it cost (its amendment of 2026-12-11), and what each transition costs when it is tested and taken, by its state and its event. A value is written in decimal as a string, for it may pass 2^53. The listing judges nothing: `generate` and `check` refuse a cost past its budget (`obligation/cost-over-budget`). The listing is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "listing",
@@ -167,14 +167,15 @@
         "eventless_depth",
         "internal_events",
         "unbounded",
-        "microstep",
+        "first_microstep",
+        "later_microstep",
         "cost",
         "transitions"
       ],
       "additionalProperties": false,
       "properties": {
         "microsteps": {
-          "description": "The most microsteps a macrostep takes, (1 + D) x (1 + E); null where the macrostep has no length.",
+          "description": "L, the most microsteps a macrostep takes, (1 + D) x (1 + E); null where the macrostep has no length. A macrostep costs at most first_microstep + (L - 1) x later_microstep.",
           "$ref": "#/definitions/decimal"
         },
         "eventless_depth": {
@@ -197,8 +198,13 @@
           ],
           "minLength": 1
         },
-        "microstep": {
-          "description": "The term of what one microstep costs at most.",
+        "first_microstep": {
+          "description": "The term of what the microstep that starts a macrostep costs at most, with the selection of the eventless transitions that ends the macrostep: the largest of the one an external event starts, the start of the machine, and one an event a delayed <send> puts on the internal queue starts.",
+          "type": "string",
+          "minLength": 1
+        },
+        "later_microstep": {
+          "description": "The term of what each microstep after the first costs at most: an eventless one, or one an event the internal queue can hold starts, with the selections before it.",
           "type": "string",
           "minLength": 1
         },
