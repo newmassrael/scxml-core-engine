@@ -44,6 +44,12 @@ default = ["gated-arm", "gated-known"]
 # (`tests/forge_cbor_pin.rs`): build.rs generates the pinned codecs only for it,
 # and only `scripts/capture_cbor_pin.sh` asks for it.
 cbor-pin = ["alloc"]
+# The record of the stack each machine takes to process one event
+# (docs/adr/0111, amendment of 2026-12-09): the test of
+# `tests/one_event_stays_within_its_stack_bound.rs` that writes the rows each
+# lane's run printed into `tests/forge/conformance/stack_bounds.json`, built
+# only for a record, since it reads the runs' output from the environment.
+record-stack-bounds = []
 
 [dependencies]
 # The bounded types the hand-written tests build values with (`forge_view`).

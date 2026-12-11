@@ -22,8 +22,11 @@
 // Each bound is the row of the lane `c11` and the machine in the table checked
 // in at tests/forge/conformance/stack_bounds.json, whose path is the first
 // argument, and which the Rust lane reads its own rows of; nothing of the
-// environment moves it. A machine the table has no row of fails, printing the
-// row its measure makes.
+// environment moves it. Each machine's part prints the row its measure makes
+// after the mark ROW_MARK, whatever its verdict, once every check of its run
+// passed: a record reads it from the output of the run
+// (`the_rows_the_runs_printed_are_recorded_in_the_table` of the Rust lane).
+// A machine the table has no row of fails.
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_carrier.scxml,
 // link_events_copier.scxml and stream_peer_server.scxml, generated at build
@@ -142,6 +145,10 @@ static char *table_text;
    measure. */
 #define MARGIN_PERCENT 25u
 
+/* What the line of a row this test prints starts with, as the Rust lane's
+   starts: a record reads the row after it. */
+#define ROW_MARK "stack-bound row: "
+
 static char *read_table(const char *path) {
     FILE *in = fopen(path, "rb");
     char *text = NULL;
@@ -253,19 +260,18 @@ static size_t bound_with_margin(size_t measured) {
     return (with + 1023u) / 1024u * 1024u;
 }
 
-/* Print to `out` the row of `machine` in this lane that a measure of `bytes`
-   taken today makes, as the table writes it. */
-static void measured_row(FILE *out, const char *machine, size_t bytes) {
+/* Print the row of `machine` in this lane that a measure of `bytes` taken
+   today makes, as the table writes it, after ROW_MARK. */
+static void print_row(const char *machine, size_t bytes) {
     char today[16] = "YYYY-MM-DD";
     const time_t now = time(NULL);
     struct tm civil;
     if (now != (time_t)-1 && gmtime_r(&now, &civil) != NULL) {
         (void)strftime(today, sizeof(today), "%Y-%m-%d", &civil);
     }
-    fprintf(out,
-            "{\"lane\": \"%s\", \"machine\": \"%s\", \"bound_bytes\": %zu, \"status\": \"measured\", "
-            "\"measured_bytes\": %zu, \"measured_on\": \"%s\", \"margin_percent\": %u}\n",
-            LANE, machine, bound_with_margin(bytes), bytes, today, MARGIN_PERCENT);
+    printf(ROW_MARK "{\"lane\": \"%s\", \"machine\": \"%s\", \"bound_bytes\": %zu, \"status\": \"measured\", "
+                    "\"measured_bytes\": %zu, \"measured_on\": \"%s\", \"margin_percent\": %u}\n",
+           LANE, machine, bound_with_margin(bytes), bytes, today, MARGIN_PERCENT);
 }
 
 /* The deepest measure of a machine so far, and which call it was. */
@@ -288,11 +294,19 @@ static void measured(deepest_t *deepest, const char *what, size_t bytes) {
     }
 }
 
-/* Hold the deepest measure of a machine to the bound the table gives it: a
-   machine the table has no row of fails with the row its measure makes. */
-static void held_to_its_bound(const deepest_t *deepest) {
+/* Print the row the deepest measure of a machine makes, and hold that measure
+   to the bound the table gives it: a machine the table has no row of fails.
+   `checked` says every check of the machine's run passed; where one failed,
+   its measures are not of calls that did what a host calls them for, and no
+   row is printed. */
+static void held_to_its_bound(const deepest_t *deepest, bool checked) {
     size_t bound = 0u;
     bool unmeasured = false;
+    if (!checked) {
+        fprintf(stderr, "%s: a check of its run failed, so its measure makes no row\n", deepest->machine);
+        return;
+    }
+    print_row(deepest->machine, deepest->deepest);
     switch (row_of(deepest->machine, &bound, &unmeasured)) {
     case TABLE_UNREAD:
         fprintf(stderr, "FAIL the table of bounds was not read, or holds no bound of %s %s\n", LANE, deepest->machine);
@@ -300,10 +314,9 @@ static void held_to_its_bound(const deepest_t *deepest) {
         return;
     case ROW_ABSENT:
         fprintf(stderr,
-                "FAIL the table of bounds has no row of %s %s, whose deepest event, %s, takes %zu bytes; add its "
-                "row:\n",
+                "FAIL the table of bounds has no row of %s %s, whose deepest event, %s, takes %zu bytes; record the "
+                "row printed\n",
                 LANE, deepest->machine, deepest->what, deepest->deepest);
-        measured_row(stderr, deepest->machine, deepest->deepest);
         ++failures;
         return;
     case ROW_FOUND:
@@ -312,15 +325,13 @@ static void held_to_its_bound(const deepest_t *deepest) {
     printf("%s: the deepest event, %s, takes %zu bytes, of a bound of %zu\n", deepest->machine, deepest->what,
            deepest->deepest, bound);
     if (unmeasured) {
-        printf("%s: its row is unmeasured; the row this measure makes:\n", deepest->machine);
-        measured_row(stdout, deepest->machine, deepest->deepest);
+        printf("%s: its row is unmeasured; record the row printed\n", deepest->machine);
     }
     if (deepest->deepest > bound) {
         fprintf(stderr,
                 "FAIL %s: %s takes %zu bytes of stack, past the bound of %zu bytes the table gives it; the row "
-                "this measure makes:\n",
+                "printed is its measure\n",
                 deepest->machine, deepest->what, deepest->deepest, bound);
-        measured_row(stderr, deepest->machine, deepest->deepest);
         ++failures;
     }
 }
@@ -545,6 +556,7 @@ static void every_event_of_the_carrier_stays_within_its_stack_bound(void) {
     link_events_carrier_actions_t actions;
     carried_t carried;
     deepest_t deepest;
+    const int failures_before = failures;
     memset(&host, 0, sizeof(host));
     memset(&actions, 0, sizeof(actions));
     memset(&carried, 0, sizeof(carried));
@@ -599,7 +611,7 @@ static void every_event_of_the_carrier_stays_within_its_stack_bound(void) {
     CHECK(host.datas == 2u && host.data[0] == CARRIED_DATA && host.data[1] == CARRIED_DATA, "the user data, each way");
     CHECK(link_events_carrier_discarded_external_events(&carrier) == 0u, "a transition took each event");
     CHECK(link_events_rx_pool_over_free_count(&pool) == SLOTS, "every slot is back with the pool");
-    held_to_its_bound(&deepest);
+    held_to_its_bound(&deepest, failures == failures_before);
     link_events_carrier_destroy(&carrier);
 }
 
@@ -707,6 +719,7 @@ static void every_event_of_the_stream_peer_server_stays_within_its_stack_bound(v
     stream_peer_server_actions_t actions;
     peer_t peer;
     deepest_t deepest;
+    const int failures_before = failures;
     memset(&host, 0, sizeof(host));
     memset(&actions, 0, sizeof(actions));
     memset(&peer, 0, sizeof(peer));
@@ -751,7 +764,7 @@ static void every_event_of_the_stream_peer_server_stays_within_its_stack_bound(v
     CHECK(peer.processed == 4u && peer.taken == 4u && peer.refused == 0u, "every row handed on, each way");
     CHECK(host.segments == 2u && host.segment[0] == 3u && host.segment[1] == 3u, "the segment behind its id, each way");
     CHECK(host.bodies == 2u && host.body[0] == BODY && host.body[1] == BODY, "the body at its whole bound, each way");
-    held_to_its_bound(&deepest);
+    held_to_its_bound(&deepest, failures == failures_before);
     stream_peer_server_destroy(&server);
 }
 
@@ -876,6 +889,7 @@ static void every_event_of_the_copier_stays_within_its_stack_bound(void) {
     link_events_copier_actions_t actions;
     copied_t copied;
     deepest_t deepest;
+    const int failures_before = failures;
     memset(&host, 0, sizeof(host));
     memset(&actions, 0, sizeof(actions));
     memset(&copied, 0, sizeof(copied));
@@ -926,7 +940,7 @@ static void every_event_of_the_copier_stays_within_its_stack_bound(void) {
     CHECK(host.keeps == 2u && host.kept[0] == USER_DATA && host.kept[1] == USER_DATA,
           "the variable keeps the user data whole, each way");
     CHECK(link_events_copier_discarded_external_events(&copier) == 0u, "a transition took each event");
-    held_to_its_bound(&deepest);
+    held_to_its_bound(&deepest, failures == failures_before);
     link_events_copier_destroy(&copier);
 }
 

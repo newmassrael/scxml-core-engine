@@ -2912,13 +2912,25 @@ that decides:
   a machine over a row of 262140 bytes is run on elsewhere in the Rust lane, until its machine is measured. Both
   lanes read their rows of it when the test runs (the C11 test is handed its path), and nothing of the environment
   moves a bound: a verdict whose criterion a run's environment could change would be no verdict. A machine the
-  table has no row of fails its test, which prints the row its measure makes, as it does for a machine past its
-  bound and, beside passing, for an unmeasured row. The first rows are measured on the reference build and written
-  into the table in a commit of their own. A Rust test holds the table to its shape: each lane and machine once and
+  table has no row of fails its test. A Rust test holds the table to its shape: each lane and machine once and
   in order, a measured row's bound its measure with its margin, and no text holding a quote, a brace or a bracket,
   which the C11 lane's reading of the table, written for its shape alone, does not read past. The bound is a
   ceiling the machine is held under; a change that takes a machine past it is read before its row is measured
   again.
+- **A record writes the rows a run printed.** Each machine's test, in each lane, prints the row its deepest
+  measure makes on a line of its own after the mark `stack-bound row: `, whatever its verdict, once every other
+  check of the run passed: a run that failed for its bound alone still says what to record, and a run whose
+  calls did not do what a host calls them for says nothing. The record is the test
+  `the_rows_the_runs_printed_are_recorded_in_the_table`, built with the feature `record-stack-bounds` of
+  `sce-forge-conformance`: it reads the output of each lane's run from the files `SCE_STACK_BOUNDS_LOGS` names
+  (the prefix `ctest -V` writes before a line is read past), writes the deepest row of each lane and machine over
+  the table's, adds a machine the table has none of in its order, keeps every row no run printed, and writes the
+  table in the one layout it is checked in in, so that a record changes the lines of the rows it measured alone
+  (`the_table_is_checked_in_as_a_record_writes_it`). A row that is measured already is lowered freely and raised
+  only where `SCE_STACK_BOUNDS_RAISE` names it (`<lane>/<machine>`): a raise is the change read before its row
+  is measured again. Where anything keeps the table from being written, a printed row that contradicts itself or a
+  raise no one named, the record fails and leaves the table as it was. The rows are measured on the reference
+  build and recorded in a commit of their own, as the formal models' counts are by `formal models --record`.
 - **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool;
   `link_events_copier`, the same machine over `link_events_copied`, the same link receiving into no pool, whose
   posted events copy the user data of up to 262140 bytes and which keeps it in a variable of that bound; and
@@ -2935,5 +2947,5 @@ that decides:
   the day a record holds a row's bytes in place again or an assignment builds a byte string of the bound beside its
   variable. In C11 a post copies the row into the inbox entry, which the machine holds, and the measure says what
   its step and its assignment take of the stack.
-- **What remains**: the table's rows measured on the reference build; a bare-metal target's own measure of its build,
-  by the same painting on a task's stack.
+- **What remains**: the table's rows measured on the reference build and recorded; a bare-metal target's own measure
+  of its build, by the same painting on a task's stack.
