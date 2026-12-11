@@ -7,10 +7,10 @@
   order each first appears, plus the last of them once more when there is one.
 
   It declares may-fail because an append past the bound fails, and an algorithm
-  that returns no list reports that failure only through its return; the
-  oracle's cases hold at most eight distinct values, so none fails, and one
-  case fills the bound exactly. The empty list is a case: the working list is
-  then never appended to and is read empty.
+  that returns no list reports that failure only through its return. One of the
+  oracle's cases fills the bound exactly and some pass it, failing
+  capacity-exceeded at the ninth distinct value. The empty list is a case: the
+  working list is then never appended to and is read empty.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

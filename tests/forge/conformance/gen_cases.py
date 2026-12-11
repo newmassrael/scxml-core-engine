@@ -2774,13 +2774,21 @@ def list_call_whole(values: list, limit: int):
     return ("ok", out)
 
 
+#: The bound of the working list `seen` of `algorithm_list_local_distinct`.
+LIST_DISTINCT_BOUND = 8
+
+
 def list_local_distinct(values: list):
     """algorithm_list_local_distinct — the sum of the distinct values, in the
     order each first appears, and the last of them once more. The body holds
-    them in a working list of eight; its arguments never hold more."""
+    them in a working list of `LIST_DISTINCT_BOUND`, and a value past it fails
+    `capacity-exceeded` through the return, as every append past a bound in a
+    `may-fail` body does (SCE_FORGE.md §4.12)."""
     seen: list = []
     for value in values:
         if value not in seen:
+            if len(seen) == LIST_DISTINCT_BOUND:
+                return ("fails", "capacity-exceeded")
             seen.append(value)
     return ("ok", sum(seen) + (seen[-1] if seen else 0))
 
@@ -4643,10 +4651,14 @@ def list_below_args(rng: SplitMix64):
 
 
 def list_distinct_args(rng: SplitMix64):
-    """A list drawn from a pool of at most eight values, so its distinct values
-    fit the working list's bound; repeats are the point, and a pool of eight
-    drawn long enough fills the bound exactly."""
-    pool = [rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX) for _ in range(rng.between(1, 8))]
+    """A list drawn from a pool of at most `LIST_DISTINCT_BOUND` + 2 values;
+    repeats are the point. A pool within the bound fits the working list, and
+    one of the bound drawn long enough fills it exactly; a larger one drawn long
+    enough passes it, which fails."""
+    pool = [
+        rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX)
+        for _ in range(rng.between(1, LIST_DISTINCT_BOUND + 2))
+    ]
     return [[rng.pick(pool) for _ in range(rng.between(0, 40))]]
 
 
