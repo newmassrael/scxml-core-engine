@@ -278,6 +278,17 @@ impl<'a> TlapsBuild<'a> {
         ]
     }
 
+    /// The pins the installer is run beside, a line of each: TLAPS's own, the
+    /// inputs of its build, and those of the TLC its SANY is built from.
+    fn pin_lines(&self) -> Result<Vec<(&'static str, String)>, FormalError> {
+        let mut pins = vec![("tlaps", pin_line("TLAPS", self.tlaps)?)];
+        for (key, pin) in self.inputs() {
+            pins.push((key, pin_line("TLAPS", pin)?));
+        }
+        pins.extend(self.sany.pin_lines("TLAPS")?);
+        Ok(pins)
+    }
+
     /// The lowercase hex sha256 of every pin the build reads and of the
     /// switch's export: what was built is a function of these, so a key of
     /// what it proved names this digest, and moves with any of them.
@@ -851,24 +862,8 @@ fn run_installer_with(
     files: &[(&str, &str)],
     place: &Path,
 ) -> Result<(), FormalError> {
-    let lines: Vec<String> = pins
-        .iter()
-        .map(|(name, line)| format!("  \"{name}\": {line}"))
-        .collect();
-    let pins = format!("{{\n{}\n}}\n", lines.join(",\n"));
     let scratch = super::WorkDir::new("install")?;
-    for (name, text) in [
-        ("install_tool.sh", INSTALLER),
-        ("toolchain.json", pins.as_str()),
-    ]
-    .into_iter()
-    .chain(files.iter().copied())
-    {
-        let path = scratch.path().join(name);
-        std::fs::write(&path, text)
-            .map_err(|e| unavailable(tool, format!("cannot write {}: {e}", path.display())))?;
-    }
-    let script = scratch.path().join("install_tool.sh");
+    let script = write_installer(scratch.path(), tool, pins, files)?;
     let ran = Command::new("bash")
         .arg(&script)
         .arg(key)
@@ -886,6 +881,35 @@ fn run_installer_with(
         ));
     }
     Ok(())
+}
+
+/// Write the installer into `dir` beside a `toolchain.json` that holds
+/// `pins` (each a name and its pin's line) and beside `files` (each a name
+/// and its text), as bx runs it beside the tree's pins: the installer's path.
+/// A refusal names `tool`.
+fn write_installer(
+    dir: &Path,
+    tool: &str,
+    pins: &[(&str, String)],
+    files: &[(&str, &str)],
+) -> Result<PathBuf, FormalError> {
+    let lines: Vec<String> = pins
+        .iter()
+        .map(|(name, line)| format!("  \"{name}\": {line}"))
+        .collect();
+    let pins = format!("{{\n{}\n}}\n", lines.join(",\n"));
+    for (name, text) in [
+        ("install_tool.sh", INSTALLER),
+        ("toolchain.json", pins.as_str()),
+    ]
+    .into_iter()
+    .chain(files.iter().copied())
+    {
+        let path = dir.join(name);
+        std::fs::write(&path, text)
+            .map_err(|e| unavailable(tool, format!("cannot write {}: {e}", path.display())))?;
+    }
+    Ok(dir.join("install_tool.sh"))
 }
 
 /// Build the pinned TLC into `place` (`tlc_home`), unless it is there: the
@@ -1001,15 +1025,10 @@ pub fn install_tlaps(build: &TlapsBuild<'_>, place: &Path) -> Result<Installed, 
     if place.join("bin").join("tlaps").is_file() {
         return Ok(Installed::Present(place.to_path_buf()));
     }
-    let mut pins = vec![("tlaps", pin_line("TLAPS", build.tlaps)?)];
-    for (key, pin) in build.inputs() {
-        pins.push((key, pin_line("TLAPS", pin)?));
-    }
-    pins.extend(build.sany.pin_lines("TLAPS")?);
     run_installer_with(
         "TLAPS",
         "tlaps",
-        &pins,
+        &build.pin_lines()?,
         &[(TLAPM_SWITCH_FILE, build.switch)],
         place,
     )?;
@@ -2041,7 +2060,8 @@ printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
     /// export it imports; and `exec`, which runs the command after `--`, but
     /// for `dune`, which it answers as the package's build does where that is
     /// the build the package's opam file states: it fetches the Community
-    /// Modules from the URL tlapm's library/dune asks.
+    /// Modules from the URL tlapm's library/dune asks. It refuses to run a
+    /// command where a jobserver of the installer's caller would reach it.
     #[cfg(target_os = "linux")]
     const OPAM: &str = r#"#!/bin/sh
 case "$1" in
@@ -2057,6 +2077,7 @@ switch)
     fi
     ;;
 exec)
+    [ -z "${MAKEFLAGS+x}${MFLAGS+x}${CARGO_MAKEFLAGS+x}" ] || exit 8
     shift
     while [ "$1" != -- ]; do shift; done
     shift
@@ -2248,6 +2269,47 @@ esac
             install_tlaps(&sources.build(), &place).expect("there"),
             Installed::Present(place.clone())
         );
+    }
+
+    /// Turns red if a jobserver the installer's caller names (bx gives every
+    /// unit one in `MAKEFLAGS`) reaches tlapm's build, rather than the build
+    /// running its makefiles as tlapm's own build runs them: the opam of
+    /// `OPAM` refuses to run a command that sees one. The installer is run
+    /// as bx runs it, by bash beside its pins.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_jobserver_of_the_caller_never_reaches_the_build_of_tlapm() {
+        let dir = super::super::WorkDir::new("test-tlaps").expect("a working directory");
+        let sources = sources(dir.path(), None);
+        let build = sources.build();
+        let beside = dir.path().join("installer");
+        std::fs::create_dir_all(&beside).expect("the installer's directory");
+        let script = write_installer(
+            &beside,
+            "TLAPS",
+            &build.pin_lines().expect("the pins"),
+            &[(TLAPM_SWITCH_FILE, build.switch)],
+        )
+        .expect("written");
+        let place = dir.path().join("store").join("entry");
+        let ran = Command::new("bash")
+            .arg(&script)
+            .arg("tlaps")
+            .arg(&place)
+            .env(
+                "MAKEFLAGS",
+                " -j --jobserver-auth=fifo:/nonexistent/jobserver",
+            )
+            .env("MFLAGS", "-j")
+            .env("CARGO_MAKEFLAGS", "-j --jobserver-fds=8,9")
+            .output()
+            .expect("bash runs");
+        assert!(
+            ran.status.success(),
+            "the build ran with no jobserver of its caller: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert!(place.join("bin").join("tlaps").is_file());
     }
 
     /// Turns red if tlapm's build is given anything for a URL no pin names, or

@@ -567,9 +567,18 @@ case "$tool" in
         # installation's basic proofs and its relocation, and packs it as a
         # release; `-o build` keeps it from running its own `build`, the
         # developer's `dune build` of every target, tests included.
+        #
+        # No jobserver of the caller reaches the build: under bx every unit is
+        # given one in MAKEFLAGS, which opam and dune pass on to the `make -f
+        # dune.mk` dune runs for Isabelle, and that makefile is right only run
+        # serially, as tlapm's own build runs it. Its rule for the directories
+        # Isabelle and Isabelle-test names both targets and not as a group, so a
+        # parallel make runs it once for each at the same time: two tars unpack
+        # Isabelle2025 while one of them renames it to Isabelle, and tar ends
+        # "Directory renamed before its status could be extracted".
         home="$scratch/home"
         mkdir "$home"
-        isolated=(env HOME="$home" OPAMROOT="$home/.opam" XDG_CACHE_HOME="$home/.cache"
+        isolated=(env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS HOME="$home" OPAMROOT="$home/.opam" XDG_CACHE_HOME="$home/.cache"
             XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share"
             OPAMYES=1 OPAMCOLOR=never OPAMNODEPEXTS=1 DUNE_CACHE=disabled)
         opam="$inputs/opam"
