@@ -25,6 +25,11 @@
   run labels each state by a variable of its own for each check, evaluated in the step ("Labelled by the step"), and
   the judge writes that graph by its own writer, which TLC loads, a record of fingerprints and labels for each state and
   step (section D15, "Written by the judge's writer").
+- Amended 2026-12-11 by the main session under the owner's standing rule, at the same consumer's report that a
+  judgement made five searches, one of its three temporal properties together, which TLC ended at a violation it did not
+  name: each temporal property is a run of its own, every macrostep ending and the machine settling again among them,
+  as properties judged under fairness the graph of the states cannot decide (section D15, "Each progress check a search
+  of its own").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -644,15 +649,15 @@ stronger breaks in a document none of whose guarantees is vacuous, and costs not
 first part, in order, that holds, as before. Only what a verdict shows the run of needs a run of its own, made of that
 one check alone for the behaviour TLC gives of it: an invariant guarantee the graph found broken, a capacity a step
 passes, and the witness of each \`<sce:possible>\` that holds, whose run ends at the first state where it holds. The
-temporal properties (every macrostep ending, the machine settling again, each temporal guarantee) are listed together in
-one run of the live specification. TLC ends it at the first it finds broken and does not say which, so the properties
-are then run one at a time; any other answer (an evaluation that fails) is read as no check's, and each check is then
-run alone, as a judge that made one check a run did. A refinement is judged under a specification of its own, and a part
-of a temporal guarantee made stronger by a run of its own, once the guarantee holds. A document none of whose guarantees
-is violated is so judged by one run of its states and one of its temporal properties, with a run for each witness and
-for each temporal part made stronger. Where the graph is not read (a predicate TLC cannot evaluate), each check of the
-states is made as a judge with no graph makes it, the invariants by as few runs as TLC's answers allow, an invariant TLC
-names broken read as that one's, so one check that cannot be evaluated leaves the others judged. TLC's \`-continue\` is
+temporal properties (every macrostep ending, the machine settling again, each temporal guarantee) are each checked by a
+run of the live specification of its own (amended 2026-12-11, "Each progress check a search of its own" below). A
+refinement is judged under a specification of its own, and a part of a temporal guarantee made stronger by a run of its
+own, once the guarantee holds. A document none of whose guarantees is violated is so judged by one run of its states and
+one run of each temporal property, with a run for each witness and for each temporal part made stronger. Where the graph
+is not read (a predicate TLC cannot evaluate), each check of the states is made as a judge with no graph makes it, the
+invariants listed together in one run and then by as few runs as TLC's answers allow, an invariant TLC names broken read
+as that one's and any other answer (an evaluation that fails) as no check's, after which each is run alone, so one check
+that cannot be evaluated leaves the others judged. TLC's \`-continue\` is
 not used for any of it: a run with it reports every state that breaks an invariant, with the behaviour to each, and of a
 state that breaks several only the first listed, so a bound reached (\`WithinMost\`) would be reported once for each
 state at it, and a check broken only where another is would never be named. The account of a violation is headed by the
@@ -803,6 +808,52 @@ label and step for step, under four workers and over labels that take two bytes;
 `a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels` holds EventJournal to the count and the
 verdict its manifest records, and `the_graph_of_the_states_decides_each_check_as_tlc_does` the turnstile's checks to
 TLC's runs of each alone.
+
+**Each progress check a search of its own** (amended 2026-12-11, at a consumer's report on the commit `646f301e7c0`
+that one judgement made five searches in 9556 seconds: the graph of the states for twenty-one checks, 52 minutes; its
+three temporal properties together, ended after a minute by a violation TLC did not name; every macrostep ending alone,
+56 minutes; the machine settling again alone, about 48 minutes; its leads-to alone, violated after 76 seconds). The
+report read the cost as the checks of the states searched again. They were not: the one graph decided every check of
+the states, each part made stronger among them, and no invariant was run again, none being violated. The runs after the
+graph were the temporal properties', and the first of them answered nothing: TLC ends a run of several temporal
+properties at the first it finds broken and names none ("Temporal properties were violated"), so a run of them together
+answers only where every one holds, and where one is broken each is then run alone after it. Decided:
+
+- Each temporal property is a run of the live specification of its own, and no run lists a temporal property beside
+  another check: a run lists invariants alone (`Check::Invariants`) or one temporal property
+  (`Check::Property`). Each run answers one check, so a violation is its property's and hides no other, the runs a
+  judgement makes are the same whichever property TLC finds broken, and each is the run a judge that made one check a
+  run makes, the scenario of a violation among it.
+- Every macrostep ending and the machine settling again are temporal properties, not predicates of a state:
+  `MacrostepsEnd` is `[]<>(AtRest \/ phase = "end") \/ <>[]CutHere` and `SettlesAgain` is
+  `[]<>(Settled \/ phase = "end")`, each judged of the behaviours of `PLiveSpec`, the safe specification with its
+  fairness: the interpreter's step taken where it stays enabled (`[]<>(~StepEnabled) \/ []<><<PStep>>_pvars`),
+  `TimeGoesOn` (weak fairness of each send pending coming due, by its mark), strong fairness of each arrival an
+  assumption says recurs, and, with children, the children's. A behaviour that violates one under fairness is a cycle of
+  the graph on which each fair action is taken where the fairness asks it (Clarke, Grumberg and Peled 1999, fair CTL;
+  Lamport 2002, chapter 8), which needs each step's action and where each action is enabled. The graph of the states
+  has neither: TLC splits a next-state relation into actions only at a disjunction, an existential quantifier and an
+  operator of no arguments, so every step of the module of the graph is of its one next-state action
+  (`PossibleNext`), and its labels are predicates of a state. No fairness is read off it, and every temporal property
+  stays a run of TLC, whose liveness checker decides it over the graph of that run with the actions it names.
+- What the graph decides is unchanged: every invariant and step guarantee, every bound, every `<sce:possible>` and
+  every part made stronger, by the one graph and with no second search for any of them, a temporal property broken or
+  not (`a_violated_progress_guarantee_leaves_the_checks_of_the_states_to_the_one_graph`). The graph is read by one
+  function, `models::labelled`, whatever form TLC writes it in.
+- The behaviour of an invariant guarantee the graph found violated is still the run of that check alone, and not a
+  path of the graph: the graph names no step's action, as above, and the judge keeps of each state its labels alone, so
+  a path to the state that breaks it is a path of fingerprints, without the step each is (`PStart`, `PArrive`, ...)
+  and the values a lane replays. TLC searches breadth first and ends at the first state it finds that breaks the
+  invariant, so the run alone explores the space only as far as that state, and the behaviour is TLC's, printed as TLC
+  prints it.
+- The cost: a document with L temporal properties (every macrostep ending, the machine settling again, each temporal
+  guarantee) costs L searches of the live specification where every one holds, where the run of them together cost
+  one, and L where one is broken, where it cost L + 1. The consumer's judgement is four searches where it was five (the
+  graph; every macrostep ending; the machine settling again; the leads-to), the minute of the run together saved; the
+  graph and the two properties judged under fairness, about two and a half hours, remain, each a search TLC must make.
+- The gate formal-models runs `each_verdict_of_a_judgement_is_tlcs_of_its_check_alone`, which holds the judgement of
+  the turnstile's documents (every guarantee holding, one broken, one vacuous) to TLC's verdict of each check alone,
+  the account and scenario of a violation among it.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on
