@@ -237,7 +237,7 @@ fn each_backend_converts_the_integer_to_its_decimal_digits() {
         // runtime's proven operation (`sce_forge_runtime::algorithm::proven`).
         (
             Language::Rust,
-            "format!(\"{}{}\",\"E\",sce_forge_runtime::algorithm::proven::add::<i32>(7300,n))",
+            "format!(\"E{}\",sce_forge_runtime::algorithm::proven::add::<i32>(7300,n))",
         ),
         (Language::Go, "\"E\"+strconv.FormatInt(int64(7300+n),10)"),
         (Language::Python, "\"E\"+str(7300+n)"),

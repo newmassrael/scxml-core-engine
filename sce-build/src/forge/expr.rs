@@ -14715,7 +14715,8 @@ fn rust_list_operand(left: &TypedExpr) -> Result<RustExpr, Refusal> {
 ///   that is not would still disagree if only the whole were converted;
 /// * a call is already owned — a sibling output's own function
 ///   ([`lower_output_reads`]) returns `String`, as does an imported
-///   transform's;
+///   transform's — and so is a concatenation, the `String` it is made as
+///   ([`rust_concatenation`]);
 /// * anything else is borrowed, and takes `.to_string()`: a rename's `Raw`
 ///   fragment among them, which is a place.
 fn emit_rust_returned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
@@ -14730,8 +14731,19 @@ fn emit_rust_returned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             emit_rust_returned_str(alternate)?,
         )),
         ExprKind::Call { .. } => emit_rust(expr, InferredType::Str),
+        _ if is_rust_made_text(expr) => emit_rust(expr, InferredType::Str),
         _ => Ok(emit_rust(expr, InferredType::Str)?.method("to_string", Vec::new())),
     }
+}
+
+/// Whether the text `expr` is a `String` made where it is read, which a place
+/// that owns a text takes as it is: a concatenation ([`rust_concatenation`]).
+/// Copied once more it would be allocated twice.
+fn is_rust_made_text(expr: &TypedExpr) -> bool {
+    matches!(
+        &expr.kind,
+        ExprKind::Binary { op, left, right } if is_string_concatenation(*op, left.ty, right.ty)
+    )
 }
 
 /// A `string` value made owned for a place that holds a `String`
@@ -14742,7 +14754,8 @@ fn emit_rust_returned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
 /// the read of a variable — which is the machine's own field, and assigning it
 /// somewhere else would move it out from behind `&mut self`. A call's fresh
 /// `String` copied once more costs an allocation and is correct; the field
-/// moved out is not.
+/// moved out is not. A concatenation is still the `String` it is made as
+/// ([`is_rust_made_text`]).
 fn emit_rust_owned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
     match &expr.kind {
         ExprKind::Conditional {
@@ -14754,6 +14767,7 @@ fn emit_rust_owned_str(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             emit_rust_owned_str(consequent)?,
             emit_rust_owned_str(alternate)?,
         )),
+        _ if is_rust_made_text(expr) => emit_rust(expr, InferredType::Str),
         _ => Ok(emit_rust(expr, InferredType::Str)?.method("to_string", Vec::new())),
     }
 }
@@ -15089,6 +15103,143 @@ fn rust_borrowed(node: &TypedExpr, value: RustExpr, elem: OptionalElem) -> RustE
     }
 }
 
+/// A Rust string literal of `text`, as the emitter spells every one.
+fn rust_string_literal(text: &str) -> RustExpr {
+    RustExpr::atom(format!(
+        "\"{}\"",
+        crate::filters::escape_rust(text.to_string())
+    ))
+}
+
+/// One operand of a string concatenation as the Rust that writes it
+/// ([`rust_concatenation`]).
+enum RustTextPiece {
+    /// The text of string literals, written into the format string.
+    Literal(String),
+    /// A name, which the format string captures (`{word}`).
+    Named(String),
+    /// Any other operand, handed to the format string as an argument.
+    Value(RustExpr),
+}
+
+impl RustTextPiece {
+    /// The Rust expression of this piece alone.
+    fn into_expr(self) -> RustExpr {
+        match self {
+            Self::Literal(text) => rust_string_literal(&text),
+            Self::Named(name) => RustExpr::atom(name),
+            Self::Value(value) => value,
+        }
+    }
+}
+
+/// The string concatenation `expr` as one `String` made by one `format!`
+/// over every operand of the chain, left to right ([`rust_text_pieces`]).
+///
+/// `&str + i64` does not compile in Rust, and `&str + &str` does not either.
+/// `format!` takes a string slice, an owned `String` and an integer alike, and
+/// prints an integer as its decimal digits, the one text ECMA-262 13.15.3 gives
+/// it everywhere. One call for the whole chain and not one per `+`: a
+/// `format!` handed to another as an argument (`clippy::format_in_format_args`)
+/// makes a `String` of every prefix only to copy it into the next, so a chain
+/// of n operands allocated n - 1 times where one call allocates once and writes
+/// each operand once. A literal operand is written into the format string, its
+/// braces doubled, and spends no argument; an operand that is a name is
+/// captured by the format string (`{word}`), as `clippy::uninlined_format_args`
+/// asks of a call whose every argument is a name; any other operand is an
+/// argument, in the order written, so the operands are read in the order the
+/// chain of `+` read them.
+///
+/// A chain that is one piece, its text alone or one operand beside no text, is
+/// that piece made owned (`"ab".to_string()`, `n.to_string()`): a `format!`
+/// of no argument or of one `{}` alone is `clippy::useless_format`.
+fn rust_concatenation(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
+    let mut pieces = Vec::new();
+    rust_text_pieces(expr, &mut pieces)?;
+    if pieces.len() < 2 {
+        let piece = pieces
+            .pop()
+            .unwrap_or(RustTextPiece::Literal(String::new()));
+        return Ok(piece.into_expr().method("to_string", Vec::new()));
+    }
+    let mut format = String::new();
+    let mut args = Vec::new();
+    for piece in pieces {
+        match piece {
+            RustTextPiece::Literal(text) => {
+                format.push_str(&text.replace('{', "{{").replace('}', "}}"));
+            }
+            RustTextPiece::Named(name) => {
+                format.push('{');
+                format.push_str(&name);
+                format.push('}');
+            }
+            RustTextPiece::Value(value) => {
+                format.push_str("{}");
+                args.push(value);
+            }
+        }
+    }
+    Ok(RustExpr::macro_call(
+        "format",
+        std::iter::once(rust_string_literal(&format))
+            .chain(args)
+            .collect(),
+    ))
+}
+
+/// The pieces of the string concatenation `expr`, appended to `into` left to
+/// right: its operands along the chain ([`concatenation_operands`]), and in the
+/// place of an operand that is itself a concatenation, one the author grouped
+/// on the right (`a + (b + c)`), that concatenation's own. Joining texts is
+/// associative and each operand is still read in the order written, so the
+/// text is the one the nested `+` made. Literals side by side are one piece,
+/// and an empty one is none.
+fn rust_text_pieces(expr: &TypedExpr, into: &mut Vec<RustTextPiece>) -> Result<(), Refusal> {
+    let Some(operands) = concatenation_operands(expr) else {
+        match rust_text_piece(expr)? {
+            RustTextPiece::Literal(text) => match into.last_mut() {
+                Some(RustTextPiece::Literal(written)) => written.push_str(&text),
+                _ if text.is_empty() => {}
+                _ => into.push(RustTextPiece::Literal(text)),
+            },
+            piece => into.push(piece),
+        }
+        return Ok(());
+    };
+    for operand in operands {
+        rust_text_pieces(operand, into)?;
+    }
+    Ok(())
+}
+
+/// One operand of a concatenation that is no concatenation itself: a text
+/// literal as its text, a name the format string can capture as that name,
+/// and anything else as the value the emitter writes for it. An operand whose
+/// text is not the same in every backend is refused as every backend refuses it
+/// ([`concat_operand`]).
+fn rust_text_piece(operand: &TypedExpr) -> Result<RustTextPiece, Refusal> {
+    if let (ExprKind::StringLit { value }, InferredType::Str) = (&operand.kind, operand.ty) {
+        return Ok(RustTextPiece::Literal(value.clone()));
+    }
+    let value = emit_rust(operand, operand.ty)?;
+    match concat_operand(operand.ty) {
+        ConcatOperand::Text | ConcatOperand::Decimal => Ok(match value {
+            RustExpr::Atom(name) if is_rust_format_capture(&name) => RustTextPiece::Named(name),
+            value => RustTextPiece::Value(value),
+        }),
+        ConcatOperand::Refused(what) => Err(concat_refusal(what, value.to_string()).into()),
+    }
+}
+
+/// Whether a format string can capture `name` as written (`{name}`): an
+/// identifier, and no keyword, since a format string captures neither `self`
+/// nor a raw identifier (`r#type`).
+fn is_rust_format_capture(name: &str) -> bool {
+    crate::reader_names::is_identifier(name)
+        && !crate::reader_names::is_reserved_word(crate::generator::Language::Rust, name)
+}
+
 fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
     Ok(match &expr.kind {
         // docs/adr/0063: the standard library's own operation at the node's
@@ -15111,10 +15262,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             )
         }
         ExprKind::NumberLit(n) => RustExpr::atom(portable_number_literal(n)),
-        ExprKind::StringLit { value } => RustExpr::atom(format!(
-            "\"{}\"",
-            crate::filters::escape_rust(value.clone())
-        )),
+        ExprKind::StringLit { value } => rust_string_literal(value),
         // `Vec<u8> == &[u8; N]` (and `== Vec<u8>`) compare length+content,
         // so the default `==`/`!=` Binary path needs no special-casing —
         // only this constant rendering. ASCII-only by contract so `b"…"`
@@ -15130,23 +15278,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
         // A fragment another pass wrote whole, which stands as one operand.
         ExprKind::Raw(s) => RustExpr::atom(s.clone()),
         ExprKind::Binary { op, left, right } if is_string_concatenation(*op, left.ty, right.ty) => {
-            // `&str + i64` does not compile in Rust, and `&str + &str` does
-            // not either. `format!` takes a string slice, an owned `String`
-            // and an integer alike, and prints an integer as its decimal
-            // digits -- the one text ECMA-262 13.15.3 gives it everywhere.
-            let operand = |side: &TypedExpr| -> Result<RustExpr, Refusal> {
-                let value = emit_rust(side, side.ty)?;
-                match concat_operand(side.ty) {
-                    ConcatOperand::Text | ConcatOperand::Decimal => Ok(value),
-                    ConcatOperand::Refused(what) => {
-                        Err(concat_refusal(what, value.to_string()).into())
-                    }
-                }
-            };
-            RustExpr::macro_call(
-                "format",
-                vec![RustExpr::atom("\"{}{}\""), operand(left)?, operand(right)?],
-            )
+            rust_concatenation(expr)?
         }
         // Rust orders two texts only when they are one type: `PartialOrd` is
         // implemented for `str` and for `String` each against itself alone, and
@@ -21667,7 +21799,7 @@ mod tests {
         assert_eq!(rust("'rc' < 'rc~'"), "\"rc\" < \"rc~\"");
         assert_eq!(
             rust("word < word + '~'"),
-            "&word[..] < &format!(\"{}{}\", word, \"~\")[..]"
+            "&word[..] < &format!(\"{word}~\")[..]"
         );
         assert_eq!(
             rust("(flag ? word : 'rc') < above"),
@@ -21702,7 +21834,7 @@ mod tests {
         );
         assert_eq!(
             rust("'rc' !== (flag ? word : word + '~')", InferredType::Bool),
-            "\"rc\" != &(if flag { word.to_string() } else { format!(\"{}{}\", word, \"~\").to_string() })[..]"
+            "\"rc\" != &(if flag { word.to_string() } else { format!(\"{word}~\") })[..]"
         );
         assert_eq!(
             rust("flag ? above : 'rc'", InferredType::Str),
@@ -21710,7 +21842,7 @@ mod tests {
         );
         assert_eq!(
             rust("(flag ? word : above) + '~'", InferredType::Str),
-            "format!(\"{}{}\", if flag { &word[..] } else { &above[..] }, \"~\")"
+            "format!(\"{}~\", if flag { &word[..] } else { &above[..] })"
         );
         assert_eq!(
             rust("flag ? 'rc' : 'beta'", InferredType::Str),
@@ -21747,7 +21879,7 @@ mod tests {
         .expect("the conditional lowers where it is copied");
         assert_eq!(
             made.text,
-            "&(if flag { \"rc\".to_string() } else { format!(\"{}{}\", word, \"~\").to_string() })[..]"
+            "&(if flag { \"rc\".to_string() } else { format!(\"{word}~\") })[..]"
         );
     }
 
@@ -21821,7 +21953,7 @@ mod tests {
         );
         assert_eq!(
             copied("flag ? raw : word + '~'"),
-            "&(if flag { raw.to_vec() } else { format!(\"{}{}\", word, \"~\").as_bytes().to_vec() })[..]"
+            "&(if flag { raw.to_vec() } else { format!(\"{word}~\").as_bytes().to_vec() })[..]"
         );
     }
 
@@ -21850,7 +21982,7 @@ mod tests {
         };
         assert_eq!(
             call("Same(above, word + '~')", ExprTarget::Rust),
-            "probe_same(&above[..], &format!(\"{}{}\", word, \"~\")[..])"
+            "probe_same(&above[..], &format!(\"{word}~\")[..])"
         );
         assert_eq!(
             call("Same('rc', word)", ExprTarget::Rust),
@@ -21869,6 +22001,133 @@ mod tests {
         assert_eq!(argument("above", ExprTarget::Rust), "&above[..]");
         assert_eq!(argument("'rc'", ExprTarget::Rust), "\"rc\"");
         assert_eq!(argument("above", ExprTarget::Kotlin), "above");
+    }
+
+    /// A chain of `+` that joins texts is one `format!` over every operand, left
+    /// to right, and never a `format!` handed to another
+    /// (`clippy::format_in_format_args`): a literal is written into the format
+    /// string, a name is captured by it, and any other operand is an argument.
+    /// A sum of numbers that begins the chain stays one operand, and a number
+    /// after a text is its own. Turns red where `rust_emit_value` writes a
+    /// `format!` for each `+` again, or where `rust_text_pieces` stops opening
+    /// a concatenation grouped on the right.
+    #[test]
+    fn rust_writes_a_chain_of_concatenations_as_one_format() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("above", InferredType::Str);
+        ctx.insert_var(
+            "n",
+            InferredType::Int {
+                signed: true,
+                bits: 32,
+            },
+        );
+        ctx.insert_func("made", FuncSig::new(Vec::new(), InferredType::Str));
+        let rust = |expr: &str| {
+            transpile_into(
+                expr,
+                ExprTarget::Rust,
+                &ctx,
+                &empty_renames(),
+                InferredType::Str,
+            )
+            .expect("the concatenation lowers")
+        };
+        assert_eq!(
+            rust("'component:product:' + word + ':' + made()"),
+            "format!(\"component:product:{word}:{}\", made())"
+        );
+        assert_eq!(
+            rust("'v' + n + '/' + word + made()"),
+            "format!(\"v{n}/{word}{}\", made())"
+        );
+        assert_eq!(rust("word + ('-' + above)"), "format!(\"{word}-{above}\")");
+        assert_eq!(rust("word + 'a' + 'b'"), "format!(\"{word}ab\")");
+        let text_then_number = rust("'x' + n + 1");
+        assert!(
+            text_then_number.starts_with("format!(\"x{n}{}\", "),
+            "a number after a text is joined as its own digits: {text_then_number}"
+        );
+        let number_then_text = rust("n + 1 + 'x'");
+        assert!(
+            number_then_text.starts_with("format!(\"{}x\", "),
+            "a sum that begins the chain is one operand: {number_then_text}"
+        );
+        for written in [text_then_number, number_then_text] {
+            assert_eq!(written.matches("format!(").count(), 1, "{written}");
+        }
+    }
+
+    /// A literal written into a format string has its braces doubled, so the
+    /// text is the one the author wrote and no brace opens an argument. Turns
+    /// red where `rust_concatenation` writes a literal's text as it is.
+    #[test]
+    fn rust_doubles_the_braces_of_a_literal_written_into_a_format_string() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_func("made", FuncSig::new(Vec::new(), InferredType::Str));
+        let rust = |expr: &str| {
+            transpile_into(
+                expr,
+                ExprTarget::Rust,
+                &ctx,
+                &empty_renames(),
+                InferredType::Str,
+            )
+            .expect("the concatenation lowers")
+        };
+        assert_eq!(rust("'a{b}' + word"), "format!(\"a{{b}}{word}\")");
+        assert_eq!(
+            rust("made() + '}{' + word"),
+            "format!(\"{}}}{{{word}\", made())"
+        );
+        // A text with no operand to format is no format string: its braces are
+        // its own.
+        assert_eq!(rust("'{' + '}'"), "\"{}\".to_string()");
+    }
+
+    /// A chain that is one piece is that piece made owned, not a `format!` of
+    /// no argument or of one `{}` (`clippy::useless_format`), and a place that
+    /// owns a text takes a concatenation as the `String` it is made as, with no
+    /// second copy. Turns red where `rust_concatenation` formats a chain of one
+    /// piece, or where `is_rust_made_text` answers no for a concatenation.
+    #[test]
+    fn rust_makes_a_chain_of_one_piece_owned_and_copies_no_concatenation() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        let rust = |expr: &str| {
+            transpile_into(
+                expr,
+                ExprTarget::Rust,
+                &ctx,
+                &empty_renames(),
+                InferredType::Str,
+            )
+            .expect("the concatenation lowers")
+        };
+        assert_eq!(rust("word + ''"), "word.to_string()");
+        assert_eq!(rust("'a' + 'b'"), "\"ab\".to_string()");
+        let owned = transpile_into_owned(
+            "word + '~'",
+            ExprTarget::Rust,
+            &ctx,
+            &empty_renames(),
+            InferredType::Str,
+        )
+        .expect("the concatenation lowers where it is owned");
+        assert_eq!(owned.text, "format!(\"{word}~\")");
+    }
+
+    /// A format string captures a name as written and nothing else: no keyword,
+    /// no raw identifier, no place read through a field.
+    #[test]
+    fn a_format_string_captures_only_a_plain_name() {
+        assert!(is_rust_format_capture("word"));
+        assert!(is_rust_format_capture("v_count2"));
+        for refused in ["self", "Self", "r#type", "self.v_word", "_", "1", "made()"] {
+            assert!(!is_rust_format_capture(refused), "{refused}");
+        }
     }
 
     /// A read of another output of a transform is the call of that output's

@@ -475,11 +475,11 @@ fn every_ordering_of_two_texts_reads_each_side_as_a_str() {
         // A parameter and a local.
         "&word[..]<&above[..]",
         // A parameter and a concatenation.
-        "&word[..]<=&format!(\"{}{}\",word,\"~\")[..]",
+        "&word[..]<=&format!(\"{word}~\")[..]",
         // A local and a literal.
         "&above[..]>\"rc.1\"",
         // A literal and a concatenation.
-        "\"rc.1\">=&format!(\"{}{}\",word,\"~\")[..]",
+        "\"rc.1\">=&format!(\"{word}~\")[..]",
         // Equality as written.
         "word==above",
         "above!=\"rc.1\"",
@@ -507,9 +507,9 @@ fn every_conditional_of_two_texts_is_one_type_where_it_is_read() {
         // A parameter and a local, as an operand.
         "(ifflag{&word[..]}else{&above[..]})==ifflag{\"rc\"}else{\"beta\"}",
         // A parameter and a concatenation, made owned and lent whole.
-        "&(ifflag{word.to_string()}else{format!(\"{}{}\",word,\"~\").to_string()})[..]",
+        "&(ifflag{word.to_string()}else{format!(\"{word}~\")})[..]",
         // A local and a literal, as a part of a concatenation.
-        "format!(\"{}{}\",ifflag{&above[..]}else{\"rc.1\"},\"|\")",
+        "format!(\"{}|\",ifflag{&above[..]}else{\"rc.1\"})",
         // A local assigned the choice owns each arm.
         "held=ifflag{word.to_string()}else{above.to_string()};",
     ] {
@@ -533,7 +533,7 @@ fn every_text_is_lent_to_a_string_parameter() {
     let code = compact(&text);
     for held in [
         // A local and a concatenation, in an expression and with `<sce:call>`.
-        "(&above[..],&format!(\"{}{}\",word,\"~\")[..])",
+        "(&above[..],&format!(\"{word}~\")[..])",
         // A parameter and a literal.
         "(&word[..],\"rc.1\")",
     ] {
