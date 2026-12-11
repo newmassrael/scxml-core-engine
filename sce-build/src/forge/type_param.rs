@@ -137,7 +137,7 @@ impl TypeClass {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TypeParameter {
     pub name: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<TypeClass>,
     /// The declaration's line, where a refusal of it is placed.
     #[serde(skip)]
@@ -190,11 +190,11 @@ impl Sort {
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Parameters {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<TypeParameter>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<BoundParameter>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub algorithms: Vec<AlgorithmParameter>,
     /// The operations of an algorithm's body the check once reached through a
     /// place an import types, judged where the document's imports are read
@@ -289,11 +289,11 @@ pub struct AlgorithmArgument {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Arguments {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<TypeArgument>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<BoundArgument>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub algorithms: Vec<AlgorithmArgument>,
     /// The documents the arguments name by the importer's aliases, each with
     /// what the importer's import of it passes in turn

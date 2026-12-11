@@ -1257,11 +1257,6 @@
           "type": "array"
         }
       },
-      "required": [
-        "algorithms",
-        "bounds",
-        "types"
-      ],
       "type": "object"
     },
     "BackpressurePolicy": {
@@ -8732,11 +8727,6 @@
           "type": "array"
         }
       },
-      "required": [
-        "algorithms",
-        "bounds",
-        "types"
-      ],
       "type": "object"
     },
     "ParsedForge": {
@@ -12791,7 +12781,6 @@
         }
       },
       "required": [
-        "classes",
         "name"
       ],
       "type": "object"
