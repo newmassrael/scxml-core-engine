@@ -21,7 +21,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_internal_chain_is_bounded)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/StateMachine.cpp sce/src/runtime/EventRaiserImpl.cpp tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/StateMachine.cpp sce/src/runtime/EventRaiserImpl.cpp tools/codegen/templates/c/main_event_loop.jinja2 backends/c/runtime/engine/main_loop.c
 mutation_oracles tests/integration/InternalChainIsBoundedTest.cpp tests/integration/InternalChainIsBoundedAotTest.cpp backends/c/tests/integration/test_internal_chain_is_bounded.c
 
 # ── C++ AOT: the refusal itself ────────────────────────────────────
@@ -136,11 +136,11 @@ PY
 # ── C11: the refusal itself ────────────────────────────────────────
 
 mutation_case "the c11 internal drain has no ceiling" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        if (sm->macrostep_microsteps_taken == SCE_MAX_MACROSTEP_MICROSTEPS) {
-            /* Work is still queued one microstep past the budget. Refuse the""",
+edit("backends/c/runtime/engine/main_loop.c",
+     """        if (*taken == loop->layout->microstep_budget) {
+            /* Work is still queued one microstep past the budget. The""",
      """        if (false) {
-            /* Work is still queued one microstep past the budget. Refuse the""")
+            /* Work is still queued one microstep past the budget. The""")
 PY
 
 # ── C11: the microstep that was answered is the one counted ────────
@@ -152,19 +152,13 @@ PY
 # reported INCONCLUSIVE, which measures nothing. Spending first says the same
 # thing (the turn pays whether or not it answered) and leaves the chain intact.
 mutation_case "an unanswered internal event still spends the c11 budget" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-            /* W3C SCXML Appendix D: the loop turn that selects nothing takes
-               no microstep, so it spends no budget. Only a turn that answered
-               the event moved the machine, and only those are what a ceiling
-               on microsteps can be counted in. */
-            sm->macrostep_microsteps_taken++;
+edit("backends/c/runtime/engine/main_loop.c",
+     """        const bool selected = ops->step(machine, event, true) == SCE_LOOP_STEP_TAKEN;
+        if (selected) {
+            ++*taken;
         }""",
-     """        sm->macrostep_microsteps_taken++;  /* MUTANT: spent before the turn answered */
-        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-        }""")
+     """        ++*taken; /* MUTANT: spent before the turn answered */
+        const bool selected = ops->step(machine, event, true) == SCE_LOOP_STEP_TAKEN;""")
 PY
 
 # ── C11: one budget, not one per branch ────────────────────────────
@@ -174,9 +168,7 @@ PY
 # drain is entered and the statement never runs again while the loop turns.
 # The doubled ceiling makes the claim the alternating chain can count.
 mutation_case "the c11 internal branch budgets itself" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """    while (sm->internal_queue.count != 0u) {
-        if (sm->macrostep_microsteps_taken == SCE_MAX_MACROSTEP_MICROSTEPS) {""",
-     """    while (sm->internal_queue.count != 0u) {
-        if (sm->macrostep_microsteps_taken == SCE_MAX_MACROSTEP_MICROSTEPS * 2u) {""")
+edit("backends/c/runtime/engine/main_loop.c",
+     """        if (*taken == loop->layout->microstep_budget) {""",
+     """        if (*taken == loop->layout->microstep_budget * 2u) {""")
 PY

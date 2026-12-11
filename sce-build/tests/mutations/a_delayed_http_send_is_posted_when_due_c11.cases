@@ -17,7 +17,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_a_delayed_http_send_is_posted_when_due$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles backends/c/tests/integration/test_a_delayed_http_send_is_posted_when_due.c
 
 # ── The wait: the send site POSTs at once ──────────────────────────
@@ -46,9 +46,11 @@ PY
 # no case here can reach it — a mutation of it leaves every binary identical.
 
 mutation_case "C11 drops a deferred BasicHTTP send at its deadline" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     "{% elif model.needs_http_send %}\n            {{ csym_prefix }}{{ model.name }}_perform_basic_http(sm, &_ready_req);",
-     "{% elif model.needs_http_send %}\n            (void)_ready_req;")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """{% elif model.needs_http_send %}
+        {{ csym_prefix }}{{ model.name }}_perform_basic_http(sm, &_ready_req);""",
+     """{% elif model.needs_http_send %}
+        (void)_ready_req;""")
 PY
 
 # ── The form: the event name no longer rides as the reserved parameter ──

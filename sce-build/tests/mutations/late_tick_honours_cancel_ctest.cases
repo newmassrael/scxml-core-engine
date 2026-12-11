@@ -18,7 +18,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_late_tick_honours_cancel)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 backends/c/runtime/engine/tick.c
 mutation_oracles tests/integration/LateTickHonoursCancelAotTest.cpp tests/integration/LateTickHonoursCancelTest.cpp backends/c/tests/integration/test_late_tick_honours_cancel.c
 
 # ── C++: dispatch order ────────────────────────────────────────────
@@ -66,17 +66,14 @@ PY
 # ── C11: dispatch order ────────────────────────────────────────────
 
 mutation_case "the c11 tick promotes every elapsed entry before running a macrostep" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        /* The macrostep this entry drives may `<cancel>` a later one, so the
-           queue is re-consulted after it rather than before. The reading is
-           not: `now_us` is this turn's instant, so a tick cannot chase the
-           deadlines its own slowness created (see `sched_now_us`). */
-        {{ walk.fn }}run_main_event_loop(sm);
-        if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            break;
-        }
-    }""",
-     """    }""")
+edit("backends/c/runtime/engine/tick.c",
+     """        if (tick->deliver(machine)) {
+            sce_engine_run_main_event_loop(loop, machine);
+            if (!sce_loop_running(loop, machine) || sce_loop_ended(loop, machine)) {
+                break;
+            }
+        }""",
+     """        (void)tick->deliver(machine); /* MUTANT: no macrostep between two entries */""")
 PY
 
 # ── C11: the deadline query ────────────────────────────────────────

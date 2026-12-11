@@ -36,6 +36,7 @@ mutation_targets sce/include/core/PayloadReading.h
 mutation_targets tools/codegen/templates/process_transition.jinja2
 mutation_targets tools/codegen/templates/c/state_machine.c.jinja2
 mutation_targets tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles tests/integration/UndecodablePayloadIsReportedAotTest.cpp tests/integration/UndecodablePayloadIsReportedTest.cpp backends/c/tests/integration/test_undecodable_payload_is_reported.c
 
 # ── C++ AOT: the count itself ──────────────────────────────────────
@@ -173,11 +174,11 @@ PY
 # and Rust cases above — and the one C has no warning for.
 
 mutation_case "the c11 dequeue drops the reading it was given" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        (void)luaL_dostring(sm->L, "_pending_event_type = 'internal'");
-        note_payload_reading(sm, &evt, set_current_event(sm->L, &evt));""",
-     """        (void)luaL_dostring(sm->L, "_pending_event_type = 'internal'");
-        (void)set_current_event(sm->L, &evt);""")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    (void)luaL_dostring(sm->L, "_pending_event_type = 'internal'");
+    note_payload_reading(sm, &evt, set_current_event(sm->L, &evt));""",
+     """    (void)luaL_dostring(sm->L, "_pending_event_type = 'internal'");
+    (void)set_current_event(sm->L, &evt);""")
 PY
 
 # ── C11: naming a delivery that never lost a payload ───────────────

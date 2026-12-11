@@ -74,8 +74,11 @@ C11_MCU_SET=(
 
 # docs/adr/0224, the probe: the first machine is linked again with the second
 # beside it, and what the second adds is held to its own objects. Two machines
-# of the set that import nothing, so their units name no symbol in common.
-PAIR=(static_counter plain_footprint_probe)
+# of the set that import nothing, so their units name no symbol in common, and
+# the first the one whose doors reach every unit of the engine the second's do:
+# both run the row walk, and only the first schedules a delayed send, whose
+# polling (engine/tick.c) is a unit of its own that the second never names.
+PAIR=(plain_footprint_probe static_counter)
 # What linking the second machine beside the first may add beyond the second's
 # own objects: the alignment the linker pads a section to, never an engine unit.
 PAIR_SLACK_BYTES=16

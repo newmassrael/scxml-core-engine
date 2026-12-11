@@ -491,8 +491,9 @@
 {%- endfor %}
 
 /* docs/adr/0224: the one engine every C11 machine of a program runs on
-   (the library `sce_c_engine`), and the rows it reads. */
+   (the library `sce_c_engine`), the rows it reads, and its main event loop. */
 #include <sce/engine/engine.h>
+#include <sce/engine/loop.h>
 
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
 /* W3C SCXML 6.4: invoke lifecycle includes — sce/invoke.h supplies
@@ -3699,14 +3700,14 @@ SCE_SM_FN static bool is_in_final_state_of(const {{ csym_prefix }}{{ model.name 
 /* §scxml-3.13: an external event this machine will never look at, and the
    drain that records the whole queue's worth of them. Both are defined with
    the accessors they feed, at the bottom of this file; declared here because
-   their first callers — `raise_external` and `run_main_event_loop` — come long
+   their first callers — `raise_external` and the main event loop's hooks — come long
    before that. */
 SCE_SM_FN static void note_unseen_event({{ csym_prefix }}{{ model.name }}_t *sm,
                             {{ csym_prefix }}{{ model.name }}_event_t event);
 SCE_SM_FN static void record_unseen_external_events({{ csym_prefix }}{{ model.name }}_t *sm);
 /* docs/adr/0084: the owner's drain of the inbox, defined with the rest of it at
    the bottom of this file; declared here because its callers, `_raise_external`
-   and `run_main_event_loop`, come long before that. Nothing for a deployment
+   and the main event loop's hooks, come long before that. Nothing for a deployment
    that declared no inbox. */
 SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm);
 {% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
@@ -5793,15 +5794,6 @@ SCE_SM_FN static void record_truncated_macrostep({{ csym_prefix }}{{ model.name 
     sm->macrostep_truncated = true;
 }
 
-/* The budget of one invocation of the main event loop: the host's choice, or
-   `SCE_MAX_EXTERNAL_EVENTS_PER_CALL` while it has made none (zero is "not
-   chosen"; `_set_max_external_events_per_call` refuses zero). ARCHITECTURE.md
-   "External-Event Budget". */
-SCE_SM_FN static uint32_t external_event_budget(const {{ csym_prefix }}{{ model.name }}_t *sm) {
-    return sm->max_external_events_per_call != 0u ? sm->max_external_events_per_call
-                                                  : (uint32_t)SCE_MAX_EXTERNAL_EVENTS_PER_CALL;
-}
-
 /* Say that a call was handed back with work still waiting: the count, and what
    it was still taking. The bound itself is enforced by the caller; this is only
    the report. `has_head` is false for a due scheduler entry that delivers no
@@ -5859,6 +5851,7 @@ SCE_SM_FN static bool is_refused_host_invoke_completion(const {{ csym_prefix }}{
 SCE_SM_FN static void take_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt);
 SCE_SM_FN static void settle_link_claim({{ csym_prefix }}{{ model.name }}_t *sm, bool claimed);
 {% endif %}
+{% include 'c/loop_hooks.jinja2' %}
 {% set tables_walk = {'fn': '', 'api': '', 'selected': 'sce_transition_id_t', 'capacity': csym_prefix | upper ~ model.name | upper ~ '_MAX_SELECTED'} %}
 {% with walk = tables_walk %}
 {% include 'c/main_event_loop.jinja2' %}
@@ -7961,7 +7954,11 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_last_truncated_event(const {{ c
 }
 
 SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_max_external_events_per_call(const {{ csym_prefix }}{{ model.name }}_t *sm) {
-    return (sm == NULL) ? 0u : external_event_budget(sm);
+    /* The budget of one call of the main event loop: the host's choice, or
+       `SCE_MAX_EXTERNAL_EVENTS_PER_CALL` while it has made none (zero is "not
+       chosen"; `_set_max_external_events_per_call` refuses zero).
+       ARCHITECTURE.md "External-Event Budget". */
+    return (sm == NULL) ? 0u : sce_engine_external_budget(&k_loop_layout, sm);
 }
 
 /* Refused below one: returns false and changes nothing. */

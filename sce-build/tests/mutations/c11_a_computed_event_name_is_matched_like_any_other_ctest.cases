@@ -27,7 +27,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_a_computed_event_name_is_matched_like_any_other$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles backends/c/tests/integration/test_a_computed_event_name_is_matched_like_any_other.c
 
 mutation_case "an immediate computed name is looked up in the exact table again" <<'PY'
@@ -61,7 +61,8 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
 PY
 
 mutation_case "a delayed send is raised without the name its entry carried" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     "        memcpy(evt.name, ready->name, sizeof(evt.name));\n",
-     "")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    memcpy(evt.name, ready->name, sizeof(evt.name));
+""",
+     """""")
 PY

@@ -674,7 +674,7 @@ fn a_c11_machine_opens_turns_for_the_sample_it_reads() {
     let (ok, out, c) = generate("c11", &input_without_a_timer());
     assert!(ok, "C11 generates the machine:\n{out}");
     for held in [
-        "bool _turn_opened = begin_turn(sm);",
+        "    .begin_turn = engine_begin_turn,\n",
         "    bool in_turn;\n",
         "sm->sce_inputs.v_ready = sm->actions.ready(sm->actions.user_data);",
     ] {

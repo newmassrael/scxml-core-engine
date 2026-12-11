@@ -5991,8 +5991,9 @@ fn c11_saves(model: &SCXMLModel) -> bool {
 /// of the class is printed as a walk over the struct of its tables' machine
 /// (`lean` false): the selection and the effects its plan names, a plan of rows
 /// by [`c11_rows_walk`] and a plan of a configuration by
-/// [`c11_configured_walk`], run inside the main event loop the tables' machine
-/// runs (`c/main_event_loop.jinja2`), so the two forms share every statement,
+/// [`c11_configured_walk`], run inside the one engine's main event loop the
+/// tables' machine runs (`c/main_event_loop.jinja2`, whose hooks
+/// `c/loop_hooks.jinja2` writes once), so the two forms share every statement,
 /// guard, queue, clock, done event and invocation, and differ only in how a
 /// transition is selected and taken.
 fn c11_compiled_machine(
@@ -12558,8 +12559,8 @@ mod tests {
             }
             for defined in [
                 "brake_compiled_step(brake_t *sm)",
-                "static void compiled_run_main_event_loop(brake_t *sm)",
-                "compiled_select_transitions(sm, evt.event, enabled, &count)",
+                "static const sce_loop_t k_compiled_loop = {&k_compiled_loop_ops, &k_loop_layout};",
+                "compiled_select_transitions(sm, (brake_event_t)event, enabled, &count)",
                 "brake_compiled_selected_t enabled[BRAKE_COMPILED_MAX_SELECTED] = {0};",
                 printed,
             ] {
@@ -12831,7 +12832,7 @@ mod tests {
             assert!(header.contains(declared), "`{declared}` in:\n{header}");
         }
         for defined in [
-            "static void compiled_run_main_event_loop(brake_t *sm)",
+            "static const sce_loop_t k_compiled_loop = {&k_compiled_loop_ops, &k_loop_layout};",
             "compiled_conflict(out[k].transition, candidate.transition) == BRAKE_COMPILED_KEPT_WINS",
             "sm->policy.history_records[BRAKE_HIST_H - 1u] = before & ",
             "sm->policy.history_recorded[BRAKE_HIST_H - 1u] = true;",

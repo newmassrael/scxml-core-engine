@@ -22,7 +22,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_error_cascade_is_bounded)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/EventRaiserImpl.cpp tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h sce/src/runtime/EventRaiserImpl.cpp tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles tests/integration/ErrorCascadeIsBoundedAotTest.cpp tests/integration/ErrorCascadeIsBoundedTest.cpp backends/c/tests/integration/test_error_cascade_is_bounded.c
 
 # ── C++ AOT: the refusal itself ────────────────────────────────────
@@ -217,23 +217,20 @@ PY
 # ── C11: the reset ─────────────────────────────────────────────────
 
 mutation_case "the c11 chain depth outlives the drain" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """    /* The queue emptied, so the chain -- refused or merely finished -- is
-       over. A machine whose next macrostep starts a new one starts it from
-       zero, and the count of what was refused stays where the host reads it. */
-    sm->error_cascade_depth = 0u;""",
-     """    /* MUTANT: the depth outlives the drain that built it. */""")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    (({{ csym_prefix }}{{ model.name }}_t *)machine)->error_cascade_depth = 0u;""",
+     """    (void)machine; /* MUTANT: the depth outlives the drain that built it. */""")
 PY
 
 # ── C11: the chain the document's own raises must not end ──────────
 
 mutation_case "an unrelated internal event ends the c11 chain again" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        sm->handling_error_event = event_is_error(evt.event);
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    sm->handling_error_event = event_is_error(evt.event);
 {% endif %}""",
-     """        sm->handling_error_event = event_is_error(evt.event);
-        if (!sm->handling_error_event) {
-            sm->error_cascade_depth = 0u;
-        }
+     """    sm->handling_error_event = event_is_error(evt.event);
+    if (!sm->handling_error_event) {
+        sm->error_cascade_depth = 0u;
+    }
 {% endif %}""")
 PY

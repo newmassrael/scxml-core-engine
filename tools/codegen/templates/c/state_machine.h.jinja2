@@ -1499,6 +1499,10 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        event it processes now (`_process_<event>_with`). Bound where each event
        is taken. */
     {{ event_data_type }} event_data;
+    /* docs/adr/0224: whether the external event the main event loop took last
+       is the `error.execution` its door took in place of a refused delivery,
+       from where the event is taken until what it selected is recorded. */
+    bool event_in_place;
 {% if event_lends %}
     /* docs/adr/0124, D2: what `_process_<event>_with` lends, from its call until
        its event is taken; `_PAYLOAD_NONE` outside such a call. */

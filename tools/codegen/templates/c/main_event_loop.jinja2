@@ -1,713 +1,115 @@
 {# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
 {# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
 
-{# §scxml-D-mainEventLoop: the main event loop of a machine and the host's doors
-   that drive it (`_step`, `_tick`, `_advance_time_ms`, `_run`, `_stop`), written
-   once over a walk (docs/adr/0168, step 8). Included by state_machine.c.jinja2
-   in its context, once for each walk the machine is printed with:
+{# §scxml-D-mainEventLoop: what one walk adds to the main event loop of the one
+   engine (docs/adr/0224, sce/engine/loop.h), and the host's doors that drive it
+   (`_step`, `_tick`, `_advance_time_ms`, `_run`, `_stop`), written once over a
+   walk (docs/adr/0168, step 8). Included by state_machine.c.jinja2 in its
+   context, once for each walk the machine is printed with:
 
-     walk.fn        the prefix of the loop's own functions and of the walk's
-                    (`select_transitions`, `microstep`, `exit_interpreter`):
-                    empty for the walk over the tables (c/microstep.jinja2),
-                    `compiled_` for the walk printed as the document's own
-                    transitions (c/compiled_walk.jinja2)
+     walk.fn        the prefix of this walk's hooks and loop table and of the
+                    walk's own functions (`select_transitions`, `microstep`,
+                    `exit_interpreter`): empty for the walk over the tables
+                    (c/microstep.jinja2), `compiled_` for the walk printed as
+                    the document's own transitions (c/compiled_walk.jinja2)
      walk.api       what the host's doors are named after the machine's name:
                     empty for the tables' walk, `_compiled` for the printed one
      walk.selected  the type of one transition of the walk's selection, whose
                     source the walk's `selected_source` answers
      walk.capacity  the most transitions one selection holds
 
-   Everything else the loop reads (the queues, the scheduler, the budget, the
-   inbox, the invocations, the trace port) is the one struct both walks run
-   over, so the two forms of a machine take an event through one loop. #}
-/* W3C SCXML App.D.2 (mainEventLoop): drain internal then external queue,
-   interleaving eventless evaluation between every event dispatch. The
-   spec's main loop alternates `selectEventlessTransitions` and
-   `internalQueue.dequeue` so any eventless transition whose cond depends
-   on a transient datamodel snapshot (e.g. test329's `Var2 == _event`,
-   where `_event` is re-bound on every dequeue via `set_current_event`)
-   gets its chance before the next event overwrites the binding. The
-   per-event eventless pass runs to its own quiescence (eventless can
-   raise more events that fold back into the queue draining); the cpp
-   engine reaches the same shape via `EventProcessingAlgorithms::
-   checkEventlessTransitions` calling `processInternalEventQueue` after
-   each fired eventless transition. The enabled-list buffer is stack-
-   local at the function scope; reused across both queues and the
-   eventless interleave per W3C App.D Step 1 (each event drives an
-   independent microstep). External-queue processing also interleaves so
-   the W3C "external event → microstep → drain internal → eventless"
-   sequence matches the cpp `processMacrostep` body. Forward declared
-   so the eventless loop and queue drain can call each other; the
-   eventless function definition follows. */
-SCE_SM_FN static void {{ walk.fn }}check_eventless_transitions({{ csym_prefix }}{{ model.name }}_t *sm);
+   The loop itself, its budgets and the order of its steps, is the engine's
+   (engine/main_loop.c, engine/tick.c); everything else it asks of the machine
+   (the queues, the scheduler, the inbox, the invocations, the trace port) is
+   the one struct both walks run over, and c/loop_hooks.jinja2 answers it once,
+   so the two forms of a machine take an event through one loop. #}
 
-/* W3C SCXML C.1: drain the internal queue (high priority).
-
-   Bounded by the same macrostep budget the eventless branch spends, and for
-   the same reason: a `<raise>` answered by a transition that raises again is a
-   macrostep that never ends, exactly as a cyclic eventless transition is.
-   Until 2026-08-20 this branch had no ceiling in any of the seven engines
-   here, so that document did not return at all. */
-SCE_SM_FN static void {{ walk.fn }}process_internal_queue({{ csym_prefix }}{{ model.name }}_t *sm) {
-    {{ csym_prefix }}{{ model.name }}_event_with_meta_t evt;
+/* §scxml-D-mainEventLoop: one selection and its microstep, for `event` or, for
+   no event, on eventless transitions. A selection the engine may not take
+   (one microstep past the macrostep's budget) is refused and recorded: the
+   source of the transition refused, which this profile, keeping its
+   configuration in a bitmap rather than a scalar, names in place of "the state
+   the machine stands in", and the more useful answer anyway, a state on the
+   chain that could not settle. */
+SCE_SM_FN static sce_loop_step_t {{ walk.fn }}engine_step(void *machine, uint32_t event, bool may_take) {
+    {{ csym_prefix }}{{ model.name }}_t *const sm = ({{ csym_prefix }}{{ model.name }}_t *)machine;
     /* Zeroed rather than left for `select_transitions` to fill: it writes
        every entry `microstep` reads, but GCC cannot follow a count through a
        const-pointer argument and `-Werror=maybe-uninitialized` stops the
        build (measured on test415 at -O2). */
     {{ walk.selected }} enabled[{{ walk.capacity }}] = {0};
     uint8_t count;
-
-    if (sm->macrostep_truncated) {
-        /* The eventless branch of this same macrostep already ran out of
-           budget. Draining now would hand the chain a second one. */
-        return;
+    if (!{{ walk.fn }}select_transitions(sm, ({{ csym_prefix }}{{ model.name }}_event_t)event, enabled, &count)) {
+        return SCE_LOOP_STEP_NONE;
     }
-    while (sm->internal_queue.count != 0u) {
-        if (sm->macrostep_microsteps_taken == SCE_MAX_MACROSTEP_MICROSTEPS) {
-            /* Work is still queued one microstep past the budget. Refuse the
-               microstep rather than take it: the event stays on the queue,
-               which is where the next macrostep will find it, and the count
-               says the configuration a host reads now is not a stable one.
-
-               The source of the transition this drain last took. This profile
-               keeps its configuration in a bitmap rather than a scalar, so
-               there is no "state the drain is standing in" to name; the source
-               is a state on the chain that could not settle, which is the same
-               answer the eventless branch above gives. */
-            record_truncated_macrostep(sm, sm->policy.last_transition_source_state);
-            return;
-        }
-        if (!event_queue_pop(sm, &sm->internal_queue, &sm->current_internal)) {
-            break;
-        }
-        /* docs/adr/0086, section 8.5 (d): the machine holds the event; what
-           follows reads it through a view. */
-        evt = {{ csym_prefix }}{{ model.name }}_event_view(&sm->current_internal);
-        sce_copy_bounded_id(sm->current_event_invoke_id, evt.invoke_id);
-        {% if event_payload_active %}
-        /* NL→IR Item C1 Path A: bind the dequeued event's typed payload so
-           native transition guards read it (`sm->event_data`, docs/adr/0124),
-           and when the event carried none, read that view out of its `data`.
-           Twin of the Rust policy's `populate_event_payload` +
-           `lift_event_payload`. A delivery whose data does not fit is refused
-           whole at this door (docs/adr/0086, section 4.2): `evt` is then the
-           `error.execution` taken in its place, or, in a document that
-           declares none, nothing is taken and the next event is: a refused
-           delivery took no microstep and moved nothing. */
-        {{ csym_prefix }}{{ model.name }}_payload_keep(&sm->pending_payload, &evt.payload);
-        const {{ csym_prefix }}{{ model.name }}_door_t _door = {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
-        /* docs/adr/0124, D1: what every reader reads the event's data through. */
-        sm->event_data = {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
-        if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_REFUSED) {
-            continue;
-        }
-        {% endif %}
-        {% if model.needs_script_engine %}
-        /* W3C SCXML 5.10.1 (test331): seed `_event.type` carry — internal
-           queue pop is the spec's 'internal' category. set_current_event
-           reads `_pending_event_type` back (and clears it), with the
-           error and done event families overriding to 'platform'. */
-        (void)luaL_dostring(sm->L, "_pending_event_type = 'internal'");
-        note_payload_reading(sm, &evt, set_current_event(sm->L, &evt));
-        {% endif %}
-
-        if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            return;
-        }
-
-{% if error_events %}
-        /* W3C SCXML 3.12.2: an error raised from here on is raised BY an error
-           handler, which is the one situation the engine cannot leave to the
-           document -- the handler that failed is the same one that will answer
-           the failure. `_raise` reads this flag to tell that apart from a
-           first failure, and it is cleared before anything else runs so a
-           chain cannot be attributed to the wrong event.
-
-           A dispatch that is not an error does NOT end the chain. An earlier
-           draft reset the depth on every non-error event, which reads as the
-           careful choice and is the opposite: a handler that raises its own
-           event before failing -- a document that logs, then fails, which is
-           most of them -- leaves the queue alternating tick, error, tick,
-           error..., and each tick put the ceiling back out of reach. The count
-           needs no such guard, because it only ever rises while an error
-           handler is running. */
-        sm->handling_error_event = event_is_error(evt.event);
-{% endif %}
-{% if model.needs_script_engine %}
-        event_release_current(sm, &sm->current_internal, &evt);
-{% endif %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-        /* docs/adr/0115, D4: the event taken off the internal queue is a step,
-           with the microstep it selects or none. */
-        sce_trace_begin(&sm->trace, SCE_TRACE_INTERNAL, trace_port_event_name(&evt));
-        sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
-#endif
-        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-            /* W3C SCXML Appendix D: the loop turn that selects nothing takes
-               no microstep, so it spends no budget. Only a turn that answered
-               the event moved the machine, and only those are what a ceiling
-               on microsteps can be counted in. */
-            sm->macrostep_microsteps_taken++;
-        }
-{% if error_events %}
-        /* W3C SCXML 3.12.2: the processor raises `error.*` into this queue and
-           the clause says they "are ignored if no transition is found that
-           matches them". Ignoring them is the clause; staying silent about it
-           is not. `_discarded_external_events` deliberately stops at the
-           external queue because an unmatched `<raise>` has both ends inside
-           the document -- but the sender of an error event is this engine, so
-           that reasoning does not reach it. The host never wrote the document,
-           cannot see the failure in the configuration, and is the only party
-           able to act on it. */
-        else if (event_is_error(evt.event)) {
-            sm->unhandled_error_events++;
-            sm->last_unhandled_error = evt.event;
-            sm->has_unhandled_error = true;
-        }
-        /* The dispatch is over, so an error raised after this line is a first
-           failure again rather than a link in this event's chain. */
-        sm->handling_error_event = false;
-{% endif %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-        trace_port_end(sm);
-#endif
-
-        /* W3C App.D.2: re-evaluate eventless transitions before the next
-           dequeue so cond expressions reading the current `_event`
-           binding (test329: `Var2 == _event` where Var2 captured the
-           reference) fire while the binding still holds. */
-        {{ walk.fn }}check_eventless_transitions(sm);
+    if (!may_take) {
+        record_truncated_macrostep(sm, {{ walk.fn }}selected_source(enabled[0]));
+        return SCE_LOOP_STEP_REFUSED;
     }
-{% if error_events %}
-    /* The queue emptied, so the chain -- refused or merely finished -- is
-       over. A machine whose next macrostep starts a new one starts it from
-       zero, and the count of what was refused stays where the host reads it. */
-    sm->error_cascade_depth = 0u;
-{% endif %}
-}
-
-/* W3C SCXML Appendix D `mainEventLoop`: take exactly one event off the
-   external queue, run the preliminary `<finalize>` / autoforward step
-   against it, then select transitions. Reports whether an event was
-   processed.
-
-   One event, not a drain: the algorithm returns to the top of the outer
-   loop after each external event, so a state entered by this event's
-   transition gets its `<invoke>` elements started before the next event is
-   dequeued. Draining to exhaustion here consumes what that state's
-   `<onentry>` queued while its invoke is still pending, and an autoforward
-   child never sees it. */
-SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}{{ model.name }}_t *sm) {
-    {{ csym_prefix }}{{ model.name }}_event_with_meta_t evt;
-    /* Zeroed rather than left for `select_transitions` to fill: it writes
-       every entry `microstep` reads, but GCC cannot follow a count through a
-       const-pointer argument and `-Werror=maybe-uninitialized` stops the
-       build (measured on test415 at -O2). */
-    {{ walk.selected }} enabled[{{ walk.capacity }}] = {0};
-    uint8_t count;
-
-    if (event_queue_pop(sm, &sm->external_queue, &sm->current_external)) {
-        /* docs/adr/0086, section 8.5 (d): the machine holds the event; what
-           follows reads it through a view. */
-        evt = {{ csym_prefix }}{{ model.name }}_event_view(&sm->current_external);
-        {% if model.host_invoker_types %}
-        /* W3C SCXML 6.4: a host-run invocation's `done.invoke` counts only
-           when `_complete_host_invoke` confirmed the invocation was still
-           running and stamped its token. Without the stamp it may be a
-           cancelled run's late reply, which the processor ignores — so it is
-           refused here, counted, and never reaches transition selection.
-           Reports true because an event was taken. */
-        if (is_refused_host_invoke_completion(&evt)) {
-            sm->refused_host_invoke_completions++;
-            return true;
-        }
-        {% endif %}
-        /* W3C SCXML Appendix D: taking an event off the external queue is
-           where a macrostep begins, so it is where the previous one's ceiling
-           stops applying. A machine left inside an endless chain gets a full
-           budget for each event it is given, and each refusal is counted
-           separately — which is what tells a host that spins once from one
-           that spins on everything.
-
-           Here and not at the entry to `run_main_event_loop`, which reads like
-           the more general boundary and is not one: a machine whose chain was
-           refused would spend a whole budget re-walking it before it ever
-           looked at the event the host sent to get it out. The refused events
-           stay queued either way — this is where the budget that drains them
-           comes back. */
-        sm->macrostep_truncated = false;
-        sm->macrostep_microsteps_taken = 0u;
-        sce_copy_bounded_id(sm->current_event_invoke_id, evt.invoke_id);
-        {% if links %}
-        /* docs/adr/0111, D1: a link's handle event is known by the token it was
-           stamped with, and the one taken now is the one a transition claims;
-           every way out of this event settles it. */
-        take_link_claim(sm, &evt);
-        {% endif %}
-        {% if event_payload_active %}
-        /* NL→IR Item C1 Path A: bind the dequeued event's typed payload so
-           native transition guards read it (`sm->event_data`, docs/adr/0124),
-           and when the event carried none, read that view out of its `data`.
-           Twin of the Rust policy's `populate_event_payload` +
-           `lift_event_payload`. The external queue is where the per-event
-           `raise_<event>_typed` entries enqueue — and where every OTHER
-           producer's event, carrying only `data`, arrives.
-
-           A delivery whose data does not fit is refused whole at this door
-           (docs/adr/0086, section 4.2). `evt` is then the `error.execution`
-           taken in its place: the engine's own error, so no `<finalize>` or
-           autoforward runs for it, and it is answered as one off the internal
-           queue is. In a document that declares none, nothing is taken in its
-           place, and the delivery is not dropped unseen: it is counted as a
-           discarded external event, the hook every lane shares for an external
-           event that moved nothing. */
-        {{ csym_prefix }}{{ model.name }}_payload_keep(&sm->pending_payload, &evt.payload);
-        {% if link_coupling and link_coupling.kept %}
-        /* docs/adr/0086, section 8, item 8: the entry of a row a post kept
-           holds the bytes its record's views name, and the machine holds them
-           now, in the slot of its current external event: each view of the
-           record the machine holds is aimed there. */
-        {{ csym_prefix }}{{ model.name }}_link_aim_kept(sm);
-        {% endif %}
-        {% if event_lends %}
-        /* docs/adr/0124, D2: the event a call queued to lend its data to
-           (`_process_<event>_with`) is taken with the lend, which meets the
-           door lent data meets; the payload the machine holds is none of it.
-           Every other event, one queued ahead of it included, is handed its
-           own. */
-        const bool _lent = evt.payload.tag == {{ model.name | upper }}_PAYLOAD_LENT;
-        if (_lent) {
-            sm->pending_payload.tag = {{ model.name | upper }}_PAYLOAD_NONE;
-        }
-        const {{ csym_prefix }}{{ model.name }}_door_t _door = _lent ? {{ csym_prefix }}{{ model.name }}_admit_lent(sm, &evt)
-                                                                     : {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
-        /* docs/adr/0124, D1: what every reader reads the event's data through,
-           the lend until the call that lent it returns (D5). */
-        sm->event_data = (_lent && _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_ADMITTED)
-                             ? sm->lend
-                             : {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
-        {% else %}
-        const {{ csym_prefix }}{{ model.name }}_door_t _door = {{ csym_prefix }}{{ model.name }}_lift_payload(sm, &evt);
-        /* docs/adr/0124, D1: what every reader reads the event's data through. */
-        sm->event_data = {{ csym_prefix }}{{ model.name }}_event_data_of(&sm->pending_payload);
-        {% endif %}
-        if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_REFUSED) {
-            sm->discarded_external_events++;
-            sm->last_discarded_event = evt.event;
-            sm->has_discarded_event = true;
-            {% if links %}
-            settle_link_claim(sm, false);
-            {% endif %}
-            return true;
-        }
-        {% if link_coupling %}
-        /* docs/adr/0111, D2: an event a link's row raised carries the handle of
-           the instance it came from, and an instance its link's table no longer
-           holds raises nothing more: one of an instance closed since it was
-           handed on is discarded, as a delivery its door refused is, and
-           nothing is taken in its place. */
-        if (_door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_ADMITTED && !{{ csym_prefix }}{{ model.name }}_row_held(sm)) {
-            sm->discarded_external_events++;
-            sm->last_discarded_event = evt.event;
-            sm->has_discarded_event = true;
-            settle_link_claim(sm, false);
-            return true;
-        }
-        {% endif %}
-        const bool _in_place = _door == {{ csym_prefix | upper }}{{ model.name | upper }}_DOOR_IN_PLACE;
-        {% if host_door %}
-        /* docs/adr/0111, D3: an end of a host handle is told to the table of its
-           kind as the machine takes it, from the record the door posted. */
-        host_handles_taken(sm);
-        {% endif %}
-        {% endif %}
-        {% if model.needs_script_engine %}
-        /* W3C SCXML 5.10.1 (test331): the external queue pop is the spec's
-           'external' category (bare <send>, scheduled <send>, host events
-           all enqueue here).
-
-           `_event.origin` and `_event.origintype` are the pair the processor
-           that delivered the event wrote where it built it, which
-           `set_current_event` reads (docs/adr/0090). No origin is invented
-           here: an event no processor stamped — a host's event naming no
-           party, a BasicHTTP reply — has none, and neither this session's
-           own location nor the SCXML processor's type stands in for it
-           (section 3). */
-        (void)luaL_dostring(sm->L, "_pending_event_type = 'external'");
-        /* `_event.data` hydration from `evt.data` now happens inside
-           `set_current_event`, so the internal drain gets the same rule
-           this site used to hold alone. */
-        note_payload_reading(sm, &evt, set_current_event(sm->L, &evt));
-        {% endif %}
-
-        if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            /* The event was removed from the queue, so report it consumed;
-               the caller's loop stops on the final-state check either way. */
-            {% if links %}
-            settle_link_claim(sm, false);
-            {% endif %}
-            return true;
-        }
-
-        {% set _has_finalize = namespace(any=false) %}
-        {% for state_id, state in model.states | dictsort %}
-        {% for invoke_info in state.invokes | scxml %}
-        {% if invoke_info.finalize_content %}
-        {% set _has_finalize.any = true %}
-        {% endif %}
-        {% endfor %}
-        {% endfor %}
-        {% if _has_finalize.any %}
-        /* W3C SCXML 6.5 (test233): run the matching invoke's
-           `<finalize>` body in the parent's lua_State BEFORE transition
-           selection. The finalize body reads `_event.data.<key>` (just
-           hydrated above) and writes parent variables — so the
-           subsequent transition cond evaluates against post-finalize
-           state. The match is by the event's sender against the running
-           child's session id (docs/adr/0090, section 1: the session-keyed
-           lookups read `sender`, here the session the event's SCXML
-           location names, read out of the pair once), so events
-           arriving from one invoke don't trigger a sibling's finalize (the
-           test234 parallel-finalize fixture pins this isolation), and an
-           event a child of an earlier start sent does not run the
-           finalize of the child that replaced it. cpp
-           `StateMachine::processEvent` runs finalize via the
-           `InvokeExecutor::executeFinalize(invokeid)` arm at the
-           equivalent point; the same content was lowered to JS by the
-           parser, so `to_lua_script` ports it across the syntax overlap
-           (Lua and JS both spell `Var = _event.data.aParam` the same). */
-        {% if event_payload_active %}if (!_in_place) {% endif %}{
-            char _evt_sender[SCE_MAX_SESSION_ID_LEN];
-            if (sce_event_origin_sender(&evt.origin, evt.from_session, _evt_sender, sizeof(_evt_sender))) {
-        {% for state_id, state in model.states | dictsort %}
-        {% for invoke_info in state.invokes | scxml %}
-        {% if invoke_info.finalize_content %}
-                if (sm->active_child_{{ invoke_info.field_suffix }}
-                    && sce_text_compare(_evt_sender, sm->child_{{ invoke_info.field_suffix }}.session_id) == 0) {
-                    (void)luaL_dostring(sm->L,
-                        {{ invoke_info.finalize_content | to_lua_script | c_text_expr }});
-                }
-        {% endif %}
-        {% endfor %}
-        {% endfor %}
-            }
-        }
-        {% endif %}
-
-        {% if model.has_autoforward_invoke %}
-        /* W3C SCXML 6.4 (test229): forward this external event to any
-           active autoforward children BEFORE running parent-side
-           transition matching, so the child's enqueued copy is in its
-           external queue by the time the post-step `_drive_active_children`
-           call drains it inside the same macrostep. The forward and the
-           parent's own transition firing are independent — both can match
-           the same event (test229's parent has a no-target
-           `<transition event="childToParent"/>` that consumes but does not
-           change configuration; the forward still delivers a copy to the
-           child). cpp orders the same way (StateMachine.cpp:683 runs
-           autoforward before findApplicableTransitions). */
-        {% if event_payload_active %}
-        if (!_in_place) {
-            {{ csym_prefix }}{{ model.name }}_forward_to_autoforward_children(sm, &evt);
-        }
-        {% else %}
-        {{ csym_prefix }}{{ model.name }}_forward_to_autoforward_children(sm, &evt);
-        {% endif %}
-        {% endif %}
-{% if model.needs_script_engine %}
-        event_release_current(sm, &sm->current_external, &evt);
-{% endif %}
-
-{% if event_payload_active and error_events %}
-        /* The `error.execution` a door took in a refused delivery's place is
-           answered as one off the internal queue is: an error raised while it
-           is answered is a link in its chain. */
-        sm->handling_error_event = _in_place;
-{% endif %}
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-        /* docs/adr/0115, D4: the event taken off the external queue is a step,
-           with the microstep it selects or none. */
-        sce_trace_begin(&sm->trace, SCE_TRACE_EXTERNAL, trace_port_event_name(&evt));
-        sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
-#endif
-{% if links %}
-        bool _claimed = false;
-{% endif %}
-        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-{% if links %}
-            _claimed = true;
-{% endif %}
-        }
-{% if event_payload_active %}
-        else if (_in_place) {
-{% if error_events %}
-            /* An `error.*` event this engine raised that no transition
-               matched, as in the internal drain. */
-            sm->unhandled_error_events++;
-            sm->last_unhandled_error = evt.event;
-            sm->has_unhandled_error = true;
-{% endif %}
-        }
-{% endif %}
-        else {
-            /* W3C SCXML 3.1.2: "If no transition matches in any state, the
-               event is discarded." Discarding it is the rule; being unable to
-               say so is not part of the rule. The host that queued this event
-               is the one party that cannot see the outcome -- a discard leaves
-               the configuration exactly as a self transition does -- and the
-               party that got the event wrong. Recorded for the external queue
-               only: an internal `<raise>` that matches nothing has both its
-               ends inside the document. */
-            sm->discarded_external_events++;
-            sm->last_discarded_event = evt.event;
-            sm->has_discarded_event = true;
-        }
-{% if event_payload_active and error_events %}
-        sm->handling_error_event = false;
-{% endif %}
-{% if links %}
-        /* docs/adr/0111, D1: the handle a link's event carried is claimed only
-           by a transition that took that event; the `error.execution` its door
-           took in its place claims nothing. */
-        settle_link_claim(sm, _claimed{% if event_payload_active %} && !_in_place{% endif %});
-{% endif %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-        trace_port_end(sm);
-#endif
-
-        {{ walk.fn }}check_eventless_transitions(sm);
-        return true;
-    }
-    return false;
-}
-
-/* W3C SCXML 3.13 (Appendix D, eventless microstep loop):
-   Repeat eventless transitions until the configuration stops changing or a
-   top-level final state is reached. Each iteration's enabled list is built
-   fresh, conflict-resolved, then executed atomically — same shape as cpp's
-   per-microstep collection.
-
-   §scxml-3.13 says the chain ends in a configuration where nothing is enabled
-   by NULL, and the specification's Principles and Constraints say that chain
-   need not exist ("A macrostep may not [terminate] ... This is currently
-   allowed"). SCE_MAX_MACROSTEP_MICROSTEPS is where this engine declines that,
-   and `_truncated_macrosteps` is how the host learns it did: the ceiling is on
-   microsteps TAKEN, and the refusal is recorded only when a transition was
-   still enabled after them, so a document whose chain ends exactly at the
-   ceiling passes through untouched.
-
-   The budget is the macrostep's rather than this call's, and it is spent by
-   the internal-event branch too — see `process_internal_queue`. */
-SCE_SM_FN static void {{ walk.fn }}check_eventless_transitions({{ csym_prefix }}{{ model.name }}_t *sm) {
-    /* Zeroed rather than left for `select_transitions` to fill: it writes
-       every entry `microstep` reads, but GCC cannot follow a count through a
-       const-pointer argument and `-Werror=maybe-uninitialized` stops the
-       build (measured on test415 at -O2). */
-    {{ walk.selected }} enabled[{{ walk.capacity }}] = {0};
-    uint8_t count;
-    if (sm->macrostep_truncated) {
-        /* This macrostep was already stopped at the ceiling. Re-entering the
-           drain would hand the same chain a second budget, which is the
-           runaway the ceiling exists to refuse. */
-        return;
-    }
-    while (true) {
-        if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            return;
-        }
-        if (!{{ walk.fn }}select_transitions(sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_NONE, enabled, &count)) {
-            /* Nothing is enabled by NULL — the macrostep reached the stable
-               configuration the clause describes, and nothing was refused
-               however long the chain was. */
-            return;
-        }
-        if (sm->macrostep_microsteps_taken == SCE_MAX_MACROSTEP_MICROSTEPS) {
-            /* The chain is still going one microstep past the budget. Refuse
-               it rather than take it, and publish the refusal: the
-               configuration left behind is not a stable one and only this
-               counter says so.
-
-               The source of the transition that was refused. This profile
-               keeps its configuration in a bitmap rather than a scalar, and
-               the source is the more useful answer anyway: it is a state on
-               the cycle that could not settle. */
-            record_truncated_macrostep(sm, {{ walk.fn }}selected_source(enabled[0]));
-            return;
-        }
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-        /* docs/adr/0115, D4: a microstep on eventless transitions is a step. */
+    /* docs/adr/0115, D4: a microstep on eventless transitions is a step; one
+       on an event is part of the step its taking began. */
+    if (event == SCE_LOOP_NO_EVENT) {
         sce_trace_begin(&sm->trace, SCE_TRACE_EVENTLESS, NULL);
+    }
 #endif
-        {{ walk.fn }}microstep(sm, enabled, count);
+    {{ walk.fn }}microstep(sm, enabled, count);
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+    if (event == SCE_LOOP_NO_EVENT) {
         trace_port_end(sm);
+    }
 #endif
-        sm->macrostep_microsteps_taken++;
-    }
+    return SCE_LOOP_STEP_TAKEN;
 }
 
-/* W3C SCXML Appendix D `mainEventLoop` — the outer loop, and the only place
-   this machine's entry points (`_init`, `_step`, `_tick`) express macrostep
-   semantics.
-
-   Appendix D names the external queue exactly once per iteration and it is
-   after `invoke(inv)`:
-
-     while running:
-         while running and not macrostepDone:      # eventless + internal only
-             ... selectEventlessTransitions() / internalQueue.dequeue() ...
-         for state in statesToInvoke.sort(entryOrder):
-             for inv in state.invoke.sort(documentOrder):
-                 invoke(inv)
-         statesToInvoke.clear()
-         if not internalQueue.isEmpty(): continue
-         externalEvent = externalQueue.dequeue()
-
-   Folding the external drain into the macrostep-completion loop instead is a
-   different algorithm, not a shorter one. The invoked children do not exist
-   yet while that drain runs, so everything `<onentry>` queued for this
-   session on the way in is consumed with no autoforward child to receive it
-   — and there is no later point at which it is delivered. */
-{% if static_saved_shape and model.host_invoker_types %}
-SCE_SM_FN static void start_restored_host_invokes({{ csym_prefix }}{{ model.name }}_t *sm);
+/* §scxml-D-exitInterpreter: the run is over, because it entered a top-level
+   final or its host stopped it, so every state still active is exited --
+   before an invoking parent raises done.invoke for it (test236: a final's
+   `<onexit><send target="#_parent">` lands first). */
+SCE_SM_FN static void {{ walk.fn }}engine_exit_run(void *machine) {
+    {{ csym_prefix }}{{ model.name }}_t *const sm = ({{ csym_prefix }}{{ model.name }}_t *)machine;
+    {{ walk.fn }}exit_interpreter(sm);
+{% if host_door %}
+    /* docs/adr/0111, D3: the handles the run still holds end with it. */
+    host_handles_end_run(sm);
 {% endif %}
-SCE_SM_FN static void {{ walk.fn }}run_main_event_loop({{ csym_prefix }}{{ model.name }}_t *sm) {
-{% if static_saved_shape and model.host_invoker_types %}
-    /* SCE Accepted Subset §2.15: the invocations a restore re-armed start before anything else
-       this drive does, as the macrostep's start would start ones the document had just entered
-       (§scxml-6.4). */
-    start_restored_host_invokes(sm);
-{% endif %}
-    /* External events this invocation has taken off the queue, against
-       `external_event_budget`. A local, because the budget is one invocation's:
-       a cut leaves the queue as it is and the next invocation gets a budget of
-       its own (ARCHITECTURE.md "External-Event Budget"). The host's own event is
-       the first of its invocation: it was queued by `_raise_external` and is
-       taken here. */
-    uint32_t taken = 0u;
-    while (true) {
-        /* W3C SCXML Appendix D: complete the macrostep on eventless
-           transitions and internal events alone. */
-        while (true) {
-            {{ walk.fn }}check_eventless_transitions(sm);
-            if (sm->internal_queue.count == 0u) {
-                break;
-            }
-            {{ walk.fn }}process_internal_queue(sm);
-            if (sm->macrostep_truncated) {
-                /* Either branch may have spent the last of the budget. Without
-                   this the loop turns forever on a chain that is no longer
-                   being drained: the queue stays non-empty precisely because
-                   the drain refused it. */
-                break;
-            }
-        }
-{% if link_coupling and link_coupling.framed %}
-
-        /* docs/adr/0111, D4: the macrostep of the external event this loop
-           took is complete, or the event was discarded where it was taken, so
-           the slot of the receive pool the event held is released here, before
-           the inbox is drained and another event taken. A macrostep stopped at
-           its ceiling ends here too: what it left queued is the next one's, and
-           reads nothing of this event. */
-        {{ csym_prefix }}{{ model.name }}_current_frame_end(sm);
-{% endif %}
-
-        if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            /* §scxml-D-mainEventLoop ends here, and whatever the host put on
-               the external queue ends with it. That is the clause: a machine
-               that reached a top-level final state has exited the interpreter,
-               and so has one its host stopped (`_stop`, §scxml-D-exitInterpreter),
-               whose configuration is empty and which takes no event after it.
-               Saying nothing about it is not the clause — see
-               `_unseen_external_events`. What other contexts posted before
-               this boundary is applied first, as a direct call would be now, so
-               an event posted to the inbox is counted with the rest, and an
-               ending is judged before the exit below cancels what still runs
-               (docs/adr/0084). */
-            drain_inbox(sm);
-            record_unseen_external_events(sm);
-            /* §scxml-D-exitInterpreter: the loop is over because the run
-               entered a top-level final, so every state still active is
-               exited now -- before an invoking parent raises done.invoke
-               for it (test236: a final's `<onexit><send target="#_parent">`
-               lands first). */
-            {{ walk.fn }}exit_interpreter(sm);
-            {% if host_door %}
-            /* docs/adr/0111, D3: the handles the run still holds end with it. */
-            host_handles_end_run(sm);
-            {% endif %}
-            break;
-        }
-
-        /* docs/adr/0084: the macrostep is complete, and the external queue has
-           not been consulted. What other contexts posted since the last
-           boundary is applied here, in the order the inbox took it, as the same
-           direct calls made between two drives would be: an event joins the
-           external queue behind what the macrostep queued. An ending for a
-           session below this one is not here: it was put in that session's own
-           inbox when it was posted, and the session applies it when it is
-           driven below (D2 as amended at step 10). Each input raises at most one
-           external event and none raises an internal one, so the macrostep
-           stays complete. */
-        drain_inbox(sm);
-
-        {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
-        /* W3C SCXML 6.4: execute the deferred `<invoke>` elements for states
-           entered-and-not-exited during this macrostep. Children that reach
-           their top-level <final> synchronously (test247 pattern: child has
-           only `<final>` as initial) raise `done.invoke` onto the external
-           queue here, which this loop's next iteration drains. */
-        {{ csym_prefix }}{{ model.name }}_execute_pending_invokes(sm);
-        {% if model.invokes | scxml_family %}
-        /* W3C SCXML 6.4 (test192): drive active children so events the parent
-           enqueued onto a child's external queue earlier in this macrostep
-           (via `<send target="#_<invokeid>">`) get drained inside the same
-           loop. A child that reaches `<final>` here has its `done.invoke`
-           raised onto the parent's external queue for the next iteration.
-
-           Narrower than the guard above on purpose: a §scxml-6.4.1
-           unsupported `type` defers and raises but starts no child, so a
-           machine whose only `<invoke>` is unsupported has no active-child
-           walk to run — and emitting one would leave `sm` unread under
-           `-Wunused-parameter -Werror`. */
-        {{ csym_prefix }}{{ model.name }}_drive_active_children(sm);
-        {% endif %}
-        {% endif %}
-
-        /* W3C SCXML Appendix D: invoking may have raised internal error
-           events; handle them before touching the external queue.
-
-           Not when this macrostep was already stopped at the ceiling: the
-           queue is non-empty because the drain refused it, so looping back is
-           a spin that takes no microstep, records nothing, and never ends.
-           Falling through to the external dequeue instead is what keeps a
-           machine inside an endless chain reachable at all -- the event that
-           rescues it is on that queue, and the clause's priority would
-           otherwise hold it behind a chain that never ends. */
-        if (!sm->macrostep_truncated && sm->internal_queue.count != 0u) {
-            continue;
-        }
-
-        if (sm->external_queue.count == 0u) {
-            break;
-        }
-        /* Every macrostep this loop runs ends, so SCE_MAX_MACROSTEP_MICROSTEPS
-           bounds none of this: a machine that sends itself an external event on
-           every one never empties the queue. Past the budget the queue is left
-           exactly as it is and the call hands back, counted. */
-        if (taken >= external_event_budget(sm)) {
-            record_truncated_event_chain(sm, sm->external_queue.buf[sm->external_queue.head].event, true);
-            break;
-        }
-        ++taken;
-        if (!{{ walk.fn }}process_next_external_event(sm)) {
-            break;
-        }
-    }
 }
+
+/* §scxml-D-interpret: the initial configuration is the entry set of the
+   document's initial transition, entered by §scxml-D-enterStates. */
+SCE_SM_FN static void {{ walk.fn }}engine_enter_initial(void *machine) {
+    {{ walk.fn }}enter_initial_configuration(({{ csym_prefix }}{{ model.name }}_t *)machine);
+}
+
+/* What the engine's main event loop asks of this machine over this walk. */
+static const sce_loop_ops_t k_{{ walk.fn }}loop_ops = {
+    .step = {{ walk.fn }}engine_step,
+    .take_internal = engine_take_internal,
+{% if error_events %}
+    .internal_taken = engine_internal_taken,
+{% else %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+    .internal_taken = engine_internal_taken,
+#else
+    .internal_taken = NULL,
+#endif
+{% endif %}
+    .internal_refused = engine_internal_refused,
+    .internal_drained = {{ 'engine_internal_drained' if error_events else 'NULL' }},
+    .take_external = engine_take_external,
+    .external_taken = engine_external_taken,
+    .macrostep_complete = {{ 'engine_macrostep_complete' if (link_coupling and link_coupling.framed) else 'NULL' }},
+    .between_macrosteps = engine_between_macrosteps,
+    .close_run = engine_close_run,
+    .exit_run = {{ walk.fn }}engine_exit_run,
+    .event_chain_cut = engine_event_chain_cut,
+    .resume = {{ 'engine_resume' if (static_saved_shape and model.host_invoker_types) else 'NULL' }},
+    .enter_initial = {{ walk.fn }}engine_enter_initial,
+    .begin_turn = {{ 'engine_begin_turn' if takes_turns else 'NULL' }},
+    .end_turn = {{ 'engine_end_turn' if takes_turns else 'NULL' }},
+};
+
+static const sce_loop_t k_{{ walk.fn }}loop = {&k_{{ walk.fn }}loop_ops, &k_loop_layout};
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_step({{ csym_prefix }}{{ model.name }}_t *sm) {
 {% if model.needs_script_engine %}
@@ -720,315 +122,22 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_step({{ csym_pref
         return;
     }
 {% endif %}
-{% if takes_turns %}
-    /* §scxml-3.13: one host call, one reading. The macrostep below can enter a
-       state whose `<onentry>` arms several `<send delay>`s, and they are one
-       instant's worth of executable content however long the host takes to run
-       them — see `begin_turn`. */
-    bool _turn_opened = begin_turn(sm);
-{% endif %}
-    {{ walk.fn }}run_main_event_loop(sm);
-    if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm) && sm->completion_callback != NULL) {
-        sm->completion_callback(sm->completion_callback_user_data);
-    }
-{% if takes_turns %}
-    end_turn(sm, _turn_opened);
-{% endif %}
+    /* §scxml-3.13: one host call, one reading, and the host told once the run
+       has ended (`sce_engine_step`). */
+    sce_engine_step(&k_{{ walk.fn }}loop, sm);
 }
 
 {% if model.needs_event_scheduler %}
-/* W3C SCXML 6.2: Polling-loop entry point. Pumps every elapsed scheduled
-   `<send delay>` entry onto the external queue, then runs a normal
-   macrostep. Mirrors cpp `StaticExecutionEngine::tick()` (see
-   `sce/include/static/StaticExecutionEngine.h`) — the same composition
+/* W3C SCXML 6.2: Polling-loop entry point. Delivers every elapsed scheduled
+   `<send delay>` entry a macrostep apart, then runs a normal macrostep
+   (`sce_engine_tick`). Mirrors cpp `StaticExecutionEngine::tick()` (see
+   `sce/include/static/StaticExecutionEngine.h`) -- the same composition
    of `pumpScheduledEvents()` + `step()` that drives `runUntilCompletion`.
    The host calls this in a loop alongside its sleep / poll-interval
    primitive; the W3C spec is silent on poll cadence so the choice
    belongs to the runner. */
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_prefix }}{{ model.name }}_t *sm) {
-    if (!sm->is_running) {
-        return;
-    }
-    if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-        if (sm->completion_callback != NULL) {
-            sm->completion_callback(sm->completion_callback_user_data);
-        }
-        return;
-    }
-
-    /* §scxml-3.13: one turn, one reading. Everything below judges due against
-       the instant this tick began, and everything the macrosteps below arm is
-       measured from it — so a tick dispatches what was due when the host called
-       it, and cannot be extended by how long it takes to run. */
-    bool _turn_opened = begin_turn(sm);
-
-    /* W3C SCXML 6.2/6.3: dispatch the elapsed entries one macrostep apart
-       rather than pumping them together. `<cancel>` drops an entry that has
-       not been dispatched yet, and a host that ticked late holds several past
-       their fire times: pumping them all first makes every later one
-       undroppable before the earlier one's transitions have run. That is how
-       a settle timer — arm a long `<send delay>`, cancel it when the short
-       signal arrives first — delivers the event it was told to cancel
-       (measured 2026-08-19 on the rust, go and python backends, whose
-       scheduler this one mirrors). */
-    uint64_t now_us = sched_now_us(sm);
-    /* docs/adr/0086, section 8.5 (d): the entry taken off the queue is held in
-       the machine, not on this stack. */
-    {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *const ready = &sm->ready_entry;
-    /* A scheduler that can deliver an entry due at the instant it is popping is
-       a drain that refills itself: an entry a handler re-arms at that same
-       reading (a `delay` of zero, which reaches this scheduler here, or a
-       `delayexpr` that evaluates to zero) is due now, so this loop pops it in the
-       same call, and each pass takes ONE event, so the budget on the external
-       drain never trips. The pops of entries due AT the reading are bounded by
-       the same budget (ARCHITECTURE.md "External-Event Budget", rule 5).
-
-       Entries due AT the reading, not every entry popped at it: the reading is
-       latched for the whole tick, so a host that jumps the clock a long way pops
-       every entry that came due on the way at ONE reading, and those are due at
-       earlier instants. A handler arms relative to the latched reading, so what
-       it arms is due at the reading itself or after it, and only the first kind
-       can be popped by this tick. A clock the host moved is bounded by how far
-       it moved and is not cut. The counter is this call's own, so a host that
-       ticks again at the same reading gets a budget of its own, as it does for
-       the external drain. */
-    uint32_t popped_due_at_reading = 0u;
-    while (true) {
-        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_us == now_us) {
-            if (popped_due_at_reading >= external_event_budget(sm)) {
-                const {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *head = &sm->scheduled_queue.buf[0];
-                /* Only an entry that delivers an event of this machine's own
-                   names one: not a host-served send, a host-run invocation's
-                   deadline, or a send routed to a parent or a child, whose event
-                   is a name the other machine resolves. */
-                const bool owns_event = (head->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_EXTERNAL ||
-                                         head->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_INTERNAL)
-{%- if model.has_delayed_host_send %}
-                                        && !head->host_send
-{%- endif %}
-{%- if model.has_host_invoke_deadline %}
-                                        && !head->host_invoke_deadline
-{%- endif %};
-                record_truncated_event_chain(sm, head->event, owns_event);
-                break;
-            }
-            ++popped_due_at_reading;
-        }
-        if (!scheduled_pop_ready(sm, now_us, ready)) {
-            break;
-        }
-{% if model.has_delayed_host_send %}
-        /* W3C SCXML 6.2.4: the wait is over, so now the act happens.
-           Everything the immediate send site does happens here instead —
-           including `_perform_host_send`'s W3C SCXML 6.2 report for a
-           declared type nobody registered, which that site cannot make
-           for a deferred send because it returned when the send was
-           armed. The request is rebuilt over the entry's OWN buffers: the
-           values were evaluated at send time and the block that computed
-           them is long gone. */
-        if (ready->host_send) {
-{% if model.delayed_host_send_max_params > 0 %}
-            sce_host_send_param_t _ready_params[{{ model.delayed_host_send_max_params }}];
-            for (uint8_t _p = 0; _p < ready->host_param_count; ++_p) {
-                _ready_params[_p].name = ready->host_param_names[_p];
-{% if model.needs_script_engine %}
-                /* An owned text, or none: a request carries a text. */
-                _ready_params[_p].value = ready->host_param_values[_p] != NULL ? ready->host_param_values[_p] : "";
-{% else %}
-                _ready_params[_p].value = ready->host_param_values[_p];
-{% endif %}
-            }
-{% endif %}
-            sce_host_send_request_t _ready_req;
-            _ready_req.processor_type = ready->host_processor_type;
-            _ready_req.event_name = ready->host_event_name;
-            _ready_req.target = ready->host_target;
-{% if model.needs_script_engine %}
-            _ready_req.content = ready->host_content != NULL ? ready->host_content : "";
-{% else %}
-            _ready_req.content = ready->host_content;
-{% endif %}
-            _ready_req.send_id = ready->send_id;
-{% if model.needs_script_engine %}
-            _ready_req.event_data = ready->host_event_data != NULL ? ready->host_event_data : "";
-{% else %}
-            _ready_req.event_data = ready->host_event_data;
-{% endif %}
-            _ready_req.invoke_id = ready->host_invoke_id;
-            /* A delayed send carries no value: a test-port send has none of
-               a delay (docs/SCE_TEST_PROFILE.md, P6). */
-            _ready_req.value = sce_host_value_none();
-{% if model.delayed_host_send_max_params > 0 %}
-            _ready_req.params = ready->host_param_count > 0u ? _ready_params : NULL;
-            _ready_req.param_count = (int)ready->host_param_count;
-{% else %}
-            _ready_req.params = NULL;
-            _ready_req.param_count = 0;
-{% endif %}
-{% if model.needs_http_send and model.host_processor_types %}
-            /* W3C SCXML C.2: a delayed BasicHTTP send waits here as a
-               host-served one does, but its act is the machine's own HTTP
-               client's, not a registered handler's. */
-            if (sce_text_compare(_ready_req.processor_type, "http://www.w3.org/TR/scxml/#BasicHTTPEventProcessor") == 0) {
-                {{ csym_prefix }}{{ model.name }}_perform_basic_http(sm, &_ready_req);
-            } else {
-                {{ csym_prefix }}{{ model.name }}_perform_host_send(sm, &_ready_req);
-            }
-{% elif model.needs_http_send %}
-            {{ csym_prefix }}{{ model.name }}_perform_basic_http(sm, &_ready_req);
-{% else %}
-            {{ csym_prefix }}{{ model.name }}_perform_host_send(sm, &_ready_req);
-{% endif %}
-
-            /* The macrostep this act drives may `<cancel>` a later entry,
-               so the queue is re-consulted after it rather than before. */
-            {{ walk.fn }}run_main_event_loop(sm);
-            if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-                break;
-            }
-            continue;
-        }
-{% endif %}
-{% if model.has_host_invoke_deadline %}
-        /* W3C SCXML 6.4: a host-run invocation's deadline came due. */
-        if (ready->host_invoke_deadline) {
-            expire_host_invoke(sm, ready);
-            {{ walk.fn }}run_main_event_loop(sm);
-            if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-                break;
-            }
-            continue;
-        }
-{% endif %}
-{% if model.may_address_parent %}
-        /* W3C SCXML 6.2 + 6.4 (test187): a `#_parent` entry routes
-           through `parent_dispatch` instead of the local raise path —
-           the parent's enum is foreign to this SM so we carry the
-           event NAME and let the parent's `dispatch_external_by_name`
-           shim resolve it, with the payload the send captured. The NULL
-           guard mirrors the cancellation drop semantics in the parent's
-           invoke cancel arm (test252-shape): if the parent already
-           cleared the dispatch pointer, the in-flight delayed send falls
-           away silently. A session its host started never had a parent
-           (`parent_sm` NULL), and hears error.communication (C.1). */
-        if (ready->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_PARENT) {
-            if (sm->parent_dispatch != NULL) {
-                sm->parent_dispatch(sm->parent_sm, ready->route_event, sm->invoke_id, sm->session_id,
-{%- if model.needs_script_engine %} ready->data{% elif model.has_delayed_send_payload %} ready->data[0] != '\0' ? ready->data : NULL{% else %} NULL{% endif %});
-            } else if (sm->parent_sm == NULL) {
-                {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
-                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                    {{ reason("delayed_send_parent_absent") }},
-                    ready->send_id);
-            }
-            continue;
-        }
-{% endif %}
-{% if model.invokes | scxml_family | list %}
-        /* W3C SCXML 6.2.4 + C.1: a `#_<invokeid>` entry reaches the
-           invocation if it is still running now; one that has ended or was
-           cancelled since the send cannot take it, and this session hears
-           error.communication carrying the send id. */
-        if (ready->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_INVOCATION) {
-            sce_forwarded_event_t _ready_fwd;
-            memset(&_ready_fwd, 0, sizeof(_ready_fwd));
-            sce_copy_bounded_id(_ready_fwd.name, ready->route_event);
-{% if model.needs_script_engine or model.has_delayed_send_payload %}
-            _ready_fwd.data = ready->data;
-{% endif %}
-            sce_copy_bounded_id(_ready_fwd.send_id, ready->send_id);
-            /* docs/adr/0090, section 2: a waiting send is always this
-               session's, so the event built when it comes due names this
-               session as its sender. */
-            sce_event_stamp_session(&_ready_fwd.origin, &_ready_fwd.from_session, sm->session_id);
-{% if 'error.communication' in model.events %}
-            if (!deliver_to_invocation(sm, ready->route_invoke, &_ready_fwd)) {
-                {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
-                    sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                    {{ reason("delayed_send_invocation_stopped") }},
-                    ready->send_id);
-            }
-{% else %}
-            /* No `<send>` of this document can be unreachable, so none
-               schedules this route (the parser adds error.communication
-               for every target that can be). */
-            (void)deliver_to_invocation(sm, ready->route_invoke, &_ready_fwd);
-{% endif %}
-            {{ walk.fn }}run_main_event_loop(sm);
-            if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-                break;
-            }
-            continue;
-        }
-{% endif %}
-        {{ csym_prefix }}{{ model.name }}_event_with_meta_t evt;
-        memset(&evt, 0, sizeof(evt));
-        evt.event = ready->event;
-        /* Both arrays are SCE_MAX_ID_LEN-sized and `scheduled_push_routed` always
-           writes a terminating NUL inside the buffer, so a verbatim
-           memcpy of the whole array transfers the string and its
-           terminator without tripping `-Wstringop-truncation` (which
-           strncpy would since src is a same-size buffer). */
-        memcpy(evt.send_id, ready->send_id, (size_t)SCE_MAX_ID_LEN);
-{% if model.needs_script_engine %}
-        /* §scxml-5.10 (test186): the payload captured at send time rides on
-           the event it belongs to (mirrors cpp's EventWithMetadata::data →
-           LuaEngine::setCurrentEvent delivery): the entry's text, moved into
-           the queue below rather than copied (docs/adr/0086, section 8.5
-           (a)). */
-        evt.data = NULL;
-{% elif model.has_delayed_send_payload %}
-        /* §scxml-5.10 (test186): the payload captured at send time rides
-           on the event it belongs to (mirrors cpp's EventWithMetadata::data
-           → LuaEngine::setCurrentEvent delivery): a view of the entry the
-           machine holds, which the queue copies. */
-        evt.data = ready->data;
-{% endif %}
-{% if model.needs_script_engine %}
-        /* W3C SCXML 5.10: the name the event was sent under, when its member is
-           not called that. Same-sized arrays; the NUL is written by
-           `scheduled_push_routed`. */
-        memcpy(evt.name, ready->name, sizeof(evt.name));
-{% endif %}
-        /* W3C SCXML 6.2.4 + C.1: a `#_internal` entry joins the internal
-           queue it named, an internal event whose origin is left blank
-           (§scxml-5.10.1); every other one this session's external queue,
-           carrying the pair of this session, which sent it (docs/adr/0090,
-           section 2). */
-        if (ready->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_INTERNAL) {
-{% if model.needs_script_engine %}
-            raise_moving(sm, &evt, &ready->data, &ready->data_size);
-{% else %}
-            {{ csym_prefix }}{{ model.name }}_raise(sm, &evt);
-{% endif %}
-        } else {
-            sce_event_stamp_session(&evt.origin, &evt.from_session, sm->session_id);
-{% if model.needs_script_engine %}
-            raise_external_moving(sm, &evt, &ready->data, &ready->data_size);
-{% else %}
-            {{ csym_prefix }}{{ model.name }}_raise_external(sm, &evt);
-{% endif %}
-        }
-
-        /* The macrostep this entry drives may `<cancel>` a later one, so the
-           queue is re-consulted after it rather than before. The reading is
-           not: `now_us` is this turn's instant, so a tick cannot chase the
-           deadlines its own slowness created (see `sched_now_us`). */
-        {{ walk.fn }}run_main_event_loop(sm);
-        if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-            break;
-        }
-    }
-{% if model.needs_script_engine %}
-    /* docs/adr/0086, section 8.5 (a): the last entry delivered was handed on,
-       to a queue that took its text or as a view the receiver copied, so what
-       it still holds is freed here and the machine keeps no text past the
-       tick that delivered it. */
-    scheduled_entry_release(sm, ready);
-{% endif %}
-
-    {{ csym_prefix }}{{ model.name }}{{ walk.api }}_step(sm);
-    end_turn(sm, _turn_opened);
+    sce_engine_tick(&k_{{ walk.fn }}loop, &k_tick_ops, sm);
 }
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_us({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t us) {
@@ -1062,41 +171,18 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_ms({
 {% endif %}
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_run({{ csym_prefix }}{{ model.name }}_t *sm) {
-    /* `is_running` is the session's, not this loop's: `_init` sets it, and
-       only the end of the run clears it (exitInterpreter at a top-level
-       final, or `_stop`). A machine this loop leaves quiescent is still
-       running -- `_tick` and `_stop` must still find it so. */
-    while (sm->is_running && !{{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
-        uint32_t before = sm->active;
-        {{ csym_prefix }}{{ model.name }}{{ walk.api }}_step(sm);
-        /* True quiescence: configuration unchanged AND both queues empty.
-           The queue check covers the exit/entry-action follow-on path —
-           an eventless transition can run an <onexit> that <raise>s a
-           fresh event leaving the configuration unchanged from the
-           run-loop's vantage if the eventless block stops there; we
-           must continue so the next step() drains those queued events.
-           Comparing `sm->active` (full bitmap) instead of a single-leaf
-           `current_state` correctly handles configurations where multiple
-           bits change in one step (W3C 3.13 transition body actions
-           setting more than one ancestor bit). */
-        if (sm->active == before
-            && sm->internal_queue.count == 0u
-            && sm->external_queue.count == 0u) {
-            break;
-        }
-    }
+    /* Driven until a drive changes neither the configuration nor leaves an
+       event queued (`sce_engine_run`). `is_running` is the session's, not
+       this loop's: `_init` sets it, and only the end of the run clears it
+       (exitInterpreter at a top-level final, or `_stop`). A machine this loop
+       leaves quiescent is still running -- `_tick` and `_stop` must still
+       find it so. */
+    sce_engine_run(&k_{{ walk.fn }}loop, sm);
 }
 
 /* §scxml-D-exitInterpreter: a run the host stops is exited as one that ended
    -- every active state's `<onexit>` runs, innermost first, and the
    configuration ends empty. A run that already ended has been exited. */
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_stop({{ csym_prefix }}{{ model.name }}_t *sm) {
-    if (sm->is_running) {
-        {{ walk.fn }}exit_interpreter(sm);
-{% if host_door %}
-        /* docs/adr/0111, D3: the handles the run still holds end with it. */
-        host_handles_end_run(sm);
-{% endif %}
-    }
-    sm->is_running = false;
+    sce_engine_stop(&k_{{ walk.fn }}loop, sm);
 }

@@ -1693,6 +1693,102 @@ fn c_calls(code: &[char], from: usize, to: usize) -> Vec<CCall> {
     calls
 }
 
+/// The tables of functions the one engine calls back into a machine through
+/// (docs/adr/0224, `sce/engine/engine.h` and `sce/engine/loop.h`), by the
+/// type a table is declared with.
+const ENGINE_TABLES: [&str; 4] = [
+    "sce_behaviour_ops_t",
+    "sce_loop_ops_t",
+    "sce_loop_t",
+    "sce_tick_ops_t",
+];
+
+/// A table of the engine's the code-only text defines at the top level: its
+/// name and its initializer as character offsets of the code.
+struct CTable {
+    name: String,
+    body: (usize, usize),
+}
+
+/// Every table of one of the [`ENGINE_TABLES`] types the code-only text `code`
+/// defines: an initializer is what a `{` opens at the top level after a `=`,
+/// the name the identifier before that `=`, and the type the identifier
+/// before the name.
+fn c_engine_tables(code: &[char]) -> Vec<CTable> {
+    let mut found = Vec::new();
+    let mut depth = 0usize;
+    let mut last_significant: Option<usize> = None;
+    let mut pending: Option<(String, usize)> = None;
+    let ident_before = |end: usize| -> (usize, String) {
+        let mut end = end;
+        while end > 0 && code[end - 1].is_whitespace() {
+            end -= 1;
+        }
+        let mut start = end;
+        while start > 0 && ident_char(code[start - 1]) {
+            start -= 1;
+        }
+        (start, code[start..end].iter().collect())
+    };
+    for (at, &ch) in code.iter().enumerate() {
+        match ch {
+            '{' => {
+                if depth == 0 {
+                    pending = None;
+                    if let Some(equals) = last_significant.filter(|&i| code[i] == '=') {
+                        let (name_start, name) = ident_before(equals);
+                        let (_, kind) = ident_before(name_start);
+                        if !name.is_empty() && ENGINE_TABLES.contains(&kind.as_str()) {
+                            pending = Some((name, at));
+                        }
+                    }
+                }
+                depth += 1;
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    if let Some((name, open_at)) = pending.take() {
+                        found.push(CTable {
+                            name,
+                            body: (open_at, at),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !ch.is_whitespace() {
+            last_significant = Some(at);
+        }
+    }
+    found
+}
+
+/// Every identifier `code[from..to]` names that is not a member (`.x`, `->x`):
+/// what a table's initializer or a function's body may name a function or a
+/// table by.
+fn c_identifiers(code: &[char], from: usize, to: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut at = from;
+    while at < to {
+        if ident_char(code[at]) && (at == 0 || !ident_char(code[at - 1])) {
+            let start = at;
+            while at < to && ident_char(code[at]) {
+                at += 1;
+            }
+            let member = (start >= 1 && code[start - 1] == '.')
+                || (start >= 2 && code[start - 2] == '-' && code[start - 1] == '>');
+            if !member && !code[start].is_ascii_digit() {
+                names.push(code[start..at].iter().collect());
+            }
+        } else {
+            at += 1;
+        }
+    }
+    names
+}
+
 /// Each activity the raw text `raw` marks (`/* sce-scratch-activity: <name> */`)
 /// with the span it runs over in the code: from its mark to the end of the
 /// block that holds the mark.
@@ -1737,9 +1833,13 @@ fn reached<'a>(
     callees: &std::collections::BTreeMap<&'a str, std::collections::BTreeSet<&'a str>>,
 ) -> std::collections::BTreeSet<&'a str> {
     let mut seen: std::collections::BTreeSet<&'a str> = std::collections::BTreeSet::new();
+    // A function, or a table of the engine's that names what it reaches.
     let mut pending: Vec<&'a str> = match by_name.get_key_value(from) {
         Some((name, _)) => vec![*name],
-        None => Vec::new(),
+        None => match callees.get_key_value(from) {
+            Some((name, _)) => vec![*name],
+            None => Vec::new(),
+        },
     };
     while let Some(at) = pending.pop() {
         if seen.insert(at) {
@@ -1774,9 +1874,11 @@ fn observed_containments(
     let raw: Vec<char> = format!("{header}\n{source}").chars().collect();
     let code: Vec<char> = code_only(&raw.iter().collect::<String>()).chars().collect();
     let functions = c_functions(&code);
+    let tables = c_engine_tables(&code);
     let marks = c_marks(&raw, &code);
     let by_name: BTreeMap<&str, &CFunction> =
         functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let table_names: BTreeSet<&str> = tables.iter().map(|t| t.name.as_str()).collect();
     // What each function calls by name, what it marks, and whether it calls
     // host code.
     let mut callees: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -1802,6 +1904,27 @@ fn observed_containments(
                 marked.entry(f.name.as_str()).or_default().insert(*activity);
             }
         }
+        // A function that hands the engine one of its tables reaches what the
+        // engine calls through it.
+        for name in c_identifiers(&code, f.body.0, f.body.1) {
+            if let Some(table) = table_names.get(name.as_str()) {
+                callees.entry(f.name.as_str()).or_default().insert(*table);
+            }
+        }
+    }
+    // The engine calls back into the machine through the tables it is handed:
+    // a table reaches each function and each table its initializer names.
+    for t in &tables {
+        for name in c_identifiers(&code, t.body.0, t.body.1) {
+            if let Some((function, _)) = by_name.get_key_value(name.as_str()) {
+                callees
+                    .entry(t.name.as_str())
+                    .or_default()
+                    .insert(*function);
+            } else if let Some(table) = table_names.get(name.as_str()) {
+                callees.entry(t.name.as_str()).or_default().insert(*table);
+            }
+        }
     }
     let reach = |from: &str| reached(from, &by_name, &callees);
     // A function that drives the machine: one that runs executable content,
@@ -1812,7 +1935,7 @@ fn observed_containments(
         reach(name).iter().any(|f| {
             f.contains("execute_")
                 || f.ends_with("microstep")
-                || f.ends_with("run_main_event_loop")
+                || f.ends_with("loop_ops")
                 || f.ends_with("_saved_events")
         })
     };
@@ -1857,6 +1980,13 @@ fn observed_containments(
                         inside.extend(callback_enters.iter().copied());
                     }
                 }
+            }
+        }
+        // A table of the engine's handed over inside the span: what the engine
+        // calls through it runs inside the span too.
+        for name in c_identifiers(&code, *from, *to) {
+            if table_names.contains(name.as_str()) {
+                inside.extend(enters(&name));
             }
         }
         for (nested, at, _) in &marks {
@@ -2006,6 +2136,35 @@ fn the_parse_reads_functions_calls_and_marked_blocks() {
         })
         .collect();
     assert_eq!(calls, vec!["named helper", "pointer now"]);
+}
+
+/// The engine calls a machine back through the tables it is handed
+/// (docs/adr/0224), so a span that hands one over enters what the table names,
+/// through every table it names in turn. Red if a table of the engine's is not
+/// read, its initializer's names are not followed, or a table of another type
+/// is taken for one.
+#[test]
+fn a_containment_through_a_table_of_the_engine_is_seen() {
+    let source = "static void hook(void *machine) {\n    \
+                  /* sce-scratch-activity: seam */\n    \
+                  (void)machine;\n\
+                  }\n\
+                  static const sce_loop_ops_t k_loop_ops = {\n    .step = hook,\n};\n\
+                  static const sce_loop_t k_loop = {&k_loop_ops, &k_loop_layout};\n\
+                  static const int k_other[] = {1};\n\
+                  void probe_drive(void *sm) {\n    \
+                  /* sce-scratch-activity: send */\n    \
+                  sce_engine_step(&k_loop, sm);\n\
+                  }\n";
+    let code: Vec<char> = code_only(source).chars().collect();
+    let tables: Vec<String> = c_engine_tables(&code).into_iter().map(|t| t.name).collect();
+    assert_eq!(tables, vec!["k_loop_ops", "k_loop"]);
+    let observed = observed_containments("", source);
+    assert!(
+        observed.contains(&(Activity::Send, Activity::Seam)),
+        "the hook the loop's table names runs inside the span that hands it over: \
+         {observed:?}"
+    );
 }
 
 /// A machine with a script engine whose only sends are BasicHTTP ones: a

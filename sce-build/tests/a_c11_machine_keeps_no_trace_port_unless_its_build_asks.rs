@@ -12,7 +12,8 @@
 // port opens, it closes and hands the host. A document of the compiled class is
 // printed twice in one source, as the machine over its tables and as the walk of
 // its own transitions below it (docs/adr/0168), and each form opens, closes and
-// tells its steps on its own.
+// tells the steps it takes on its own; the steps of an event taken off a queue
+// are opened by the hooks both forms' loops name, printed once (docs/adr/0224).
 //
 // This reads the generated text rather than compiling it, so it runs on a host with
 // no C toolchain. That the machine builds and runs both ways is the C11 lane's: the
@@ -162,13 +163,23 @@ fn every_line_naming_the_port_is_kept_only_when_the_build_asks() {
 /// The banner the walk printed below the tables' machine opens with
 /// (`c/compiled_walk.jinja2`): a document of the compiled class is printed a
 /// second time as a walk of its own transitions over the same struct, which
-/// runs the same main event loop, included again under the walk's names
-/// (docs/adr/0168, "C11, as built"). So the source holds each step's
-/// opening once per form, and each form is judged on its own.
+/// runs the same main event loop under the walk's names (docs/adr/0168, "C11,
+/// as built"). So the source holds the opening of each step a walk takes (a
+/// start, an eventless microstep, a stop) once per form, and each form is
+/// judged on its own.
 const WALK: &str = "docs/adr/0168: the walk printed as the document's own transitions";
 
+/// The kinds of step each walk opens itself.
+const WALK_STEPS: [&str; 3] = ["SCE_TRACE_START", "SCE_TRACE_EVENTLESS", "SCE_TRACE_STOP"];
+
+/// The kinds of step the taking of an event off a queue opens: the hooks the
+/// engine's main event loop takes an event through are the struct's, printed
+/// once above the tables' machine and named by the loop of each form
+/// (`c/loop_hooks.jinja2`, docs/adr/0224).
+const QUEUE_STEPS: [&str; 2] = ["SCE_TRACE_INTERNAL", "SCE_TRACE_EXTERNAL"];
+
 /// The generated source split into its two forms: the machine that walks its
-/// tables, and the walk printed below it.
+/// tables, with the hooks of the queues above it, and the walk printed below.
 fn forms(source: &str) -> (&str, &str) {
     let at = source.find(WALK).unwrap_or_else(|| {
         panic!("the document is of the compiled class, so it is printed as a walk too:\n{source}")
@@ -176,32 +187,29 @@ fn forms(source: &str) -> (&str, &str) {
     source.split_at(at)
 }
 
-/// Each kind of step is opened at one place of `form` and only there, and each
-/// place that opens one closes it and hands it to the host.
-fn opens_and_closes_every_kind_of_step(form: &str, which: &str) {
-    for kind in [
-        "SCE_TRACE_START",
-        "SCE_TRACE_EVENTLESS",
-        "SCE_TRACE_INTERNAL",
-        "SCE_TRACE_EXTERNAL",
-        "SCE_TRACE_STOP",
-    ] {
+/// Each kind of step of `kinds` is opened at one place of `form` and only there,
+/// no other kind is opened there, and each place that opens one closes it and
+/// hands it to the host.
+fn opens_and_closes_every_kind_of_step(form: &str, which: &str, kinds: &[&str]) {
+    for kind in WALK_STEPS.iter().chain(&QUEUE_STEPS) {
+        let opened = form
+            .lines()
+            .filter(|line| line.contains("sce_trace_begin(") && line.contains(kind))
+            .count();
         assert_eq!(
-            form.lines()
-                .filter(|line| line.contains("sce_trace_begin(") && line.contains(kind))
-                .count(),
-            1,
-            "one place of {which} opens a step of {kind}:\n{form}"
+            opened,
+            usize::from(kinds.contains(kind)),
+            "{which} opens a step of {kind} at {opened} places:\n{form}"
         );
     }
     assert_eq!(
         lines_with(form, "sce_trace_begin("),
-        5,
+        kinds.len(),
         "a step is opened in {which} only where Appendix D begins one"
     );
     assert_eq!(
         lines_with(form, "trace_port_end(sm);"),
-        5,
+        kinds.len(),
         "each place of {which} that opens a step closes it and hands it to the host"
     );
     assert_eq!(
@@ -216,8 +224,18 @@ fn every_kind_of_step_is_opened_and_each_step_opened_is_closed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (_, source) = generated(dir.path());
     let (tables, walk) = forms(&source);
-    opens_and_closes_every_kind_of_step(tables, "the machine over its tables");
-    opens_and_closes_every_kind_of_step(walk, "the printed walk");
+    let every: Vec<&str> = WALK_STEPS.iter().chain(&QUEUE_STEPS).copied().collect();
+    opens_and_closes_every_kind_of_step(tables, "the machine over its tables", &every);
+    opens_and_closes_every_kind_of_step(walk, "the printed walk", &WALK_STEPS);
+    for hook in [
+        "    .take_internal = engine_take_internal,\n",
+        "    .take_external = engine_take_external,\n",
+    ] {
+        assert!(
+            walk.contains(hook),
+            "the printed walk's loop takes its events through the hooks above: `{hook}`"
+        );
+    }
     assert_eq!(
         lines_with(tables, "sce_trace_exited("),
         2,

@@ -21,7 +21,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_discarded_event_is_observable)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles tests/integration/DiscardedEventIsObservableAotTest.cpp tests/integration/DiscardedEventIsObservableTest.cpp backends/c/tests/integration/test_discarded_event_is_observable.c
 
 # ── C++: the count itself ──────────────────────────────────────────
@@ -87,28 +87,21 @@ PY
 # ── C11: the else branch that did not exist ────────────────────────
 
 mutation_case "the c11 dequeue drops the unmatched case again" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """               ends inside the document. */
-            sm->discarded_external_events++;
-            sm->last_discarded_event = evt.event;
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """            sm->discarded_external_events++;
+            sm->last_discarded_event = ({{ csym_prefix }}{{ model.name }}_event_t)event;
             sm->has_discarded_event = true;""",
-     """               ends inside the document. */
-            (void)0;""")
+     """            (void)event; /* MUTANT: a discard is not recorded */""")
 PY
 
 # ── C11: counting the handled case ─────────────────────────────────
 
 mutation_case "the c11 machine counts the events it did handle" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-{% if links %}""",
-     """        if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
-            {{ walk.fn }}microstep(sm, enabled, count);
-            sm->discarded_external_events++;
-            sm->last_discarded_event = evt.event;
-            sm->has_discarded_event = true;
-{% if links %}""")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    if (!selected) {
+""",
+     """    if (true) {
+""")
 PY
 
 # ── C11: naming an event that was never discarded ──────────────────

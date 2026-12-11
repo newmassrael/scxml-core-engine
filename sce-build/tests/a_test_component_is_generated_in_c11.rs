@@ -293,7 +293,7 @@ fn the_entry_into_the_initial_configuration_is_its_own_half_of_init() {
         &source,
         "SCE_SM_FN static void idler_init_enter(idler_t *sm) {\n",
     )..];
-    let entered = at(half, "    enter_initial_configuration(sm);\n");
+    let entered = at(half, "    sce_engine_start(&k_loop, sm);\n");
     let init = at(half, "_init_impl(idler_t *sm");
     assert!(
         entered < init,

@@ -1763,8 +1763,28 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
         ),
         "the record is unbound, and then the slot released:\n{ended}"
     );
+    // The engine's main event loop ends the macrostep before it does what it does
+    // between two macrosteps (`c11_unit_engine_loop` holds that order), so the
+    // machine's part is the hook that ends the hold, named by the loop of each
+    // walk, and the drain of the inbox in the other hook.
+    let completed = c11_function(
+        &c11,
+        "SCE_SM_FN static void engine_macrostep_complete(void *machine) {",
+    );
+    assert!(
+        completed.contains("    link_events_holder_current_frame_end(sm);\n"),
+        "the end of the macrostep releases the slot of the event it took:\n{completed}"
+    );
+    let between = c11_function(
+        &c11,
+        "SCE_SM_FN static void engine_between_macrosteps(void *machine) {",
+    );
+    assert!(
+        between.contains("    drain_inbox(sm);\n") && !between.contains("current_frame_end"),
+        "the inbox is drained between two macrosteps, and no hold ends there:\n{between}"
+    );
     let loops = c11
-        .match_indices("run_main_event_loop(link_events_holder_t *sm) {")
+        .match_indices("static const sce_loop_ops_t k_")
         .map(|(at, _)| at)
         .collect::<Vec<_>>();
     assert!(
@@ -1772,27 +1792,11 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
         "the machine runs a main event loop:\n{c11}"
     );
     for at in &loops {
-        let body = &c11[*at..];
-        let body = &body[..body.find("\n}\n").expect("the loop ends")];
-        let completed = body
-            .find("process_internal_queue(sm);")
-            .expect("the loop completes the macrostep");
-        let released = body
-            .find("        link_events_holder_current_frame_end(sm);\n")
-            .expect("the loop releases the slot of the event it took");
-        let drained = body
-            .find("drain_inbox(sm);")
-            .expect("the loop drains the inbox");
+        let table = &c11[*at..];
+        let table = &table[..table.find("\n};\n").expect("the table ends")];
         assert!(
-            completed < released && released < drained,
-            "the slot is released once the macrostep is complete, before the inbox is \
-             drained:\n{body}"
-        );
-        assert_eq!(
-            body.matches("link_events_holder_current_frame_end(sm);")
-                .count(),
-            1,
-            "once a turn of the loop:\n{body}"
+            table.contains("    .macrostep_complete = engine_macrostep_complete,\n"),
+            "the loop ends each macrostep through the hook:\n{table}"
         );
     }
 
@@ -1820,8 +1824,9 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
     assert_eq!(
         c11.matches("link_events_holder_current_frame_end(sm);")
             .count(),
-        loops.len() + 1,
-        "the loop and the destruction, and nothing else, end the current event's hold:\n{c11}"
+        2,
+        "the end of the macrostep and the destruction, and nothing else, end the current \
+         event's hold:\n{c11}"
     );
 }
 

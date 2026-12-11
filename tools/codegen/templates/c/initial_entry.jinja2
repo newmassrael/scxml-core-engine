@@ -8,38 +8,31 @@
    printed with, under the `walk` c/main_event_loop.jinja2 names. #}
 
 /* The entry half of `_init`, once `_init_construct` has built the session: the
-   initial configuration entered and its first macrostep completed. Apart from
-   the construction so that what a session is given between the two — the
-   runtime context of a test component (docs/SCE_TEST_PROFILE.md §12.3), which
-   the construction's clearing of the struct would erase — is in place before
-   the first `<onentry>` runs. */
+   initial configuration entered and its first macrostep completed
+   (`sce_engine_start`). Apart from the construction so that what a session is
+   given between the two — the runtime context of a test component
+   (docs/SCE_TEST_PROFILE.md §12.3), which the construction's clearing of the
+   struct would erase — is in place before the first `<onentry>` runs.
+
+   §scxml-D-interpret: the initial configuration is the entry set of the
+   document's initial transition; then the outer loop fires eventless
+   transitions and internal events to macrostep completion, executes the
+   deferred `<invoke>` elements, and only then dequeues one external event —
+   so the first event raised in an `<onentry>` block cannot race ahead of the
+   source state's eventless `<transition>` (test503/505/506 force this), and an
+   autoforward child is live for every event `<onentry>` queued on the way in.
+   A child started through `_init_invoked` runs it here too, over the values it
+   was handed, which its datamodel already holds (§scxml-6.4). A child that may
+   address its parent is started through `_init_with_parent` instead, which
+   leaves the macrostep to the parent's invoke helper.{% if takes_turns %}
+
+   §scxml-3.13: entering the initial configuration is one turn, and the
+   `<onentry>` handlers it runs arm their `<send delay>`s against one instant —
+   see `sched_now_us` for what reading the clock per `<send>` did to two of
+   them. `_init_at` opens no turn: it runs no `<onentry>`, so there is no
+   instant's worth of executable content to hold together.{% endif %} */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_enter({{ csym_prefix }}{{ model.name }}_t *sm) {
-{% if takes_turns %}
-    /* §scxml-3.13: entering the initial configuration is one turn, and the
-       `<onentry>` handlers it runs arm their `<send delay>`s against one
-       instant — see `sched_now_us` for what reading the clock per `<send>`
-       did to two of them. `_init_at` opens no turn: it runs no `<onentry>`,
-       so there is no instant's worth of executable content to hold together. */
-    bool _turn_opened = begin_turn(sm);
-{% endif %}
-    /* §scxml-D-interpret: the initial configuration is the entry set of the
-       document's initial transition, entered by §scxml-D-enterStates. */
-    {{ walk.fn }}enter_initial_configuration(sm);
-    /* W3C SCXML Appendix D: hand over to the outer loop. It fires eventless
-       transitions and internal events to macrostep completion, executes the
-       deferred `<invoke>` elements, and only then dequeues one external
-       event — so the first event raised in an `<onentry>` block cannot race
-       ahead of the source state's eventless `<transition>` (test503/505/506
-       force this), and an autoforward child is live for every event
-       `<onentry>` queued on the way in. A child started through `_init_invoked`
-       runs it here too, over the values it was handed, which its datamodel
-       already holds (§scxml-6.4). A child that may address its parent is
-       started through `_init_with_parent` instead, which leaves the
-       macrostep to the parent's invoke helper. */
-    {{ walk.fn }}run_main_event_loop(sm);
-{% if takes_turns %}
-    end_turn(sm, _turn_opened);
-{% endif %}
+    sce_engine_start(&k_{{ walk.fn }}loop, sm);
 }
 
 SCE_SM_FN static {{ init_rc }} {{ csym_prefix }}{{ model.name }}{{ walk.api }}_init_impl({{ csym_prefix }}{{ model.name }}_t *sm{% if model.needs_event_scheduler %},

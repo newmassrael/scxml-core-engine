@@ -21,7 +21,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_a_delayed_send_reaches_what_its_target_names)$'
-mutation_targets sce/src/events/EventDispatcherImpl.cpp sce/include/static/StaticExecutionEngine.h tools/codegen/templates/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets sce/src/events/EventDispatcherImpl.cpp sce/include/static/StaticExecutionEngine.h tools/codegen/templates/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles tests/integration/ADelayedSendReachesWhatItsTargetNamesTest.cpp tests/integration/ADelayedSendReachesWhatItsTargetNamesAotTest.cpp backends/c/tests/integration/test_a_delayed_send_reaches_what_its_target_names.c
 
 # ── Interpreter: a target gone by fire time is not reported ────────
@@ -51,9 +51,9 @@ PY
 # ── C11: a delayed `#_internal` lands on the external queue ────────
 
 mutation_case "C11 delivers a delayed #_internal to the external queue" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     "        if (ready->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_INTERNAL) {",
-     "        if (false) {")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """    if (ready->route == (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_INTERNAL) {""",
+     """    if (false) {""")
 PY
 
 # ── C11: an ended child still reads as running ─────────────────────
@@ -67,7 +67,7 @@ PY
 # ── C11: a delayed `#_parent` loses its payload ────────────────────
 
 mutation_case "C11 sends the parent a delayed event without its payload" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
      " ready->data[0] != '\\0' ? ready->data : NULL{% else %} NULL{% endif %});",
      " NULL{% else %} NULL{% endif %});")
 PY

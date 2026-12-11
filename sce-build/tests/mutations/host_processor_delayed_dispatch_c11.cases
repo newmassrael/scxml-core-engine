@@ -24,7 +24,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_delayed_host_send$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 tools/codegen/templates/c/loop_hooks.jinja2
 mutation_oracles backends/c/tests/integration/test_delayed_host_send.c
 
 # ── The wait: a literal delay is performed at the instant the block runs ──
@@ -69,7 +69,11 @@ PY
 # mutant builds as it is.
 
 mutation_case "C11 drops a deferred host-served send at its deadline" <<'PY'
-edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     "{% else %}\n            {{ csym_prefix }}{{ model.name }}_perform_host_send(sm, &_ready_req);\n{% endif %}",
-     "{% else %}\n            (void)_ready_req;\n{% endif %}")
+edit("tools/codegen/templates/c/loop_hooks.jinja2",
+     """{% else %}
+        {{ csym_prefix }}{{ model.name }}_perform_host_send(sm, &_ready_req);
+{% endif %}""",
+     """{% else %}
+        (void)_ready_req;
+{% endif %}""")
 PY
