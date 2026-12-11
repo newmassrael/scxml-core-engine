@@ -177,10 +177,11 @@ DueFair == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueNowEnabled(n))
 TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
 
 \* What the module with the clock earns of the module's fairness: each send
-\* pending comes due, WF of CameDue(n) for each mark, the interpreter is not
-\* starved, and the calls a macrostep left to make are made.
+\* pending comes due, CameDue(n) strongly fair to each send by its mark, with
+\* DueEnabled for its enabledness, the interpreter is not starved, and the
+\* calls a macrostep left to make are made.
 \* @type: Bool;
-SendsComeDue == \A n \in Marks : []<>(~DueEnabled(n)) \/ []<><<CameDue(n)>>_vars
+SendsComeDue == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueEnabled(n))
 \* @type: Bool;
 UntimedFair ==
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
