@@ -2919,18 +2919,21 @@ that decides:
   which the C11 lane's reading of the table, written for its shape alone, does not read past. The bound is a
   ceiling the machine is held under; a change that takes a machine past it is read before its row is measured
   again.
-- **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool, and
+- **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool;
+  `link_events_copier`, the same machine over `link_events_copied`, the same link receiving into no pool, whose
+  posted events copy the user data of up to 262140 bytes and which keeps it in a variable of that bound; and
   `stream_peer_server` with `stream_peer_link`, its header and its two codecs, which receive into no pool, so that
   a posted event carries its record. The `stream_peer_*` documents are the deployment's shape that
   `an_instance_its_host_opens_is_claimed_by_the_machine` reads too. The tests are
   `one_event_stays_within_its_stack_bound.rs` of `sce-forge-conformance` and
   `test_one_event_stays_within_its_stack_bound.c` (`c11_integration_one_event_stays_within_its_stack_bound`);
   each machine is one Rust test and one part of the C11 run.
-- **What the copying machine holds.** Where a Rust post copies a row's value, its record holds each text and byte
-  string on the heap at the length it has (the amendment "a copy holds the bytes it has"). So no step and no pump's
-  call of `stream_peer_server` holds a copy of its body of 262140 bytes on the stack, and its Rust test is red the
-  day a record holds a row's bytes in place again. In C11 a post copies the row into the inbox entry, which the
-  machine holds, and the measure says what its step takes of the stack.
-- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`, of the amendment "a copy
-  holds the bytes it has"), measured the same way; the table's rows measured on the reference build; a bare-metal
-  target's own measure of its build, by the same painting on a task's stack.
+- **What the two copying machines hold.** Where a Rust post copies a row's value, its record holds each text and byte
+  string on the heap at the length it has (the amendment "a copy holds the bytes it has"), and an `<assign>` of the
+  user data writes it where the machine's variable stands (docs/adr/0175, D10). So no step and no pump's call of
+  `stream_peer_server` or `link_events_copier` holds a copy of 262140 bytes on the stack, and each Rust test is red
+  the day a record holds a row's bytes in place again or an assignment builds a byte string of the bound beside its
+  variable. In C11 a post copies the row into the inbox entry, which the machine holds, and the measure says what
+  its step and its assignment take of the stack.
+- **What remains**: the table's rows measured on the reference build; a bare-metal target's own measure of its build,
+  by the same painting on a task's stack.

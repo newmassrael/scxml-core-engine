@@ -5052,7 +5052,9 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # inbox copies. The documents are shared with the Rust arm
     # (backends/rust/forge-conformance/tests/forge_link_events.rs). The link, its
     # codecs and its pool are generated as one set into a directory of their
-    # own, as the links whose rows a machine receives are.
+    # own, as the links whose rows a machine receives are, with
+    # link_events_copied, the same link receiving into no pool, which
+    # link_events_copier imports below.
     sce_generate_static_integration_c_test(link_events_carrier "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_carrier.scxml"
         STAGE_ALSO link_events_carried.scxml link_events_carried_head.scxml link_events_carried_can.scxml
@@ -5062,14 +5064,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     file(MAKE_DIRECTORY "${_CARRIED_LINKS_DIR}")
     set(_CARRIED_LINKS_DOCUMENTS "")
     foreach(_document link_events_carried_head link_events_carried_can link_events_carried_data link_events_rx_pool
-                      link_events_carried)
+                      link_events_carried link_events_copied)
         list(APPEND _CARRIED_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
     endforeach()
     sce_codegen_generation(_CARRIED_LINKS
         DOCUMENTS ${_CARRIED_LINKS_DOCUMENTS}
         OUTPUT_DIR "${_CARRIED_LINKS_DIR}"
         LANGUAGE c11
-        COMMENT "Generating the C11 link whose byte strings a machine's duties are lent, with its codecs")
+        COMMENT "Generating the C11 links whose byte strings a machine's duties are handed, with their codecs")
     add_executable(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot
         integration/test_a_posted_payload_reaches_the_host_s_duty_in_its_slot.c
         ${INTEGRATION_C_TEST_link_events_carrier_SOURCES}
@@ -5107,11 +5109,19 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # the link it imports under the drive and posted, measured by painting the
     # stack of a thread that runs the call alone and held to a bound of the
     # machine's. The machines are link_events_carrier above, whose generation
-    # and links this executable shares, and stream_peer_server, the shape of a
+    # and links this executable shares; link_events_copier, the same machine
+    # over link_events_copied of that set, which receives into no pool, so
+    # that a post copies the user data of up to 262140 bytes, kept in a
+    # variable of that bound too; and stream_peer_server, the shape of a
     # deployment's server over a TCP stream, whose link receives into no pool
     # and whose bulk row's body is bounded at 262140 bytes. The documents are
     # shared with the Rust arm
     # (backends/rust/forge-conformance/tests/one_event_stays_within_its_stack_bound.rs).
+    sce_generate_static_integration_c_test(link_events_copier "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_copier.scxml"
+        STAGE_ALSO link_events_copied.scxml link_events_carried_head.scxml link_events_carried_can.scxml
+                   link_events_carried_data.scxml
+    )
     sce_generate_static_integration_c_test(stream_peer_server "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${_ROW_LINKS_FIXTURES}/stream_peer_server.scxml"
         STAGE_ALSO stream_peer_link.scxml stream_peer_header.scxml stream_peer_short.scxml stream_peer_bulk.scxml
@@ -5131,6 +5141,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     add_executable(sce_c_integration_one_event_stays_within_its_stack_bound
         integration/test_one_event_stays_within_its_stack_bound.c
         ${INTEGRATION_C_TEST_link_events_carrier_SOURCES}
+        ${INTEGRATION_C_TEST_link_events_copier_SOURCES}
         ${_CARRIED_LINKS_SOURCES}
         ${_CARRIED_LINKS_HEADERS}
         ${INTEGRATION_C_TEST_stream_peer_server_SOURCES}

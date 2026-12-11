@@ -25,11 +25,11 @@
 // environment moves it. A machine the table has no row of fails, printing the
 // row its measure makes.
 //
-// Fixtures: tests/forge/conformance/link_events/link_events_carrier.scxml and
-// stream_peer_server.scxml, generated at build time by
-// `sce_generate_static_integration_c_test(...)` in
+// Fixtures: tests/forge/conformance/link_events/link_events_carrier.scxml,
+// link_events_copier.scxml and stream_peer_server.scxml, generated at build
+// time by `sce_generate_static_integration_c_test(...)` in
 // `backends/c/tests/CMakeLists.txt`, beside the links they import, the codecs
-// those read and the receive pool of the first, with an inbox of four inputs.
+// those read and the receive pool of the first, with an inbox of eight inputs.
 
 #define _POSIX_C_SOURCE 200809L
 
@@ -45,6 +45,7 @@
 #include "../require_started.h"
 #include "link_events_carried_over.h"
 #include "link_events_carrier_sm.h"
+#include "link_events_copier_sm.h"
 #include "stream_peer_server_sm.h"
 
 static int failures = 0;
@@ -754,6 +755,181 @@ static void every_event_of_the_stream_peer_server_stays_within_its_stack_bound(v
     stream_peer_server_destroy(&server);
 }
 
+/* ---- link_events_copier ---- */
+
+/* The bound of the user data of `link_events_carried_data`, which
+   `link_events_copier` is sent whole. */
+#define USER_DATA 262140u
+#define COPIED_FRAME (HEADER_LEN + 4u + USER_DATA)
+
+static const sce_link_opened_t COPIED = {COPIED_FRAME, COPIED_FRAME, true, true};
+
+static link_events_copier_t copier;
+static link_events_copied_link_t copied_link;
+static uint8_t copied_room[COPIED_FRAME];
+
+/* What the host of `link_events_copier` was handed: the length of each byte
+   string. */
+typedef struct {
+    size_t can[4];
+    unsigned cans;
+    size_t data[4];
+    unsigned datas;
+    size_t kept[4];
+    unsigned keeps;
+} copier_host_t;
+
+static void on_copier_put_can(void *user_data, uint16_t can_id, const uint8_t *frame, size_t frame_len) {
+    copier_host_t *host = (copier_host_t *)user_data;
+    (void)can_id;
+    (void)frame;
+    if (host->cans < 4u) {
+        host->can[host->cans] = frame_len;
+    }
+    ++host->cans;
+}
+
+static void on_copier_forward(void *context, uint16_t source, uint16_t target, const uint8_t *user_data,
+                              size_t user_data_len) {
+    copier_host_t *host = (copier_host_t *)context;
+    (void)source;
+    (void)target;
+    (void)user_data;
+    if (host->datas < 4u) {
+        host->data[host->datas] = user_data_len;
+    }
+    ++host->datas;
+}
+
+static void on_copier_keep(void *user_data, const uint8_t *kept, size_t kept_len) {
+    copier_host_t *host = (copier_host_t *)user_data;
+    (void)kept;
+    if (host->keeps < 4u) {
+        host->kept[host->keeps] = kept_len;
+    }
+    ++host->keeps;
+}
+
+/* What the rows of `link_events_copied` were handed to. */
+typedef struct {
+    sce_slot_index_t instance;
+    unsigned processed;
+    unsigned taken;
+    unsigned refused;
+} copied_t;
+
+static void receive_copied(void *ctx, const link_events_copied_received_t *received,
+                           const link_events_carried_head_t *header) {
+    copied_t *copied = (copied_t *)ctx;
+    if (link_events_copier_receive_copied(&copier, copied->instance, received, header)) {
+        ++copied->processed;
+    }
+}
+
+static void post_copied(void *ctx, const link_events_copied_received_t *received,
+                        const link_events_carried_head_t *header) {
+    copied_t *copied = (copied_t *)ctx;
+    if (link_events_copier_post_copied(&copier, copied->instance, received, header) == SCE_LINK_POST_TAKEN) {
+        ++copied->taken;
+    }
+}
+
+static void refused_copied(void *ctx, const link_events_copied_refusal_t *refusal) {
+    (void)refusal;
+    ++((copied_t *)ctx)->refused;
+}
+
+/* One pump's call of the copied link over a stream of one frame, each event
+   handed to `inject`. */
+typedef struct {
+    stream_t stream;
+    link_events_copied_inject_fn inject;
+    copied_t *copied;
+    size_t raised;
+} copied_pump_t;
+
+static void pump_copied(void *ctx) {
+    copied_pump_t *pump = (copied_pump_t *)ctx;
+    link_events_copied_link_init(&copied_link, stream_on(&pump->stream));
+    pump->raised = link_events_copied_link_pump(&copied_link, copied_room, sizeof(copied_room), 0u, pump->inject,
+                                                refused_copied, pump->copied);
+}
+
+static void step_copier(void *ctx) {
+    (void)ctx;
+    link_events_copier_step(&copier);
+}
+
+static void every_event_of_the_copier_stays_within_its_stack_bound(void) {
+    static const uint8_t ASKED[] = {9, 9, 9};
+    static const uint8_t CAN[] = {0x07, 0xE0, 0x02, 0x10, 0x01};
+    static uint8_t data[4u + USER_DATA];
+    static uint8_t bytes[COPIED_FRAME];
+    static copier_host_t host;
+    const size_t data_len = addressed(data, USER_DATA);
+    const row_frame_t rows[] = {
+        {"copied.alive", 1u, NULL, 0u},
+        {"copied.asked", 2u, ASKED, sizeof(ASKED)},
+        {"copied.can", 3u, CAN, sizeof(CAN)},
+        {"copied.data", 4u, data, data_len},
+    };
+    link_events_copier_actions_t actions;
+    copied_t copied;
+    deepest_t deepest;
+    memset(&host, 0, sizeof(host));
+    memset(&actions, 0, sizeof(actions));
+    memset(&copied, 0, sizeof(copied));
+    memset(&deepest, 0, sizeof(deepest));
+    deepest.machine = "link_events_copier";
+    actions.realization = SCE_ACTION_PERFORMS;
+    actions.put_can = on_copier_put_can;
+    actions.forward = on_copier_forward;
+    actions.keep = on_copier_keep;
+    actions.user_data = &host;
+
+    REQUIRE_STARTED(link_events_copier_init_with_actions(&copier, &actions), LINK_EVENTS_COPIER_START_OK);
+    link_events_copier_run(&copier);
+    copied.instance = sce_slot_index_none();
+    CHECK(link_events_copier_open_link_copied(&copier, &COPIED, &copied.instance) == SCE_LINK_OPENED,
+          "the table holds a first instance");
+
+    for (size_t at = 0u; at < sizeof(rows) / sizeof(rows[0]); ++at) {
+        const size_t len = frame_of(bytes, rows[at].type, rows[at].payload, rows[at].len);
+        char what[64];
+        copied_pump_t pump;
+
+        memset(&pump, 0, sizeof(pump));
+        stream_over(&pump.stream, bytes, len);
+        pump.inject = receive_copied;
+        pump.copied = &copied;
+        (void)snprintf(what, sizeof(what), "%s under the drive", rows[at].row);
+        measured(&deepest, what, high_water(pump_copied, &pump));
+        CHECK(pump.raised == 1u, "one frame, one row, under the drive");
+
+        memset(&pump, 0, sizeof(pump));
+        stream_over(&pump.stream, bytes, len);
+        pump.inject = post_copied;
+        pump.copied = &copied;
+        pump_copied(&pump);
+        CHECK(pump.raised == 1u, "one frame, one row, posted");
+        (void)snprintf(what, sizeof(what), "%s posted, taken by a step", rows[at].row);
+        measured(&deepest, what, high_water(step_copier, NULL));
+    }
+
+    CHECK(copied.processed == 4u && copied.taken == 4u && copied.refused == 0u, "every row handed on, each way");
+    CHECK(link_events_copier_get_alive(&copier) == 2u && link_events_copier_get_asked(&copier) == 2u &&
+              link_events_copier_get_stated(&copier) == 3u,
+          "the rows that carry the header alone, each way");
+    CHECK(host.cans == 2u && host.can[0] == 3u && host.can[1] == 3u, "the short frame behind its identifier, each way");
+    CHECK(host.datas == 2u && host.data[0] == USER_DATA && host.data[1] == USER_DATA,
+          "the user data at its whole bound, each way");
+    CHECK(host.keeps == 2u && host.kept[0] == USER_DATA && host.kept[1] == USER_DATA,
+          "the variable keeps the user data whole, each way");
+    CHECK(link_events_copier_discarded_external_events(&copier) == 0u, "a transition took each event");
+    held_to_its_bound(&deepest);
+    link_events_copier_destroy(&copier);
+}
+
 int main(int argc, char **argv) {
     table_text = argc > 1 ? read_table(argv[1]) : NULL;
     CHECK(table_text != NULL, "the table of bounds is read from the path the first argument names");
@@ -761,6 +937,7 @@ int main(int argc, char **argv) {
     CHECK(baseline != SIZE_MAX && baseline < STACK_ROOM, "a thread runs on the painted room");
     printf("a thread that calls nothing writes %zu bytes of the room\n", baseline);
     every_event_of_the_carrier_stays_within_its_stack_bound();
+    every_event_of_the_copier_stays_within_its_stack_bound();
     every_event_of_the_stream_peer_server_stays_within_its_stack_bound();
     free(table_text);
     if (failures != 0) {
