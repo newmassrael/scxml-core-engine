@@ -1436,7 +1436,13 @@ impl ChainNotes<'_> {
             ));
             steps.push(format!("self.notes.note([{}]);", tests.join(", ")));
         }
-        if headed {
+        // docs/adr/0225, D2: what the view keeps of the chain, the entries of
+        // the identities it names a field for and, where it holds the chain as
+        // its first entry and the list after it, that first entry, is data its
+        // scan hands the runtime's one keep, which no site declares a judge
+        // for. A site that keeps and notes nothing else hands it alone.
+        let keep = self.keep(headed);
+        if headed && keep.is_none() {
             holds_entry = true;
             fields.push((
                 format!("first: &'n mut Option<{entry}>"),
@@ -1449,10 +1455,6 @@ impl ChainNotes<'_> {
                 .to_string(),
             );
         }
-        // docs/adr/0225, D2: what the view keeps of the chain is data its scan
-        // hands the runtime's one keep, which no site declares a judge for. A
-        // site that keeps and notes nothing else hands it alone.
-        let keep = self.keep();
         if steps.is_empty() {
             return match keep {
                 Some(keep) => (String::new(), format!("Some(&mut {keep})")),
@@ -1512,8 +1514,10 @@ impl ChainNotes<'_> {
     /// is read by, the place of the carrier it is read off, the table of each
     /// kept identity and its slot, in the order the admission states them, an
     /// identity known only in a build with a feature in that build's table
-    /// alone (docs/adr/0199, D3), and the slots ([`Self::around`]).
-    fn keep(&self) -> Option<String> {
+    /// alone (docs/adr/0199, D3), and the slots ([`Self::around`]); and where
+    /// the list is `headed`, held as its first entry and the list after it,
+    /// the local its first entry is kept in.
+    fn keep(&self, headed: bool) -> Option<String> {
         let (admit, carrier) = self.admit.as_ref().filter(|_| !self.kept.is_empty())?;
         let rows: Vec<String> = self
             .kept
@@ -1528,8 +1532,13 @@ impl ChainNotes<'_> {
                 format!("{cfg}({:#x}, {slot})", kept.identity)
             })
             .collect();
+        let first = if headed {
+            ".keeping_first(&mut _first)"
+        } else {
+            ""
+        };
         Some(format!(
-            "{RUNTIME_CODEC}::KeepByIdentity::new(&{admit}, {carrier}, &[{}], &mut {})",
+            "{RUNTIME_CODEC}::KeepByIdentity::new(&{admit}, {carrier}, &[{}], &mut {}){first}",
             rows.join(", "),
             self.slots
         ))

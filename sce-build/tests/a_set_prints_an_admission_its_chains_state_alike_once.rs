@@ -201,7 +201,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     let keeping = flat(&codes, "codec_twin_keeping");
     let keep = format!(
         "::sce_forge_runtime::codec::KeepByIdentity::new(&{shared}, 0, &[(0x1, 0), (0x2, 1)], \
-         &mut _slots_extensions)"
+         &mut _slots_extensions).keeping_first(&mut _first)"
     );
     assert!(
         keeping.contains(&keep),
@@ -215,7 +215,11 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
             && !other.contains("CHAIN_ADMIT_"),
         "codec_other, whose admission no other chain states, does not print its own:\n{other}"
     );
-    for (name, code) in &codes {
+    // A chain that keeps entries keeps them, and its first entry, by the
+    // runtime's one keep. The chain that keeps none holds its first entry by a
+    // judge of its own, which no keep is handed (docs/adr/0225, D2).
+    for name in ["codec_twin_keeping", "codec_other"] {
+        let code = flat(&codes, name);
         assert!(
             !code.contains("struct Noted") && !code.contains("Judge<"),
             "{name} declares a judge of its own:\n{code}"

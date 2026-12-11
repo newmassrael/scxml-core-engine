@@ -389,10 +389,12 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
              [{runtime}Maybe::none(), {runtime}Maybe::none()];"
         ),
         // The scan keeps each entry by the identity that names it, in the
-        // slot of the field it is kept in, by the keep its read hands it.
+        // slot of the field it is kept in, by the keep its read hands it; the
+        // chain ends at the entry whose flag is clear, so it holds one entry or
+        // more, and the same keep holds its first entry.
         format!(
             "Some(&mut {runtime}KeepByIdentity::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, 0, \
-             &[(0x1, 0), (0x2, 1)], &mut _slots_extensions))"
+             &[(0x1, 0), (0x2, 1)], &mut _slots_extensions).keeping_first(&mut _first))"
         ),
         "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;".to_string(),
         "ext_one: _kept_ext_one,".to_string(),
@@ -405,12 +407,14 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     }
 }
 
-/// docs/adr/0225, D2: a view whose scan of a chain only keeps entries declares
-/// no judge of its own: no struct beside its scan and no impl of the
+/// docs/adr/0225, D2: a view whose scan of a chain only keeps entries, those
+/// of the identities it names a field for and the chain's first entry,
+/// declares no judge of its own: no struct beside its scan and no impl of the
 /// runtime's `Judge`, which the runtime's keep is the one impl of.
 ///
 /// Turns red where `ChainNotes::judge` of `rust_view.rs` declares `Noted`
-/// for a site whose only steps are its keep.
+/// for a site whose only steps are its keep, or keeps the first entry of a
+/// chain that keeps entries by a step of its own (`if headed && keep.is_none()`).
 #[test]
 fn a_view_that_only_keeps_declares_no_judge() {
     let code = rust_of_admitted_chain();

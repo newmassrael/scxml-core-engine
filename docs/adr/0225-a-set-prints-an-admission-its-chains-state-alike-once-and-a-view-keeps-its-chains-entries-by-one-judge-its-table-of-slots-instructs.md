@@ -76,9 +76,13 @@ view states its keep as data: the admission an identity is read by, the place of
 as it has in its admission (docs/adr/0199, D3), which replaces the `knows` check each kept step made. After the
 scan each slot is taken into the local of its field, so the view's value is built as before.
 
-A site whose scan only keeps hands the keep alone and declares no struct and no impl. A site that also judges by
-the list's law, notes a later gate's kind or keeps the list's first entry declares `Noted` as before, which holds
-the keep as a field and hands it each entry. A view's read and its form held in place hand the one judge, so the
+A view that holds its chain as its first entry and the list after it (an always-present chain of one entry or
+more, such as one that ends at the entry whose flag is clear) keeps that first entry in its scan too. Where it
+also keeps entries by identity, the keep holds the first entry as well (`keeping_first`), so keeping the first
+entry is no reason to declare a judge. A site whose scan only keeps hands the keep alone and declares no struct
+and no impl. A site that also judges by the list's law or notes a later gate's kind declares `Noted` as before,
+which holds the keep as a field and hands it each entry. A site that keeps the first entry and nothing else keeps
+it by `Noted` as before; this decision does not move it. A view's read and its form held in place hand the one judge, so the
 answer to the second question is that both places keep by one function, and nothing is left to remove.
 
 ## Alternatives
