@@ -3059,7 +3059,9 @@ mod tests {
     /// machine. The statement of the view is one obligation of the `<data>`
     /// that holds it, and the statement of the machine one of the machine's
     /// root, each stated on the desk's self-composed model under its own
-    /// specification and read by the properties document's digest. Turns red
+    /// specification and read by the properties document's digest. The model
+    /// is named by the document's `name`, `view_desk`, as a derived model is
+    /// (`docs/formal` holds one written under the name `ViewDesk`). Turns red
     /// if `statement_obligations` drops a statement, takes one of the machine
     /// as one of the view, states it under another specification, or leaves
     /// out the properties document's digest, or if the manifest leaves its
@@ -3079,8 +3081,8 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                format!("property:{shown}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1"),
-                format!("property:{shown}:/scxml:ViewDeskSelfComposed:DESK-2"),
+                format!("property:{shown}:/scxml/datamodel/desk:view_deskSelfComposed:DESK-1"),
+                format!("property:{shown}:/scxml:view_deskSelfComposed:DESK-2"),
             ],
             "{:?}",
             listing(&manifest)
@@ -3161,7 +3163,7 @@ mod tests {
                 inputs["config"] = inputs["model"].clone();
             }),
             ("a view's inputs with a model that is no digest", |inputs| {
-                inputs["model"] = serde_json::json!("ViewDeskSelfComposed");
+                inputs["model"] = serde_json::json!("view_deskSelfComposed");
             }),
         ];
         for (case, change) in cases {

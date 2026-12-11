@@ -325,7 +325,7 @@ fn a_view_with_an_audience_derives_the_statement_its_properties_make() {
     assert_eq!(
         views[0]["name"],
         format!(
-            "property:{}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1",
+            "property:{}:/scxml/datamodel/desk:view_deskSelfComposed:DESK-1",
             shown(&desk)
         )
     );
@@ -362,7 +362,7 @@ fn a_machine_that_binds_a_filtered_table_derives_the_statement_of_the_machine() 
     assert_eq!(
         of_machine[0]["name"],
         format!(
-            "property:{}:/scxml:ViewDeskSelfComposed:DESK-2",
+            "property:{}:/scxml:view_deskSelfComposed:DESK-2",
             shown(&desk)
         )
     );
