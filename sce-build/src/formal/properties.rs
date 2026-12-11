@@ -715,8 +715,9 @@ pub enum Spec {
     /// assumptions say keep coming: temporal properties.
     Live,
     /// The safe specification of the module that labels each state with
-    /// whether each predicate holds, by its alias, for the graph `AG EF` and
-    /// every invariant the graph decides are decided over.
+    /// whether each predicate holds, by a variable of its own for each, for
+    /// the graph `AG EF` and every invariant the graph decides are decided
+    /// over.
     Possible,
     /// The live specification, of the behaviours that do not end at the
     /// most events from outside where arrivals are counted: a refinement
@@ -1466,9 +1467,61 @@ impl PropertiesModule {
     /// checks"): its name and its text.
     pub fn carrying_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
-        let text =
-            super::models::carrying_module_each(&name, &self.module, predicates, SPECIFIED_BY);
+        let modules = self.modules();
+        let variables = super::models::variables_of(
+            &self.module,
+            modules
+                .iter()
+                .map(|(module, text)| (module.as_str(), *text)),
+        );
+        let text = super::models::carrying_module_each(
+            &name,
+            &self.module,
+            &variables,
+            predicates,
+            SPECIFIED_BY,
+        );
         (name, text)
+    }
+
+    /// The modules a run of the properties reads beside the semantics, each
+    /// by its name and its text: the machine's model, the flat module it
+    /// extends and the module of assumptions that one extends, the
+    /// properties module, the modules of the promise the properties declare
+    /// the machine refines (docs/adr/0156, D6), the self-composed module and
+    /// the module of its environment (docs/adr/0151, D7 and D10), and the
+    /// flat module and the module of assumptions of each child the machine's
+    /// model composes (docs/adr/0214, the amendment of 2026-12-09, S20).
+    pub fn modules(&self) -> Vec<(String, &str)> {
+        let mut modules = vec![
+            (self.machine.module.clone(), self.machine.text.as_str()),
+            (self.machine.flat_module(), self.machine.flat.as_str()),
+            (
+                self.machine.assumptions_module(),
+                self.machine.assumptions.as_str(),
+            ),
+            (self.module.clone(), self.text.as_str()),
+        ];
+        if let Some(refinement) = &self.refinement {
+            for (module, text) in &refinement.modules {
+                modules.push((module.clone(), text.as_str()));
+            }
+        }
+        if let Some(composed) = &self.composed {
+            modules.push((
+                composed.module.module.clone(),
+                composed.module.text.as_str(),
+            ));
+            modules.push((composed.environment.clone(), composed.text.as_str()));
+        }
+        for child in &self.children {
+            modules.push((child.model.flat_module(), child.model.flat.as_str()));
+            modules.push((
+                child.model.assumptions_module(),
+                child.model.assumptions.as_str(),
+            ));
+        }
+        modules
     }
 }
 
@@ -8852,17 +8905,39 @@ mod tests {
         }
         let (name, possible) = written.carrying_module(&["Guarantee4", "Guarantee4Stronger1"]);
         assert_eq!(name, "turnstilePropertiesPossible");
+        for expected in [
+            "\nVARIABLES sce_holds_1, sce_holds_2\n",
+            "\nPossibleInit ==\n    /\\ PInit\n",
+            "\nPossibleNext ==\n    /\\ PNext\n",
+            "\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<pvars, sce_holds_1, sce_holds_2>>\n",
+        ] {
+            assert!(possible.contains(expected), "{expected} in\n{possible}");
+        }
+        // Each label is given the predicate of every variable the run's
+        // state holds: the flat module's and the properties' own.
+        let instance = possible
+            .lines()
+            .find(|line| line.starts_with("PossibleAt("))
+            .unwrap_or_else(|| panic!("an instance in\n{possible}"));
+        for variable in [
+            "active",
+            "datamodel",
+            "phase",
+            "taking",
+            "obs",
+            "before",
+            "observers",
+        ] {
+            assert!(
+                instance.contains(&format!(" {variable} <- sce_at_")),
+                "{variable} in {instance}"
+            );
+        }
         assert!(
-            possible.contains("\nPossibleSpec == PInit /\\ [][PNext]_pvars\n"),
+            possible.contains("\n    /\\ sce_holds_2' = PossibleAt(active', "),
             "{possible}"
         );
-        assert!(
-            possible.contains(
-                "\nPossibleAlias == [sce_holds_1 |-> (Guarantee4), sce_holds_2 |-> \
-                 (Guarantee4Stronger1)]\n"
-            ),
-            "{possible}"
-        );
+        assert!(possible.contains("')!Guarantee4Stronger1\n"), "{possible}");
         let together = written.config(
             Spec::Live,
             Check::Together {

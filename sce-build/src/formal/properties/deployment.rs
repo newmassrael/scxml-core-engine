@@ -1029,9 +1029,17 @@ impl Product {
     /// checks"): its name and its text.
     pub fn carrying_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
+        // The product declares every variable of its own: what it extends
+        // (Effects.tla) declares none, and each member, journal, link and
+        // group is an instance over variables the product declares.
+        let variables = crate::formal::models::variables_of(
+            &self.module,
+            [(self.module.as_str(), self.text.as_str())],
+        );
         let text = crate::formal::models::carrying_module_each(
             &name,
             &self.module,
+            &variables,
             predicates,
             ("ProductInit", "ProductNext", "productVars"),
         );
@@ -5373,17 +5381,46 @@ mod tests {
                 ),
             "{graph}"
         );
-        assert_eq!(
-            product.carrying_module(&["Guarantee5"]),
-            (
-                "holders_propertiesProductPossible".to_string(),
+        let (carried, possible) = product.carrying_module(&["Guarantee5"]);
+        assert_eq!(carried, "holders_propertiesProductPossible");
+        assert!(
+            possible.starts_with(
                 "---- MODULE holders_propertiesProductPossible ----\nEXTENDS \
-                 holders_propertiesProduct\nPossibleSpec == ProductInit /\\ \
-                 [][ProductNext]_productVars\nPossibleAlias == [sce_holds_1 |-> (Guarantee5)]\n\
-                 ====\n"
-                    .to_string()
-            )
+                 holders_propertiesProduct\nVARIABLES sce_holds_1\nPossibleAt("
+            ) && possible.ends_with(
+                "\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<productVars, \
+                 sce_holds_1>>\n====\n"
+            ),
+            "{possible}"
         );
+        for expected in [
+            "\nPossibleInit ==\n    /\\ ProductInit\n",
+            "\nPossibleNext ==\n    /\\ ProductNext\n",
+        ] {
+            assert!(possible.contains(expected), "{expected} in\n{possible}");
+        }
+        // The label is given the predicate of every variable of the product,
+        // which are those its tuple of variables names.
+        let tuple = regex::Regex::new(r"\nproductVars == <<([^>]*)>>")
+            .expect("a valid expression")
+            .captures(&product.text)
+            .map(|found| found[1].to_string())
+            .unwrap_or_else(|| panic!("a tuple of variables in\n{}", product.text));
+        let named: BTreeSet<&str> = tuple.split(',').map(str::trim).collect();
+        let instance = possible
+            .lines()
+            .find(|line| line.starts_with("PossibleAt("))
+            .unwrap_or_else(|| panic!("an instance in\n{possible}"));
+        let substituted: BTreeSet<&str> = instance
+            .split_once(" WITH ")
+            .map(|(_, substitutions)| substitutions)
+            .unwrap_or_default()
+            .split(", ")
+            .filter_map(|substitution| substitution.split_once(" <- "))
+            .map(|(variable, _)| variable)
+            .collect();
+        assert_eq!(substituted, named, "{possible}");
+        assert!(possible.contains(")!Guarantee5\n"), "{possible}");
         let together = product.config(Check::Together {
             invariants: &["Guarantee1"],
             properties: &["Guarantee4"],
