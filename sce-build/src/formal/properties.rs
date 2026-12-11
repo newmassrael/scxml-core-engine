@@ -2728,7 +2728,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     let prophesy = if prophecies.is_empty() {
         ""
     } else {
-        " /\\ Prophesy(AtRest')"
+        " /\\ Prophesy(AtRestAfter)"
     };
     let meet = if parts.met.is_empty() {
         ""
@@ -2773,7 +2773,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* while a macrostep is under way joins the sends the observation at its end\n\
              \\* holds. A send to a queue of the session's tells nothing, and the\n\
              \\* macrostep that takes its event is observed (docs/adr/0214, D4).\n\
-             DueObserved == StepSends # {{}} /\\ AtRest'\n\n\
+             DueObserved == StepSends # {{}} /\\ AtRestAfter\n\n\
              ObserveDue ==\n    \
              IF DueObserved\n    \
              THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
@@ -2791,13 +2791,20 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
          \\* it to rest ends a macrostep. (Appendix D's Settled asks besides that\n\
          \\* nothing waits on its external queue.)\n\
-         AtRest == phase = \"exit\" \\/ (phase = \"loop\" /\\ MacrostepDone(Machine))\n\n\
+         AtRestIn(p_phase, p_machine) ==\n    \
+         p_phase = \"exit\" \\/ (p_phase = \"loop\" /\\ MacrostepDone(p_machine))\n\n\
+         AtRest == AtRestIn(phase, Machine)\n\n\
+         \\* Whether a step brings the interpreter to rest, of the values it gives the\n\
+         \\* variables: the semantics is evaluated in the step, where TLC keeps what it\n\
+         \\* evaluates, and never under a prime, where it keeps nothing (docs/adr/0115,\n\
+         \\* D15, \"Labelled by the step\"). Machine is the record of the variables.\n\
+         AtRestAfter == AtRestIn(phase', Machine')\n\n\
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
          Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN externalQueue.s1 ELSE taking\n\n\
          {step_sends}\
          Observe ==\n    \
-         IF AtRest'\n    \
+         IF AtRestAfter\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
          data |-> datamodel'{sent_at_rest}]\n         \
@@ -7082,7 +7089,7 @@ mod tests {
             "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, \
              observers, sending>>\n",
             "PDue(i) == Due(i) /\\ ObserveDue /\\ UNCHANGED <<taking>>\n",
-            "DueObserved == StepSends # {} /\\ AtRest'\n",
+            "DueObserved == StepSends # {} /\\ AtRestAfter\n",
             "ObserveDue ==\n    IF DueObserved\n    THEN /\\ before' = [observation |-> obs, \
              observers |-> observers]\n         /\\ obs' = [obs EXCEPT !.event = DocNoEvent, \
              !.sent = sending \\cup StepSends]\n         /\\ sending' = {}\n         /\\ \
