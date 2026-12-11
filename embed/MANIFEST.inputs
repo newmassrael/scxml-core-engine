@@ -105,7 +105,7 @@ dadc85780e850ead8ebe15f60785af3123a08df5 sce/include/core/EventMetadata.h
 c2a78fe3466fe6605996b0044bb3aaa050d2e542 sce/include/core/EventOrigin.h
 9348f87bc8157b42071a973b88517f1cc32a03cb sce/include/core/EventProcessingAlgorithms.h
 9b21d0c50830b56d195ebd5dbd0f29656d2e2b4d sce/include/core/EventQueueConcept.h
-6e8a62c5fee9bf3ff5fac087e11419eedc16b571 sce/include/core/EventQueueManager.h
+2928b44835b98e3bd926743fa36bf691013ea453 sce/include/core/EventQueueManager.h
 dc7ca2fa2bc975e117d47e912ef63494ac67ec8c sce/include/core/ExternalEventBudget.h
 8d93e5562ce5ec8a858b79b9b65ccf0f5b3108cd sce/include/core/ForeachHelper.h
 2f9d634413680281f3b85ba9b1009ec9b5cdae2e sce/include/core/HierarchicalStateHelper.h
