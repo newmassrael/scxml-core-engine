@@ -169,7 +169,9 @@ fn shared_names(entry: &str) -> Vec<String> {
 /// Turns red where `SetAdmissions::count` of `shared_admissions.rs` counts
 /// a chain under another entry or not at all, where `SharedAdmission::of`
 /// takes a part of the chain's site (its kept fields, its name) into the
-/// value, or where `codec.rs.jinja2` prints a shared chain's own `static`.
+/// value, where `codec.rs.jinja2` prints a shared chain's own `static`, or
+/// where `ChainNotes::judge` of `rust_view.rs` declares `Noted` for a chain
+/// that keeps nothing but its first entry.
 #[test]
 fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -216,9 +218,18 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         "codec_other, whose admission no other chain states, does not print its own:\n{other}"
     );
     // A chain that keeps entries keeps them, and its first entry, by the
-    // runtime's one keep. The chain that keeps none holds its first entry by a
-    // judge of its own, which no keep is handed (docs/adr/0225, D2).
-    for name in ["codec_twin_keeping", "codec_other"] {
+    // runtime's one keep; the chain that keeps none keeps its first entry by
+    // the runtime's keep of the first entry (docs/adr/0225, D2).
+    let bare = flat(&codes, "codec_twin_bare");
+    let first = format!(
+        "Some(&mut ::sce_forge_runtime::codec::KeepFirst::<super::{ENTRY}::CodecChainAdmitEntryView>\
+         ::new(&mut _first))"
+    );
+    assert!(
+        bare.contains(&first),
+        "codec_twin_bare does not keep its first entry by the runtime's keep:\n{bare}"
+    );
+    for (name, _) in CHAINS {
         let code = flat(&codes, name);
         assert!(
             !code.contains("struct Noted") && !code.contains("Judge<"),

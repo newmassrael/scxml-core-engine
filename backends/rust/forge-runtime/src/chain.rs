@@ -33,8 +33,9 @@
 //! trait object) and no type of it, so the notes of one chain's site make no
 //! instance of their own (docs/adr/0195). It is the scan's one indirect call,
 //! and its callees are the law's [`crate::law::Judging`], the keep of a view's
-//! entries by identity ([`KeepByIdentity`], docs/adr/0225), and the struct a
-//! generated read declares beside its scan where it notes more than it keeps,
+//! entries by identity ([`KeepByIdentity`], docs/adr/0225) and of its chain's
+//! first entry ([`KeepFirst`]), and the struct a generated read declares
+//! beside its scan where it notes more than it keeps,
 //! none of which reads the frame, so a tool that bounds the stack resolves it
 //! by the impls of [`Judge`] a generated tree holds. A chain whose rule is no such data is scanned by
 //! [`walk_chain`], instantiated at its rule as a type.
@@ -791,6 +792,36 @@ impl ChainAdmit {
     }
 }
 
+/// What a printed view's scan of a chain it holds as its first entry and the
+/// list after it, an always-present chain of one entry or more, keeps of the
+/// chain (docs/adr/0225, D2): the first entry it reads, so that no entry is
+/// read again. Its [`Judge`] is one function for every such view whose
+/// chain's entries are of one type, so the view declares no judge of its own
+/// to keep it; the keep of a view that keeps entries by identity holds one
+/// ([`KeepByIdentity::keeping_first`]).
+pub struct KeepFirst<'n, E> {
+    /// Where the view holds the chain's first entry, none until the chain
+    /// holds one.
+    first: &'n mut Option<E>,
+}
+
+impl<'n, E> KeepFirst<'n, E> {
+    /// The keep of the first entry of a chain, in `first`.
+    #[inline]
+    pub fn new(first: &'n mut Option<E>) -> Self {
+        Self { first }
+    }
+}
+
+impl<E: Clone> Judge<E> for KeepFirst<'_, E> {
+    /// Keep `entry` where no entry was kept before it.
+    fn judge(&mut self, entry: &E) {
+        if self.first.is_none() {
+            *self.first = Some(entry.clone());
+        }
+    }
+}
+
 /// What a printed view's scan of one chain keeps (docs/adr/0180, D6;
 /// docs/adr/0225, D2): the entry of each known identity the view names a field
 /// for, the last of it the chain holds, in that field's slot. The view states
@@ -814,9 +845,9 @@ pub struct KeepByIdentity<'n, E> {
     kept: &'static [(u64, usize)],
     /// The slots, each none until the chain holds an entry of its identity.
     slots: &'n mut [Maybe<E>],
-    /// Where the view holds the chain's first entry, none until the chain
-    /// holds one, where it holds the chain so ([`Self::keeping_first`]).
-    first: Option<&'n mut Option<E>>,
+    /// The keep of the chain's first entry, where the view holds the chain
+    /// as its first entry and the list after it ([`Self::keeping_first`]).
+    first: Option<KeepFirst<'n, E>>,
 }
 
 impl<'n, E> KeepByIdentity<'n, E> {
@@ -851,7 +882,7 @@ impl<'n, E> KeepByIdentity<'n, E> {
     #[inline]
     pub fn keeping_first(self, first: &'n mut Option<E>) -> Self {
         Self {
-            first: Some(first),
+            first: Some(KeepFirst::new(first)),
             ..self
         }
     }
@@ -862,10 +893,8 @@ impl<E: EntryCarriers + Clone> Judge<E> for KeepByIdentity<'_, E> {
     /// view holds one, and in the slot of its identity, where the view keeps
     /// one, in place of the entry of that identity kept before it.
     fn judge(&mut self, entry: &E) {
-        if let Some(first) = self.first.as_deref_mut() {
-            if first.is_none() {
-                *first = Some(entry.clone());
-            }
+        if let Some(first) = &mut self.first {
+            first.judge(entry);
         }
         let id = self.admit.identity(entry.carrier(self.carrier));
         let slot = self
@@ -2233,6 +2262,26 @@ mod tests {
         assert_eq!((count, r.verdict()), (3, Ok(())));
         assert_eq!(first.map(|e| e.head), Some(0x14));
         assert_eq!(kept_heads(&slots), [Some(0x04), Some(0x08)]);
+    }
+
+    /// A view that keeps nothing of its chain but its first entry keeps it by
+    /// the runtime's keep of the first entry, and keeps it once: a later entry
+    /// does not take its place.
+    #[test]
+    fn a_view_that_keeps_only_its_chains_first_entry_keeps_it_once() {
+        let mut first: Option<Entry> = None;
+        let mut keep = KeepFirst::new(&mut first);
+        let mut r = SceReader::new(&[0x14, 0x08, 0x04]);
+        let count = walk_chain_with::<Walk, _, _, 1>(
+            &mut r,
+            &FRAME_ADMITTING,
+            &mut below_all(),
+            scan(),
+            Some(&mut keep),
+        )
+        .count;
+        assert_eq!((count, r.verdict()), (3, Ok(())));
+        assert_eq!(first.map(|e| e.head), Some(0x14));
     }
 
     /// Two views that keep different identities of chains of one entry type

@@ -79,10 +79,11 @@ scan each slot is taken into the local of its field, so the view's value is buil
 A view that holds its chain as its first entry and the list after it (an always-present chain of one entry or
 more, such as one that ends at the entry whose flag is clear) keeps that first entry in its scan too. Where it
 also keeps entries by identity, the keep holds the first entry as well (`keeping_first`), so keeping the first
-entry is no reason to declare a judge. A site whose scan only keeps hands the keep alone and declares no struct
-and no impl. A site that also judges by the list's law or notes a later gate's kind declares `Noted` as before,
-which holds the keep as a field and hands it each entry. A site that keeps the first entry and nothing else keeps
-it by `Noted` as before; this decision does not move it. A view's read and its form held in place hand the one judge, so the
+entry is no reason to declare a judge. Where it keeps nothing else, the runtime's keep of the first entry,
+`KeepFirst<'n, E>`, also generic over the entry type only, keeps it, and `KeepByIdentity` holds that same keep for
+its first entry. A site whose scan only keeps hands the keep alone and declares no struct and no impl. A site that
+also judges by the list's law or notes a later gate's kind declares `Noted` as before, which holds the keep as a
+field and hands it each entry. A view's read and its form held in place hand the one judge, so the
 answer to the second question is that both places keep by one function, and nothing is left to remove.
 
 ## Alternatives
@@ -102,13 +103,14 @@ answer to the second question is that both places keep by one function, and noth
 
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`: the keep keeps the last entry of each named identity in
   its slot and nothing of another; it keeps by the identity whole, its mandatory mark among its bits; two keeps with
-  different tables keep by one function.
+  different tables keep by one function; the keep of the first entry keeps a chain's first entry once.
 - `sce-build/src/forge/shared_admissions.rs`, `tests`: an admission two chains state is shared and one a single
   chain states is not; the name is the digest of the value, and each part of the value moves it; an admission that
   reads a body by a codec its document names is never shared.
 - `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs`: a set of two chains of one admission
   and one of another prints one admission in the entry's module, which both chains' scans and keep name, and the
-  third prints its own; a set where one chain states it and a document generated alone share nothing; the set
+  third prints its own; no chain of the set declares a judge, the one that keeps nothing keeping its first entry by
+  `KeepFirst`; a set where one chain states it and a document generated alone share nothing; the set
   compiles with `rustc` and its chains are judged by the shared admission as each would be by its own.
 - `sce-build/tests/a_chain_states_which_entries_it_admits.rs` and
   `sce-build/tests/a_chain_is_admitted_by_a_set_its_reader_chooses.rs`: a view that only keeps declares no judge,
@@ -121,6 +123,7 @@ answer to the second question is that both places keep by one function, and noth
 - A generated tree whose set holds two chains or more of one admission over one entry codec moves: the entry's
   module gains the shared admission and each such chain loses its own. No golden of the tree holds such a set.
 - Every printed view that keeps an entry moves: its `Noted` is gone or holds the keep, and its kept locals are
-  slots.
+  slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
+  the site neither judges by a law nor notes a kind, and holds `KeepFirst` where it does.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.

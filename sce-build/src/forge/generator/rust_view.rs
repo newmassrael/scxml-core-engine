@@ -1399,12 +1399,15 @@ impl ChainNotes<'_> {
     /// where it notes nothing. The entries the view keeps are kept by the
     /// runtime's `KeepByIdentity` ([`Self::keep`], docs/adr/0225, D2), handed
     /// alone where the site notes nothing else and held by `Noted` where it
-    /// does, so a site that only keeps declares no judge. The scan's routine is
-    /// handed no function: the struct holds the locals it fills, and its
-    /// `judge` is the one callee (docs/adr/0136). It is handed as the trait
-    /// object the routine takes, so the struct each site declares makes no
-    /// instance of the routine of its own (docs/adr/0195). Answers the
-    /// declaration to print before the scan and what the scan is handed.
+    /// does, and the first entry of a chain held as its first entry and the
+    /// list after it by the same keep, or by the runtime's `KeepFirst` where
+    /// the view keeps nothing else, so a site that only keeps declares no
+    /// judge. The scan's routine is handed no function: the struct holds the
+    /// locals it fills, and its `judge` is the one callee (docs/adr/0136). It
+    /// is handed as the trait object the routine takes, so the struct each site
+    /// declares makes no instance of the routine of its own (docs/adr/0195).
+    /// Answers the declaration to print before the scan and what the scan is
+    /// handed.
     fn judge(&self, plain: &str, law: bool, headed: bool) -> (String, String) {
         // The entry's view as the struct names it: by its own lifetime where
         // the view borrows the frame, which the read's `'a` is.
@@ -1440,20 +1443,29 @@ impl ChainNotes<'_> {
         // the identities it names a field for and, where it holds the chain as
         // its first entry and the list after it, that first entry, is data its
         // scan hands the runtime's one keep, which no site declares a judge
-        // for. A site that keeps and notes nothing else hands it alone.
+        // for. A site that keeps and notes nothing else hands it alone, and a
+        // site that keeps nothing but the chain's first entry hands the
+        // runtime's keep of the first entry.
         let keep = self.keep(headed);
+        if headed && keep.is_none() && steps.is_empty() {
+            let scanned = match self.entry.strip_suffix("<'a>") {
+                Some(view) => format!("{view}<'_>"),
+                None => self.entry.to_string(),
+            };
+            return (
+                String::new(),
+                format!("Some(&mut {RUNTIME_CODEC}::KeepFirst::<{scanned}>::new(&mut _first))"),
+            );
+        }
         if headed && keep.is_none() {
             holds_entry = true;
             fields.push((
-                format!("first: &'n mut Option<{entry}>"),
-                "first: &mut _first".to_string(),
+                format!("first: {RUNTIME_CODEC}::KeepFirst<'n, {entry}>"),
+                format!("first: {RUNTIME_CODEC}::KeepFirst::new(&mut _first)"),
             ));
-            steps.push(
-                "if self.first.is_none() {\n                    \
-                     *self.first = Some(_e.clone());\n                \
-                 }"
-                .to_string(),
-            );
+            steps.push(format!(
+                "{RUNTIME_CODEC}::Judge::judge(&mut self.first, _e);"
+            ));
         }
         if steps.is_empty() {
             return match keep {
