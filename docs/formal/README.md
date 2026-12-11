@@ -1020,8 +1020,9 @@ in ticks over the bounds its document states, with its value at the build's limi
 one its document declares (`<sce:budget ticks="N"/>` in an algorithm's signature or under a statechart's root), or the
 default of its kind (2^24 ticks for a call, 2^26 for a macrostep), and under `--deploy` the deployment's
 `reaction_budget_ticks`. A macrostep is listed with the most microsteps the bound of its internal queue admits, or why
-it has no bound, and each transition with what it costs when it is tested and taken, by its state and its event: the
-term a deployment sizes a reaction by. A person reads one line per cost and a count of what is past a budget; under
+it has no bound, what the microstep that starts it and each one after it cost (a macrostep costs the first and each
+later one once, docs/adr/0169, the amendment of 2026-12-11), and each transition with what it costs when it is tested
+and taken, by its state and its event: the term a deployment sizes a reaction by. A person reads one line per cost and a count of what is past a budget; under
 `--error-format=json` the listing is one line of JSON on stdout (`schemas/sce-costs.v1.schema.json`), a build output
 that is never committed. The listing refuses nothing: `generate` and `check` refuse a cost past its budget as
 `obligation/cost-over-budget`.
