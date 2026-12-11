@@ -18220,7 +18220,7 @@ enum FormalCommand {
     /// Each unit (a run, an inductive run, a Houdini entry, a symbolic run)
     /// is judged over the files it reads alone, and the declaration of the
     /// manifest over every file beside it, every judgement (docs/adr/0226):
-    /// `--plan` prints each unit with what it reads and the key of that, and
+    /// `--list` prints each unit with what it reads and the key of that, and
     /// `--unit` judges the units it names, so a lane judges again only the
     /// units whose key moved.
     Models {
@@ -18262,18 +18262,20 @@ enum FormalCommand {
         #[arg(long)]
         record: bool,
         /// Judge this unit of the ones `--units` takes, by its name as
-        /// `--plan` prints it (`<module>/<unit>`), and the declaration; given
+        /// `--list` prints it (`<module>/<unit>`), and the declaration; given
         /// again, each one named (docs/adr/0226). Takes no `--shard` or
         /// `--only`.
         #[arg(long = "unit", value_name = "MODULE/UNIT")]
         unit: Vec<String>,
-        /// Judge nothing: print one JSON line per unit of the judgement
-        /// `--units` takes, the declaration first, each with every file the
-        /// judge reads when it judges it and the key of that
-        /// (`schemas/sce-formal-unit-plan.v1.schema.json`, docs/adr/0226).
-        /// Takes no `--shard`, `--only`, `--unit` or `--record`.
+        /// Judge nothing: list the units of the judgement `--units` takes,
+        /// one JSON line each, the declaration first, each with every file
+        /// the judge reads when it judges it and the key of that
+        /// (`schemas/sce-formal-unit-list.v1.schema.json`, docs/adr/0226).
+        /// The answer is of the judge's inputs, not of files a run writes, so
+        /// it is no `--plan`. Takes no `--shard`, `--only`, `--unit` or
+        /// `--record`.
         #[arg(long)]
-        plan: bool,
+        list: bool,
     },
     /// Prove every theorem a models manifest declares, with the pinned TLAPS
     /// (docs/adr/0179, D4 and D5).
@@ -19254,11 +19256,11 @@ fn cmd_formal(judge: FormalCommand) {
             memory,
             record,
             unit,
-            plan,
+            list,
         } => {
-            if plan && (shard.is_some() || only.is_some() || !unit.is_empty() || record) {
+            if list && (shard.is_some() || only.is_some() || !unit.is_empty() || record) {
                 cli_exit(CliError::Usage {
-                    detail: "formal models: --plan judges nothing and plans every unit --units \
+                    detail: "formal models: --list judges nothing and lists every unit --units \
                              takes; it takes no --shard, --only, --unit or --record"
                         .to_string(),
                 });
@@ -19270,16 +19272,16 @@ fn cmd_formal(judge: FormalCommand) {
                         .to_string(),
                 });
             }
-            if matches!(units, FormalUnits::Parse) && (plan || !unit.is_empty()) {
+            if matches!(units, FormalUnits::Parse) && (list || !unit.is_empty()) {
                 cli_exit(CliError::Usage {
                     detail: "formal models: --units parse reads every module and judges no \
-                             unit; it takes no --plan or --unit"
+                             unit; it takes no --list or --unit"
                         .to_string(),
                 });
             }
-            if plan {
+            if list {
                 if let Err(err) =
-                    judged(|report| crate::formal::units::plan(&manifest, units.into(), report))
+                    judged(|report| crate::formal::units::list(&manifest, units.into(), report))
                 {
                     leave(err);
                 }

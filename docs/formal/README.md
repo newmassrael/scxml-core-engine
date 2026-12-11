@@ -772,12 +772,13 @@ A judgement is made of units (docs/adr/0226): the declaration of the manifest, j
 and every file its imports read, and each run of TLC, inductive run, Houdini entry and symbolic run, each judged over
 the files it reads alone. Before the judge judges a unit it stages, in a directory of its own, the modules its modules
 read by `EXTENDS` and `INSTANCE` (beside the manifest or brought by an import) and its configurations, and nothing
-else; the modules of the semantics come with every run. `--plan` judges nothing and admits no tool: it prints one JSON
-line per unit (`schemas/sce-formal-unit-plan.v1.schema.json`), the declaration first, with the unit's name, its kind,
+else; the modules of the semantics come with every run. `--list` judges nothing and admits no tool: it prints one JSON
+line per unit (`schemas/sce-formal-unit-list.v1.schema.json`), the declaration first, with the unit's name, its kind,
 its weight, every file it reads by path and sha256 and its key, a digest of those files, of the unit's entry in the
 manifest, of the judge (the pinned tools, the generator's sources and the semantics) and of the word `scheme` names,
 which changes whenever the definition of the key does. The account it prints is the one the judge stages with, so a
-plan cannot name less than a judgement reads. `--unit <module>/<unit>`, given once per unit, judges those units and
+list cannot name less than a judgement reads. It is no `--plan`: the global `--plan` answers what files a generation
+writes, for a build to declare, and `formal models` refuses it. `--unit <module>/<unit>`, given once per unit, judges those units and
 the declaration and no other unit; it takes no `--shard` or `--only`. A lane that keeps a verdict per key judges
 again only the units whose key moved, and a name no unit of the judgement has is refused as `formal/declaration`.
 

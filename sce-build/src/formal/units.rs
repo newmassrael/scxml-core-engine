@@ -11,10 +11,10 @@
 //! the manifest or brought by its imports, and its configurations, beside the
 //! modules the judge carries into every run. The judge stages each unit with
 //! exactly that and judges it over that alone (`super::models::check`), so
-//! no run reads what the account leaves out; `formal models --plan` prints
-//! the account and its key ([`planned`]), so the plan is what the judge
+//! no run reads what the account leaves out; `formal models --list` prints
+//! the account and its key ([`listed`]), so the list is what the judge
 //! reads, and `--unit` judges the units it names. The key is defined by
-//! `schemas/sce-formal-unit-plan.v1.schema.json` under the word
+//! `schemas/sce-formal-unit-list.v1.schema.json` under the word
 //! [`UNIT_KEY_SCHEME`], which changes whenever the definition does.
 
 use std::collections::BTreeMap;
@@ -30,20 +30,20 @@ use super::verdicts::{self, Reads};
 use super::{houdini, inductive, tla_lex, FormalError};
 
 /// The word that names the definition of a unit's key, which every line of
-/// a plan carries and `schemas/sce-formal-unit-plan.v1.schema.json` fixes:
+/// a list of units carries and `schemas/sce-formal-unit-list.v1.schema.json` fixes:
 /// a new definition is a new word, so a key kept under the old one is never
 /// read as one of the new.
 pub const UNIT_KEY_SCHEME: &str = "sce-formal-unit-key.1";
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
-/// `schemas/sce-formal-unit-plan.v1.schema.json` repeats.
-pub const UNIT_PLAN_SCHEMA_STATUS: &str = "pre-release";
+/// `schemas/sce-formal-unit-list.v1.schema.json` repeats.
+pub const UNIT_LIST_SCHEMA_STATUS: &str = "pre-release";
 
 /// What the unit of a manifest's declaration is named, after the manifest's
 /// file name.
 const DECLARATION: &str = "declaration";
 
-/// What a unit is, as a line of the plan names it.
+/// What a unit is, as a line of the list names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// A run of TLC, with the runs over its graph, alone and of the promise
@@ -62,7 +62,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kind's name, as a line of the plan spells it.
+    /// The kind's name, as a line of the list spells it.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Run => "run",
@@ -117,13 +117,13 @@ pub struct Unit {
 }
 
 impl Unit {
-    /// Its name as `--plan` prints it and `--unit` takes it.
+    /// Its name as `--list` prints it and `--unit` takes it.
     pub fn shown(&self) -> String {
         shown(&self.name)
     }
 }
 
-/// `name` as `--plan` prints it and `--unit` takes it: `<module>/<unit>`.
+/// `name` as `--list` prints it and `--unit` takes it: `<module>/<unit>`.
 pub fn shown(name: &UnitName) -> String {
     format!("{}/{}", name.0, name.1)
 }
@@ -332,7 +332,7 @@ impl UnitReads<'_> {
     }
 }
 
-/// One file a unit reads, as a line of the plan names it.
+/// One file a unit reads, as a line of the list names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Input {
     /// Where the judge read it: the directory of the manifest it was read
@@ -342,44 +342,39 @@ pub struct Input {
     pub sha256: String,
 }
 
-/// One line of a plan (`schemas/sce-formal-unit-plan.v1.schema.json`): a
+/// One line of a list of units (`schemas/sce-formal-unit-list.v1.schema.json`): a
 /// unit by its name, what it is and weighs, what the judge reads when it
 /// judges it, and the key of that under the definition [`UNIT_KEY_SCHEME`]
 /// names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Planned {
+pub struct Listed {
     pub unit: String,
     pub kind: &'static str,
     pub weight: u64,
     pub inputs: Vec<Input>,
     pub key: String,
     pub scheme: &'static str,
-    /// The digest of the sources of the generator that planned it, which
+    /// The digest of the sources of the generator that listed it, which
     /// names the producer of the line (`SCE_WIRE_CONTRACTS.md`, policy 2);
     /// the key holds it as part of the judge's digest.
     pub generator: &'static str,
 }
 
-/// The plan of the judgement of the manifest at `manifest_path` of the
-/// units `units` takes (`formal models --plan`): the unit of its
+/// The list of the units of the judgement of the manifest at
+/// `manifest_path` that `units` takes (`formal models --list`): the unit of its
 /// declaration, then each unit in the order the judge judges them, each
-/// with what the judge reads when it judges it and its key ([`Planned`]).
+/// with what the judge reads when it judges it and its key ([`Listed`]).
 /// Nothing is judged and no tool is admitted; what the manifest imports is
 /// resolved, and refused by name, as every judgement of it resolves it.
-pub fn planned(
+pub fn listed(
     manifest_path: &Path,
     units: Units,
     report: &mut Report<'_>,
-) -> Result<Vec<Planned>, FormalError> {
+) -> Result<Vec<Listed>, FormalError> {
     let opened = models::opened(manifest_path, report)?;
     let sources = Sources::read(&opened.formal, &opened.imported);
     let judge = verdicts::tool_digest();
-    let mut planned = vec![declaration_planned(
-        manifest_path,
-        &opened,
-        &sources,
-        &judge,
-    )];
+    let mut listed = vec![declaration_listed(manifest_path, &opened, &sources, &judge)];
     for unit in units_of(&opened.manifest, units) {
         let read = sources.reads(&unit);
         let files: Vec<(String, &Source)> = read
@@ -387,7 +382,7 @@ pub fn planned(
             .iter()
             .map(|(file, source)| (format!("file {file}"), *source))
             .collect();
-        planned.push(plan_of(
+        listed.push(line_of(
             unit.place.kind(),
             unit.shown(),
             unit.weight,
@@ -396,21 +391,21 @@ pub fn planned(
             &judge,
         ));
     }
-    Ok(planned)
+    Ok(listed)
 }
 
-/// Write the plan of the judgement of the manifest at `manifest_path` of
-/// the units `units` takes ([`planned`]) to `report`, one JSON line per
-/// unit.
-pub fn plan(
+/// Write the list of the units of the judgement of the manifest at
+/// `manifest_path` that `units` takes ([`listed`]) to `report`, one JSON
+/// line per unit.
+pub fn list(
     manifest_path: &Path,
     units: Units,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
-    for planned in planned(manifest_path, units, report)? {
-        let line = serde_json::to_string(&planned).map_err(|e| FormalError::ToolUnavailable {
-            tool: "the plan".to_string(),
-            detail: format!("cannot write the line of {}: {e}", planned.unit),
+    for listed in listed(manifest_path, units, report)? {
+        let line = serde_json::to_string(&listed).map_err(|e| FormalError::ToolUnavailable {
+            tool: "the list of units".to_string(),
+            detail: format!("cannot write the line of {}: {e}", listed.unit),
         })?;
         (report.out)(&line);
     }
@@ -422,12 +417,12 @@ pub fn plan(
 /// declaration and the check of what the imports record read, each module
 /// and configuration beside the manifest, each module its imports bring and
 /// each manifest they read.
-fn declaration_planned(
+fn declaration_listed(
     manifest_path: &Path,
     opened: &models::Opened,
     sources: &Sources,
     judge: &str,
-) -> Planned {
+) -> Listed {
     let mut files: Vec<(String, &Source)> = sources
         .files
         .iter()
@@ -441,7 +436,7 @@ fn declaration_planned(
             .into_iter()
             .map(|source| (format!("manifest {}", source.path.display()), source)),
     );
-    plan_of(
+    line_of(
         Kind::Declaration,
         shown(&declaration_name(manifest_path)),
         1,
@@ -462,14 +457,14 @@ fn declaration_planned(
 /// holding the lowercase hex sha256 of its bytes; each field its name's
 /// length, its name, its value's length and its value, each length as eight
 /// bytes, big end first.
-fn plan_of(
+fn line_of(
     kind: Kind,
     unit: String,
     weight: u64,
     entry: &Value,
     read: &[(String, &Source)],
     judge: &str,
-) -> Planned {
+) -> Listed {
     let mut key = KeyInputs::unit(UNIT_KEY_SCHEME)
         .field("kind", kind.name().as_bytes())
         .field("unit", unit.as_bytes())
@@ -484,7 +479,7 @@ fn plan_of(
             sha256,
         });
     }
-    Planned {
+    Listed {
         unit,
         kind: kind.name(),
         weight,
@@ -508,15 +503,16 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
     }
 
-    /// The plan of the manifest at `manifest`, every unit taken.
-    fn plan_of(manifest: &Path) -> Vec<Planned> {
+    /// The list of the units of the manifest at `manifest`, every unit
+    /// taken.
+    fn list_of(manifest: &Path) -> Vec<Listed> {
         let mut out = |_: &str| {};
         let mut detail = |_: &str| {};
         let mut report = Report {
             out: &mut out,
             detail: &mut detail,
         };
-        planned(manifest, Units::All, &mut report).expect("a plan")
+        listed(manifest, Units::All, &mut report).expect("a list")
     }
 
     /// The file names in `dir`, each with the sha256 of its bytes.
@@ -538,7 +534,7 @@ mod tests {
     }
 
     /// The inputs of `line`, each by its file name, with its sha256.
-    fn named(line: &Planned) -> BTreeMap<String, String> {
+    fn named(line: &Listed) -> BTreeMap<String, String> {
         line.inputs
             .iter()
             .map(|input| {
@@ -574,25 +570,25 @@ mod tests {
             .collect()
     }
 
-    /// docs/adr/0226: what a plan says a unit reads is what the judge stages
+    /// docs/adr/0226: what a list says a unit reads is what the judge stages
     /// for it, file for file and byte for byte, read back from the staging
     /// directory, of the consumer fixture and of the manifest of the imports
     /// fixture that imports a module of another, whose staged module is
     /// read from beside the manifest that declares it. Each input is the file
-    /// it names, as it is. Turns red if the plan and the staging take their
+    /// it names, as it is. Turns red if the list and the staging take their
     /// account of a unit from two places that disagree, a run is staged with
     /// a file beside the manifest it does not read, or the module an import
-    /// brings is staged from elsewhere than the plan names.
+    /// brings is staged from elsewhere than the list names.
     #[test]
-    fn a_plan_names_what_the_judge_stages_for_each_unit() {
+    fn a_list_names_what_the_judge_stages_for_each_unit() {
         let consumer = fixtures().join("formal_consumer/formal/models.json");
         let importer = fixtures().join("formal_imports/consumer/formal/models.json");
         for manifest in [&consumer, &importer] {
-            let plan = plan_of(manifest);
+            let list = list_of(manifest);
             let units = staged_units(manifest);
-            assert_eq!(plan.len(), units.len() + 1, "{}", manifest.display());
-            assert_eq!(plan[0].kind, Kind::Declaration.name());
-            for (line, (unit, files)) in plan[1..].iter().zip(&units) {
+            assert_eq!(list.len(), units.len() + 1, "{}", manifest.display());
+            assert_eq!(list[0].kind, Kind::Declaration.name());
+            for (line, (unit, files)) in list[1..].iter().zip(&units) {
                 assert_eq!(&line.unit, unit);
                 assert_eq!(&named(line), files, "{unit}");
                 for input in &line.inputs {
@@ -609,7 +605,7 @@ mod tests {
             names("Counter/Counter_without_bound_rises.cfg"),
             ["Counter.tla", "Counter_without_bound_rises.cfg"]
         );
-        let client = plan_of(&importer)
+        let client = list_of(&importer)
             .into_iter()
             .find(|line| line.unit == "Client/Client.cfg")
             .expect("the client's run");
@@ -626,10 +622,10 @@ mod tests {
         );
     }
 
-    /// The key of each line of the plan of the manifest at `manifest`, by
+    /// The key of each line of the list of the manifest at `manifest`, by
     /// its unit.
     fn keys(manifest: &Path) -> BTreeMap<String, String> {
-        plan_of(manifest)
+        list_of(manifest)
             .into_iter()
             .map(|line| (line.unit, line.key))
             .collect()
@@ -751,7 +747,7 @@ mod tests {
         let manifest = root.path().join("consumer/formal/models.json");
         let declaration = shown(&declaration_name(&manifest));
         let before = keys(&manifest);
-        let readers: BTreeSet<String> = plan_of(&manifest)
+        let readers: BTreeSet<String> = list_of(&manifest)
             .into_iter()
             .filter(|line| {
                 line.inputs
@@ -780,20 +776,20 @@ mod tests {
         }
     }
 
-    /// The plan schema, compiled as draft-07.
-    fn plan_schema() -> (Value, jsonschema::JSONSchema) {
+    /// The schema of a list of units, compiled as draft-07.
+    fn list_schema() -> (Value, jsonschema::JSONSchema) {
         let schema: Value = serde_json::from_str(include_str!(
-            "../../../schemas/sce-formal-unit-plan.v1.schema.json"
+            "../../../schemas/sce-formal-unit-list.v1.schema.json"
         ))
         .expect("the schema is JSON");
         let validator = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft7)
             .compile(&schema)
-            .expect("the plan schema compiles");
+            .expect("the schema of a list of units compiles");
         (schema, validator)
     }
 
-    /// What the plan schema finds wrong with `value`.
+    /// What the schema of a list of units finds wrong with `value`.
     fn schema_errors(validator: &jsonschema::JSONSchema, value: &Value) -> Vec<String> {
         match validator.validate(value) {
             Ok(()) => Vec::new(),
@@ -801,18 +797,18 @@ mod tests {
         }
     }
 
-    /// docs/adr/0226: every line of the plan of each models manifest of the
+    /// docs/adr/0226: every line of the list of each models manifest of the
     /// fixtures validates against the wire schema and carries the word of
     /// the definition of its key, which the schema fixes; the status of the
     /// surface is the schema's. Turns red if a line is written in another
     /// shape than the schema says, without the word, or the word or the
     /// status moves on one side alone.
     #[test]
-    fn every_line_of_a_plan_validates_against_the_wire_schema() {
-        let (schema, validator) = plan_schema();
+    fn every_line_of_a_unit_list_validates_against_the_wire_schema() {
+        let (schema, validator) = list_schema();
         assert_eq!(
             schema["x-sce-schema-status"],
-            Value::from(UNIT_PLAN_SCHEMA_STATUS)
+            Value::from(UNIT_LIST_SCHEMA_STATUS)
         );
         assert_eq!(
             schema["properties"]["scheme"]["const"],
@@ -824,9 +820,9 @@ mod tests {
             "formal_imports/consumer/formal/models.json",
             "formal_houdini/formal/models.json",
         ] {
-            let plan = plan_of(&fixtures().join(manifest));
-            assert!(plan.len() > 1, "{manifest}: a unit beside the declaration");
-            for line in plan {
+            let list = list_of(&fixtures().join(manifest));
+            assert!(list.len() > 1, "{manifest}: a unit beside the declaration");
+            for line in list {
                 let value = serde_json::to_value(&line).expect("a line is JSON");
                 assert_eq!(value["scheme"], Value::from(UNIT_KEY_SCHEME));
                 let found = schema_errors(&validator, &value);
@@ -835,16 +831,16 @@ mod tests {
         }
     }
 
-    /// One field of a valid line of a plan changed at a time, each refused by
+    /// One field of a valid line of a list changed at a time, each refused by
     /// the schema. Turns red if the schema takes a key of another definition,
     /// a line without its key or its stamp, a key or a digest that is no
     /// lowercase sha256, a kind the judge has not, a unit with no module, or
-    /// a field the planner does not write.
+    /// a field the judge does not write.
     #[test]
-    fn the_plan_schema_rejects_what_the_planner_does_not_write() {
-        let (_, validator) = plan_schema();
-        let plan = plan_of(&fixtures().join("formal_consumer/formal/models.json"));
-        let valid = serde_json::to_value(&plan[1]).expect("a line is JSON");
+    fn the_unit_list_schema_rejects_what_the_judge_does_not_write() {
+        let (_, validator) = list_schema();
+        let list = list_of(&fixtures().join("formal_consumer/formal/models.json"));
+        let valid = serde_json::to_value(&list[1]).expect("a line is JSON");
         assert!(
             schema_errors(&validator, &valid).is_empty(),
             "the control line must be valid, or a refusal below shows nothing"
@@ -873,7 +869,7 @@ mod tests {
             ("an input of a short digest", |line| {
                 line["inputs"][0]["sha256"] = Value::from("00");
             }),
-            ("a field the planner does not write", |line| {
+            ("a field the judge does not write", |line| {
                 line["verdict"] = Value::from("holds");
             }),
         ];

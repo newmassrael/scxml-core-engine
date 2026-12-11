@@ -71,7 +71,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-event-run.v1.schema.json",
     "schemas/sce-formal-toolchain.v1.schema.json",
     "schemas/sce-formal-verdicts.v1.schema.json",
-    "schemas/sce-formal-unit-plan.v1.schema.json",
+    "schemas/sce-formal-unit-list.v1.schema.json",
     "schemas/sce-formal-quantities.v1.schema.json",
     "schemas/sce-sim-schedule.v1.schema.json",
     "schemas/sce-formal-paths.v1.schema.json",
@@ -440,8 +440,8 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/src/formal/verdicts.rs",
     ),
     (
-        "schemas/sce-formal-unit-plan.v1.schema.json",
-        "every_line_of_a_plan_validates_against_the_wire_schema",
+        "schemas/sce-formal-unit-list.v1.schema.json",
+        "every_line_of_a_unit_list_validates_against_the_wire_schema",
         "sce-build/src/formal/units.rs",
     ),
     (
@@ -707,8 +707,8 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/src/formal/verdicts.rs",
     ),
     (
-        "schemas/sce-formal-unit-plan.v1.schema.json",
-        "the_plan_schema_rejects_what_the_planner_does_not_write",
+        "schemas/sce-formal-unit-list.v1.schema.json",
+        "the_unit_list_schema_rejects_what_the_judge_does_not_write",
         "sce-build/src/formal/units.rs",
     ),
     (

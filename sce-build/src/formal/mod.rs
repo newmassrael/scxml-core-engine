@@ -13,7 +13,7 @@
 //! - [`apalache`]: the one runner of Apalache (ADR 0115, D3; ADR 0146, D4).
 //! - [`models`]: the judge of a models manifest (ADR 0115, D5 and D9).
 //! - [`units`]: the units of that judgement, each with what the judge reads
-//!   when it judges it and the key of that, which `formal models --plan`
+//!   when it judges it and the key of that, which `formal models --list`
 //!   prints and `--unit` judges by (ADR 0226).
 //! - [`inductive`]: the inductive invariants a models manifest declares, and
 //!   their judgement for every length of execution (ADR 0115, D3).

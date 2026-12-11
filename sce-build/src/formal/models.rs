@@ -1806,7 +1806,7 @@ fn taken_units<'u>(
             .collect();
         if !unknown.is_empty() {
             return Err(format!(
-                "--unit {}: no unit this judgement takes is named so; formal models --plan \
+                "--unit {}: no unit this judgement takes is named so; formal models --list \
                  names each",
                 unknown.join(", ")
             ));
@@ -1916,7 +1916,7 @@ pub fn reported<T, E>(
 pub struct Options<'a> {
     pub only: Option<&'a str>,
     pub shard: Option<(usize, usize)>,
-    /// The units judged, each by its name as `formal models --plan` prints
+    /// The units judged, each by its name as `formal models --list` prints
     /// it (`--unit`, docs/adr/0226); every unit where it names none.
     pub named: &'a [String],
     /// Which units the judgement takes, and of which a shard is a part. A
@@ -2456,7 +2456,7 @@ struct Judged {
 ///
 /// Each unit is judged over a directory of its own, staged with what it
 /// reads and nothing else (docs/adr/0226; [`UnitReads::stage`]), the account
-/// `formal models --plan` prints and keys it by, so no run reads what its
+/// `formal models --list` prints and keys it by, so no run reads what its
 /// key leaves out: its modules, those its imports bring among them, and its
 /// configurations. The pinned tools are admitted once, TLC given Apalache's
 /// standard modules where a unit taken reads one ([`UnitReads::apalache`]).
@@ -4645,7 +4645,7 @@ mod tests {
     }
 
     /// docs/adr/0226: `--unit` judges the units it names, by their names as
-    /// `--plan` prints them, and no other; the declaration alone takes no
+    /// `--list` prints them, and no other; the declaration alone takes no
     /// unit, and a name no unit of the judgement has is refused, so a lane
     /// that asks for a unit gone from the manifest is told and not passed.
     /// Turns red if a unit named is not taken, one not named is, the order

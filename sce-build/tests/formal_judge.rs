@@ -534,25 +534,25 @@ fn a_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     assert_eq!(record["stage"], "formal", "{record}");
 }
 
-/// `formal models --plan` judges nothing and asks for no tool: with no TLC
+/// `formal models --list` judges nothing and asks for no tool: with no TLC
 /// there it prints one JSON line per unit, the declaration first, each with
 /// the word of its key's definition (docs/adr/0226). `--unit` with the
 /// declaration alone judges the declaration and asks for no tool either; a
 /// unit of a run named asks for TLC, which is not there; a name of no unit is
-/// a problem of the declaration. Turns red if planning admits a tool or
-/// prints anything but the lines, a unit goes unplanned, the declaration
+/// a problem of the declaration. Turns red if listing admits a tool or
+/// prints anything but the lines, a unit goes unlisted, the declaration
 /// named alone runs a unit, a run named is not judged, or a name of no unit
 /// is let through.
 #[test]
-fn a_plan_judges_nothing_and_a_unit_named_is_judged_alone() {
+fn a_list_judges_nothing_and_a_unit_named_is_judged_alone() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");
     let manifest = consumer_manifest();
     let at = manifest.to_str().expect("a path");
-    let (status, stdout, record) = formal(&["models", "--manifest", at, "--plan"], &missing);
+    let (status, stdout, record) = formal(&["models", "--manifest", at, "--list"], &missing);
     assert_eq!(status, Some(0), "{record:?}");
     let lines: Vec<serde_json::Value> = stdout
         .lines()
-        .map(|line| serde_json::from_str(line).expect("a line of the plan is JSON"))
+        .map(|line| serde_json::from_str(line).expect("a line of the list is JSON"))
         .collect();
     let units: Vec<&str> = lines
         .iter()
@@ -610,23 +610,27 @@ fn a_plan_judges_nothing_and_a_unit_named_is_judged_alone() {
     );
 }
 
-/// What `--plan` and `--unit` take no part of is refused as `cli/usage`
-/// before anything is read (docs/adr/0226). Turns red if a plan is asked
-/// with a shard, a module, a unit or a record, units named with a shard or
-/// a module, or either with `--units parse`, and the command is taken.
+/// What `--list` and `--unit` take no part of is refused as `cli/usage`
+/// before anything is read (docs/adr/0226), and so is the global `--plan`,
+/// which answers what files a generation writes and is no list of a
+/// judgement's units. Turns red if a list is asked with a shard, a module, a
+/// unit or a record, units named with a shard or a module, either with
+/// `--units parse`, or `--plan` given to `formal models`, and the command is
+/// taken.
 #[test]
-fn a_plan_and_a_unit_named_refuse_what_they_take_no_part_of() {
+fn a_list_and_a_unit_named_refuse_what_they_take_no_part_of() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");
     let manifest = consumer_manifest();
     let at = manifest.to_str().expect("a path");
     for asked in [
-        vec!["--plan", "--shard", "1/2"],
-        vec!["--plan", "--only", "Counter"],
-        vec!["--plan", "--unit", "Counter/Counter.cfg"],
-        vec!["--plan", "--record"],
+        vec!["--list", "--shard", "1/2"],
+        vec!["--list", "--only", "Counter"],
+        vec!["--list", "--unit", "Counter/Counter.cfg"],
+        vec!["--list", "--record"],
         vec!["--unit", "Counter/Counter.cfg", "--shard", "1/2"],
         vec!["--unit", "Counter/Counter.cfg", "--only", "Counter"],
-        vec!["--units", "parse", "--plan"],
+        vec!["--units", "parse", "--list"],
+        vec!["--plan"],
         vec!["--units", "parse", "--unit", "Counter/Counter.cfg"],
     ] {
         let mut args = vec!["models", "--manifest", at];
