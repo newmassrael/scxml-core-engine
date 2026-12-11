@@ -12,6 +12,10 @@
 
 #include "engine_internal.h"
 
+const char sce_engine_unowned_clock_warning[] =
+    "this machine's clock is not sce_clock_manual, so the host does not own its time. Start it with "
+    "_init_with_clock(sm, sce_clock_manual(0)), or drive it with _tick and _time_until_next_scheduled_ms";
+
 void sce_engine_tick(const sce_loop_t *loop, const sce_tick_ops_t *tick, void *machine) {
     const sce_loop_ops_t *const ops = loop->ops;
     if (!sce_loop_running(loop, machine)) {

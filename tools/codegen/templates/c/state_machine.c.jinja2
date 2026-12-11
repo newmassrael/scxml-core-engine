@@ -491,9 +491,11 @@
 {%- endfor %}
 
 /* docs/adr/0224: the one engine every C11 machine of a program runs on
-   (the library `sce_c_engine`), the rows it reads, and its main event loop. */
+   (the library `sce_c_engine`), the rows it reads, its main event loop, and the
+   one body a machine's cold texts are read through. */
 #include <sce/engine/engine.h>
 #include <sce/engine/loop.h>
+#include <sce/engine/texts.h>
 
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
 /* W3C SCXML 6.4: invoke lifecycle includes — sce/invoke.h supplies
@@ -3468,72 +3470,59 @@ SCE_SM_FN const {{ csym_prefix }}{{ model.name }}_transition_t *{{ csym_prefix }
 {# emitted-transition-table:end #}
 
 {% endif %}
+/* W3C SCXML 3.3: the document's own name for each state, in the order of the
+   enumeration (document order), packed one after another (docs/adr/0224): the
+   names are data, which the one body `sce_engine_text_at` reads, rather than a
+   branch of code for each. Each is a literal of its own, so the NUL that closes
+   one cannot run into the next. */
+static const char k_state_names[] =
+{% for state in engine.states %}
+    "{{ state.id | escape_c }}{% if not loop.last %}\0{% endif %}"{% if loop.last %};{% endif %}
+{% endfor %}
+
 /* W3C SCXML 3.3: the document's own name for a state — see the header for why
    a host that persists a configuration needs one. */
 SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_state_name({{ csym_prefix }}{{ model.name }}_state_t s) {
-    switch (s) {
-    {% for state_id in model.states | sort %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}:
-        return "{{ state_id }}";
-    {% endfor %}
-    default:
-        return "";
-    }
+    return sce_engine_text_at(k_state_names, (uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT, (uint32_t)s);
 }
 
-/* W3C SCXML 3.3: the read half of the pair above, emitted from the same loop
-   over the document's states so the two age together. */
+/* W3C SCXML 3.3: the read half of the pair above, over the same names, so the
+   two age together. */
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_state_from_name(const char *name, {{ csym_prefix }}{{ model.name }}_state_t *out) {
     if (name == NULL || out == NULL) {
         return false;
     }
-    {% for state_id in model.states | sort %}
-    if (sce_text_compare(name, "{{ state_id }}") == 0) {
-        *out = {{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }};
-        return true;
+    uint32_t index = 0u;
+    if (!sce_engine_text_index(k_state_names, (uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_COUNT, name, &index)) {
+        return false;
     }
-    {% endfor %}
-    return false;
+    *out = ({{ csym_prefix }}{{ model.name }}_state_t)index;
+    return true;
 }
+
+/* The rejections every machine shares are the runtime's texts, at the number the
+   enumeration gives them (`sce_engine_configuration_rejection_text`); a
+   machine writes only the texts of the members of its own. */
+SCE_STATIC_ASSERT((uint32_t){{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_UNKNOWN_STATE + 1u == SCE_ENGINE_CONFIGURATION_REJECTIONS,
+                  "the configuration rejections every machine shares come first, numbered as the runtime numbers them");
 
 SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_configuration_rejection_text(
     {{ csym_prefix }}{{ model.name }}_configuration_rejection_t r) {
-    switch (r) {
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_NONE:
-        return "accepted";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_EMPTY:
-        return "the configuration is empty; a machine is never in nothing";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_DUPLICATE:
-        return "a state appears twice";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_ANCESTOR_MISSING:
-        return "a state is present whose parent is not, so the set is not ancestor-closed";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_ROOT_COUNT:
-        return "a configuration closes on exactly one root (W3C SCXML 3.11)";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_COMPOUND_CHILD_COUNT:
-        return "a compound state holds exactly one active child (W3C SCXML 3.11)";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_PARALLEL_REGION_MISSING:
-        return "a <parallel> holds every region and one is missing (W3C SCXML 3.11)";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_PARALLEL_CHILD_COUNT:
-        return "a <parallel> holds every region and nothing else (W3C SCXML 3.11)";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_ATOMIC_HAS_CHILDREN:
-        return "an atomic state has a child in the set";
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_UNKNOWN_STATE:
-        return "a value outside this document's state enumeration";
 {% if has_native_actions %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_HOST_ACTIONS_INCOMPLETE:
+    if (r == {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_HOST_ACTIONS_INCOMPLETE) {
 {% if has_native_duties %}
         return "the host does not perform every act this document declares, or says it only simulates its duties (W3C SCXML G.7, docs/adr/0038)";
 {% else %}
         return "the host does not perform every act this document declares (W3C SCXML G.7)";
 {% endif %}
+    }
 {% endif %}
 {% if model.needs_script_engine %}
-    case {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_SCRIPT_SESSION_UNAVAILABLE:
+    if (r == {{ csym_prefix | upper }}{{ model.name | upper }}_CONFIG_SCRIPT_SESSION_UNAVAILABLE) {
         return "the machine's script session could not be established (docs/adr/0096)";
-{% endif %}
-    default:
-        return "unknown";
     }
+{% endif %}
+    return sce_engine_configuration_rejection_text((uint32_t)r);
 }
 
 {% include 'c/engine_tables.jinja2' %}

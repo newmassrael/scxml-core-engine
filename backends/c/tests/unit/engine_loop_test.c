@@ -603,6 +603,17 @@ static void a_tick_delivers_its_entries_a_macrostep_apart(void) {
     CHECK(m.completions == 1u, "the host was told %u times", m.completions);
 }
 
+/* The warning a machine gives a host that moves a clock it does not own is
+   the polling unit's, written once, and names the two ways the host may take. */
+static void the_unowned_clock_warning_names_both_ways_to_drive_time(void) {
+    CHECK(strncmp(sce_engine_unowned_clock_warning, "this machine's clock is not sce_clock_manual", 44u) == 0,
+          "the warning reads %s", sce_engine_unowned_clock_warning);
+    CHECK(strstr(sce_engine_unowned_clock_warning, "_init_with_clock(sm, sce_clock_manual(0))") != NULL,
+          "the warning names no manual clock: %s", sce_engine_unowned_clock_warning);
+    CHECK(strstr(sce_engine_unowned_clock_warning, "_tick and _time_until_next_scheduled_ms") != NULL,
+          "the warning names no polling: %s", sce_engine_unowned_clock_warning);
+}
+
 int main(void) {
     the_loop_completes_the_macrostep_before_it_takes_an_external_event();
     an_event_that_selects_nothing_is_told_so();
@@ -615,6 +626,7 @@ int main(void) {
     a_stop_exits_a_running_run_once();
     a_run_drives_until_nothing_changes();
     a_tick_delivers_its_entries_a_macrostep_apart();
+    the_unowned_clock_warning_names_both_ways_to_drive_time();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

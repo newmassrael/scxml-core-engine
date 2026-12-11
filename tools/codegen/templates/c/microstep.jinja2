@@ -54,6 +54,16 @@ SCE_STATIC_ASSERT((unsigned){{ _u }}_STATE_COUNT <= SCE_TRACE_MAX_NAMES,
 SCE_STATIC_ASSERT((unsigned){{ _u }}_MAX_SELECTED <= SCE_TRACE_MAX_NAMES,
                   "a step's transitions fit the trace recorder");
 
+/* The names of the events, in the order of the enumeration, `_EVENT_NONE`'s
+   empty name first, packed one after another (docs/adr/0224): data the one
+   body `sce_engine_text_at` reads, rather than a branch of code for each. Each
+   name is a literal of its own, so the NUL before it cannot run into it. */
+static const char k_event_names[] = ""
+{% for event_name in engine.events %}
+    "\0" "{{ event_name | event_wire_name }}"
+{% endfor %}
+    ;
+
 /* The name a step names its event by: the name it was taken under
    (§scxml-5.10), which is the member's own unless a door resolved a longer one
    to it, and then rides in `name`. */
@@ -61,14 +71,7 @@ SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_name(const {{ _t }}_e
     if (evt->name[0] != '\0') {
         return evt->name;
     }
-    switch (evt->event) {
-{% for event_name in model.events | sort %}
-    case {{ _u }}_EVENT_{{ event_name | to_c11_upper_ident }}:
-        return "{{ event_name | event_wire_name }}";
-{% endfor %}
-    default:
-        return "";
-    }
+    return sce_engine_text_at(k_event_names, {{ engine.events | length + 1 }}u, (uint32_t)evt->event);
 }
 
 /* The step is over: what it left, the configuration in document order or, for

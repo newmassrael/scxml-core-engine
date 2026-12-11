@@ -12,6 +12,7 @@
 // generated machine declares it.
 
 #include <sce/engine/engine.h>
+#include <sce/engine/texts.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -483,6 +484,34 @@ static void row_walk_selects_nothing_from_no_configuration(void) {
     expect_log(&recorder, NULL, 0u, "the empty configuration");
 }
 
+/* A machine's cold texts are read at their number out of one packed array, and
+   a name is found back by the same walk; a number past the last reads empty. */
+static void a_cold_text_is_read_at_its_number(void) {
+    static const char names[] = "idle\0"
+                                "busy\0"
+                                "done";
+    CHECK(strcmp(sce_engine_text_at(names, 3u, 0u), "idle") == 0, "the first name is %s",
+          sce_engine_text_at(names, 3u, 0u));
+    CHECK(strcmp(sce_engine_text_at(names, 3u, 2u), "done") == 0, "the last name is %s",
+          sce_engine_text_at(names, 3u, 2u));
+    CHECK(strcmp(sce_engine_text_at(names, 3u, 3u), "") == 0, "a number past the last reads %s",
+          sce_engine_text_at(names, 3u, 3u));
+    uint32_t index = 7u;
+    CHECK(sce_engine_text_index(names, 3u, "busy", &index) && index == 1u, "busy is found at %u", (unsigned)index);
+    index = 7u;
+    CHECK(!sce_engine_text_index(names, 3u, "bus", &index) && index == 7u, "a prefix of a name is found at %u",
+          (unsigned)index);
+    CHECK(!sce_engine_text_index(names, 3u, "", &index) && index == 7u, "the empty name is found at %u",
+          (unsigned)index);
+    CHECK(strcmp(sce_engine_configuration_rejection_text(0u), "accepted") == 0, "rejection 0 reads %s",
+          sce_engine_configuration_rejection_text(0u));
+    CHECK(strcmp(sce_engine_configuration_rejection_text(9u), "a value outside this document's state enumeration") == 0,
+          "rejection 9 reads %s", sce_engine_configuration_rejection_text(9u));
+    CHECK(strcmp(sce_engine_configuration_rejection_text(SCE_ENGINE_CONFIGURATION_REJECTIONS), "unknown") == 0,
+          "a rejection past the shared ones reads %s",
+          sce_engine_configuration_rejection_text(SCE_ENGINE_CONFIGURATION_REJECTIONS));
+}
+
 int main(void) {
     general_walk_enters_the_initial_configuration_in_document_order();
     general_walk_takes_a_transition_in_each_region();
@@ -494,6 +523,7 @@ int main(void) {
     general_walk_ends_in_a_top_level_final();
     row_walk_reads_its_sets_and_its_selection_from_the_rows();
     row_walk_selects_nothing_from_no_configuration();
+    a_cold_text_is_read_at_its_number();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

@@ -10,11 +10,11 @@
  * tables or its doors: the general walk (general_walk.c), the row walk
  * (row_walk.c), the `<history>` procedures (history.c), the `<parallel>`
  * procedures (parallel.c) and the polling of delayed sends (tick.c), over the
- * microstep (microstep.c) and the main event loop (main_loop.c), which every
- * machine uses. A program none of whose machines names one links none of it,
- * since an archive's member is linked only when a symbol of it is referenced,
- * and within a member `-ffunction-sections` with `--gc-sections` drops
- * what nothing reaches.
+ * microstep (microstep.c), the main event loop (main_loop.c) and the reading
+ * of cold texts (texts.c), which every machine uses. A program none of whose
+ * machines names one links none of it, since an archive's member is linked
+ * only when a symbol of it is referenced, and within a member
+ * `-ffunction-sections` with `--gc-sections` drops what nothing reaches.
  */
 
 #ifndef SCE_ENGINE_INTERNAL_H

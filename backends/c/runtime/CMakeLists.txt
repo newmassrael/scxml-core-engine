@@ -253,8 +253,9 @@ target_include_directories(sce_c_runtime
 # ── The engine: sce_c_engine (STATIC — the one engine of every machine) ──
 # docs/adr/0224: Appendix D's procedures, compiled once for a program however
 # many machines it holds, over the tables each machine's file carries
-# (`sce/engine/tables.h`, `sce/engine/engine.h`), and the main event loop they
-# run under (`sce/engine/loop.h`). Freestanding and
+# (`sce/engine/tables.h`, `sce/engine/engine.h`), the main event loop they
+# run under (`sce/engine/loop.h`), and the one body every cold text of a
+# machine is read through (`sce/engine/texts.h`). Freestanding and
 # allocation-free (docs/adr/0110, D1), so it is no requirement a machine states
 # but part of the tier every machine is compiled against: `sce_c_runtime`
 # links it, and so does every target `sce_c_link_runtime` links.
@@ -270,6 +271,7 @@ add_library(sce_c_engine STATIC
     engine/microstep.c
     engine/main_loop.c
     engine/tick.c
+    engine/texts.c
     engine/general_walk.c
     engine/row_walk.c
     engine/history.c

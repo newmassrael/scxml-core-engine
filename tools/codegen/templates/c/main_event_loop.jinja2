@@ -150,12 +150,12 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_us({
         static bool _said = false;
         if (!_said) {
             _said = true;
-            /* A warning of the runtime's, through the log seam (sce/log.h). */
-            static const char _why[] = "[sce] {{ model.name }}_advance_time_us: this machine's clock is not "
-                                       "sce_clock_manual, so the host does not own its time. Start it with "
-                                       "_init_with_clock(sm, sce_clock_manual(0)), or drive it with _tick and "
-                                       "_time_until_next_scheduled_ms";
-            _sce_log_write(SCE_LOG_WARNING, NULL, 0u, _why, sizeof(_why) - 1u);
+            /* A warning of the runtime's, through the log seam (sce/log.h):
+               its text is the runtime's, written once for every machine
+               (docs/adr/0224), and its label the door the host called. */
+            static const char _door[] = "[sce] {{ model.name }}_advance_time_us";
+            _sce_log_write(SCE_LOG_WARNING, _door, sizeof(_door) - 1u, sce_engine_unowned_clock_warning,
+                           sce_text_length(sce_engine_unowned_clock_warning));
         }
         return;
     }

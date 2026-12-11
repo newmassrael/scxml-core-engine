@@ -219,6 +219,14 @@ void sce_engine_stop(const sce_loop_t *loop, void *machine);
  */
 void sce_engine_tick(const sce_loop_t *loop, const sce_tick_ops_t *tick, void *machine);
 
+/**
+ * What a machine says, once, when its host moves a clock it does not own
+ * (`_advance_time_us` on a machine not started on `sce_clock_manual`): the
+ * text of the warning, whose label is the door the host called. Beside the
+ * polling, since only a machine that polls has the door.
+ */
+extern const char sce_engine_unowned_clock_warning[];
+
 #ifdef __cplusplus
 }
 #endif
