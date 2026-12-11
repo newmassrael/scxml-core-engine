@@ -792,7 +792,7 @@ the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and n
 `sce-codegen formal install` fetches
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13): the formal-seams gate runs Kani and CBMC,
-and the formal-theorems gate builds TLAPS in the host image and proves the fixture of theorems with it. Exit 1 (`formal/declaration`,
+and the formal-theorems gate builds TLAPS in the host image and proves the theorems of `models.json` and the fixture of theorems with it. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
 tool ran out of the memory the judge gave it, which `--memory` raises, or `formal/tool-undecided` when a clock ended
 tlapm before it decided) is "could not run". Every virtual machine the
@@ -935,7 +935,11 @@ runs (`formal/declaration`, docs/adr/0221).
 whose theorem has parts over a set, a type invariant by its parts and a budget), whose runs the formal-models gate
 judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves the theorems with the pinned TLAPS and
 reads every printed skeleton with SANY, the tests of `sce-build/tests/formal_judge.rs` that need TLAPS, run by name.
-`docs/formal/models.json` declares one theorem, the follower's (`EventJournalProof`, above).
+`docs/formal/models.json` declares two theorems, the follower's (`EventJournalProof`, above) and `DoorFlatProof`
+(below), which the same gate proves after them with `sce-codegen formal theorems --manifest docs/formal/models.json`; it refuses a manifest that
+declares none, since the judge passes one, and `formal-theorems.yml` runs it on a change to a module, the manifest
+or the judge, and once a week. The self-test of the gate registry holds the module of each theorem, its assumptions
+and its lemmas to the gate's triggers, read from the manifest.
 
 A theorem may rest on a Houdini record in place of stating its parts (ADR 0179, "Amended 2026-12-06"): its `invariant`
 names the configuration of one of its model's Houdini entries (`"houdini"`), and its `type_invariant` is declared by its

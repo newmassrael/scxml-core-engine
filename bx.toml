@@ -464,7 +464,8 @@ needed_by = ["formal-proofs", "formal-seams"]
 # JVM. The JVM it and TLC run on is the next table's, not the machine's `java` (the one `needs` names
 # is the Kotlin lanes'): the release is built for Java 21, and the judge runs the pinned runtime alone.
 # `scripts/gates/formal-parse.sh` gives SANY the same standard modules where a module extends one,
-# so its unit needs the release too.
+# so its unit needs the release too, and `scripts/gates/formal-theorems.sh` gives `Variants` to tlapm
+# for a theorem whose model reads it, as a model over the semantics does through `Values`.
 [platform.linux.tools.apalache]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "apalache": \{"version": "([0-9.]+)"'
@@ -473,7 +474,7 @@ check = "apalache {version}"
 prefix_link = "~/.local/apalache/{version}"
 install = "bash sce-build/src/formal/install_tool.sh apalache {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"]
+needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
 # THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JDK for Linux on x64, the pin `java`,
 # a JDK and not a runtime alone since TLC is built from its source by its `javac` (the next table).
@@ -548,9 +549,9 @@ needed_by = ["formal-models"]
 # build runs in a home of its own under {scratch}. `packages` are what that build asks of the system.
 # The version names the commit, so a new commit is a new entry. `bin/tlaps` under the entry runs
 # tlapm with the back ends of its build, and answers `--version` by itself, so `check` starts no
-# Isabelle. The gate formal-theorems runs it, on the fixture of the judge of theorems
-# (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names the judge ADR 0156 plans, which
-# no run's command line holds yet.
+# Isabelle. The gate formal-theorems runs it, on the theorems of docs/formal/models.json and the
+# fixture of the judge of theorems (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names
+# the judge ADR 0156 plans, which no run's command line holds yet.
 [platform.linux.tools.tlaps]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "tlaps": \{"version": "([0-9a-z.+-]+)"'

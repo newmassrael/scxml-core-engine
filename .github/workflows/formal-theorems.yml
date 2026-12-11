@@ -1,10 +1,14 @@
 name: Formal Theorems
 
-# The theorem of the fixture of the judge of theorems
-# (sce-build/tests/fixtures/formal_theorems, docs/adr/0179) proved by the pinned
-# TLAPS, and the skeletons the judge prints read by SANY with `TLAPS.tla` beside
-# them: the two tests of sce-build/tests/formal_judge.rs that need TLAPS, run by
-# name by the gate formal-theorems (scripts/gates/formal-theorems.sh).
+# The theorems of docs/formal/models.json, each proved by TLAPS for every size
+# on the skeleton the judge generates (docs/adr/0179; docs/adr/0156, D9),
+# judged by `sce-codegen formal theorems` (docs/adr/0146): the follower of
+# docs/adr/0114 (`EventJournalProof`) and Door's flat module (`DoorFlatProof`).
+# A manifest that declares no theorem is refused, not passed. Before them, the theorems of the fixture of
+# the judge of theorems (sce-build/tests/fixtures/formal_theorems) proved, and
+# the skeletons the judge prints read by SANY with `TLAPS.tla` beside them: the
+# tests of sce-build/tests/formal_judge.rs that need TLAPS, run by name. The
+# gate is formal-theorems (scripts/gates/formal-theorems.sh).
 #
 # ## Why a lane of its own
 #
@@ -13,7 +17,17 @@ name: Formal Theorems
 # minutes of OCaml and Isabelle on a cold cache. The gate runs in the host image
 # (tools/ci-images/host, docs/adr/0145), which carries what that build asks of
 # the system, and builds TLAPS there with `sce-codegen formal install` into the
-# image's home, which is cached under a key made of the pins and the installer.
+# image's home, which is cached under a key made of the pins and the installer,
+# and fetches the pinned Apalache, whose standard module `Variants` a model
+# over the semantics reads through `Values`. The discharges of the proved modules (docs/adr/0179, D5)
+# are cached apart, under a key that moves with what they prove, so a run
+# proves again only the modules that changed.
+#
+# ## Why a schedule
+#
+# A proof is judged on every change to a module, the manifest or the judge, and
+# once a week, so a cache that went stale or a build that no longer reproduces
+# is seen without waiting for a change.
 #
 # ## Why `ci_only` in the registry
 #
@@ -21,14 +35,22 @@ name: Formal Theorems
 #
 # STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
 # has no run of its own yet. With TLAPS cached, a run is the generator's build,
-# the suite's and two tests, so the row reads below the gap between pushes until
-# the lane has 25 runs of its own; a run on a cold cache is TLAPS's build longer.
+# the suite's, its tests over the fixture and the proofs of the follower and of
+# Door's flat module, which no machine has timed whole (one run of Door's by
+# hand took 47 minutes, and its run without its part is as long again), so the
+# row reads a 125.0 min median until the lane has 25 runs of its own, above the
+# gap between pushes; `cancel-in-progress:
+# false` keeps the run in flight, as on every lane. A run on a cold cache is
+# TLAPS's build longer, which the timeout allows for.
 on:
   push:
     branches: [ main, develop ]
     paths:
+      - 'docs/formal/models.json'
+      - 'docs/formal/**/*.tla'
       - 'sce-build/src/formal/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
+      - 'sce-build/tests/fixtures/formal_houdini/**'
       - 'sce-build/tests/formal_judge.rs'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
@@ -39,8 +61,11 @@ on:
   pull_request:
     branches: [ main ]
     paths:
+      - 'docs/formal/models.json'
+      - 'docs/formal/**/*.tla'
       - 'sce-build/src/formal/**'
       - 'sce-build/tests/fixtures/formal_theorems/**'
+      - 'sce-build/tests/fixtures/formal_houdini/**'
       - 'sce-build/tests/formal_judge.rs'
       - 'tools/ci-images/host/**'
       - 'scripts/gate'
@@ -48,6 +73,9 @@ on:
       - 'scripts/lib/ignored_tests.sh'
       - 'scripts/gates/formal-theorems.sh'
       - '.github/workflows/formal-theorems.yml'
+  # Wednesday 19:23 UTC (04:23 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '23 19 * * 3'
   workflow_dispatch:
 
 concurrency:
@@ -59,8 +87,8 @@ jobs:
     name: Formal Theorems
     runs-on: ubuntu-24.04
     # A cold cache builds TLAPS (OCaml's compiler and packages, Isabelle's
-    # heaps) before the tests; no run is measured yet.
-    timeout-minutes: 150
+    # heaps) before the tests and the proofs; no run is measured yet.
+    timeout-minutes: 240
     # `packages: read` pulls the gate's image
     # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
@@ -82,16 +110,31 @@ jobs:
         uses: ./.github/actions/gate-image
 
       # The image's home for this gate, where its `sce-codegen formal install`
-      # keeps the Java runtime, the TLC and the TLAPS it admitted and built.
-      - name: Restore the Java runtime, TLC and TLAPS
+      # keeps the Java runtime, the TLC, the Apalache and the TLAPS it admitted
+      # and built. What the installer builds is its own as much as the pins':
+      # the key reads both, as a build machine's `install_inputs` do.
+      - name: Restore the Java runtime, TLC, Apalache and TLAPS
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
-            ~/.cache/sce-gate-containers/formal-theorems/home/.cache/sce-formal
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/jdk
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlc
+            ~/.cache/sce-gate-containers/formal-theorems/home/.local/apalache
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlaps
-          key: tlc-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh', 'sce-build/src/formal/tlapm-switch.export') }}
+          key: tlc-apalache-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh', 'sce-build/src/formal/tlapm-switch.export') }}
+
+      # The modules proved before (docs/adr/0179, D5), kept apart from the
+      # tools: a key of the pins alone is saved once and never again, so the
+      # discharges of a module proved after that first run would be lost. A
+      # run restores the nearest discharges of the same pins and saves its own
+      # under what it proved.
+      - name: Restore the discharges of the proved modules
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/sce-gate-containers/formal-theorems/home/.cache/sce-formal/discharge
+          key: tlaps-discharge-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/tlapm-switch.export') }}-${{ hashFiles('docs/formal/models.json', 'docs/formal/*.tla', 'sce-build/src/formal/**', 'sce-build/tests/fixtures/formal_theorems/**') }}
+          restore-keys: |
+            tlaps-discharge-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/tlapm-switch.export') }}-
 
       - name: Formal theorems gate
         run: scripts/gate formal-theorems

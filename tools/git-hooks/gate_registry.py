@@ -6581,6 +6581,34 @@ def self_test(repo_root: Path) -> int:
         check(f"formal-seams-sees-{path}", [path], want_owed=["formal-seams"])
     check("formal-seams-sees-its-manifest", ["docs/formal/seams.json"],
           want_owed=["formal-seams"])
+    # formal-theorems-sees-every-module-of-a-theorem. What a theorem's proof
+    # reads, the module of its model, its assumptions and its lemmas, selects
+    # the judge of theorems, read from the manifest so a theorem declared
+    # tomorrow over a module outside the gate's globs turns this red rather
+    # than leaving its proof unrun. The gate refuses a manifest that declares
+    # no theorem, so one that declares none turns this red too.
+    models_manifest = repo_root / "docs" / "formal" / "models.json"
+    declared_models = json.loads(models_manifest.read_text(encoding="utf-8")).get(
+        "models", [])
+    theorem_modules = sorted({
+        name
+        for model in declared_models
+        for theorem in model.get("theorems", [])
+        for name in [model.get("module"),
+                     (theorem.get("assumptions") or {}).get("module"),
+                     *theorem.get("lemmas", [])]
+        if name})
+    if not theorem_modules:
+        cases += 1
+        failures.append("formal-theorems: docs/formal/models.json declares no theorem, "
+                        "which the gate refuses, so the case below read nothing")
+    # The gate is `ci_only`, so no push selects it: the case asks that an
+    # update to main names it as hosted CI's to audit after landing.
+    for name in theorem_modules:
+        path = f"docs/formal/{name}.tla"
+        check(f"formal-theorems-sees-{path}", [path], want_owed=["formal-theorems"])
+    check("formal-theorems-sees-its-manifest", ["docs/formal/models.json"],
+          want_owed=["formal-theorems"])
     check("formal-isolation-sees-a-model", ["docs/formal/EngineInbox.tla"],
           want_has=["formal-isolation"])
     # A ledger-only edit needs the citation gates, not the C++ build.
