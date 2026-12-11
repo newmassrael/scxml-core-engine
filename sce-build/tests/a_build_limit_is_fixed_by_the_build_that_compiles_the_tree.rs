@@ -154,7 +154,12 @@ fn a_limit_no_field_names_declared_twice_or_misspelled_is_refused() {
         &payload("payload_max=1024"),
     );
     assert!(
-        matches!(parse(&misspelled), Err(ForgeError::SchemaValidation(_))),
+        matches!(
+            parse(&misspelled),
+            Err(ForgeError::Xml(
+                sce_build::forge::error::XmlError::SchemaValidation(_)
+            ))
+        ),
         "a name that is not a limit's is refused by the grammar"
     );
 }
