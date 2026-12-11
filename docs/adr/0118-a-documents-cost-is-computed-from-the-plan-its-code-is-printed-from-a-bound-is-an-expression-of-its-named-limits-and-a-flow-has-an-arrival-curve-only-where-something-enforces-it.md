@@ -14,6 +14,11 @@
   - `docs/SCE_ACCEPTED_SUBSET.md`, "A bound a deployment chooses": a bound that names a limit is read as an
     expression of it;
   - `SCE_WIRE_CONTRACTS.md`: the row of D5's surface.
+- Amended 2026-12-11: D2's operators are the one algebra of a bound and a cost, `sce-build/src/forge/term.rs`, which
+  ADR 0169's amendment of 2026-12-11 ("the frame of a codec in the one algebra") extends by three kernels, the least,
+  the argument of a CBOR head and a quotient rounded up, each monotone in its part; a limit the build that compiles
+  the tree fixes (ADR 0222) is an atom of the term; D5 lists the nodes the term writes; order step 1 built
+  (`codec_size::largest_encoded_term`).
 - Scope: `sce-build`. It reads the documents and the deployment, and runs nothing it generates. A generated machine's
   output does not change.
 - Related:
@@ -61,9 +66,11 @@ same reason ADR 0115 D7 keeps a model's domains outside the document.
 - **A generator is checked by checking its outputs** (Pnueli, Siegel and Singerman 1998). A second reading of the plan
   is held equal to what every backend writes, case by case, as ADR 0115 D8 holds the model to the runs.
 - **A bound over parameters is a term**, not a table of numbers. Sizes compose by sum (a sequence), product (a list of
-  `n` entries) and maximum (a choice of arms). Terms over the natural numbers built from these operators are closed
-  under the same operators. Each such term is monotone in every variable, so its value at larger limits is never
-  smaller.
+  `n` entries) and maximum (a choice of arms), and by three operations more: the least (a declared bound met with what
+  the field that carries the length can say), the argument of a CBOR head, and a quotient rounded up (the cuts of a
+  folded line). Terms over the natural numbers built from these operators are closed under the same operators. Each
+  operator is monotone in each argument, so each such term is monotone in every variable, and its value at larger
+  limits is never smaller (ADR 0169, the amendment of 2026-12-11 on the frame of a codec, item 3).
 - **An arrival curve is a constraint the flow is guaranteed to meet** (Cruz 1991; Le Boudec and Thiran 2001,
   chapter 1). A flow meets one because a regulator enforces it or a proof shows it, never because a document intends
   it. GCRA (ITU-T I.371), which SCE already generates (`sce:std/rate/gcra_admit`), is a token bucket. A flow through a
@@ -90,8 +97,12 @@ number of bytes the encode writes, or the refusal the encode makes (ADR 0065), n
 ### D2. A codec's largest size is a term of its named limits
 
 `codec_size` computes a term rather than a number. Its constants are natural numbers and its variables are the
-`sce:limit` names the codec's bounds carry. Its operators are `+`, `*` and `max`. A bound written as a plain number
-is a constant. A bound that names a limit is a variable whose default is the number the document wrote.
+`sce:limit` names the codec's bounds carry. Its operators are those of the one algebra of a bound and a cost, which ADR
+0169 order step 1 owns (`sce-build/src/forge/term.rs`): `+`, `*`, `max`, and the kernels `min`, the argument of
+a CBOR head and a quotient rounded up by a constant (ADR 0169, the amendment of 2026-12-11 on the frame of a codec). A
+bound written as a plain number is a constant. A bound that names a limit is a variable whose default is the number the
+document wrote. A bound the build that compiles the tree fixes (ADR 0222) is a variable with no default: the term
+states the frame as that build states it, and the number has none.
 
 - The number the build uses today is the term's value at the build's limits. `largest_encoded_bytes` becomes that
   evaluation and keeps its `Unbounded` refusal and reasons unchanged. A test holds them equal for every codec of the
@@ -147,8 +158,10 @@ registered in `SCE_WIRE_CONTRACTS.md` as `pre-release` and follows the registry'
 - `cost bounds <document>`: D2 for each codec the document reaches, D3 for a machine;
 - `cost flows <deploy.yaml>`: D4.
 
-A term is written as a tree of `sum`, `product`, `max`, `const` and `limit` nodes, so a consumer evaluates it at
-its own parameters without parsing an expression language. Each term carries its value at the build's limits.
+A term is written as a tree of `sum`, `product`, `max`, `min`, `cbor_argument`, `ceil_div`, `pairs`, `const`,
+`limit`, `build_limit` and `size` nodes (`sce-build/src/forge/term.rs`, `Term::tree`), so a consumer evaluates it
+at its own parameters without parsing an expression language. Each term carries its value at the build's limits,
+where it has one.
 
 ## Consequences
 
@@ -167,8 +180,9 @@ its own parameters without parsing an expression language. Each term carries its
   language. The plan is what every language prints, and D1 holds the fold to all of them.
 - **A size per language.** It describes the layout of a language, not the design. D3 gives the neutral bound, and
   ADR 0110's gate measures one language against it.
-- **A symbolic algebra library, or a general expression language, for the terms.** Sizes need `+`, `*` and `max` over
-  the natural numbers and nothing else. A tree of five node kinds is evaluated by any consumer.
+- **A symbolic algebra library, or a general expression language, for the terms.** Sizes need `+`, `*`, `max` and
+  three monotone kernels over the natural numbers and nothing else. A tree of eleven node kinds is evaluated by any
+  consumer.
 - **An arrival curve from the document's periods.** It holds only if no other transition sends on the flow, which is a
   property of every run, and that is ADR 0115's to prove (D4, item 2).
 - **Message counts from the graph.** Guards make it undecidable from the graph alone. It belongs to ADR 0115's model and
@@ -181,6 +195,12 @@ its own parameters without parsing an expression language. Each term carries its
 Each step lands with a test that fails without it.
 
 1. D2: the term in `codec_size`, with `largest_encoded_bytes` as its evaluation, held equal at two limit settings.
+   Built 2026-12-11: `codec_size::largest_encoded_term`, whose value `largest_encoded_bytes` is, and the test
+   `every_fixture_codec_is_sized_by_a_term_of_its_limits` (`sce-build/src/lib.rs`), which holds the two equal for
+   every codec of the fixtures as written and, where the term names a limit, at a setting that moves each, the
+   document read again there; `codec_size`'s tests do so for a payload, a list's count, a held codec, a CBOR map and
+   a content line whose bounds name limits. The frame ADR 0222 states at the build is the same term
+   (`codec_size::largest_frame_term_at_build`). D2's tightness test waits for D1, as step 2 says.
 2. D1: the size fold over the plan, held to every codec conformance case and CBOR pin; then D2's tightness test, which
    uses it.
 3. D5's surface for D1 and D2, with its schema registered `pre-release`.

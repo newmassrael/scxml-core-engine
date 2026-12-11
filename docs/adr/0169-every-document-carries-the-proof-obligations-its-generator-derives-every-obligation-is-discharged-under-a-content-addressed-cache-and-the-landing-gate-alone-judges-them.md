@@ -14,6 +14,9 @@
   invariant of a machine's own state a properties document states, a kind of its own (`invariant`), under each
   exploration of its machine the set of documents holds, discharged by TLC and keyed by what the properties judge
   reads; D5's "a document of another kind derives none yet" no longer holds of a properties document that states one.
+- Amended 2026-12-11: the term of a bound and a cost gains three kernels, the least, a CBOR head's argument and a
+  quotient rounded up, each monotone in its part, and a codec's frame is computed as a term (section "Amended
+  2026-12-11: the frame of a codec in the one algebra, and three kernels").
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.
@@ -1579,6 +1582,96 @@ dear microstep once and 1219 cheap ones. What each built, and what stays as it w
    `term.rs` hold the count of pairs, its substitution and its tree. `triangle` runs at five lengths in
    `a_call_costs_no_more_than_its_term.rs`.
 
+## Amended 2026-12-11: the frame of a codec in the one algebra, and three kernels
+
+The main session ordered it under the owner's standing rule while ADR 0118 order step 1 was built. The module of the
+term is this record's (order step 1, settled question 2): `sce-build/src/forge/term.rs`, which the cost rules of D2
+(`cost_term.rs`) and ADR 0118 D2 (`codec_size`) both read, and no record writes a second one. An earlier draft of
+this step wrote a second algebra beside it, under a name the cost rules now hold; it is superseded, and this
+amendment replaces the one it wrote.
+
+1. **What the algebra lacked.** A codec's largest frame, which ADR 0118 D2 states as a term, is made of three
+   operations that `+`, `*` and `max` do not write:
+   - the least of a declared bound and what the field that carries the length can say: `min(255, payload_max)` for
+     a payload whose length a `uint8` carries;
+   - the length of a CBOR head, 1, 2, 3, 5 or 9 bytes by its argument (RFC 8949, section 3), which a text, a byte
+     string and a list of a bound that names a limit each begin with;
+   - the cuts of a folded content line, `floor(L / 70) + 1`, which is `ceil((L + 1) / 70)`: a quotient rounded up.
+
+   A term that held each at its number at the build's limits would be right there and wrong at every other setting,
+   which is the one thing a term exists to say. Subtraction is not added: the commas of a JSON list,
+   `2 + b * x + (b - 1)` for `b >= 1` and 2 for `b = 0`, are `1 + b * x + max(b, 1)`, and a content line's
+   colon, values and separators, `1 + w * v + (v - 1)`, are `v * (w + 1)`. A difference is not monotone in its
+   second argument.
+2. **Kernels.** A factor of a monomial is an atom, the count of pairs of one (item 4 of the amendment of 2026-12-11
+   on the microsteps of a macrostep), or a kernel: a monotone function from the naturals to the naturals, applied to a
+   polynomial in normal form, that the normal form does not expand, as a rational normal form keeps a function it
+   cannot expand as a kernel of its variables (Moses 1971). There are three:
+   - `cbor_argument(p)`, the bytes a CBOR head takes after its initial byte, 0, 1, 2, 4 or 8 by the value of `p`;
+     the head is `1 + cbor_argument(p)` (`Term::cbor_head`);
+   - `ceil(p / c)`, `c` a constant of at least 2 (`Term::ceil_div`; by 1 the term is `p`): each coefficient's
+     whole multiples of `c` are taken out first, `ceil((c * q + r) / c) = q + ceil(r / c)`, so the argument of the
+     kernel has every coefficient below `c`, and the quotient of a number is a number;
+   - `min(p1, ..., pk)`, `k >= 2` (`Term::min`): a part at least another, coefficient by coefficient, is dropped,
+     a least inside a least is taken into it, and a least of two terms that are each a largest of polynomials is
+     distributed, `min(max(a, b), c) = max(min(a, c), min(b, c))`, so a term stays a largest of polynomials.
+
+   A monotone function commutes with the largest, `f(max(a, b)) = max(f(a), f(b))`, so the argument of a kernel is
+   one polynomial, and a kernel of a number folds to the number. A substitution applies the kernel again to its
+   argument so read (`Term::substitute`). The kernels print as `cbor_arg(p)`, `ceil((p) / c)` and
+   `min(a, b)`, and ADR 0118 D5 writes them as `{"cbor_argument": ..}`, `{"ceil_div": {"term": .., "by": c}}`
+   and `{"min": [..]}`.
+3. **Monotone, and natural.** Every value is a natural number, and each operation is monotone non-decreasing in each
+   part, the others held:
+   - `a + b`, `max(a, b)` and `min(a, b)`: at once;
+   - `a * b`: for `a' >= a`, `a' * b - a * b = (a' - a) * b >= 0`, since `b >= 0`;
+   - `cbor_argument(n)`: a step function whose steps, at 24, 2^8, 2^16 and 2^32, only raise it;
+   - `ceil(n / c)` with `c >= 1`: the least `q` with `q * c >= n`. A `q` with `q * c >= n' >= n` has
+     `q * c >= n`, so `ceil(n / c) <= ceil(n' / c)`.
+
+   A composition of monotone non-decreasing functions is one (by induction on the term), so every term is monotone in
+   each limit it names: a larger limit never gives a smaller bound. Each factor is a natural, so a polynomial at
+   least another coefficient by coefficient, over the same factors, is at least it at every value: the arms the
+   normal form drops, and the arms it merges past `MAX_ARMS` into one at least each, stay sound.
+4. **Item 6 of the amendment of 2026-12-11 on the microsteps of a macrostep, revised.** It rejected `min` inside the
+   algebra because a term would no longer be a largest of polynomials with natural coefficients, and the comparison of
+   a generic's term with its budget, coefficient by coefficient, would no longer be sound. A kernel keeps both: the
+   term is a largest of polynomials with natural coefficients over natural factors, and `Term::arms_over` reads each
+   kernel as a bound expression at least it, a least as its first part, a quotient rounded up as what it divides, a
+   CBOR head's argument as 8, as it reads the count of pairs as `x * x`. The cost rules are unchanged: a counted loop
+   still takes the smaller of two counts by their values at the build (item 3 there), and no cost term writes a
+   kernel.
+5. **The frame of a codec** (`sce-build/src/forge/codec_size.rs`). Every size is computed as a term: a bound that
+   names a limit is that limit (`Bound::term`, `CodecField::bound_term`, `ContentLineEntry::bound_term`), a
+   length whose field carries less is the least of the two, a CBOR head is the kernel of its argument, and the cuts of
+   a content line are a quotient rounded up. `largest_encoded_bytes` is the term's value at the build's limits and
+   keeps its refusals; a size past 2^64 - 1 is refused where it is formed, or held at the largest `u64`, where each
+   was before. A limit the build that compiles the tree fixes (ADR 0222) is an atom with no number at generation
+   (`Atom::BuildLimit`): the frame that build states is this term (`largest_frame_term_at_build`), which the Rust
+   tree writes where it is a number plus each such limit a number of times (`Term::linear`), the sum ADR 0222 D4
+   computed apart before.
+6. **What the term does not follow, and where it is an upper bound.** The largest encoding of a member of an
+   inductive document is a dynamic program over its node count (ADR 0164, D4), which no operation writes: it is a
+   length of the term, named by the type as written and valued at the build by that program, so the term names it and
+   does not follow a limit its node count names. No codec of the fixtures has such a member; a codec that had one whose
+   node count names a limit would fail the fixtures' test at a moved setting, and needs a kernel of its own, monotone
+   in its node count and depth as the program is. Past `MAX_ARMS` (32) arms none of which is at least another, the
+   arms merge into one at least each: the term, and so the number, is then an upper bound of the frame and not the
+   frame. Only a union of more than 32 cases whose sizes are terms of different limits reaches it, and none of the
+   tree does.
+7. **Tests.** The tests of `term.rs` hold each operation to rising over a grid of arguments, every one from 0 to 40
+   and those about each step of a CBOR head and past 2^64 - 1 (`every_operation_of_two_parts_rises_with_each_part`,
+   `a_cbor_head_rises_with_its_argument_and_is_its_rfc_length`,
+   `a_quotient_rounded_up_rises_and_takes_out_its_whole_multiples`), the least's normal form
+   (`the_least_drops_a_part_at_least_another_and_takes_in_a_least`), the substitution of a kernel
+   (`a_kernel_is_read_at_its_callers_argument`), its node and its bound expression
+   (`a_kernel_is_written_as_its_node_and_bounded_by_an_expression`), and the build limit
+   (`a_build_limit_has_no_number_and_a_sum_of_them_is_linear`). `codec_size`'s tests hold the term of a payload, a
+   list's count, a held codec, a CBOR map and a content line to the frame the build computes at a moved setting, and
+   `every_fixture_codec_is_sized_by_a_term_of_its_limits` (`sce-build/src/lib.rs`) every codec of the fixtures.
+   Red without them: an operation that falls where its part rises, or a bound counted at its number and not at its
+   limit, which no test of a size at one setting finds.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
@@ -1625,7 +1718,10 @@ Information Processing Letters 39(6)); Shapiro, Preguica, Baquero and Zawirski 2
 types", SSS); Gomes, Kleppmann, Mulligan and Beresford 2017 ("Verifying strong eventual consistency in distributed
 systems", OOPSLA); Herlihy and Wing 1990 ("Linearizability: a correctness condition for concurrent objects", TOPLAS
 12(3)); Graham, Knuth and Patashnik 1994 (*Concrete Mathematics*, 2nd ed., the binomial coefficients and
-Vandermonde's convolution); Knuth 1998 (*The Art of Computer Programming*, vol. 3, *Sorting and Searching*, 2nd ed.).
+Vandermonde's convolution); Knuth 1998 (*The Art of Computer Programming*, vol. 3, *Sorting and Searching*, 2nd ed.);
+Moses 1971 ("Algebraic simplification: a guide for the perplexed", CACM 14(8), a function a normal form does not
+expand kept as a kernel of it); Bormann and Hoffman 2020 (RFC 8949, *Concise Binary Object Representation*, section
+3, the length of a head by its argument).
 
 What was checked, and what was not:
 

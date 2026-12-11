@@ -10,6 +10,9 @@
 - Amends: ADR 0077 §8 (a named bound is resolved once, at the parse): a document may instead declare a named bound of
   a byte string or a text fixed by the build that compiles the generated tree. ADR 0077 gains an "Amended by: ADR
   0222" line in this landing.
+- Amended 2026-12-11 by ADR 0169's amendment of that date on the frame of a codec: D4's frame at the build is the
+  term of the codec's limits, each limit the build fixes an atom of it (`largest_frame_term_at_build`), and the Rust
+  constant is that term written where it is a number plus each such limit a number of times.
 - Related: ADR 0065 (codec totality), ADR 0077 §7 (the wire bound and the storage capacity), ADR 0173 (a codec's
   largest frame), ADR 0118 D2 (a bound is an expression of named limits), ADR 0097 (generated code as build output).
 - Scope: the codec model (`CodecField::max_size_at_build`, `CodecModel::build_limits`, `LengthBound::late`,
@@ -105,13 +108,14 @@ A fact proved at the ceiling holds at every value of the range, because each is 
   every capacity is checked against its bound: a capacity past the crate's value holds bytes no frame carries, which
   is waste and not a defect, so no assertion compares the two.
 - **The largest frame (ADR 0173).** `codec_size` answers a new reason, `Unbounded::AtBuild`, for such a field:
-  no number states the frame at generation. `largest_frame_bytes_at_build` states it as the build states it, the
-  frame with each such field written empty plus the constant once per field, by the one formula every frame is
-  counted by. The Rust tree writes `MAX_ENCODED_BYTES` as `14usize.saturating_add(super::limits::SCHEMA_MAX)`, and
+  no number states the frame at generation. `largest_frame_term_at_build` states it as the build states it, the term
+  of the frame (ADR 0118 D2) with each such field counted at its limit, an atom with no number at generation, by the
+  one formula every frame is counted by. The Rust tree writes the term where it is a number plus each such limit a
+  number of times, `MAX_ENCODED_BYTES` as `14usize.saturating_add(super::limits::SCHEMA_MAX)`, and
   its `encode_to_vec` reserves that many bytes only where the sum is below `u32::MAX`, growing past it otherwise.
   What needs a number (a broadcast log's slot, a length that counts the frame, a codec that holds this one) has
-  none, and is refused by name. A codec that zero-fills to a payload's offset (`sce:dma-burst-align`) states no sum
-  and is refused at its first such field.
+  none, and is refused by name. A codec that zero-fills to a payload's offset (`sce:dma-burst-align`) is refused at
+  its first such field: its term is the larger of the padding and what precedes it, which this record does not state.
 
 ### D5. A list's count, a chain's depth and the other encodings are not fixed late
 
