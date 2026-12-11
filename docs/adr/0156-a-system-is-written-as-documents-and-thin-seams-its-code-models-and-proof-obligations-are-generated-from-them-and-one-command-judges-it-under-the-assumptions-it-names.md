@@ -1971,6 +1971,19 @@ model composes (ADR 0214, the amendment of 2026-12-09, S20), so the texts are kn
   of the member `gate`"); a text two parties make of what each sends the other is a value read from
   itself, refused where the reading comes back to an event it is still reading; and the data a party sends whose
   document has no model when written with nothing given is refused by name where it would be read.
+- **A party and its sender hold the event's data by one schema.** Each party reads the data of an event by its own
+  import of the event's schema, and the value it takes is the one its sender made by the sender's. Two members that
+  hold it by different schemas are refused by name where one sends the other (`deployment::held_apart`); a child and
+  its parent are refused the same way, by the same comparison (`properties::held_apart`), where the parent sends the
+  child the event (S23) and where the child sends it `#_parent` (S24): "the child `kid` (...) sends the machine
+  `m` the event `e`, whose data the two hold by different schemas". So a field the tables read of a sender's value
+  is the field the receiver reads.
+- **A send of one value is recorded for no table.** A `<content>` that is no record carries one value (ADR 0214, D2),
+  and its event has no schema: one that has is refused that form. A `sce-static` document reads `_event.data` only
+  through the schema an import declares for the transition's event, so a read of the data of such an event is
+  refused where the document is read ("no payload is in scope"), and no model reads it. The tables are asked only of
+  what a model reads, so they keep no record of such a send; were the data of one value ever read, the send would
+  be recorded with its value whole, as a field is.
 - **A generated id stays apart from every text of the parties.** A text one party holds can come to another over a
   wire, off a journal, in a change of a group or between a session and its child, so each party's ids stay apart from
   every text a party may hold and from every answer of a party's table, and a join of a text that is no literal in
@@ -1983,8 +1996,13 @@ model composes (ADR 0214, the amendment of 2026-12-09, S20), so the texts are kn
   `texts_two_members_make_of_each_other_s_are_refused_by_why` and
   `a_sender_whose_document_has_no_model_is_refused_by_name`; in `properties/children.rs`,
   `the_parties_of_a_machine_hold_each_child_after_it_with_the_sends_between_them`; in `properties/deployment.rs`,
-  `a_member_normalises_the_texts_another_member_sends_it`, over the fixture `names_deploy.yaml`; and in
-  `properties.rs`, `a_machine_normalises_the_texts_its_child_sends_it`, over the fixture `names_parent.scxml`.
+  `a_member_normalises_the_texts_another_member_sends_it`, over the fixture `names_deploy.yaml`,
+  `a_member_normalises_the_texts_another_sends_an_instance_of_it`, over the same with the keeper an open machine,
+  `a_member_normalises_the_texts_of_the_changes_another_makes_in_its_group`, over `names_group_deploy.yaml`, and
+  `a_member_normalises_the_texts_of_the_facts_of_a_journal_it_follows`, over `names_journal_deploy.yaml`; in
+  `properties.rs`, `a_machine_normalises_the_texts_its_child_sends_it`, over the fixture `names_parent.scxml`, and
+  `a_child_and_its_parent_that_hold_an_event_by_different_schemas_are_refused`, over `names_apart.scxml`; and in
+  `document_model.rs`, `the_data_of_an_event_sent_as_one_value_is_read_by_no_expression`.
 
 ## Sources
 
