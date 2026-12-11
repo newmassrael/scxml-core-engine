@@ -18,7 +18,13 @@
 //! by the step"): every check is
 //! decided by one run however many there are and however many are broken. A
 //! check broken that a verdict shows the run of (a guarantee violated, a
-//! capacity passed) is run again alone, for the behaviour TLC gives of it.
+//! capacity passed) is run again alone, for the behaviour TLC gives of it:
+//! the graph holds no behaviour a lane could replay, since TLC reaches every
+//! step of the module of the graph through that module's one next-state
+//! action and so names none by the step of Appendix D it is, and of each
+//! state only the labels are read. The run alone ends at the first state it
+//! finds that breaks the check, so it searches the space only as far as that
+//! state (docs/adr/0115, D15, "Each progress check a search of its own").
 //!
 //! Where the graph is not read (a predicate TLC cannot evaluate, a graph
 //! written short), every check is made as a judge that has no graph makes
@@ -26,7 +32,7 @@
 //! ([`together::settle`]), and each `AG EF` over a graph of its own, so one
 //! check that cannot be evaluated leaves the others judged.
 
-use super::together::{self, Checked, Outcome, Planned};
+use super::together::{self, Outcome, Planned};
 use crate::formal::models::Over;
 use crate::formal::tlc;
 
@@ -114,7 +120,7 @@ impl Found {
 pub(crate) fn decide<'a, E>(
     checks: &[StateCheck<'a>],
     graph: impl FnOnce(&[&'a str], &[Over]) -> Result<Result<Vec<bool>, String>, E>,
-    mut invariants: impl FnMut(&[Checked<'a>]) -> Result<tlc::Answer, E>,
+    mut invariants: impl FnMut(&[&'a str]) -> Result<tlc::Answer, E>,
     mut possible: impl FnMut(&'a str) -> Result<Result<bool, String>, E>,
 ) -> Result<Vec<Found>, E> {
     if checks.is_empty() {
@@ -133,7 +139,7 @@ pub(crate) fn decide<'a, E>(
         if check.over == Over::Every {
             placed[at] = Some(plan.len());
             plan.push(Planned {
-                checked: Checked::Invariant(check.name),
+                invariant: check.name,
                 while_held: check.while_held.and_then(|held| placed[held]),
             });
         }
@@ -259,12 +265,7 @@ mod tests {
             &checks(),
             |_, _| Ok::<_, String>(Err("TLC answered 75".to_string())),
             |checks| {
-                runs.push(
-                    checks
-                        .iter()
-                        .map(|checked| checked.name().to_string())
-                        .collect(),
-                );
+                runs.push(checks.iter().map(|name| name.to_string()).collect());
                 Ok(match runs.len() {
                     1 => answer(1, tlc::SAFETY, &said::invariant_violated("Guarantee1")),
                     2 => answer(2, tlc::SAFETY, &said::invariant_violated("WithinMost")),

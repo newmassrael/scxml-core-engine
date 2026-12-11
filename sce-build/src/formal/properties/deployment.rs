@@ -995,19 +995,7 @@ impl Product {
                 LIVE_SPEC,
                 format!("INVARIANT\n    {NO_OVERFLOW}\nPROPERTY\n    {name}\n"),
             ),
-            // The product states its specification with what progress is
-            // judged with only where a guarantee is of progress.
-            Check::Together {
-                invariants,
-                properties,
-            } => (
-                if properties.is_empty() {
-                    SPEC
-                } else {
-                    LIVE_SPEC
-                },
-                together_text(NO_OVERFLOW, invariants, properties),
-            ),
+            Check::Invariants(invariants) => (SPEC, together_text(NO_OVERFLOW, invariants)),
             Check::Nothing => (
                 Spec::Possible.name(),
                 format!("INVARIANT\n    {NO_OVERFLOW}\n"),
@@ -5462,8 +5450,10 @@ mod tests {
     /// stated of a machine's first observation, a progress guarantee is
     /// written without the bound's escape or a possibility with it, a
     /// condition is guarded by a machine it does not read, the part of a
-    /// `from` is made stronger by `false`, or a run of a progress guarantee
-    /// checks the specification with no fairness.
+    /// `from` is made stronger by `false`, a run of a progress guarantee
+    /// checks the specification with no fairness, or a run of invariants
+    /// together lists a temporal property (docs/adr/0115, D15, "Each
+    /// progress check a search of its own").
     #[test]
     fn a_guarantee_of_a_deployment_is_written_in_any_form() {
         let product = write(&judged_by(
@@ -5607,22 +5597,7 @@ mod tests {
             .collect();
         assert_eq!(substituted, named, "{possible}");
         assert!(possible.contains(")!Guarantee5\n"), "{possible}");
-        let together = product.config(Check::Together {
-            invariants: &["Guarantee1"],
-            properties: &["Guarantee4"],
-        });
-        assert!(
-            together.starts_with("SPECIFICATION ProductLiveSpec\nCONSTANTS\n")
-                && together.ends_with(
-                    "INVARIANTS\n    Guarantee1\n    NoOverflow\nPROPERTIES\n    Guarantee4\n\
-                     CHECK_DEADLOCK FALSE\n"
-                ),
-            "{together}"
-        );
-        let safe = product.config(Check::Together {
-            invariants: &["Guarantee1"],
-            properties: &[],
-        });
+        let safe = product.config(Check::Invariants(&["Guarantee1"]));
         assert!(
             safe.starts_with("SPECIFICATION ProductSpec\nCONSTANTS\n")
                 && safe.ends_with(
@@ -5630,6 +5605,7 @@ mod tests {
                 ),
             "{safe}"
         );
+        assert!(!safe.contains("PROPERTIES"), "{safe}");
     }
 
     /// docs/adr/0214, D6: a progress guarantee of a product is judged with

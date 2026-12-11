@@ -742,32 +742,24 @@ impl Spec {
 pub enum Check<'a> {
     Invariant(&'a str),
     Property(&'a str),
-    /// Every invariant and every temporal property named, over the one state
-    /// graph a run explores (docs/adr/0115, D15, "One search for many
-    /// checks").
-    Together {
-        invariants: &'a [&'a str],
-        properties: &'a [&'a str],
-    },
+    /// Every invariant named, over the one state graph a run explores
+    /// (docs/adr/0115, D15, "One search for many checks"). No run lists a
+    /// temporal property beside another check: TLC names none it finds
+    /// broken, so each is a run of its own ("Each progress check a search of
+    /// its own").
+    Invariants(&'a [&'a str]),
     Nothing,
 }
 
-/// What a run that checks `invariants` and `properties` together lists:
-/// each invariant, and `overflow` beside them, what every run checks of the
-/// queues it holds (`NoOverflow`, and a copy's where the machine has
-/// children), and each property, where there is one.
-fn together_text(overflow: &str, invariants: &[&str], properties: &[&str]) -> String {
+/// What a run that checks `invariants` together lists: each invariant, and
+/// `overflow` beside them, what every run checks of the queues it holds
+/// (`NoOverflow`, and a copy's where the machine has children).
+fn together_text(overflow: &str, invariants: &[&str]) -> String {
     let mut text = String::from("INVARIANTS\n");
     for name in invariants {
         text.push_str(&format!("    {name}\n"));
     }
     text.push_str(&format!("    {overflow}\n"));
-    if !properties.is_empty() {
-        text.push_str("PROPERTIES\n");
-        for name in properties {
-            text.push_str(&format!("    {name}\n"));
-        }
-    }
     text
 }
 
@@ -1400,10 +1392,7 @@ impl PropertiesModule {
             Check::Property(name) => text.push_str(&format!(
                 "INVARIANT\n    {overflow}\nPROPERTY\n    {name}\n"
             )),
-            Check::Together {
-                invariants,
-                properties,
-            } => text.push_str(&together_text(&overflow, invariants, properties)),
+            Check::Invariants(invariants) => text.push_str(&together_text(&overflow, invariants)),
             Check::Nothing => text.push_str(&format!("INVARIANT\n    {overflow}\n")),
         }
         text.push_str("CHECK_DEADLOCK FALSE\n");
@@ -8701,14 +8690,8 @@ mod tests {
                 .collect();
             texts.push(module.carrying_module(&operators));
             texts.push((
-                "the configuration of every check together".to_string(),
-                module.config(
-                    Spec::Live,
-                    Check::Together {
-                        invariants: &operators,
-                        properties: &[MACROSTEPS_END],
-                    },
-                ),
+                "the configuration of every invariant together".to_string(),
+                module.config(Spec::Live, Check::Invariants(&operators)),
             ));
             for (name, text) in module
                 .refinement
@@ -9014,8 +8997,10 @@ mod tests {
     /// Turns red if a run is configured otherwise than over the exploration's
     /// bounds and every part of Appendix D in, if it gives a table or an
     /// operator, which the machine's module substitutes into every instance
-    /// of the semantics itself, or if a run of any kind does not check that
-    /// no queue passes its capacity.
+    /// of the semantics itself, if a run of any kind does not check that no
+    /// queue passes its capacity, or if a run of invariants together lists a
+    /// temporal property (docs/adr/0115, D15, "Each progress check a search
+    /// of its own").
     #[test]
     fn a_run_is_configured_over_the_tables_and_the_exploration() {
         let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
@@ -9096,32 +9081,25 @@ mod tests {
         );
         assert!(possible.contains(")!Guarantee4Stronger1\n"), "{possible}");
         let together = written.config(
-            Spec::Live,
-            Check::Together {
-                invariants: &["WithinMost", "Guarantee1", "Guarantee1Stronger1"],
-                properties: &[MACROSTEPS_END, "Guarantee3"],
-            },
+            Spec::Safe,
+            Check::Invariants(&["WithinMost", "Guarantee1", "Guarantee1Stronger1"]),
         );
         assert!(
-            together.starts_with("SPECIFICATION PLiveSpec\n")
+            together.starts_with("SPECIFICATION PSpec\n")
                 && together.ends_with(
                     "INVARIANTS\n    WithinMost\n    Guarantee1\n    Guarantee1Stronger1\n    \
-                     NoOverflow\nPROPERTIES\n    MacrostepsEnd\n    Guarantee3\n\
-                     CHECK_DEADLOCK FALSE\n"
+                     NoOverflow\nCHECK_DEADLOCK FALSE\n"
                 ),
             "{together}"
         );
-        let invariants = written.config(
-            Spec::Safe,
-            Check::Together {
-                invariants: &["WithinMost"],
-                properties: &[],
-            },
-        );
+        assert!(!together.contains("PROPERTIES"), "{together}");
+        let alone = written.config(Spec::Live, Check::Property(MACROSTEPS_END));
         assert!(
-            invariants
-                .ends_with("INVARIANTS\n    WithinMost\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"),
-            "{invariants}"
+            alone.starts_with("SPECIFICATION PLiveSpec\n")
+                && alone.ends_with(
+                    "INVARIANT\n    NoOverflow\nPROPERTY\n    MacrostepsEnd\nCHECK_DEADLOCK FALSE\n"
+                ),
+            "{alone}"
         );
     }
 

@@ -28,7 +28,7 @@
 use std::path::Path;
 
 use super::states::{self, Found, StateCheck};
-use super::together::{self, Checked, Outcome, Planned};
+use super::together::{self, Outcome};
 use super::{
     beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_verdict, push,
     roots_over, show_violation, stage_module, stage_modules, state_verdict, unheld, vacuous,
@@ -83,10 +83,10 @@ impl Judgement {
 /// over the product of its members with the pinned TLC, `resources` the
 /// processors and memory each run is given, and write what each is said to
 /// be. The checks are made as of one machine (docs/adr/0115, D15, "One
-/// search for many checks"): every check of the product's states over the
-/// one graph of one run, every temporal property by as few runs as TLC's
-/// answers allow, and an invariant the graph found broken alone, for the
-/// account TLC gives of the run that breaks it.
+/// search for many checks" and "Each progress check a search of its own"):
+/// every check of the product's states over the one graph of one run, each
+/// temporal property by a run of its own, and an invariant the graph found
+/// broken alone, for the account TLC gives of the run that breaks it.
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
@@ -113,7 +113,7 @@ pub fn judge(
     let questions = questions(&written);
     let checks = &questions.guarantees;
     let found_states = runner.states(&questions.states)?;
-    let found = runner.settle(&questions.properties)?;
+    let found = runner.apart(&questions.properties)?;
     let holding = runner.holding(&questions, &found_states);
     // docs/adr/0214, D6: a progress guarantee holds of the behaviours that
     // are fair as named here and no others, so the judgement says so before
@@ -147,11 +147,7 @@ pub fn judge(
                 None,
             ),
             (None, Some(place)) => (
-                runner.said(
-                    &found[place],
-                    Checked::Property(&guarantee.operator),
-                    &holding,
-                ),
+                runner.said(&found[place], &holding),
                 broken_head(&found[place], &what),
             ),
             (None, None) => {
@@ -196,12 +192,12 @@ pub fn judge(
 
 /// Where each check a judgement of a product asks is among the checks it is
 /// made by: of the states its search reaches ([`states::decide`]), or of its
-/// behaviours ([`together::settle`]).
+/// behaviours, each a run of its own ([`together::apart`]).
 struct Questions<'a> {
     /// The checks of the states.
     states: Vec<StateCheck<'a>>,
-    /// The temporal properties.
-    properties: Vec<Planned<'a>>,
+    /// The temporal properties, by the operators that state them.
+    properties: Vec<&'a str>,
     /// Among the states, that the search reached no count it may reach, one
     /// for each, in the product's order.
     counted: Vec<usize>,
@@ -329,20 +325,21 @@ impl Runner<'_> {
         }
     }
 
-    /// One run of the product checking `checks` together.
-    fn together(&self, checks: &[Checked<'_>]) -> Result<tlc::Answer, FormalError> {
-        let (invariants, properties) = together::listed(checks);
-        let _step = crate::formal::progress::step(together::step_of(checks));
-        self.run(Check::Together {
-            invariants: &invariants,
-            properties: &properties,
-        })
+    /// One run of the product's specification checking `invariants`
+    /// together.
+    fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
+        let _step = crate::formal::progress::step(together::step_of_names(invariants));
+        self.run(Check::Invariants(invariants))
     }
 
-    /// Every check of `plan` made by as few runs of the product as TLC's
-    /// answers allow ([`together::settle`]).
-    fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
-        together::settle(plan, |checks| self.together(checks))
+    /// Each of `properties` made by a run of its own of the product's
+    /// specification with what progress is judged with
+    /// ([`together::apart`]).
+    fn apart(&self, properties: &[&str]) -> Result<Vec<Outcome>, FormalError> {
+        together::apart(properties, |property| {
+            let _step = crate::formal::progress::step(together::step_alone(property));
+            self.run(Check::Property(property))
+        })
     }
 
     /// Every one of `checks` of the states the product's search reaches,
@@ -352,7 +349,7 @@ impl Runner<'_> {
         states::decide(
             checks,
             |names, over| self.graph(names, over),
-            |checks| self.together(checks),
+            |invariants| self.invariants(invariants),
             |name| Ok(self.graph(&[name], &[Over::Possible])?.map(|each| each[0])),
         )
     }
@@ -440,11 +437,12 @@ impl Runner<'_> {
         verdict
     }
 
-    /// What `found` says of `checked` ([`verdict_of`]), with the run of a
-    /// violation placed in the documents it is of ([`Runner::placed`]);
-    /// `holding` is what a run that holds is said to show.
-    fn said(&self, found: &Outcome, checked: Checked<'_>, holding: &Verdict) -> Verdict {
-        let verdict = verdict_of(found, checked, holding);
+    /// What `found` says of a temporal property ([`verdict_of`]), with the
+    /// run of a violation placed in the documents it is of
+    /// ([`Runner::placed`]); `holding` is what a run that holds is said to
+    /// show.
+    fn said(&self, found: &Outcome, holding: &Verdict) -> Verdict {
+        let verdict = verdict_of(found, holding);
         match found {
             Outcome::Broken(answer) => self.placed(verdict, &answer.output),
             Outcome::Holds | Outcome::Unanswered(_) | Outcome::Unasked => verdict,

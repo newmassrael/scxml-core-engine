@@ -72,7 +72,7 @@ use super::properties::{
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
 use states::{Found, StateCheck};
-use together::{Checked, Outcome, Planned};
+use together::{Outcome, Planned};
 
 pub mod composition;
 pub mod deployment;
@@ -638,17 +638,19 @@ pub fn judge(
 /// judgement that read the module first gives.
 ///
 /// The checks are made as docs/adr/0115, D15, "One search for many checks"
-/// says. Every check of the reachable states alone (each invariant
-/// guarantee and each part of one made stronger, each `<sce:possible>` and
-/// each part of one made stronger, each bound the search may reach) is
-/// decided over the one graph of one run ([`states::decide`]). Every
-/// temporal property is checked by as few runs as TLC's answers allow
-/// ([`together::settle`]). What a verdict shows the run of is then run alone
-/// for the behaviour TLC gives: a guarantee the graph found broken, a
-/// capacity passed, and the witness of each `<sce:possible>` that holds. A
-/// part of a temporal guarantee made stronger, which a guarantee that holds
-/// is expected to break, is run alone once its guarantee holds: TLC names no
-/// temporal property it finds broken.
+/// and "Each progress check a search of its own" say ([`search`]). Every
+/// check of the reachable states alone (each invariant guarantee and each
+/// part of one made stronger, each `<sce:possible>` and each part of one made
+/// stronger, each bound the search may reach) is decided over the one graph
+/// of one run ([`states::decide`]). Every temporal property (every
+/// macrostep ending, the machine settling again, each guarantee of progress),
+/// judged under the fairness of the live specification, is a run of its own
+/// ([`together::apart`]): TLC names none it finds broken. What a verdict shows
+/// the run of is then run alone for the behaviour TLC gives: a guarantee the
+/// graph found broken, a capacity passed, and the witness of each
+/// `<sce:possible>` that holds. A part of a temporal guarantee made stronger,
+/// which a guarantee that holds is expected to break, is run alone once its
+/// guarantee holds.
 fn judge_written(
     documents: &Documents,
     written: &PropertiesModule,
@@ -672,21 +674,16 @@ fn judge_written(
     };
 
     let questions = questions(written);
-    let states = runner.states(&questions.states)?;
-    let found = runner.settle(Spec::Live, &questions.properties)?;
+    let Searched { states, found } = search(&questions, &runner)?;
     let bounds = runner.bounds_of(&questions.bounds, &states);
     let holding = &bounds.holding;
 
-    let macrosteps = runner.said(
-        &found[questions.macrosteps],
-        Checked::Property(MACROSTEPS_END),
-        holding,
-    );
+    let macrosteps = runner.said(&found[questions.macrosteps], holding);
     (report_to.out)(&format!("{MACROSTEPS_LINE}: {macrosteps}"));
     // docs/adr/0115, D15: under the environment that waits, the machine
     // settles again, judged with the interpreter's weak fairness.
     let settles = questions.settles.map(|at| {
-        let verdict = runner.said(&found[at], Checked::Property(SETTLES_AGAIN), holding);
+        let verdict = runner.said(&found[at], holding);
         (verdict, broken_head(&found[at], SETTLES_AGAIN))
     });
     let capacities = runner.capacities(&bounds)?;
@@ -926,13 +923,13 @@ fn vacuous_by<'s, E>(
 
 /// Where each check a judgement of one machine asks is in the checks it is
 /// made by: of the states its search reaches ([`states::decide`]), or of its
-/// behaviours ([`together::settle`]).
+/// behaviours, each a run of its own ([`together::apart`]).
 #[derive(Debug)]
 struct Questions<'a> {
     /// The checks of the states.
     states: Vec<StateCheck<'a>>,
-    /// The temporal properties.
-    properties: Vec<Planned<'a>>,
+    /// The temporal properties, by the operators that state them.
+    properties: Vec<&'a str>,
     bounds: BoundChecks,
     /// That every macrostep ends, among the properties.
     macrosteps: usize,
@@ -972,10 +969,10 @@ fn questions(written: &PropertiesModule) -> Questions<'_> {
     let mut states = Vec::new();
     let bounds = BoundChecks::planned(written, &mut states);
     let mut properties = Vec::new();
-    let macrosteps = push(&mut properties, Planned::property(MACROSTEPS_END));
+    let macrosteps = push(&mut properties, MACROSTEPS_END);
     let settles = written
         .arrives_settled
-        .then(|| push(&mut properties, Planned::property(SETTLES_AGAIN)));
+        .then(|| push(&mut properties, SETTLES_AGAIN));
     let guarantees = written
         .guarantees
         .iter()
@@ -999,7 +996,7 @@ fn questions(written: &PropertiesModule) -> Questions<'_> {
 /// specification of its own, and a temporal guarantee's parts alone.
 fn guarantee_checks<'a>(
     states: &mut Vec<StateCheck<'a>>,
-    properties: &mut Vec<Planned<'a>>,
+    properties: &mut Vec<&'a str>,
     guarantee: &'a Guarantee,
 ) -> GuaranteeChecks {
     let mut checks = GuaranteeChecks::default();
@@ -1007,7 +1004,7 @@ fn guarantee_checks<'a>(
         Judged::Invariant => StateCheck::every(&guarantee.operator),
         Judged::Possible => StateCheck::possible(&guarantee.operator),
         Judged::Temporal => {
-            checks.property = Some(push(properties, Planned::property(&guarantee.operator)));
+            checks.property = Some(push(properties, guarantee.operator.as_str()));
             return checks;
         }
         // A statement of two runs is an invariant of the self-composition,
@@ -1120,8 +1117,8 @@ struct Bounds {
 
 /// Judge every guarantee in `verdicts` that held over each alteration of
 /// the machine of `documents`, whose properties are `written`: every check
-/// of an altered machine's states over its one graph, and its temporal
-/// properties together, as of the machine.
+/// of an altered machine's states over its one graph, and each of its
+/// temporal properties by a run of its own, as of the machine.
 fn judge_coverage(
     documents: &Documents,
     written: &PropertiesModule,
@@ -1195,25 +1192,20 @@ fn judge_coverage(
                 ),
                 Judged::Temporal => (
                     None,
-                    Some(push(
-                        &mut properties,
-                        Planned::property(&guarantee.operator),
-                    )),
+                    Some(push(&mut properties, guarantee.operator.as_str())),
                 ),
                 Judged::Refinement | Judged::Noninterference => (None, None),
             })
             .collect();
         let found_states = runner.states(&states)?;
-        let found = runner.settle(Spec::Live, &properties)?;
+        let found = runner.apart(&properties)?;
         let holding = runner.bounds_of(&bound_checks, &found_states).holding;
         let mut noticed_by = Vec::new();
         let mut not_judged = None;
         for (place, guarantee) in held.iter().enumerate() {
             let verdict = match own[place] {
                 (Some(at), _) => state_verdict(&found_states[at], guarantee.judged, &holding),
-                (None, Some(at)) => {
-                    verdict_of(&found[at], Checked::Property(&guarantee.operator), &holding)
-                }
+                (None, Some(at)) => verdict_of(&found[at], &holding),
                 (None, None) => {
                     runner
                         .alone(guarantee.judged, &guarantee.operator, &holding, false)?
@@ -1356,13 +1348,14 @@ fn unanswered(found: &Outcome, what: &str) -> String {
     }
 }
 
-/// What `found` says of `checked`, as [`classify`] reads a run of it alone;
-/// `holding` is what a run that holds is said to show.
-fn verdict_of(found: &Outcome, checked: Checked<'_>, holding: &Verdict) -> Verdict {
+/// What `found` says of a temporal property, as [`classify`] reads the run
+/// made of it alone ([`together::apart`]); `holding` is what a run that
+/// holds is said to show.
+fn verdict_of(found: &Outcome, holding: &Verdict) -> Verdict {
     match found {
         Outcome::Holds => holding.clone(),
         Outcome::Broken(answer) | Outcome::Unanswered(answer) => {
-            classify(answer, checked.broken_by(), holding)
+            classify(answer, tlc::LIVENESS, holding)
         }
         Outcome::Unasked => Verdict::NotJudged {
             why: UNASKED.to_string(),
@@ -1380,22 +1373,72 @@ fn broken_head(found: &Outcome, what: &str) -> Option<String> {
     }
 }
 
-impl Runner<'_> {
-    /// Every one of `checks` of the states the search reaches, over the one
-    /// graph of a run whose states carry each ([`states::decide`]).
-    fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
-        states::decide(
-            checks,
-            |names, over| self.graph(names, over),
-            |checks| self.together(Spec::Safe, checks),
-            |name| Ok(self.graph(&[name], &[Over::Possible])?.map(|each| each[0])),
-        )
-    }
-
+/// The runs of TLC a judgement of one machine makes, by what each decides:
+/// [`Runner`] makes them, over the modules it staged, and a test of the
+/// plan of a judgement ([`search`]) counts them.
+trait Searches {
     /// What `over` asks of each of `predicates`, decided over the one graph
     /// of the module that carries them all, in order; or why the graph was
-    /// not read. It is never made where the machine's model writes a literal
-    /// TLC cannot hold, refused as a run of the properties module is
+    /// not read.
+    fn graph(
+        &self,
+        predicates: &[&str],
+        over: &[Over],
+    ) -> Result<Result<Vec<bool>, String>, FormalError>;
+
+    /// One run of the safe specification checking `invariants` together.
+    fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError>;
+
+    /// One run of the live specification checking the temporal property
+    /// `property` alone.
+    fn property(&self, property: &str) -> Result<tlc::Answer, FormalError>;
+}
+
+/// What the searches of one judgement found: each check of the states, in
+/// the order of [`Questions::states`], and each temporal property, in the
+/// order of [`Questions::properties`].
+struct Searched {
+    states: Vec<Found>,
+    found: Vec<Outcome>,
+}
+
+/// Every check of `questions` made by `searches` (docs/adr/0115, D15, "One
+/// search for many checks" and "Each progress check a search of its own"):
+/// every check of the states over the one graph of one run, which no check
+/// broken ends ([`states_by`]), and each temporal property by a run of its
+/// own ([`together::apart`]). A temporal property broken answers itself
+/// alone: no check of the states is searched again for it, and no other
+/// property's run is left out or made with it.
+fn search(questions: &Questions<'_>, searches: &impl Searches) -> Result<Searched, FormalError> {
+    let states = states_by(&questions.states, searches)?;
+    let found = together::apart(&questions.properties, |property| {
+        searches.property(property)
+    })?;
+    Ok(Searched { states, found })
+}
+
+/// Every one of `checks` of the states the search reaches, over the one
+/// graph of a run whose states carry each, made by `searches`; where that
+/// graph is not read, by the runs of a judge with none ([`states::decide`]).
+fn states_by(
+    checks: &[StateCheck<'_>],
+    searches: &impl Searches,
+) -> Result<Vec<Found>, FormalError> {
+    states::decide(
+        checks,
+        |names, over| searches.graph(names, over),
+        |invariants| searches.invariants(invariants),
+        |name| {
+            Ok(searches
+                .graph(&[name], &[Over::Possible])?
+                .map(|each| each[0]))
+        },
+    )
+}
+
+impl Searches for Runner<'_> {
+    /// It is never made where the machine's model writes a literal TLC
+    /// cannot hold, refused as a run of the properties module is
     /// ([`beyond_tlc`]).
     fn graph(
         &self,
@@ -1417,29 +1460,40 @@ impl Runner<'_> {
         )
     }
 
-    /// One run of `spec` checking `checks` together.
-    fn together(&self, spec: Spec, checks: &[Checked<'_>]) -> Result<tlc::Answer, FormalError> {
-        let (invariants, properties) = together::listed(checks);
-        let _step = super::progress::step(together::step_of(checks));
-        self.run(
-            spec,
-            Check::Together {
-                invariants: &invariants,
-                properties: &properties,
-            },
-        )
+    fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
+        let _step = super::progress::step(together::step_of_names(invariants));
+        self.run(Spec::Safe, Check::Invariants(invariants))
     }
 
-    /// Every check of `plan` made under `spec` by as few runs as TLC's
-    /// answers allow ([`together::settle`]).
-    fn settle(&self, spec: Spec, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
-        together::settle(plan, |checks| self.together(spec, checks))
+    fn property(&self, property: &str) -> Result<tlc::Answer, FormalError> {
+        let _step = super::progress::step(together::step_alone(property));
+        self.run(Spec::Live, Check::Property(property))
+    }
+}
+
+impl Runner<'_> {
+    /// Every one of `checks` of the states the search reaches, over the one
+    /// graph of a run whose states carry each ([`states_by`]).
+    fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
+        states_by(checks, self)
     }
 
-    /// What `found` says of `checked`, with the scenario of a violation
-    /// ([`verdict_of`], [`with_scenario`]).
-    fn said(&self, found: &Outcome, checked: Checked<'_>, holding: &Verdict) -> Verdict {
-        let verdict = verdict_of(found, checked, holding);
+    /// Every invariant of `plan` made by as few runs of the safe
+    /// specification as TLC's answers allow ([`together::settle`]).
+    fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
+        together::settle(plan, |invariants| self.invariants(invariants))
+    }
+
+    /// Each of `properties` made by a run of the live specification of its
+    /// own ([`together::apart`]).
+    fn apart(&self, properties: &[&str]) -> Result<Vec<Outcome>, FormalError> {
+        together::apart(properties, |property| self.property(property))
+    }
+
+    /// What `found` says of a temporal property, with the scenario of a
+    /// violation ([`verdict_of`], [`with_scenario`]).
+    fn said(&self, found: &Outcome, holding: &Verdict) -> Verdict {
+        let verdict = verdict_of(found, holding);
         match found {
             Outcome::Broken(answer) => self.read_scenario(verdict, &answer.output),
             Outcome::Holds | Outcome::Unanswered(_) | Outcome::Unasked => verdict,
@@ -1473,9 +1527,8 @@ impl Runner<'_> {
             return Ok((state_verdict(&states[at], guarantee.judged, holding), None));
         }
         if let Some(at) = checks.property {
-            let checked = Checked::Property(&guarantee.operator);
             return Ok((
-                self.said(&found[at], checked, holding),
+                self.said(&found[at], holding),
                 broken_head(&found[at], &what),
             ));
         }
@@ -1505,7 +1558,7 @@ impl Runner<'_> {
                 _ => None,
             })
             .collect();
-        let found = self.settle(Spec::Safe, &plan)?;
+        let found = self.settle(&plan)?;
         Ok(placed
             .into_iter()
             .map(|place| place.map(|at| self.witness_of(&found[at])))
@@ -2061,6 +2114,7 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 mod tests {
     use super::*;
     use crate::formal::tlc::said;
+    use std::cell::RefCell;
 
     /// docs/adr/0156, D17: the judge's digest a verdict is recorded with is
     /// of the pinned Apalache, whose standard modules every run reads beside
@@ -3135,42 +3189,109 @@ mod tests {
         turnstile_of("turnstile_properties.scxml")
     }
 
-    /// The turnstile's properties `properties` read with its exploration, and
-    /// the module written of them.
-    fn turnstile_of(properties: &str) -> PropertiesModule {
+    /// The turnstile's properties `properties` read with its exploration.
+    fn turnstile_documents(properties: &str) -> Documents {
         let fixture = |name: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/formal_properties")
                 .join(name)
         };
-        let documents = crate::formal::properties::read(
+        crate::formal::properties::read(
             &fixture(properties),
             &fixture("turnstile_exploration.scxml"),
             crate::formal::document_model::Reading::default(),
         )
-        .expect("the turnstile's documents");
-        crate::formal::properties::write(&documents).expect("a module")
+        .expect("the turnstile's documents")
     }
 
-    /// A run of TLC that breaks the first invariant among `checks` that
-    /// `broken` names, as TLC names it; else, where `broken` names one of its
-    /// temporal properties, one that breaks a property it does not name;
-    /// else one that holds.
-    fn tlc_breaking(broken: &[&str], run: usize, checks: &[Checked<'_>]) -> tlc::Answer {
-        let named = |checked: &Checked<'_>| broken.contains(&checked.name());
-        let (status, output) = match checks
-            .iter()
-            .find(|checked| matches!(checked, Checked::Invariant(_)) && named(checked))
-        {
-            Some(invariant) => (tlc::SAFETY, said::invariant_violated(invariant.name())),
-            None if checks.iter().any(named) => (tlc::LIVENESS, said::temporal_violated()),
-            None => (tlc::HOLDS, said::held(9, 7)),
-        };
-        tlc::Answer {
-            run,
-            status,
-            output,
-            graph: None,
+    /// The turnstile's properties `properties` read with its exploration, and
+    /// the module written of them.
+    fn turnstile_of(properties: &str) -> PropertiesModule {
+        crate::formal::properties::write(&turnstile_documents(properties)).expect("a module")
+    }
+
+    /// The searches of a judgement of a machine in which each check that
+    /// `broken` names fails as it is asked and every other holds, each kept
+    /// by what it asked, in the order they were made: the graph decides each
+    /// check of the states it is given, a run of invariants breaks the first
+    /// of them `broken` names, as TLC names it, and a run of a temporal
+    /// property breaks it where `broken` names it, as TLC breaks one,
+    /// naming none.
+    struct Breaking<'b> {
+        broken: &'b [&'b str],
+        /// Each search made, as `graph: `, `invariants: ` or `property: `
+        /// and the names it was given.
+        made: RefCell<Vec<String>>,
+    }
+
+    impl<'b> Breaking<'b> {
+        fn new(broken: &'b [&'b str]) -> Self {
+            Self {
+                broken,
+                made: RefCell::new(Vec::new()),
+            }
+        }
+
+        /// Keep `search` as made, and give the number of the run it is.
+        fn keep(&self, search: String) -> usize {
+            let mut made = self.made.borrow_mut();
+            made.push(search);
+            made.len()
+        }
+
+        /// What each search of the kind `kind` began with was given, in the
+        /// order they were made.
+        fn of(&self, kind: &str) -> Vec<String> {
+            self.made
+                .borrow()
+                .iter()
+                .filter_map(|made| made.strip_prefix(kind))
+                .map(str::to_string)
+                .collect()
+        }
+    }
+
+    impl Searches for Breaking<'_> {
+        fn graph(
+            &self,
+            predicates: &[&str],
+            _: &[Over],
+        ) -> Result<Result<Vec<bool>, String>, FormalError> {
+            self.keep(format!("graph: {}", predicates.join(", ")));
+            Ok(Ok(graph_breaking(self.broken, predicates)))
+        }
+
+        fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
+            let run = self.keep(format!("invariants: {}", invariants.join(", ")));
+            let (status, output) = match invariants
+                .iter()
+                .copied()
+                .find(|name| self.broken.contains(name))
+            {
+                Some(name) => (tlc::SAFETY, said::invariant_violated(name)),
+                None => (tlc::HOLDS, said::held(9, 7)),
+            };
+            Ok(tlc::Answer {
+                run,
+                status,
+                output,
+                graph: None,
+            })
+        }
+
+        fn property(&self, property: &str) -> Result<tlc::Answer, FormalError> {
+            let run = self.keep(format!("property: {property}"));
+            let (status, output) = if self.broken.contains(&property) {
+                (tlc::LIVENESS, said::temporal_violated())
+            } else {
+                (tlc::HOLDS, said::held(9, 7))
+            };
+            Ok(tlc::Answer {
+                run,
+                status,
+                output,
+                graph: None,
+            })
         }
     }
 
@@ -3205,15 +3326,16 @@ mod tests {
         (parts, owns)
     }
 
-    /// docs/adr/0115, D15, "One search for many checks": a document of
-    /// several guarantees, none of which is violated, is judged by one run
-    /// of its states and one of its behaviours, though every part of a
-    /// guarantee made stronger breaks, as in a document none of whose
-    /// guarantees is vacuous, and the search reaches its bound. Turns red if
-    /// the checks leave out the bound, a guarantee's own check or one of its
-    /// parts made stronger, if a check of the states is not asked as its
-    /// form asks, if a check of the states broken is run again, or if the
-    /// temporal properties that hold are checked by more than one run.
+    /// docs/adr/0115, D15, "One search for many checks" and "Each progress
+    /// check a search of its own": a document of several guarantees, none of
+    /// which is violated, is judged by one run of its states and one run of
+    /// each temporal property, though every part of a guarantee made
+    /// stronger breaks, as in a document none of whose guarantees is vacuous,
+    /// and the search reaches its bound. Turns red if the checks leave out
+    /// the bound, a guarantee's own check or one of its parts made stronger,
+    /// if a check of the states is not asked as its form asks, if a check of
+    /// the states broken is run again, or if a temporal property is checked
+    /// by another run than one of its own.
     #[test]
     fn a_document_whose_parts_made_stronger_break_is_one_run_of_its_states() {
         let written = turnstile();
@@ -3261,49 +3383,98 @@ mod tests {
         asked.sort_unstable();
         expected.sort_unstable();
         assert_eq!(asked, expected);
-        let checked: Vec<&str> = questions
-            .properties
-            .iter()
-            .map(|planned| planned.checked.name())
-            .collect();
-        assert_eq!(checked, properties);
+        assert_eq!(questions.properties, properties);
 
         let mut broken = parts.clone();
         broken.push(WITHIN_MOST);
-        let mut graphs = 0;
-        let states = states::decide(
-            &questions.states,
-            |names, _| {
-                graphs += 1;
-                Ok::<_, std::convert::Infallible>(Ok(graph_breaking(&broken, names)))
-            },
-            |checks| panic!("a check of the states was run again: {checks:?}"),
-            |name| panic!("a possibility was decided apart: {name}"),
-        )
-        .expect("decided");
-        assert_eq!(graphs, 1);
+        let searches = Breaking::new(&broken);
+        let Searched { states, found } = search(&questions, &searches).expect("searched");
+        assert_eq!(searches.of("graph: ").len(), 1, "{:?}", searches.made);
+        assert_eq!(searches.of("invariants: "), Vec::<String>::new());
+        assert_eq!(searches.of("property: "), properties);
         for checks in &questions.guarantees {
             if let Some(at) = checks.state {
                 assert!(states[at].holds(), "{}", questions.states[at].name);
             }
         }
-        let mut runs = 0;
-        let found = together::settle(&questions.properties, |checks| {
-            runs += 1;
-            Ok::<_, std::convert::Infallible>(tlc_breaking(&broken, runs, checks))
-        })
-        .expect("every run answers");
-        assert_eq!(runs, 1);
         assert!(found.iter().all(Outcome::holds), "{found:?}");
     }
 
+    /// docs/adr/0115, D15, "Each progress check a search of its own": a
+    /// document one of whose guarantees of progress is violated, as a
+    /// consumer's leads-to was, has every check of its states decided over
+    /// the one graph of one run, and each temporal property, every
+    /// macrostep ending among them, by one run of its own: the violation is
+    /// that property's answer alone, and no check of the states is searched
+    /// again for it, by a graph or by a run of invariants. So too where the
+    /// property violated is the first asked, every macrostep ending. Turns
+    /// red if the temporal properties are checked by a run of several, which
+    /// TLC ends at the violation without naming it, if a run is left out
+    /// after the one that breaks its property, if a check of the states is
+    /// searched again, or if a guarantee decided over the states is said
+    /// otherwise than the one graph found it.
+    #[test]
+    fn a_violated_progress_guarantee_leaves_the_checks_of_the_states_to_the_one_graph() {
+        let written = turnstile();
+        let questions = questions(&written);
+        let leads_to = written
+            .guarantees
+            .iter()
+            .find(|guarantee| guarantee.form == "leads-to")
+            .expect("the turnstile's leads-to");
+        let holding = Verdict::HoldsOfTheWholeSpace;
+        let checked: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
+        for violated in [leads_to.operator.as_str(), MACROSTEPS_END] {
+            let broken = [violated];
+            let searches = Breaking::new(&broken);
+            let Searched { states, found } = search(&questions, &searches).expect("searched");
+            assert_eq!(searches.of("graph: "), [checked.join(", ")], "{violated}");
+            assert_eq!(
+                searches.of("invariants: "),
+                Vec::<String>::new(),
+                "{violated}"
+            );
+            assert_eq!(
+                searches.of("property: "),
+                questions.properties,
+                "{violated}"
+            );
+            assert_eq!(
+                searches.made.borrow().len(),
+                1 + questions.properties.len(),
+                "{violated}: {:?}",
+                searches.made
+            );
+            for (property, outcome) in questions.properties.iter().zip(&found) {
+                if *property == violated {
+                    assert!(
+                        matches!(outcome, Outcome::Broken(answer) if answer.status == tlc::LIVENESS),
+                        "{property}: {outcome:?}"
+                    );
+                } else {
+                    assert!(outcome.holds(), "{property}: {outcome:?}");
+                }
+            }
+            for (guarantee, checks) in written.guarantees.iter().zip(&questions.guarantees) {
+                if let Some(at) = checks.state {
+                    assert_eq!(
+                        state_verdict(&states[at], guarantee.judged, &holding),
+                        holding,
+                        "{violated}: {}",
+                        guarantee.req
+                    );
+                }
+            }
+        }
+    }
+
     /// docs/adr/0115, D15, "Vacuity": each guarantee decided over the one
-    /// graph of the states, or checked with the other temporal properties, is
-    /// said what a judge that ran each check alone said of it, in each of the
-    /// ways its checks can be broken. Turns red if a part made stronger is
-    /// read as holding where it is broken, or as broken where it holds, if
-    /// the parts are not read in their order, or if a guarantee broken is not
-    /// said violated.
+    /// graph of the states, or by the run of its own of a temporal property,
+    /// is said what a judge that ran each check alone said of it, in each of
+    /// the ways its checks can be broken. Turns red if a part made stronger
+    /// is read as holding where it is broken, or as broken where it holds, if
+    /// the parts are not read in their order, if a guarantee broken is not
+    /// said violated, or if a check of the states is run again.
     #[test]
     fn a_guarantee_decided_over_the_states_is_said_what_it_was_alone() {
         let written = turnstile();
@@ -3359,26 +3530,18 @@ mod tests {
                 })
                 .collect();
 
-            let states = states::decide(
-                &questions.states,
-                |names, _| Ok::<_, std::convert::Infallible>(Ok(graph_breaking(broken, names))),
-                |checks| panic!("a check of the states was run again: {checks:?}"),
-                |name| panic!("a possibility was decided apart: {name}"),
-            )
-            .expect("decided");
-            let mut runs = 0;
-            let found = together::settle(&questions.properties, |checks| {
-                runs += 1;
-                Ok::<_, std::convert::Infallible>(tlc_breaking(broken, runs, checks))
-            })
-            .expect("every run answers");
+            let searches = Breaking::new(broken);
+            let Searched { states, found } = search(&questions, &searches).expect("searched");
+            assert_eq!(
+                searches.of("invariants: "),
+                Vec::<String>::new(),
+                "broken: {broken:?}"
+            );
             let mut decided = Vec::new();
             for (guarantee, checks) in written.guarantees.iter().zip(&questions.guarantees) {
                 let verdict = match (checks.state, checks.property) {
                     (Some(at), _) => state_verdict(&states[at], guarantee.judged, &holding),
-                    (None, Some(at)) => {
-                        verdict_of(&found[at], Checked::Property(&guarantee.operator), &holding)
-                    }
+                    (None, Some(at)) => verdict_of(&found[at], &holding),
                     (None, None) => continue,
                 };
                 let verdict = match guarantee.judged {
