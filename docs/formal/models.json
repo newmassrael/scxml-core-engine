@@ -554,6 +554,399 @@
             }
           ]
         }
+      ],
+      "theorems": [
+        {
+          "module": "EventJournalProof",
+          "spec": {
+            "name": "Spec",
+            "init": "Init",
+            "next": "Next",
+            "vars": "vars"
+          },
+          "invariant": {
+            "name": "FollowerInductive",
+            "parts": [
+              "FollowedOnce",
+              "NoneWaiting",
+              "PositionsBelowNext",
+              "PositionsOnce",
+              "OpenFenced",
+              "OneOpenPerHolder",
+              "EntriesWritten",
+              "AppendOnce",
+              "CursorBelowNext",
+              "CursorBelowOpen",
+              "AppliedByCursor",
+              "AppliedOnlyLogged",
+              "AskedBelow",
+              {
+                "name": "FenceAbove",
+                "over": {
+                  "name": "j",
+                  "set": "Sess"
+                }
+              },
+              {
+                "name": "OneHolder",
+                "over": {
+                  "name": "j",
+                  "set": "Sess"
+                }
+              },
+              {
+                "name": "HolderHasState",
+                "over": {
+                  "name": "j",
+                  "set": "Sess"
+                }
+              }
+            ]
+          },
+          "type_invariant": {
+            "name": "JournalTypeOK",
+            "parts": [
+              "FenceTyped",
+              "HoldTyped",
+              "MemTyped",
+              "StTyped",
+              "LogTyped",
+              "OpenTyped",
+              "NextposTyped",
+              "ClockTyped",
+              "PendTyped",
+              "CursorTyped",
+              "AppliedTyped",
+              "StagedTyped",
+              "AskedTyped",
+              "CrashesTyped"
+            ]
+          },
+          "actions": [
+            {
+              "name": "Take",
+              "params": [
+                {
+                  "name": "p",
+                  "set": "Procs"
+                },
+                {
+                  "name": "s",
+                  "set": "Sess"
+                }
+              ]
+            },
+            {
+              "name": "Begin",
+              "params": [
+                {
+                  "name": "p",
+                  "set": "Procs"
+                },
+                {
+                  "name": "s",
+                  "set": "Sess"
+                }
+              ]
+            },
+            {
+              "name": "Tick",
+              "params": [
+                {
+                  "name": "p",
+                  "set": "Procs"
+                }
+              ]
+            },
+            {
+              "name": "Crash",
+              "params": [
+                {
+                  "name": "p",
+                  "set": "Procs"
+                }
+              ]
+            },
+            {
+              "name": "Commit",
+              "params": [
+                {
+                  "name": "t",
+                  "set": "open"
+                }
+              ]
+            },
+            {
+              "name": "AppendPending",
+              "params": [
+                {
+                  "name": "e",
+                  "set": "pend"
+                }
+              ]
+            },
+            {
+              "name": "Follow"
+            },
+            {
+              "name": "KeepCursor"
+            },
+            {
+              "name": "Ask",
+              "params": [
+                {
+                  "name": "r",
+                  "set": "1..MaxPos"
+                }
+              ]
+            }
+          ],
+          "assumptions": {
+            "module": "EventJournalAssumptions",
+            "facts": [
+              "JournalAssumptions"
+            ]
+          },
+          "lemmas": [
+            "EventJournalLemmas"
+          ],
+          "implies": [
+            "NonePassed",
+            "FollowedOnce"
+          ],
+          "hints": {
+            "init": {
+              "facts": [
+                "MaxPosNat"
+              ]
+            },
+            "stuttering": {
+              "facts": [
+                "AskedKeptWhileLogIs"
+              ]
+            },
+            "actions": {
+              "Take": {
+                "defs": [
+                  "EntryRecords",
+                  "Transactions"
+                ],
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "AskedKeptWhileLogIs"
+                    ]
+                  },
+                  "OneHolder": {
+                    "defs": [
+                      "FenceAbove"
+                    ]
+                  },
+                  "HolderHasState": {
+                    "defs": [
+                      "FenceAbove"
+                    ]
+                  }
+                }
+              },
+              "Begin": {
+                "facts": [
+                  "MaxPosNat"
+                ],
+                "defs": [
+                  "EntryRecords",
+                  "Transactions"
+                ],
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "AskedKeptWhileLogIs"
+                    ]
+                  },
+                  "PositionsOnce": {
+                    "defs": [
+                      "PositionsBelowNext"
+                    ]
+                  },
+                  "OpenFenced": {
+                    "defs": [
+                      "FenceAbove",
+                      "HolderHasState"
+                    ]
+                  },
+                  "CursorBelowOpen": {
+                    "defs": [
+                      "CursorBelowNext"
+                    ]
+                  }
+                }
+              },
+              "Tick": {
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "AskedKeptWhileLogIs"
+                    ]
+                  }
+                }
+              },
+              "Crash": {
+                "defs": [
+                  "EntryRecords",
+                  "Transactions"
+                ],
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "AskedKeptWhileLogIs"
+                    ]
+                  }
+                }
+              },
+              "Commit": {
+                "defs": [
+                  "Entry",
+                  "EntryRecords",
+                  "Transactions"
+                ],
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "CommitKeepsAsked"
+                    ]
+                  },
+                  "OpenFenced": {
+                    "defs": [
+                      "OneOpenPerHolder",
+                      "OneHolder"
+                    ]
+                  },
+                  "EntriesWritten": {
+                    "defs": [
+                      "OpenFenced"
+                    ]
+                  },
+                  "AppendOnce": {
+                    "defs": [
+                      "EntriesWritten",
+                      "OpenFenced"
+                    ]
+                  },
+                  "AppliedByCursor": {
+                    "facts": [
+                      "CommitKeepsApplied"
+                    ]
+                  },
+                  "HolderHasState": {
+                    "defs": [
+                      "OpenFenced",
+                      "OneHolder"
+                    ]
+                  }
+                }
+              },
+              "AppendPending": {
+                "defs": [
+                  "NoneWaiting"
+                ]
+              },
+              "Follow": {
+                "facts": [
+                  "MaxPosNat"
+                ],
+                "defs": [
+                  "EntryRecords",
+                  "Transactions"
+                ],
+                "parts": {
+                  "AppliedTyped": {
+                    "facts": [
+                      "FirstFacts"
+                    ],
+                    "defs": [
+                      "Readable",
+                      "FollowedOnce"
+                    ]
+                  },
+                  "CursorTyped": {
+                    "facts": [
+                      "FirstFacts"
+                    ],
+                    "defs": [
+                      "Readable"
+                    ]
+                  },
+                  "AskedTyped": {
+                    "facts": [
+                      "AskedKeptWhileLogIs"
+                    ]
+                  },
+                  "FollowedOnce": {
+                    "facts": [
+                      "FirstFacts"
+                    ],
+                    "defs": [
+                      "Readable",
+                      "AppliedByCursor"
+                    ]
+                  },
+                  "CursorBelowNext": {
+                    "facts": [
+                      "FirstFacts"
+                    ],
+                    "defs": [
+                      "Readable",
+                      "PositionsBelowNext"
+                    ]
+                  },
+                  "CursorBelowOpen": {
+                    "facts": [
+                      "FirstFacts",
+                      "LimitFacts"
+                    ],
+                    "defs": [
+                      "Readable"
+                    ]
+                  },
+                  "AppliedByCursor": {
+                    "facts": [
+                      "FollowKeepsApplied"
+                    ]
+                  },
+                  "AppliedOnlyLogged": {
+                    "facts": [
+                      "FirstFacts"
+                    ],
+                    "defs": [
+                      "Readable"
+                    ]
+                  }
+                }
+              },
+              "KeepCursor": {
+                "defs": [
+                  "NoneWaiting"
+                ]
+              },
+              "Ask": {
+                "parts": {
+                  "AskedTyped": {
+                    "facts": [
+                      "AsOfKeptWhileLogIs"
+                    ]
+                  },
+                  "AskedBelow": {
+                    "facts": [
+                      "LimitFacts"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "without": "CursorBelowOpen",
+          "obligations": 0
+        }
       ]
     },
     {

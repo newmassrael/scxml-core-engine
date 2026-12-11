@@ -267,6 +267,10 @@ Refines == Service!Spec
 \* and the follower keeps its cursor with what it did, so it has done each entry at or below its
 \* cursor once and none above. An answer as of a position is below the horizon too, so it is the
 \* journal as of that position for ever (Stable), the one value its type gives it below.
+\*
+\* For every size: the theorem EventJournalProof of models.json, proved by TLAPS on the skeleton the
+\* judge generates (docs/adr/0179), with all the parts of the protocol in (EventJournalAssumptions)
+\* and the lemmas of EventJournalLemmas.
 
 EntryRecords == [pos : 1..MaxPos, s : Sess, n : 1..MaxInput, at : 1..2]
 Transactions == [p : Procs, s : Sess, n : 1..MaxInput, pos : 1..MaxPos, f : 1..2, at : 1..2]

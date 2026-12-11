@@ -12,7 +12,7 @@ this file says what is here and how to read it.
 | 2. Protocol refinement | `Refines` in `OpenInstances.tla`, `EventJournal.tla`, `Principals.tla`, `BrowserNode.tla`, `EngineInbox.tla`, `OrderingBuffer.tla`, `DurableReceipt.tla`, `Subscriptions.tla`, `StoreQueue.tla`, `CausalLayer.tla` and `CheckpointWrite.tla` | yes, for ten protocols and the composition of two |
 | Bounded exploration | every `.cfg`: one size, one part taken out or none | yes |
 | Progress and what stays possible (D9) | `progress` and `possible` of `models.json` | yes |
-| 3. Theorem for every size (D3) | `inductive` of `models.json`: an inductive invariant per theorem, judged by Apalache at a configuration's parameters | for every length, at fixed sizes, for three theorems; for every size, none (below) |
+| 3. Theorem for every size (D3) | `inductive` of `models.json`: an inductive invariant per theorem, judged by Apalache at a configuration's parameters; `theorems` of `models.json`: an invariant proved by TLAPS for every size (ADR 0179) | for every length, at fixed sizes, for three theorems; for every size, one, by TLAPS (below) |
 | 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, and `Door.tla`, a chart that calls a seam (`sce-build/tests/fixtures/formal_seam_call`), written by `sce-codegen model`, each with its flat module (`W3CTest388Flat.tla`, ...), Appendix D evaluated over its tables, written by `sce-codegen model --flat`, the assumptions module the flat module extends (`W3CTest388Assumptions.tla`, ...), written by `sce-codegen model --assumptions`, and each W3C document's timed module (`W3CTest388Timed.tla`, ...), the module with a clock, written by `sce-codegen model --timed` | the semantics, the generator for the constructs these four use, and their models |
 | 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered; and a run of `documents/observed_calls.scxml` as its host sees it (`observed/`, ADR 0190), the calls it made and the event it was given, which a behaviour of `ObservedCalls` must make, an altered run per kind of observation, and a run in an order no behaviour gives, refused at its first observation; and a run of the scenario of each of three `sce-static` fixtures (`static_overflow`, `static_wrapping_counter`, `static_host_call`) by the same seven lanes, each step's variables and calls of its host with it (ADR 0156, D17), an altered run per kind of step that gives a variable, a call or a row fired a value a lane could have got wrong, and the Rust run of `static_overflow` declared once more without `AdditionChecked`, refused at its second `up`; and two runs of the door of host handles of `tests/forge/conformance/link_events/link_events_subscribers.scxml` by the Rust lane (`doors`, ADR 0111 D3), each step of its tables an action of `HostHandle`: one whose host ends each handle by saying so, a behaviour of `HostHandle.cfg` holding its invariants at every step, `NoRunAfterDeliveryEnded` among them, and one whose host drops a session's handle, a behaviour without the assumption `HostEndsExplicitly` and refused at the drop under it | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three W3C documents and three `sce-static` fixtures |
 | 4q. Quantity (ADR 0119) | `quantities.json`: `W3CTest403c.jani`, the second encoding of `W3CTest403c.tla`, a JANI model Storm reads, written by `sce-codegen model --jani` from the same tables; its graph held to TLC's and the recorded runs of the module replayed over it (D4.1, D4.2) | the model and its two checks, for one document; no distribution and no property yet (D3) |
@@ -690,16 +690,20 @@ What each says, and what is **bounded**:
   argument is found even where no reachable state shows it, and a change to the protocol that keeps the theorem but
   breaks its reason is seen. The step's cost follows the size of one state and not the count of reachable ones, so a
   size TLC cannot explore is checked by naming a larger configuration in the invariant's runs.
-- **None is proved for every size.** That is TLAPS's (D3), which is not a dependency: the owner approves it per theorem
+- **One is proved for every size, the follower's.** That is TLAPS's (D3), which the owner approves per theorem
   (ADR 0115, Questions decided at acceptance, 1). Decided per theorem, with the reason:
   - *At most once*: **not worth its upkeep.** The model has seventeen actions over sets of records, with a cardinality
     bound and a choice of the least number waited on, and it moves with ADR 0113's steps 4 and 5; each move would prove
     again obligations whose number grows with the actions. The argument is per request of one instance (one name, and
     what ran is kept), so a larger size costs Apalache time and no upkeep.
-  - *A follower misses nothing*: **worth its upkeep, and the first to prove when TLAPS is approved.** It is what every
-    follower of every deployment relies on, its argument is linear arithmetic over positions and one holder of a fence
-    per session, which TLAPS's SMT back ends discharge, and the protocol of ADR 0114 has landed. Until then it is held at
-    the size named.
+  - *A follower misses nothing*: **worth its upkeep, and proved.** It is what every follower of every deployment
+    relies on, its argument is linear arithmetic over positions and one holder of a fence per session, which TLAPS's
+    SMT back ends discharge, and the protocol of ADR 0114 has landed. The theorem `EventJournalProof` of `models.json`
+    (ADR 0179) proves `FollowerInductive` for every size, its parts named in `EventJournal.tla`: the type invariant
+    `JournalTypeOK` by a fact of each variable and the lease by three facts of a session, each a cell of its own (ADR
+    0221, D1 and D2), with every part of the protocol in (`EventJournalAssumptions.tla`, the one module that assumes
+    anything) and the lemmas of `EventJournalLemmas.tla`, each of which assumes the facts of type it reads by their
+    names; its run without `CursorBelowOpen` must leave the commit's step unproved.
   - *The inbox's order, once and no loss*: **not worth its upkeep.** The tree is two sessions by construction, and the
     sizes are the inputs and own events, which the argument treats one at a time (what a session linearized is its
     queue, then its inbox); a proof over sequences for every count costs more upkeep than Apalache at a larger count.
@@ -931,7 +935,7 @@ runs (`formal/declaration`, docs/adr/0221).
 whose theorem has parts over a set, a type invariant by its parts and a budget), whose runs the formal-models gate
 judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves the theorems with the pinned TLAPS and
 reads every printed skeleton with SANY, the tests of `sce-build/tests/formal_judge.rs` that need TLAPS, run by name.
-No theorem of docs/formal is declared yet.
+`docs/formal/models.json` declares one theorem, the follower's (`EventJournalProof`, above).
 
 A theorem may rest on a Houdini record in place of stating its parts (ADR 0179, "Amended 2026-12-06"): its `invariant`
 names the configuration of one of its model's Houdini entries (`"houdini"`), and its `type_invariant` is declared by its
