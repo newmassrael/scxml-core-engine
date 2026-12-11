@@ -67,7 +67,7 @@ Utf16(x) ==
     LET \* @type: (Seq(Int), Int) => Seq(Int);
         Utf16Unit(units, point) ==
             units \o (IF point < 65536 THEN <<point>>
-                      ELSE <<55296 + (point - 65536) \div 1024, 56320 + (point - 65536) % 1024>>)
+                      ELSE <<55296 + (point - 65536) \div 1024, 56320 + ((point - 65536) % 1024)>>)
     IN ApaFoldSeqLeft(Utf16Unit, <<>>, x)
 
 \* The UTF-8 bytes of the text x (RFC 3629, section 3).
@@ -76,11 +76,11 @@ Utf8(x) ==
     LET \* @type: (Seq(Int), Int) => Seq(Int);
         Utf8Bytes(bytes, point) ==
             bytes \o (CASE point < 128 -> <<point>>
-                        [] point < 2048 -> <<192 + point \div 64, 128 + point % 64>>
-                        [] point < 65536 -> <<224 + point \div 4096, 128 + (point \div 64) % 64,
-                                              128 + point % 64>>
-                        [] OTHER -> <<240 + point \div 262144, 128 + (point \div 4096) % 64,
-                                      128 + (point \div 64) % 64, 128 + point % 64>>)
+                        [] point < 2048 -> <<192 + point \div 64, 128 + (point % 64)>>
+                        [] point < 65536 -> <<224 + point \div 4096, 128 + ((point \div 64) % 64),
+                                              128 + (point % 64)>>
+                        [] OTHER -> <<240 + point \div 262144, 128 + ((point \div 4096) % 64),
+                                      128 + ((point \div 64) % 64), 128 + (point % 64)>>)
     IN ApaFoldSeqLeft(Utf8Bytes, <<>>, x)
 
 \* The order of the texts x and y as this run reads it: TextOrder, or the
