@@ -269,11 +269,7 @@ fn a_known_identity_states_the_mandatory_mark_its_entries_bear() {
 #[test]
 fn a_known_identity_that_states_no_mark_is_refused() {
     let refused = match sce_build::forge::parser::parse_forge(
-        &chain(
-            "",
-            ADMITS,
-            r#"<sce:known id="0x1" mandatory="false" repeat="refuse"/>"#,
-        ),
+        &chain("", ADMITS, r#"<sce:known id="0x1" repeat="refuse"/>"#),
         DocumentLabel::symmetric("push_message"),
     ) {
         Err(located) => located,
