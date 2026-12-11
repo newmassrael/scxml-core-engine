@@ -1744,6 +1744,14 @@ pub struct TypeCtx<'a> {
     /// and only one it does not prove is checked when it runs (SCE_FORGE.md
     /// §3.4.1).
     pub(crate) proven_in_body: crate::forge::int_ranges::ProvenInBody,
+    /// The locals of the body of an algorithm the Rust backend renders that
+    /// hold the length of a sequence parameter and are never written again,
+    /// each to the parameter whose length it holds (`<sce:var name="n"
+    /// init="len(k)"/>`), set by the algorithm renderer and empty everywhere
+    /// else. A comparison Rust writes in `usize` reads such a local as the
+    /// length itself (docs/adr/0219, D7), the comparison the bounds test of a
+    /// read of the sequence makes.
+    pub(crate) length_locals: std::collections::BTreeMap<String, String>,
     /// Whether `len(x)` is a `uint32` here rather than an untyped integer that
     /// takes the width of what it meets. Set for a `sce-static` statechart,
     /// whose accepted subset says a length is a `uint32` (docs/SCE_ACCEPTED_SUBSET.md
@@ -2270,6 +2278,7 @@ impl<'a> TypeCtx<'a> {
             proves_operations: false,
             shift_counts: ShiftCounts::new(),
             proven_in_body: std::collections::BTreeMap::new(),
+            length_locals: std::collections::BTreeMap::new(),
             lengths_are_uint32: false,
             exact_integers: false,
             reject_unknown_callees: false,

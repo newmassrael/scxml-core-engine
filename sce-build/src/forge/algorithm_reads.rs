@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 
-use crate::forge::expr::read_identifiers;
+use crate::forge::expr::{identifiers_read_beside_comparisons, read_identifiers, Refusal};
 use crate::forge::model::AlgorithmStmt;
 
 /// The names `body` reads: every identifier of an expression that is read for its
@@ -24,16 +24,39 @@ use crate::forge::model::AlgorithmStmt;
 /// `None` where an expression does not parse: it is refused, with its place, where
 /// it is lowered, and nothing is decided by it here.
 pub(crate) fn names_read(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
-    let mut reads = Reads(HashSet::new());
-    reads.block(body)?;
-    Some(reads.0)
+    read_by(body, read_identifiers)
 }
 
-struct Reads(HashSet<String>);
+/// The names `body` reads as [`names_read`] answers them, but for a name an
+/// expression reads only whole, as a side of a comparison: what a Rust body
+/// still reads of a local that holds the length of a sequence once each such
+/// comparison is written against the length itself (docs/adr/0219, D7). A name
+/// this leaves out may still be read where the comparison is not written so,
+/// and saying of a read name that it is unread on purpose is harmless.
+pub(crate) fn names_read_beside_comparisons(body: &[AlgorithmStmt]) -> Option<HashSet<String>> {
+    read_by(body, identifiers_read_beside_comparisons)
+}
+
+/// What an expression's text reads, by one of the two readings above.
+type Reader = fn(&str) -> Result<Vec<String>, Refusal>;
+
+fn read_by(body: &[AlgorithmStmt], reader: Reader) -> Option<HashSet<String>> {
+    let mut reads = Reads {
+        names: HashSet::new(),
+        reader,
+    };
+    reads.block(body)?;
+    Some(reads.names)
+}
+
+struct Reads {
+    names: HashSet<String>,
+    reader: Reader,
+}
 
 impl Reads {
     fn expr(&mut self, text: &str) -> Option<()> {
-        self.0.extend(read_identifiers(text).ok()?);
+        self.names.extend((self.reader)(text).ok()?);
         Some(())
     }
 
@@ -168,6 +191,29 @@ mod tests {
 <sce:return expr="a"/>"#,
         );
         assert!(names.contains("a") && !names.contains("n"), "{names:?}");
+    }
+
+    /// A name read whole as a side of a comparison is no read beside the
+    /// comparisons; one read anywhere else is (docs/adr/0219, D7).
+    #[test]
+    fn a_name_compared_whole_is_not_read_beside_its_comparisons() {
+        let compared = r#"<sce:var name="n" type="uint32" init="len(xs)"/>
+<sce:var name="i" type="uint32" init="0"/>
+<sce:while cond="i &lt; n" max-iter="64"><sce:assign target="i" expr="i + 1"/></sce:while>
+<sce:return expr="i"/>"#;
+        let beside =
+            names_read_beside_comparisons(&body_of(compared)).expect("every expression parses");
+        assert!(!beside.contains("n"), "{beside:?}");
+        assert!(beside.contains("i") && beside.contains("xs"), "{beside:?}");
+        assert!(reads(compared).contains("n"));
+        let returned = compared.replace(r#"expr="i"/>"#, r#"expr="n"/>"#);
+        let beside =
+            names_read_beside_comparisons(&body_of(&returned)).expect("every expression parses");
+        assert!(beside.contains("n"), "{beside:?}");
+        let computed = compared.replace("i &lt; n", "i + 1 &lt; n - 1");
+        let beside =
+            names_read_beside_comparisons(&body_of(&computed)).expect("every expression parses");
+        assert!(beside.contains("n"), "{beside:?}");
     }
 
     #[test]
