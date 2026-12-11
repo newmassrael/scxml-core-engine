@@ -92,8 +92,8 @@ pub const VERSION: u32 = 1;
 /// The digests a judgement is of: the lowercase hex sha256 of the machine (its
 /// document, with the features it is built with where the exploration names
 /// them), of the properties document with each observer's, of the
-/// exploration, and of the judge (the pinned TLC and Java runtime, this
-/// generator's sources and the semantics it writes models against).
+/// exploration, and of the judge (the pinned TLC, Java runtime and Apalache,
+/// this generator's sources and the semantics it writes models against).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Digests {
@@ -187,11 +187,18 @@ pub fn properties_digest(
     digest(&parts)
 }
 
-/// The digest of this judge: the pinned TLC, by everything its jar is built
-/// from, and the Java runtime it runs on, the sources of this generator, which
-/// writes the models, and the modules of the semantics they extend.
+/// The digest of this judge: [`judge_digest`] of the pinned tools.
 pub fn tool_digest() -> String {
-    let pins = toolchain::pinned();
+    judge_digest(&toolchain::pinned())
+}
+
+/// The digest of a judge whose tools are pinned as `pins`: the TLC, by
+/// everything its jar is built from, the Java runtime it runs on and the
+/// Apalache whose standard modules TLC is given where a module a run reads
+/// extends one, as the semantics' values do ([`reads`]; docs/adr/0156,
+/// D17); the sources of this generator, which writes the models; and the
+/// modules of the semantics they extend.
+fn judge_digest(pins: &toolchain::Toolchain) -> String {
     let tlc = pins.tlc_build().digest();
     let mut parts: Vec<&[u8]> = Vec::new();
     parts.extend_from_slice(&[
@@ -199,6 +206,8 @@ pub fn tool_digest() -> String {
         tlc.as_bytes(),
         b"java",
         pins.java.sha256.as_bytes(),
+        b"apalache",
+        pins.apalache.sha256.as_bytes(),
         b"sce-codegen",
         crate::GENERATOR_SOURCE_DIGEST.as_bytes(),
     ]);
@@ -648,8 +657,10 @@ fn judge_written(
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     // A document's model reads Appendix D, whose values are the pinned
-    // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules.
-    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules,
+    // by the one account of what the runs read that keys their obligations
+    // ([`reads`]).
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), reads(written).apalache)?;
     let tools = admitted.tools();
     let stage = WorkDir::new("properties")?;
     stage_modules(stage.path(), written)?;
@@ -810,7 +821,7 @@ pub fn parse_written(
     resources: tlc::Resources,
     report_to: &mut Report<'_>,
 ) -> Result<Parsed, FormalError> {
-    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), reads(written).apalache)?;
     if let Some(refused) = beyond_tlc(&written.module, &written.machine) {
         return Err(refused);
     }
@@ -1226,11 +1237,60 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the modules a run of the properties reads
-/// ([`PropertiesModule::modules`]) into `dir`, where every run reads them
-/// beside the semantics each run is staged with (`super::stage_modules`).
+/// What every run of the properties judge over a module reads beside the
+/// semantics each run is staged with (`super::stage_modules`) and the pinned
+/// TLC and Java: each module staged for it, by its name and its text, and
+/// whether TLC is given the pinned Apalache's standard modules, as it is
+/// where a module the run reads extends one. The judge stages and admits by
+/// it, and the obligation of an invariant it discharges is keyed by it
+/// (`super::obligations`), so no run reads what the key of its obligation
+/// leaves out.
+pub(super) struct Reads<'a> {
+    /// The modules a run of the properties reads beside the semantics
+    /// ([`PropertiesModule::modules`]).
+    pub(super) modules: Vec<(String, &'a str)>,
+    pub(super) apalache: bool,
+}
+
+/// What every run of the properties judge over `written` reads ([`Reads`]).
+pub(super) fn reads(written: &PropertiesModule) -> Reads<'_> {
+    let modules = written.modules();
+    let apalache = semantics_extend_apalache()
+        || modules
+            .iter()
+            .any(|(_, text)| super::models::extends_apalache(text));
+    Reads { modules, apalache }
+}
+
+/// The configurations of the runs that decide the invariant `operator` of
+/// the machine's own state over `written` (docs/adr/0115, D15 and D16), by
+/// the name the key of its obligation gives each: the graph of the reachable
+/// states every check of the states is decided over (`config:graph`), and
+/// the run of the safe specification that checks it alone, for the
+/// behaviour TLC gives of a violation (`config`). Each carries the
+/// capacities of the machine's queues and whether arrivals wait for it to
+/// settle, so the key of the obligation is of each.
+pub(super) fn invariant_configs(
+    written: &PropertiesModule,
+    operator: &str,
+) -> [(&'static str, String); 2] {
+    [
+        (
+            "config:graph",
+            written.config(Spec::Possible, Check::Nothing),
+        ),
+        (
+            "config",
+            written.config(Spec::Safe, Check::Invariant(operator)),
+        ),
+    ]
+}
+
+/// Write each module every run over `written` reads ([`reads`]) into `dir`,
+/// where every run reads them beside the semantics each run is staged with
+/// (`super::stage_modules`).
 pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
-    for (module, text) in written.modules() {
+    for (module, text) in reads(written).modules {
         stage_module(dir, &module, text)?;
     }
     Ok(())
@@ -1976,6 +2036,21 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 mod tests {
     use super::*;
     use crate::formal::tlc::said;
+
+    /// docs/adr/0156, D17: the judge's digest a verdict is recorded with is
+    /// of the pinned Apalache, whose standard modules every run reads beside
+    /// the semantics' values, as of the pinned TLC and Java. Turns red if
+    /// `judge_digest` leaves the pinned Apalache out, so that a record
+    /// judged on another Apalache would be read back as current.
+    #[test]
+    fn the_judges_digest_moves_with_the_pinned_apalache() {
+        let pins = toolchain::pinned();
+        let mut moved = pins.clone();
+        moved.apalache.sha256 = "0".repeat(64);
+        assert_ne!(pins.apalache.sha256, moved.apalache.sha256);
+        assert_ne!(judge_digest(&pins), judge_digest(&moved));
+        assert_eq!(tool_digest(), judge_digest(&pins));
+    }
 
     /// A run that passes a queue's capacity is refused by name, whatever it
     /// checked, and one that breaks only what it checked is not. Turns red if

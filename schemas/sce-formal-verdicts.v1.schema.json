@@ -41,7 +41,7 @@
       "pattern": "^([0-9a-f]{64}|unavailable)$"
     },
     "digests": {
-      "description": "What the judgement is of: the machine (its document, with the features it is built with where the exploration names them, ADR 0057), the properties document with each observer's by its name and each module of the promise it declares the machine refines, the exploration, and the judge (the pinned TLC and Java runtime, the generator's sources and the semantics it writes models against).",
+      "description": "What the judgement is of: the machine (its document, with the features it is built with where the exploration names them, ADR 0057), the properties document with each observer's by its name and each module of the promise it declares the machine refines, the exploration, and the judge (the pinned TLC, Java runtime and Apalache, the generator's sources and the semantics it writes models against).",
       "type": "object",
       "required": ["machine", "properties", "exploration", "tool"],
       "additionalProperties": false,

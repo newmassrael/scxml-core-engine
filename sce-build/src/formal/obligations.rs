@@ -98,6 +98,7 @@ use super::properties::{self, declared_noninterference, read_composition, same_f
 use super::requires::{self, Connector, Derived, Row};
 use super::theorems::Action;
 use super::toolchain;
+use super::verdicts;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
 use crate::forge::error::{Located, ValidationError};
@@ -645,7 +646,7 @@ pub fn derive_written(
     let given = Given {
         semantics: &semantics,
         limits: &limits_text,
-        tools: &tools[1..],
+        tools: &tools,
         reading,
     };
     let stated = stated_noninterference(documents)?;
@@ -1339,8 +1340,8 @@ fn deployment_obligations(
 
 /// What every obligation of a set of documents is keyed by beside its own
 /// inputs: the semantics' digest, the limits as the manifest records them,
-/// the pinned archives an invariant's discharger runs on, and how each
-/// statechart is read.
+/// the pinned archives, of which an invariant's key takes those its runs
+/// read ([`judged_with`]), and how each statechart is read.
 struct Given<'a> {
     semantics: &'a str,
     limits: &'a str,
@@ -1361,10 +1362,14 @@ struct Of<'a> {
 /// among `explorations` of the machine the document is of, named by the
 /// invariant's id and the exploration, stated as the properties module
 /// states it, discharged by TLC as the properties judge judges it, and keyed
-/// by what that judgement reads: the properties module, the machine's
-/// modules, the exploration, the semantics, the limits and the pinned TLC
-/// and Java. A document that states an invariant in a set that holds no
-/// exploration of its machine is refused by name.
+/// by what the runs that decide it read, by the one account the judge stages
+/// its modules and admits its tools by (`verdicts::reads`): each module
+/// those runs are staged with, by its name, the configurations they are
+/// given (`verdicts::invariant_configs`), the exploration, the semantics,
+/// the limits and the pinned archives they run on, TLC and Java, and
+/// Apalache's where a module they read extends one ([`judged_with`]). A
+/// document that states an invariant in a set that holds no exploration of
+/// its machine is refused by name.
 fn invariant_obligations(
     of: &Of<'_>,
     explorations: &[&PathBuf],
@@ -1394,6 +1399,13 @@ fn invariant_obligations(
         let documents = properties::read(of.path, exploration, given.reading)?;
         let written = properties::write(&documents).map_err(Unread::Formal)?;
         let case = exploration.to_string_lossy().into_owned();
+        let reads = verdicts::reads(&written);
+        let tools = judged_with(given.tools, &reads);
+        let staged: Vec<(String, &str)> = reads
+            .modules
+            .iter()
+            .map(|(module, text)| (format!("reads:{module}"), *text))
+            .collect();
         let stated = Stated {
             kind: INVARIANT,
             dischargers: INVARIANT_DISCHARGERS,
@@ -1405,10 +1417,6 @@ fn invariant_obligations(
                 semantics: given.semantics.to_string(),
             }),
             read: vec![
-                ("properties", written.text.clone()),
-                ("machine", written.machine.text.clone()),
-                ("flat", written.machine.flat.clone()),
-                ("assumptions", written.machine.assumptions.clone()),
                 (
                     "exploration",
                     source_hash(exploration, &case, given.reading)?,
@@ -1416,16 +1424,41 @@ fn invariant_obligations(
                 ("semantics", given.semantics.to_string()),
                 ("limits", given.limits.to_string()),
             ],
-            tools: given.tools,
+            tools: &tools,
         };
         for invariant in &written.invariants {
             let statement = written
                 .statement(&invariant.operator)
                 .unwrap_or_else(|| invariant.operator.clone());
-            obligations.push(stated.obligation(&invariant.req, &case, statement));
+            let configs = verdicts::invariant_configs(&written, &invariant.operator);
+            let run: Vec<(String, &str)> = staged
+                .iter()
+                .map(|(name, text)| (name.clone(), *text))
+                .chain(
+                    configs
+                        .iter()
+                        .map(|(name, text)| (name.to_string(), text.as_str())),
+                )
+                .collect();
+            obligations.push(stated.keyed(&invariant.req, &case, statement, &run));
         }
     }
     Ok(obligations)
+}
+
+/// The pinned archives of `tools` a run of the properties judge that reads
+/// `reads` runs on: TLC and the Java it runs on, and Apalache's where a
+/// module the run reads extends one of Apalache's standard modules, as the
+/// judge then gives TLC the pinned Apalache's (`verdicts::reads`).
+fn judged_with<'a>(
+    tools: &[(&'static str, &'a str)],
+    reads: &verdicts::Reads<'_>,
+) -> Vec<(&'static str, &'a str)> {
+    tools
+        .iter()
+        .copied()
+        .filter(|(tool, _)| *tool != "apalache" || reads.apalache)
+        .collect()
 }
 
 /// What `binding` declares that a row of the table may read: each
@@ -1696,8 +1729,25 @@ struct Stated<'a> {
 impl Stated<'_> {
     /// The obligation that `candidate` holds in `case`, stated as `statement`.
     fn obligation(&self, candidate: &str, case: &str, statement: String) -> Obligation {
+        self.keyed(candidate, case, statement, &[])
+    }
+
+    /// The obligation that `candidate` holds in `case`, stated as
+    /// `statement`, keyed by the statement, what every obligation of the
+    /// kind reads, `run`, what the run that discharges this one reads beside
+    /// it, and the pinned archives, in that order.
+    fn keyed(
+        &self,
+        candidate: &str,
+        case: &str,
+        statement: String,
+        run: &[(String, &str)],
+    ) -> Obligation {
         let mut key = KeyInputs::obligation(self.kind).field("statement", statement.as_bytes());
         for (name, value) in &self.read {
+            key = key.field(name, value.as_bytes());
+        }
+        for (name, value) in run {
             key = key.field(name, value.as_bytes());
         }
         for (tool, sha256) in self.tools {
@@ -2962,6 +3012,116 @@ mod tests {
             Err(Unread::Formal(err)) => panic!("refused: {err}"),
         };
         assert!(guaranteeing.obligations.is_empty());
+    }
+
+    /// docs/adr/0115, D16: an invariant's key is of what the runs of the
+    /// properties judge that decide it read (`verdicts::reads`): each module
+    /// they are staged with, the configurations they are given, of which the
+    /// run that checks it alone checks the invariant, and each pinned archive
+    /// they run on, Apalache's among them while a module they read extends
+    /// one of Apalache's standard modules, as the semantics' values do. Turns
+    /// red if `judged_with` leaves the pinned Apalache out of a run that reads
+    /// it or keeps it for one that reads none, if `verdicts::reads` leaves out
+    /// a module of the machine or the properties module, or if
+    /// `verdicts::invariant_configs` gives no run that checks the invariant.
+    #[test]
+    fn an_invariants_key_takes_each_archive_its_run_reads() {
+        let documents = match properties::read(
+            &guard("published_values_invariant_properties.scxml"),
+            &guard("published_values_exploration.scxml"),
+            document_model::Reading::default(),
+        ) {
+            Ok(documents) => documents,
+            Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("refused: {err}"),
+        };
+        let written = properties::write(&documents).expect("the properties are written");
+        let reads = verdicts::reads(&written);
+        assert!(
+            reads.apalache,
+            "Values.tla extends Apalache's Variants, and every run reads it"
+        );
+        let tools = [("apalache", "a"), ("tlc", "t"), ("java", "j")];
+        assert_eq!(judged_with(&tools, &reads), tools);
+        let none = verdicts::Reads {
+            modules: Vec::new(),
+            apalache: false,
+        };
+        assert_eq!(judged_with(&tools, &none), [("tlc", "t"), ("java", "j")]);
+        let named: Vec<&str> = reads
+            .modules
+            .iter()
+            .map(|(module, _)| module.as_str())
+            .collect();
+        for module in [
+            written.module.clone(),
+            written.machine.module.clone(),
+            written.machine.flat_module(),
+            written.machine.assumptions_module(),
+        ] {
+            assert!(named.contains(&module.as_str()), "{module} in {named:?}");
+        }
+        let invariant = &written.invariants[0];
+        let configs = verdicts::invariant_configs(&written, &invariant.operator);
+        let checked = format!("INVARIANTS\n    {}\n", invariant.operator);
+        assert!(
+            configs
+                .iter()
+                .any(|(name, text)| *name == "config" && text.contains(&checked)),
+            "{configs:?}"
+        );
+    }
+
+    /// docs/adr/0115, D16; docs/adr/0156, D6: an invariant's key is of each
+    /// module of the promise its runs are staged with, so a promise rewritten
+    /// moves the key of an invariant judged beside its refinement. Turns red
+    /// if the key leaves the promise's modules out (`verdicts::reads`).
+    #[test]
+    fn an_invariants_key_moves_with_the_promise_its_run_stages() {
+        let dir = WorkDir::new("obligations-invariant-promise").expect("a scratch directory");
+        for name in [
+            "published_values.scxml",
+            "published_values_mode.scxml",
+            "published_values_slot.scxml",
+            "published_values_exploration.scxml",
+            "HeldService.tla",
+        ] {
+            std::fs::copy(guard(name), dir.path().join(name)).expect("the fixture is copied");
+        }
+        let refines = std::fs::read_to_string(guard("published_values_refines_properties.scxml"))
+            .expect("the refinement is read");
+        let properties = dir.path().join("published_values_refines_properties.scxml");
+        std::fs::write(
+            &properties,
+            refines.replace(
+                "</scxml>",
+                "  <sce:invariant id=\"takes_counted\" cond=\"takes === slot.number\"/>\n</scxml>",
+            ),
+        )
+        .expect("the properties are written");
+        let exploration = dir.path().join("published_values_exploration.scxml");
+        let keys = || -> Vec<String> {
+            match derive(
+                &[properties.clone(), exploration.clone()],
+                no_limits(),
+                document_model::Reading::default(),
+            ) {
+                Ok(manifest) => manifest.obligations.into_iter().map(|o| o.key).collect(),
+                Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+                Err(Unread::Formal(err)) => panic!("refused: {err}"),
+            }
+        };
+        let before = keys();
+        assert_eq!(before.len(), 1, "one invariant under one exploration");
+        let promise = dir.path().join("HeldService.tla");
+        let text = std::fs::read_to_string(&promise).expect("the promise is read");
+        assert!(text.contains("Next == Take \\/ Give"), "{text}");
+        std::fs::write(
+            &promise,
+            text.replace("Next == Take \\/ Give", "Next == Give \\/ Take"),
+        )
+        .expect("the promise is rewritten");
+        assert_ne!(keys(), before, "a key is of the promise its run stages");
     }
 
     /// A `sce-static` statechart whose handler of `error.execution` counts

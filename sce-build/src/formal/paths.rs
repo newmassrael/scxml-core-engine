@@ -42,7 +42,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::models::{semantics_extend_apalache, Report};
+use super::models::Report;
 use super::properties::{self, Check, Documents, Met, Spec, QUIET};
 use super::replay::{self, SCENARIO_SUFFIX};
 use super::verdicts::{self, Runner, Verdict};
@@ -494,8 +494,9 @@ pub fn choose(
         });
     }
     // The model of the machine reads the semantics, whose values are the
-    // pinned Apalache's (docs/adr/0156, D17), as the properties judge's does.
-    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    // pinned Apalache's (docs/adr/0156, D17), as the properties judge's does:
+    // the runs here read what its runs read (`verdicts::reads`).
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), verdicts::reads(&written).apalache)?;
     let stage = WorkDir::new("paths")?;
     verdicts::stage_modules(stage.path(), &written)?;
     let module = format!("{}Paths", written.machine.module);

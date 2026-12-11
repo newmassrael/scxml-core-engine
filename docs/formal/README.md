@@ -949,9 +949,11 @@ its dischargers (Apalache's one-step check, then TLC's exploration within the bo
 and its key, the digest of everything its discharge is a function of, the pinned tools' among them, by which the
 discharge cache finds its record. Of a properties document it lists each `<sce:invariant>` (ADR 0115, D16) under each
 exploration of its machine the set holds, named `invariant:<document>:/scxml:<id>:<exploration>`, stated as the
-properties module defines it, discharged by TLC as `formal properties` judges it, and keyed by the properties
-module, the machine's modules, the exploration, the semantics, the limits and the pinned TLC and Java; one that states
-an invariant in a set with no exploration of its machine is refused (`formal/declaration`). Of a tensor graph it lists
+properties module defines it, discharged by TLC as `formal properties` judges it, and keyed by all its runs read: each
+module they are staged with (the properties module, the machine's modules, each module of the promise it refines, of a
+self-composition and of a child), the configurations they are given, the exploration, the semantics, the limits and
+the pinned TLC and Java, and Apalache's where a module they read extends one of its own; one that states an invariant
+in a set with no exploration of its machine is refused (`formal/declaration`). Of a tensor graph it lists
 the `well-formed` obligation of each operator and the
 `total` one of each whose operation function states a `REQUIRE` (docs/adr/0177, order step 6), named
 `<kind>:<document>:/scxml/sce:op[@output='<value>']`, each discharged as the document is read by the operator's check
