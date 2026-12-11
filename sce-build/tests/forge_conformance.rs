@@ -14607,6 +14607,91 @@ fn render_rust_document(name: &str, content: &str) -> String {
     .1
 }
 
+/// Rust compares an unsigned index of at most 32 bits with the length of the
+/// collection it reads in `usize`, the collection's own `len()` and the index
+/// widened, so the bounds test of a read of the collection under the comparison
+/// is the comparison's and the optimizer removes it (docs/adr/0219, D7): the
+/// loop of `bytes_equal`; the scan, the copy and the end of `cobs_encode`,
+/// which compare with a local that holds the length; and, in one document, a
+/// guard before a loop, a local that holds the length and is also returned, and
+/// the indexes of other types, which keep the length converted to theirs.
+#[test]
+fn forge_rust_compares_an_index_with_the_length_it_reads_by() {
+    let bytes_equal = render_golden_rust("algorithm_bytes_equal");
+    assert!(
+        bytes_equal.contains("    if a.len() != b.len() {\n")
+            && bytes_equal.contains("    while (i as usize) < a.len() {\n"),
+        "bytes_equal does not compare its index with the length in usize:\n{bytes_equal}"
+    );
+    let cobs = render_golden_rust("algorithm_cobs_encode");
+    for compared in [
+        "while (q as usize) < data.len() && run < 254 && ",
+        "if q as usize >= data.len() {",
+        "if p as usize >= data.len() {",
+        "let n: u32 = data.len() as u32;\n    let _ = &n;\n",
+    ] {
+        assert!(
+            cobs.contains(compared),
+            "cobs_encode: no `{compared}`:\n{cobs}"
+        );
+    }
+    for text in [&bytes_equal, &cobs] {
+        assert!(
+            !text.contains(".len() as u32 ") && !text.contains(".len() as u32)"),
+            "a length is narrowed to an index:\n{text}"
+        );
+    }
+
+    const SCAN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="chunk_scan" version="1.0">
+  <sce:signature>
+    <sce:param name="k" type="bytes[64]"/>
+    <sce:param name="s" type="uint32"/>
+    <sce:param name="w" type="uint64"/>
+    <sce:param name="t" type="int32"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(k)"/>
+    <sce:var name="m" type="uint32" init="len(k)"/>
+    <sce:if cond="s &gt; n">
+      <sce:return expr="m"/>
+    </sce:if>
+    <sce:if cond="w &gt;= len(k)">
+      <sce:return expr="0"/>
+    </sce:if>
+    <sce:if cond="t &lt; len(k)">
+      <sce:return expr="1"/>
+    </sce:if>
+    <sce:var name="i" type="uint32" init="s"/>
+    <sce:while cond="i &lt; n &amp;&amp; k[i] !== 47" max-iter="64">
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="i"/>
+  </sce:body>
+</scxml>
+"#;
+    let scan = render_rust_document("chunk_scan", SCAN);
+    for compared in [
+        "if s as usize > k.len() {",
+        "if w >= k.len() as u64 {",
+        "if t < k.len() as i32 {",
+        "while (i as usize) < k.len() && ",
+        "let n: u32 = k.len() as u32;\n    let _ = &n;\n",
+        "let m: u32 = k.len() as u32;\n",
+    ] {
+        assert!(
+            scan.contains(compared),
+            "chunk_scan: no `{compared}`:\n{scan}"
+        );
+    }
+    assert!(
+        !scan.contains("let _ = &m;"),
+        "a local that holds the length and is returned is said to be unread:\n{scan}"
+    );
+}
+
 /// The free function an algorithm, a transform, a condition or a lookup
 /// generates for Rust carries `#[inline]` on the line before it when it is a
 /// leaf, one that calls no function a document generates, whose body is no

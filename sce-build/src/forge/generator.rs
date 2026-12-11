@@ -51307,7 +51307,18 @@ fn lower_algorithm_body(
     // Python is dynamic.
     let mut assigned: std::collections::HashSet<String> = std::collections::HashSet::new();
     collect_algorithm_assigned_roots(stmts, &mut assigned);
-    let reads = crate::forge::algorithm_reads::names_read(stmts);
+    let mut reads = crate::forge::algorithm_reads::names_read(stmts);
+    // docs/adr/0219, D7: a Rust body reads a local that holds a length as the
+    // length itself where it is a side of a comparison written in `usize`, so
+    // such a local that nothing else reads is unread there.
+    if cfg.lang == crate::generator::Language::Rust && !cfg.type_ctx.length_locals.is_empty() {
+        let beside = crate::forge::algorithm_reads::names_read_beside_comparisons(stmts);
+        if let (Some(reads), Some(beside)) = (reads.as_mut(), beside) {
+            reads.retain(|name| {
+                !cfg.type_ctx.length_locals.contains_key(name) || beside.contains(name)
+            });
+        }
+    }
     // docs/adr/0161, D3 and D4: a body on a lane that holds maps, Rust or C11,
     // makes once a search of a map it would make again with nothing between that
     // can move the key's entry.
@@ -51442,6 +51453,68 @@ fn collect_algorithm_assigned_roots(
             | AlgorithmStmt::Static(_) => {}
         }
     }
+}
+
+/// The locals of `m`'s body that hold the length of a sequence parameter and
+/// are never written again, each to that parameter (docs/adr/0219, D7): a
+/// `<sce:var name="n" init="len(k)"/>` whose `k` is a text, a byte string or
+/// a list parameter and no `inout` one, so a read-only view of its argument,
+/// whose `n` is a `uint32`, which holds every length, and which no statement
+/// writes. Such a local holds the length wherever it is read, since a
+/// name is declared once in a body ([`crate::forge::namespace::check`]).
+fn algorithm_length_locals(m: &AlgorithmModel) -> std::collections::BTreeMap<String, String> {
+    fn declared(stmts: &[AlgorithmStmt], out: &mut Vec<(String, String)>) {
+        for s in stmts {
+            match s {
+                // A `uint32` holds every length (SCE_FORGE.md §3.4.1), so the
+                // local is the length and no narrowing of it.
+                AlgorithmStmt::Var {
+                    name,
+                    sce_type: AlgorithmValueType::Scalar(SceType::Uint32),
+                    init: Some(init),
+                    ..
+                } => {
+                    if let Some(sequence) = expr::length_taken(init) {
+                        out.push((name.clone(), sequence));
+                    }
+                }
+                AlgorithmStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    declared(then_body, out);
+                    if let Some(else_body) = else_body {
+                        declared(else_body, out);
+                    }
+                }
+                AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                    declared(body, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut written = std::collections::HashSet::new();
+    collect_algorithm_assigned_roots(&m.body, &mut written);
+    let mut locals = Vec::new();
+    declared(&m.body, &mut locals);
+    locals
+        .into_iter()
+        .filter(|(name, sequence)| {
+            !written.contains(name)
+                && m.signature.params.iter().any(|p| {
+                    p.name == *sequence
+                        && !p.inout
+                        && matches!(
+                            p.sce_type,
+                            AlgorithmValueType::Text { .. }
+                                | AlgorithmValueType::Bytes { .. }
+                                | AlgorithmValueType::List { .. }
+                        )
+                })
+        })
+        .collect()
 }
 
 /// Per-algorithm-body lowering context — the seven fields that stay
@@ -59875,6 +59948,11 @@ fn render_algorithm(
     type_ctx.shift_counts = proofs.shifts;
     if m.signature.may_fail {
         type_ctx.proven_in_body = proofs.operations;
+    }
+    // docs/adr/0219, D7: a Rust comparison of an unsigned index with a local
+    // that holds a sequence's length is written against the length itself.
+    if lang == Language::Rust {
+        type_ctx.length_locals = algorithm_length_locals(m);
     }
     // docs/adr/0092, Landing order step 5: a union the algorithm holds is the
     // type its own unit declares, which a read of its member is spelled on.

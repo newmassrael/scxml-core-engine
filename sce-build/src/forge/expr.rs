@@ -709,6 +709,12 @@ fn lower_at(
     if ctx.rounds_to_single {
         round_to_single(&mut ast, target, expected);
     }
+    // docs/adr/0219, D7: a Rust comparison of an unsigned index with a local
+    // that holds a sequence's length is written against the length itself, so
+    // it is the comparison a bounds test of a read of the sequence makes.
+    if matches!(target, ExprTarget::Rust) && !ctx.length_locals.is_empty() {
+        compare_with_lengths(&mut ast, ctx, renames)?;
+    }
 
     // RFC c7-wildcard W-project: Go exports struct fields in PascalCase
     // (the `codec_field_id` SSOT). Inside an algorithm body every member
@@ -6339,6 +6345,66 @@ pub(crate) fn discharge_proven_arithmetic(
     };
 }
 
+/// Read each local that holds the length of a sequence
+/// ([`TypeCtx::length_locals`]) and stands whole as a side of a comparison
+/// Rust writes in `usize` ([`compares_in_usize`]) as that length:
+/// `len(<sequence>)`, resolved as the author's own would be, so the
+/// comparison is the one the bounds test of a read of the sequence makes
+/// (docs/adr/0219, D7). The value is the same: the local was given the length,
+/// and nothing writes the local or the sequence again.
+///
+/// [`TypeCtx::length_locals`]: crate::forge::types::TypeCtx::length_locals
+fn compare_with_lengths(
+    node: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+) -> Result<(), Refusal> {
+    /// Every node of `node` placed at `span`, where the local it reads is
+    /// written.
+    fn placed(node: &mut TypedExpr, span: Option<&std::ops::Range<usize>>) {
+        node.span = span.cloned();
+        for child in node.children_mut() {
+            placed(child, span);
+        }
+    }
+    for child in node.children_mut() {
+        compare_with_lengths(child, ctx, renames)?;
+    }
+    let ExprKind::Binary { op, left, right } = &mut node.kind else {
+        return Ok(());
+    };
+    if !compares_in_usize(*op, left.ty, right.ty) {
+        return Ok(());
+    }
+    for side in [left, right] {
+        let ExprKind::Ident(name) = &side.kind else {
+            continue;
+        };
+        let Some(sequence) = ctx.length_locals.get(name.as_str()) else {
+            continue;
+        };
+        let written = format!("len({sequence})");
+        let mut length = parse_to_ast(&written)?;
+        resolve_then_rename(
+            &mut length,
+            ctx,
+            renames,
+            ExprTarget::Rust,
+            &[],
+            &written,
+            Position::Operand,
+        )?;
+        if length_operand(&length).is_none() {
+            continue;
+        }
+        // The type the comparison was judged in stays the local's.
+        length.ty = side.ty;
+        placed(&mut length, side.span.as_ref());
+        **side = length;
+    }
+    Ok(())
+}
+
 /// Discharge at build every checked index read and narrowing store of `node`
 /// that `proven` holds ([`Proof::Index`], [`Proof::Fits`]): in the body of an
 /// algorithm that declares `may-fail`, a read the interval analysis proved
@@ -6863,6 +6929,46 @@ pub fn read_identifiers(raw_expr: &str) -> Result<Vec<String>, Refusal> {
     // raised here indexes the same string as one raised by a lowering.
     walk(&parse_to_ast(raw_expr.trim())?, &mut names);
     Ok(names)
+}
+
+/// The names `raw_expr` reads as values, as [`read_identifiers`] answers them,
+/// but for a name it reads only whole, as a side of a comparison: what a Rust
+/// body still reads of a local that holds a length once each such comparison
+/// is written against the length itself (docs/adr/0219, D7).
+pub(crate) fn identifiers_read_beside_comparisons(raw_expr: &str) -> Result<Vec<String>, Refusal> {
+    fn walk(node: &TypedExpr, names: &mut Vec<String>) {
+        if let ExprKind::Ident(name) = &node.kind {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        let compared = matches!(&node.kind, ExprKind::Binary { op, .. } if op.is_comparison());
+        for child in node.children() {
+            if !(compared && matches!(child.kind, ExprKind::Ident(_))) {
+                walk(child, names);
+            }
+        }
+    }
+    let mut names = Vec::new();
+    walk(&parse_to_ast(raw_expr.trim())?, &mut names);
+    Ok(names)
+}
+
+/// The sequence `raw_expr` takes the length of, where it is `len(<name>)` and
+/// nothing more: what a local it initializes holds (docs/adr/0219, D7). `None`
+/// for any other expression, and for one that does not parse.
+pub(crate) fn length_taken(raw_expr: &str) -> Option<String> {
+    let tree = parse_to_ast(raw_expr.trim()).ok()?;
+    let ExprKind::Call { callee, args, .. } = &tree.kind else {
+        return None;
+    };
+    match (&callee.kind, args.as_slice()) {
+        (ExprKind::Ident(function), [sequence]) if function == "len" => match &sequence.kind {
+            ExprKind::Ident(name) => Some(name.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// How many operations `raw_expr` performs, the measure its copy is judged
@@ -14478,6 +14584,42 @@ fn rust_length(value: &TypedExpr) -> Result<RustExpr, Refusal> {
     Ok(emit_rust(value, InferredType::Unknown)?.method("len", Vec::new()))
 }
 
+/// Whether `left op right` compares integers in an unsigned type of at most 32
+/// bits, every value of which a `usize` holds on each target the generated
+/// Rust is built for (docs/adr/0219, D7): the comparisons Rust writes in
+/// `usize` where a side is the length of a sequence ([`rust_in_usize`]), and
+/// those a local that holds a length is read in as the length itself
+/// ([`compare_with_lengths`]).
+fn compares_in_usize(op: BinOp, left: InferredType, right: InferredType) -> bool {
+    op.is_comparison()
+        && matches!(
+            binary_operand_type(op, left, right),
+            InferredType::Int { signed: false, bits } if bits <= 32
+        )
+}
+
+/// The sequence `node` takes the length of, where it is `len(sequence)`.
+fn length_operand(node: &TypedExpr) -> Option<&TypedExpr> {
+    match &node.kind {
+        ExprKind::Call { callee, args, .. } if is_len_builtin(callee, args) => args.first(),
+        _ => None,
+    }
+}
+
+/// One side of a comparison Rust writes in `usize` ([`compares_in_usize`]): the
+/// length of a sequence as Rust has it, a literal as its digits, which take
+/// the other side's `usize`, and any other value written at `operand_ty`
+/// and widened, which is exact (docs/adr/0219, D7).
+fn rust_in_usize(side: &TypedExpr, operand_ty: InferredType) -> Result<RustExpr, Refusal> {
+    if let Some(sequence) = length_operand(side) {
+        return rust_length(sequence);
+    }
+    Ok(match integer_literal_parts(side) {
+        Some((digits, false)) => RustExpr::atom(portable_number_literal(&digits)),
+        _ => emit_rust(side, operand_ty)?.cast("usize"),
+    })
+}
+
 /// The real `round(value)` or `floor(value)` is before it is made an integer:
 /// `f64::round` is already half away from zero, and `f64::floor` already goes
 /// toward −∞.
@@ -15023,6 +15165,22 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 rust_binop(*op),
                 emit_rust_copied(left, InferredType::Str)?,
                 emit_rust_copied(right, InferredType::Str)?,
+            )
+        }
+        // docs/adr/0219, D7: an unsigned index of at most 32 bits compared with
+        // the length of a sequence is compared in `usize`, the length's own
+        // type: the index is widened and the length never narrowed. The
+        // comparison is then the one a read's bounds test makes of the same
+        // index, so where it guards the read the optimizer removes the test.
+        ExprKind::Binary { op, left, right }
+            if compares_in_usize(*op, left.ty, right.ty)
+                && (length_operand(left).is_some() || length_operand(right).is_some()) =>
+        {
+            let operand_ty = binary_operand_type(*op, left.ty, right.ty);
+            RustExpr::binary(
+                rust_binop(*op),
+                rust_in_usize(left, operand_ty)?,
+                rust_in_usize(right, operand_ty)?,
             )
         }
         ExprKind::Binary { op, left, right } => {
@@ -18691,32 +18849,101 @@ mod tests {
     }
 
     /// `a as u32 < b` does not parse in Rust: the `<` after a type opens its
-    /// generic arguments. A widened `len` before `<` is the shape
-    /// `sce:std/mesh/dedup_admit` wrote; `<=` parses and leaves the cast bare.
-    /// The length is read off its operand as it is, with no pair of its own.
+    /// generic arguments. A length narrowed to a signed index before `<`, and
+    /// an unsigned index widened to `usize` before it, are each grouped; `<=`
+    /// parses and leaves the cast bare. The length is read off its operand as
+    /// it is, with no pair of its own.
     #[test]
     fn rust_cast_before_less_than_is_parenthesised() {
         let mut ctx = TypeCtx::new();
         ctx.insert_var("buf", InferredType::Bytes);
         ctx.insert_var("n", int(false, 32));
+        ctx.insert_var("s", int(true, 32));
         ctx.insert_var("x", float(64));
         ctx.insert_var("m", int(true, 64));
         assert_eq!(
-            tp_with("len(buf) < n", ExprTarget::Rust, &ctx),
-            "(buf.len() as u32) < n"
+            tp_with("len(buf) < s", ExprTarget::Rust, &ctx),
+            "(buf.len() as i32) < s"
         );
         assert_eq!(
-            tp_with("len(buf) <= n", ExprTarget::Rust, &ctx),
-            "buf.len() as u32 <= n"
+            tp_with("len(buf) <= s", ExprTarget::Rust, &ctx),
+            "buf.len() as i32 <= s"
         );
         assert_eq!(
             tp_with("round(x) < m", ExprTarget::Rust, &ctx),
             "(x.round() as i64) < m"
         );
         assert_eq!(
-            tp_with("n > len(buf)", ExprTarget::Rust, &ctx),
-            "n > buf.len() as u32"
+            tp_with("s > len(buf)", ExprTarget::Rust, &ctx),
+            "s > buf.len() as i32"
         );
+        assert_eq!(
+            tp_with("n < len(buf)", ExprTarget::Rust, &ctx),
+            "(n as usize) < buf.len()"
+        );
+        assert_eq!(
+            tp_with("n <= len(buf)", ExprTarget::Rust, &ctx),
+            "n as usize <= buf.len()"
+        );
+    }
+
+    /// docs/adr/0219, D7: an unsigned index of at most 32 bits is compared with
+    /// the length of a sequence in `usize`, the index widened and the length
+    /// never narrowed, so the comparison is the one a read's bounds test makes
+    /// of the same index. A 64-bit index is compared in `u64`, which holds
+    /// every length, and a signed one keeps the length converted to its type.
+    #[test]
+    fn rust_compares_an_unsigned_index_with_a_length_in_usize() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("buf", InferredType::Bytes);
+        ctx.insert_var("text", InferredType::Str);
+        ctx.insert_var("i", int(false, 32));
+        ctx.insert_var("b", int(false, 8));
+        ctx.insert_var("w", int(false, 64));
+        ctx.insert_var("s", int(true, 32));
+        let rust = |expr: &str| tp_with(expr, ExprTarget::Rust, &ctx);
+        assert_eq!(rust("i < len(buf)"), "(i as usize) < buf.len()");
+        assert_eq!(rust("len(buf) > i"), "buf.len() > i as usize");
+        assert_eq!(rust("i >= len(text)"), "i as usize >= text.len()");
+        assert_eq!(rust("b === len(buf)"), "b as usize == buf.len()");
+        assert_eq!(rust("len(buf) !== b"), "buf.len() != b as usize");
+        assert_eq!(rust("w < len(buf)"), "w < buf.len() as u64");
+        assert_eq!(rust("s < len(buf)"), "s < buf.len() as i32");
+        assert_eq!(rust("len(buf) !== len(text)"), "buf.len() != text.len()");
+    }
+
+    /// docs/adr/0219, D7: a local that holds the length of a sequence, standing
+    /// whole as a side of a comparison Rust writes in `usize`, is read as the
+    /// length itself; read any other way it is the local.
+    #[test]
+    fn rust_reads_a_local_that_holds_a_length_as_the_length_where_it_is_compared() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("buf", InferredType::Bytes);
+        ctx.insert_var("n", int(false, 32));
+        ctx.insert_var("i", int(false, 32));
+        ctx.length_locals.insert("n".to_string(), "buf".to_string());
+        let rust = |expr: &str| tp_with(expr, ExprTarget::Rust, &ctx);
+        assert_eq!(rust("i < n"), "(i as usize) < buf.len()");
+        assert_eq!(rust("n > i"), "buf.len() > i as usize");
+        assert_eq!(
+            rust("i < n && n > 0"),
+            "(i as usize) < buf.len() && buf.len() > 0"
+        );
+        assert_eq!(rust("i + 1 < n - 1"), rust_without_lengths("i + 1 < n - 1"));
+        assert_eq!(rust("n"), "n");
+        // Every other target reads the local.
+        assert_eq!(tp_with("i < n", ExprTarget::Go, &ctx), "i < n");
+    }
+
+    /// `expr` in Rust in the scope of
+    /// [`rust_reads_a_local_that_holds_a_length_as_the_length_where_it_is_compared`],
+    /// with no local held to a length.
+    fn rust_without_lengths(expr: &str) -> String {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("buf", InferredType::Bytes);
+        ctx.insert_var("n", int(false, 32));
+        ctx.insert_var("i", int(false, 32));
+        tp_with(expr, ExprTarget::Rust, &ctx)
     }
 
     #[test]
