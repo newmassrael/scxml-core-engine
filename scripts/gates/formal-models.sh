@@ -832,7 +832,9 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # invariant no alteration breaks fails it, refused by name.
     judge_properties published_values_invariant_properties.scxml published_values_exploration.scxml 0 \
         "every property holds as judged"
-    judge_properties published_values_invariant_coverage_properties.scxml published_values_exploration.scxml 1
+    judge_properties published_values_invariant_coverage_properties.scxml published_values_exploration.scxml 1 \
+        "takes_counted (<sce:invariant>): holds within: the most events from outside (3) reached" \
+        "takes_unsigned (<sce:invariant>): holds within: the most events from outside (3) reached"
     PROPERTIES_FLAGS=()
 fi
 
