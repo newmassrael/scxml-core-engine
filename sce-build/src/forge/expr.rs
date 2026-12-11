@@ -636,14 +636,18 @@ fn can_fail(node: &TypedExpr) -> bool {
     ) || node.children().into_iter().any(can_fail)
 }
 
-fn lower_at(
+/// [`lower_at`] up to its emission: the tree `expr` parses to, typed, renamed
+/// and rewritten for `target`, and the type it is emitted as. [`lower_at`]
+/// emits it whole; [`transpile_c11_returned_call`] holds the arguments of the
+/// call it is that can fail before it emits the call.
+fn rewritten_at(
     expr: &str,
     target: ExprTarget,
     ctx: &TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     expected: Expected,
     position: Position,
-) -> Result<Lowered, Refusal> {
+) -> Result<(TypedExpr, InferredType), Refusal> {
     let expr = expr.trim();
     if expr.is_empty() {
         return Err(ExprError::Empty { what: "expression" }.at(None));
@@ -733,6 +737,18 @@ fn lower_at(
     if matches!(target, ExprTarget::Go) && ctx.project_str_args_as_bytes_view {
         export_go_member_properties(&mut ast);
     }
+    Ok((ast, expected))
+}
+
+fn lower_at(
+    expr: &str,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    expected: Expected,
+    position: Position,
+) -> Result<Lowered, Refusal> {
+    let (ast, expected) = rewritten_at(expr, target, ctx, renames, expected, position)?;
 
     // The Rust and Go emitters refuse at a node; the others refuse nothing of
     // their own, so a refusal they pass on carries no range.
@@ -3561,6 +3577,111 @@ pub(crate) fn transpile_c11_written_call(
     slot: InferredType,
     place: &str,
 ) -> Result<Option<Receiving>, Refusal> {
+    let Some((ast, expected)) = c11_written_tree(written, ctx, renames, slot, place)? else {
+        return Ok(None);
+    };
+    Ok(Some(Receiving {
+        text: emit_c(&ast, expected)?.to_string(),
+        can_fail: can_fail(&ast),
+    }))
+}
+
+/// The prefix of the local a C11 return holds an argument that can fail in
+/// before the call it hands its caller's place to is made
+/// ([`transpile_c11_returned_call`]), followed by the argument's position.
+const C11_HELD_ARGUMENT: &str = "sce_arg_";
+
+/// An argument of a call a C11 return hands its caller's place to, held in a
+/// local before the call because computing it can fail
+/// ([`transpile_c11_returned_call`]).
+pub(crate) struct C11HeldArgument {
+    /// Its position among the arguments: the parameter of the callee it is
+    /// handed to, whose type the local is declared in.
+    pub position: usize,
+    /// The local the call reads it from.
+    pub local: String,
+    /// What the local is initialized with: the argument as the call would
+    /// have read it.
+    pub value: String,
+}
+
+/// What [`transpile_c11_returned_call`] lowers a call to: the arguments held
+/// before it, the call, and whether the call itself can fail.
+pub(crate) struct C11ReturnedCall {
+    pub held: Vec<C11HeldArgument>,
+    pub text: String,
+    /// Whether the callee may fail: what is left that can fail once every
+    /// argument that can is held.
+    pub can_fail: bool,
+}
+
+/// [`transpile_c11_written_call`] for the return of a body that hands the
+/// call its own caller's place (docs/adr/0175, D11): each argument that can
+/// fail is held in a local of its own before the call
+/// ([`C11HeldArgument`]), so the failure computing it records is read before
+/// the call writes the place, which a call that answers `false` leaves as
+/// its caller handed it (SCE_FORGE.md §3.4.1). The call then reads the
+/// local, and what it can fail of is the callee's own failure, which the
+/// callee records without writing the place.
+pub(crate) fn transpile_c11_returned_call(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    slot: InferredType,
+    place: &str,
+) -> Result<Option<C11ReturnedCall>, Refusal> {
+    let Some((mut ast, expected)) = c11_written_tree(written, ctx, renames, slot, place)? else {
+        return Ok(None);
+    };
+    let span = ast.span.clone();
+    let ExprKind::Call { args, params, .. } = &mut ast.kind else {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "`{}`, the whole call of a generated algorithm, lowered to no call",
+                written.trim()
+            ),
+            observed: Some(written.trim().to_string()),
+        }
+        .at(span));
+    };
+    let mut held = Vec::new();
+    for (position, arg) in args.iter_mut().enumerate() {
+        if !can_fail(arg) {
+            continue;
+        }
+        let param = argument_type(params, position);
+        let local = format!("{C11_HELD_ARGUMENT}{position}");
+        let value = emit_c(arg, param)?.to_string();
+        // The call reads the local, of the type the argument was emitted as.
+        *arg = TypedExpr {
+            kind: ExprKind::Raw(local.clone()),
+            ty: param,
+            span: None,
+        };
+        held.push(C11HeldArgument {
+            position,
+            local,
+            value,
+        });
+    }
+    Ok(Some(C11ReturnedCall {
+        held,
+        text: emit_c(&ast, expected)?.to_string(),
+        can_fail: can_fail(&ast),
+    }))
+}
+
+/// The tree of `written` when it is, whole, a call of a generated algorithm
+/// that returns a record or an optional record, lowered for C11 to write the
+/// value through `place`, and the type it is emitted as
+/// ([`transpile_c11_written_call`]); `None` for any other expression.
+fn c11_written_tree(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    slot: InferredType,
+    place: &str,
+) -> Result<Option<(TypedExpr, InferredType)>, Refusal> {
     let ast = parse_to_ast(written.trim())?;
     let ExprKind::Call { callee, .. } = &ast.kind else {
         return Ok(None);
@@ -3577,7 +3698,7 @@ pub(crate) fn transpile_c11_written_call(
     }
     let mut written_ctx = ctx.clone();
     written_ctx.c11_written_to = Some(place.to_string());
-    lower_at(
+    rewritten_at(
         written,
         ExprTarget::C,
         &written_ctx,
@@ -3585,12 +3706,7 @@ pub(crate) fn transpile_c11_written_call(
         Expected::Slot(slot),
         Position::Operand,
     )
-    .map(|lowered| {
-        Some(Receiving {
-            text: lowered.text,
-            can_fail: lowered.can_fail,
-        })
-    })
+    .map(Some)
 }
 
 /// The name `written` is a whole call of, the identifier its callee is, or

@@ -52109,11 +52109,16 @@ fn c11_written_call(
 
 /// The C11 return of `rhs`, whole a call of a generated algorithm that returns
 /// a record or an optional record (docs/adr/0175, D11,
-/// [`expr::transpile_c11_written_call`]): the call, handed this body's own
+/// [`expr::transpile_c11_returned_call`]): the call, handed this body's own
 /// [`C11_OUT`], the caller's place, which the call writes, and the return that
-/// says it was written ([`ReturnChannel::c11_written`]). `None` on every
-/// other backend and for any other value, which the return lowers as it lowers
-/// any value.
+/// says it was written ([`ReturnChannel::c11_written`]). An argument that can
+/// fail is computed first into a local of the type the callee declares its
+/// parameter in ([`c11_held_argument_type`]), and the failure it records is
+/// read before the call is made, so a body that answers `false` leaves the
+/// place as its caller handed it (SCE_FORGE.md §3.4.1), as the callee does
+/// where it fails itself. `None` on every other backend, which returns the
+/// value the call answers and writes no place of its caller, and for any other
+/// value, which the return lowers as it lowers any value.
 fn c11_returned_call(
     ctx: &AlgorithmLowerCtx<'_>,
     type_ctx: &crate::forge::types::TypeCtx<'_>,
@@ -52124,9 +52129,101 @@ fn c11_returned_call(
     if ctx.lang != crate::generator::Language::C11 {
         return Ok(None);
     }
-    let written = expr::transpile_c11_written_call(rhs, type_ctx, ctx.renames, slot, C11_OUT)
-        .map_err(|refusal| site.place(refusal))?;
-    Ok(written.map(|call| ctx.channel.c11_written(pad, &call.text, call.can_fail)))
+    let Some(call) = expr::transpile_c11_returned_call(rhs, type_ctx, ctx.renames, slot, C11_OUT)
+        .map_err(|refusal| site.place(refusal))?
+    else {
+        return Ok(None);
+    };
+    if call.held.is_empty() {
+        return Ok(Some(ctx.channel.c11_written(
+            pad,
+            &call.text,
+            call.can_fail,
+        )));
+    }
+    let pipeline = |what: String| -> ForgeError { GenerateError::InvalidConfig(what).into() };
+    let callee = expr::whole_call_callee(rhs)
+        .and_then(|name| ctx.imports.iter().find(|imp| imp.alias == name))
+        .ok_or_else(|| {
+            pipeline(format!(
+                "`{}`, returned whole, reached its lowering as the call of no algorithm \
+                 the document imports",
+                rhs.trim()
+            ))
+        })?;
+    let inner = format!("{pad}    ");
+    let mut out = format!("{pad}{{\n");
+    for held in &call.held {
+        let ty = c11_held_argument_type(ctx, callee, held.position)?.ok_or_else(|| {
+            pipeline(format!(
+                "argument {} of `{}`, which can fail, is handed to a parameter of `{}` C11 \
+                 lends by the place that holds its value, and no such place is computed",
+                held.position + 1,
+                rhs.trim(),
+                callee.alias
+            ))
+        })?;
+        out.push_str(&format!(
+            "{inner}{} = {};\n",
+            c_declaration(&ty, &held.local),
+            held.value
+        ));
+    }
+    out.push_str(&ctx.channel.check(&inner));
+    out.push_str(&ctx.channel.c11_written(&inner, &call.text, call.can_fail));
+    out.push_str(&format!("{pad}}}\n"));
+    Ok(Some(out))
+}
+
+/// The C type a C11 body holds the argument it hands the parameter at
+/// `position` of the algorithm `callee` imports in, before the call
+/// ([`c11_returned_call`]): the type the callee declares that parameter in,
+/// a number's, a `bool`'s, a text's and a byte string's as
+/// [`algorithm_param_type`] spells it and an optional one's as
+/// [`c11_algorithm_optional`] does, a value of an enum named as this document
+/// names its enum ([`ImportContext::enum_slots`]). `None` for a record, an
+/// optional record, a union and a list, which a C11 call lends by the place
+/// its caller holds the value in.
+fn c11_held_argument_type(
+    ctx: &AlgorithmLowerCtx<'_>,
+    callee: &ImportContext,
+    position: usize,
+) -> Result<Option<String>, ForgeError> {
+    let named = |ty: &SceType| -> SceType {
+        match callee
+            .enum_slots
+            .as_ref()
+            .and_then(|slots| slots.params.get(position))
+            .and_then(Option::as_ref)
+        {
+            Some(held) => ty.naming_enum(&|_| held.alias.clone()),
+            None => ty.clone(),
+        }
+    };
+    let slot = match &callee.record_slots {
+        Some(slots) => slots.params.get(position).cloned(),
+        None => callee
+            .param_types
+            .get(position)
+            .cloned()
+            .map(CalleeSlot::Scalar),
+    };
+    match slot {
+        Some(CalleeSlot::Scalar(ty)) => Ok(Some(algorithm_param_type(ctx.l, &named(&ty)))),
+        Some(CalleeSlot::Optional(elem)) => c11_algorithm_optional(
+            ctx.l,
+            ctx.imports,
+            &AlgorithmValueType::Scalar(named(&elem)),
+        )
+        .map(|held| Some(held.ty)),
+        Some(
+            CalleeSlot::Record { .. }
+            | CalleeSlot::OptionalRecord { .. }
+            | CalleeSlot::Union(_)
+            | CalleeSlot::List(_),
+        )
+        | None => Ok(None),
+    }
 }
 
 /// The map `map` a C11 algorithm is lent, with the C type of its key and of its

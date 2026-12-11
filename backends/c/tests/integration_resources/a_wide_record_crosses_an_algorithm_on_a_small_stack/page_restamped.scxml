@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The page `page_stamped` makes of the one it is given and the stamp after the
+  one it is given, refused with `overflow` where that stamp is past a uint32:
+  an algorithm that may fail and returns a record by a call of another whose
+  argument can fail. C11 computes the argument and reads its failure before it
+  hands the callee the place its own caller handed it (docs/adr/0175, D11), so
+  a call that fails leaves that place as it was.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="page_restamped"
+       version="1.0">
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <sce:import kind="algorithm" src="page_stamped.scxml" as="stamped"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="record:Page" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="stamped(page, stamp + 1)"/>
+  </sce:body>
+</scxml>

@@ -6359,13 +6359,15 @@ set_tests_properties(c11_integration_forge_bounded_collection PROPERTIES
 # by a const pointer and writes the record it returns through the place its
 # caller hands it, a call of another algorithm handing both on, on a thread of a
 # 128 KiB stack: neither the record taken nor the record returned is a value in
-# a frame, and a call made for its failure alone hands no place. Each document
-# is generated once, as a called algorithm's is.
+# a frame, a call made for its failure alone hands no place, and an argument
+# that fails is read before the call writes the place. Each document is
+# generated once, as a called algorithm's is.
 if(SCE_C_RUNTIME_POSIX)
     find_package(Threads REQUIRED)
     set(_WR_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_wide_record_crosses_an_algorithm_on_a_small_stack")
     set(_WR_HEADERS "")
-    foreach(_WR_DOCUMENT wide_page page_kept page_relayed page_counted page_screened)
+    foreach(_WR_DOCUMENT wide_page page_kept page_relayed page_counted page_screened
+            page_stamped page_restamped)
         sce_c_integration_generation(_WR_ONE "${_WR_FIXTURE_DIR}/${_WR_DOCUMENT}.scxml")
         list(APPEND _WR_HEADERS ${_WR_ONE_HEADERS})
     endforeach()

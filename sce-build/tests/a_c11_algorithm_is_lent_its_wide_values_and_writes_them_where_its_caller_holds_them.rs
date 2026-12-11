@@ -290,6 +290,17 @@ fn documents() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "page_restamped_checked",
+            algorithm(
+                "page_restamped_checked",
+                &[("page_stamped", "stamped")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="record:Page" may-fail="true"/>"#,
+                r#"    <sce:return expr="stamped(page, stamp + 1)"/>"#,
+            ),
+        ),
+        (
             "page_held_whole",
             algorithm(
                 "page_held_whole",
@@ -439,6 +450,78 @@ fn a_record_returned_as_a_call_has_its_arguments_judged() {
             why.contains("`stamp + 1` can overflow (uint32)") && why.contains("may-fail"),
             "{language:?}: the refusal names the argument: {why}"
         );
+    }
+}
+
+/// A record returned as the call of another by one that may fail, whose
+/// argument can fail: C11 computes the argument into a local of the type the
+/// callee declares its parameter in and reads its failure before the call
+/// writes the caller's place, so a body that answers `false` leaves the place
+/// as its caller handed it (SCE_FORGE.md §3.4.1); the call reads the local, and
+/// what is left of it that can fail is the callee's own failure. Pinned by
+/// `expr::transpile_c11_returned_call` and `c11_returned_call`
+/// (`sce-build/src/forge/generator.rs`); what the call does when it runs is
+/// `c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`. Every
+/// other lane returns the value the call answers and writes no place of its
+/// caller: C++ and Go hold the value in a local and read the failure before
+/// they return it (`ReturnChannel::value`), Rust passes the failure of the
+/// argument on before the call is made.
+#[test]
+fn a_c11_return_reads_the_failure_of_an_argument_before_the_call_writes_its_callers_place() {
+    let text = c11("page_restamped_checked");
+    let held = "uint32_t sce_arg_1 = sce_forge_checked_add_u32(&sce_failure_, stamp, ";
+    let call = "page_stamped(page, sce_arg_1, sce_out_);\n";
+    holds(&text, held);
+    holds(&text, call);
+    let held_at = text.find(held).expect("the argument is held");
+    let read_at = text[held_at..]
+        .find("if (sce_failure_.failed) {")
+        .map(|at| held_at + at)
+        .expect("the failure is read after the argument is computed");
+    let call_at = text.find(call).expect("the call is made");
+    assert!(
+        read_at < call_at,
+        "the failure of the argument is read before the call writes the place:\n{text}"
+    );
+    assert!(
+        !text.contains("page_stamped(page, sce_forge_checked_add_u32("),
+        "the call computes no argument that can fail:\n{text}"
+    );
+    let cpp = generated("page_restamped_checked", Language::Cpp)
+        .unwrap_or_else(|why| panic!("C++ returns the call's record: {why}"));
+    assert_in_order(
+        &cpp,
+        &[
+            "sce_value_ = ",
+            "if (sce_failure_.failed()) return ",
+            "::success(sce_value_);",
+        ],
+    );
+    let go = generated("page_restamped_checked", Language::Go)
+        .unwrap_or_else(|why| panic!("Go returns the call's record: {why}"));
+    assert_in_order(
+        &go,
+        &[
+            "var sceReturned ",
+            "if sceFailure.Failed() {",
+            "return sceReturned, nil",
+        ],
+    );
+    let rust = generated("page_restamped_checked", Language::Rust)
+        .unwrap_or_else(|why| panic!("Rust returns the call's record: {why}"));
+    holds(&rust, "page_stamped(");
+    holds(&rust, "return Ok(");
+}
+
+/// Whether `text` holds each of `needles`, each after the one before it, with
+/// `text` in the failure.
+fn assert_in_order(text: &str, needles: &[&str]) {
+    let mut from = 0;
+    for needle in needles {
+        let at = text[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("the unit holds `{needle}` after byte {from}:\n{text}"));
+        from += at + needle.len();
     }
 }
 

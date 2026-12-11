@@ -10,7 +10,10 @@
 // its `precondition` failure where it did not; `page_counted` reads a field
 // through the pointer and writes the number it answers through the place;
 // `page_screened` calls `page_relayed` for nothing but its failure, handing it
-// no place, and `page_kept` handed no place writes none.
+// no place, and `page_kept` handed no place writes none; `page_restamped`
+// hands the place it was handed on to `page_stamped` with an argument that can
+// overflow, which it computes and whose failure it reads before the call, so
+// where the argument fails the place is left as it was handed.
 // Before, each took the record by value and returned it by value or in a result
 // struct, a quarter of a megabyte in each frame of the chain.
 //
@@ -32,6 +35,7 @@
 #include "page_counted.h"
 #include "page_kept.h"
 #include "page_relayed.h"
+#include "page_restamped.h"
 #include "page_screened.h"
 
 // The bound of the page's text.
@@ -46,6 +50,8 @@ static WidePagePayload_t given;
 static WidePagePayload_t kept;
 static WidePagePayload_t relayed;
 static WidePagePayload_t refused;
+static WidePagePayload_t restamped;
+static WidePagePayload_t unstamped;
 
 // What the calls on the small thread answered, read after it is joined.
 static bool relayed_written;
@@ -62,6 +68,9 @@ static uint32_t screen_refused;
 static sce_forge_algorithm_error_t screen_refused_why;
 static bool overflowed_failed;
 static sce_forge_algorithm_error_t overflowed_why;
+static bool restamped_written;
+static bool unstamped_written;
+static sce_forge_algorithm_error_t unstamped_why;
 
 static void *call_on_the_small_stack(void *unused) {
     (void)unused;
@@ -82,6 +91,20 @@ static void *call_on_the_small_stack(void *unused) {
     overflowed_written = page_counted(&given, UINT32_MAX, &past, &overflow);
     overflowed_failed = overflow.failed;
     overflowed_why = overflow.error;
+
+    sce_forge_algorithm_failure_t restamping = {false, SCE_FORGE_ALGORITHM_PRECONDITION};
+    restamped_written = page_restamped(&given, 4u, &restamped, &restamping);
+
+    // A stamp whose next is past a uint32: the argument fails, and the place,
+    // seeded, is left as it was, since the failure is read before the call that
+    // would write it is made. The failure record is seeded with another failure,
+    // so the one the call records is read.
+    unstamped.count = 33u;
+    unstamped.text.data[0] = 'u';
+    unstamped.text.data[1] = '\0';
+    sce_forge_algorithm_failure_t unstamping = {false, SCE_FORGE_ALGORITHM_PRECONDITION};
+    unstamped_written = page_restamped(&given, UINT32_MAX, &unstamped, &unstamping);
+    unstamped_why = unstamping.error;
 
     sce_forge_algorithm_failure_t screening = {false, SCE_FORGE_ALGORITHM_OVERFLOW};
     screened_written = page_screened(&given, &screened, &screening);
@@ -143,6 +166,19 @@ int main(void) {
     }
     if (past != 77u) {
         (void)fprintf(stderr, "FAIL - page_counted wrote %u into its place and failed\n", (unsigned)past);
+        ++failures;
+    }
+    if (!restamped_written || restamped.count != 5u ||
+        memcmp(restamped.text.data, given.text.data, TEXT_BOUND + 1u) != 0) {
+        (void)fprintf(stderr, "FAIL - page_restamped did not write the page page_stamped made\n");
+        ++failures;
+    }
+    if (unstamped_written || unstamped_why != SCE_FORGE_ALGORITHM_OVERFLOW) {
+        (void)fprintf(stderr, "FAIL - page_restamped wrote a page whose stamp is past a uint32\n");
+        ++failures;
+    }
+    if (unstamped.count != 33u || unstamped.text.data[0] != 'u' || unstamped.text.data[1] != '\0') {
+        (void)fprintf(stderr, "FAIL - page_restamped wrote its place before it read the failure of an argument\n");
         ++failures;
     }
     if (!screened_written || screened != 7u) {

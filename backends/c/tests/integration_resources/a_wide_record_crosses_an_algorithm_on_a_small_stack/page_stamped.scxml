@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A page made of the text of the one it is lent and the count it is given: an
+  algorithm that cannot fail and returns a record local, which C11 builds where
+  its caller's place stands (docs/adr/0175, D11).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="page_stamped"
+       version="1.0">
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="record:Page"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="made" type="record:Page">
+      <sce:set name="text" expr="page.text"/>
+      <sce:set name="count" expr="stamp"/>
+    </sce:var>
+    <sce:return expr="made"/>
+  </sce:body>
+</scxml>
