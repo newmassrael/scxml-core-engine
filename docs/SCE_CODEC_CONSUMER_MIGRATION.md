@@ -7704,12 +7704,29 @@ Landing: the commits that add this section. Generated trees move for the last bu
   the operator's panic.
 - **A proven read is one call.** `proven::at` and `proven::at_ref` call one out-of-line read for each element type,
   where each read used to be a copy of the test and the load. An image that counts inlined copies finds one body.
+  Amended by the next section: the read is the build's to copy or call.
 - **A generated Rust function is hinted `#[inline]` only where its body is no larger than its call.** An algorithm,
   a transform's output or a condition keeps the hint where it is a leaf whose body is one expression of at most
   three operations (an algorithm: one `<sce:return>`); every other one carries no attribute, and the compiler decides
   where it is called. Nothing stops compiling. A consumer that builds the generated code in another crate than its
   caller with no LTO now calls such a function where the hint let the compiler copy it; one that wants it copied
   there builds with LTO, which sees every call site.
+
+## A proven read is the build's to copy, and Rust compares an index with a length in `usize` (ADR 0219, D7)
+
+Landing: the commits that add this section. Generated Rust trees move.
+
+- **Nothing stops compiling.** `proven::value_at` and `proven::element_at` carry `#[inline]` and no longer
+  `#[inline(never)]`: whether a proven read is copied where it is read or called is the optimization level's to
+  decide. Copied under a guard the generated Rust writes, its bounds test is the guard's and the optimizer removes
+  it, so a loop over a slice reads each element with one load and no call of the stop. An image that counts
+  inlined copies may find the read copied again at each read, each copy the load alone where its test is removed.
+- **The generated Rust compares an unsigned index of at most 32 bits with a length in `usize`.** `i < len(a)` is
+  `(i as usize) < a.len()` where it was `i < a.len() as u32`, and a `uint32` local that holds the length of a
+  parameter nothing writes is read as the length where it is compared (`(i as usize) < k.len()` for `i < n`), the
+  local then said to be unread on purpose (`let _ = &n;`) where nothing else reads it. The value of every
+  comparison is the same. A consumer that regenerates its trees and compares them with committed ones finds these
+  lines changed; a 64-bit or a signed index is spelled as before.
 
 ## The shared list rests in `refused` once a change is refused (ADR 0076)
 
