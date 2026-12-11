@@ -32,10 +32,11 @@
 //! the view notes of the chain, is a value the scan is handed ([`Judge`] as a
 //! trait object) and no type of it, so the notes of one chain's site make no
 //! instance of their own (docs/adr/0195). It is the scan's one indirect call,
-//! and its callees are the law's [`crate::law::Judging`] and the struct each
-//! generated read declares beside its scan, none of which reads the frame, so a
-//! tool that bounds the stack resolves it by the impls of [`Judge`] a
-//! generated tree holds. A chain whose rule is no such data is scanned by
+//! and its callees are the law's [`crate::law::Judging`], the keep of a view's
+//! entries by identity ([`KeepByIdentity`], docs/adr/0224), and the struct a
+//! generated read declares beside its scan where it notes more than it keeps,
+//! none of which reads the frame, so a tool that bounds the stack resolves it
+//! by the impls of [`Judge`] a generated tree holds. A chain whose rule is no such data is scanned by
 //! [`walk_chain`], instantiated at its rule as a type.
 //!
 //! Both read through the frame's reader (docs/adr/0128): every read is total
@@ -47,7 +48,7 @@ use crate::law::Judge;
 use crate::reader::SceReader;
 use crate::records::{show_entry, AdmissionSet, ChainHook, ChainSite, Refusal, RefusedEntry};
 use crate::storage::HeldList;
-use crate::table::{ChainTable, Span};
+use crate::table::{ChainTable, Maybe, Span};
 use crate::view::ListWalkWith;
 
 /// How a chain ends (`sce:terminate-on`).
@@ -787,6 +788,70 @@ impl ChainAdmit {
                 why,
             }
         })
+    }
+}
+
+/// What a printed view's scan of one chain keeps (docs/adr/0180, D6;
+/// docs/adr/0224, D2): the entry of each known identity the view names a field
+/// for, the last of it the chain holds, in that field's slot. The view states
+/// it as data: the admission whose [`ChainAdmit::identity`] reads an entry's
+/// identity, the place of the carrier the identity is read off
+/// ([`EntryCarriers`]), and its table of each kept identity with the slot it
+/// is kept in, an identity known only in a build with a feature in that build's
+/// table alone (docs/adr/0199, D3). Its [`Judge`] is one function for every
+/// view whose chain's entries are of one type, so a view states its keep and
+/// declares no judge of its own, and the read of a view and its form held in
+/// place hand the same one (docs/adr/0140).
+pub struct KeepByIdentity<'n, E> {
+    /// What reads an entry's identity off its carrier.
+    admit: &'static ChainAdmit,
+    /// The place of the carrier the identity is read off among the entry
+    /// codec's fields.
+    carrier: u8,
+    /// Each kept identity, whole, and the slot its entry is kept in.
+    kept: &'static [(u64, usize)],
+    /// The slots, each none until the chain holds an entry of its identity.
+    slots: &'n mut [Maybe<E>],
+}
+
+impl<'n, E> KeepByIdentity<'n, E> {
+    /// The keep that reads each entry's identity off the carrier at the place
+    /// `carrier` by `admit` and keeps the entry of each identity `kept` names
+    /// in the slot of `slots` it names: each slot one of them, each identity
+    /// named once.
+    #[inline]
+    pub fn new(
+        admit: &'static ChainAdmit,
+        carrier: u8,
+        kept: &'static [(u64, usize)],
+        slots: &'n mut [Maybe<E>],
+    ) -> Self {
+        debug_assert!(
+            kept.iter().all(|&(_, slot)| slot < slots.len()),
+            "a kept identity's slot is one of the view's slots"
+        );
+        Self {
+            admit,
+            carrier,
+            kept,
+            slots,
+        }
+    }
+}
+
+impl<E: EntryCarriers + Clone> Judge<E> for KeepByIdentity<'_, E> {
+    /// Keep `entry` in the slot of its identity, where the view keeps one, in
+    /// place of the entry of that identity kept before it.
+    fn judge(&mut self, entry: &E) {
+        let id = self.admit.identity(entry.carrier(self.carrier));
+        let slot = self
+            .kept
+            .iter()
+            .find(|&&(known, _)| known == id)
+            .map(|&(_, slot)| slot);
+        if let Some(place) = slot.and_then(|slot| self.slots.get_mut(slot)) {
+            place.set(entry.clone());
+        }
     }
 }
 
@@ -2047,6 +2112,108 @@ mod tests {
             at: 0,
             value_at: 1,
         }]);
+    }
+
+    /// The table of a view that keeps identity 1 in its first slot and 2 in
+    /// its second, as a printed view states it (docs/adr/0224, D2).
+    static KEPT_ONE_TWO: [(u64, usize); 2] = [(1, 0), (2, 1)];
+
+    /// The heads of the entries the slots `slots` hold, none where a slot
+    /// holds none.
+    fn kept_heads<const N: usize>(slots: &[Maybe<Entry>; N]) -> [Option<u8>; N] {
+        core::array::from_fn(|at| slots[at].as_option().map(|e| e.head))
+    }
+
+    /// A printed view keeps the last entry of each identity it names, read by
+    /// its admission off the carrier it names, in the slot its table names,
+    /// and keeps no entry of an identity it names no slot for.
+    #[test]
+    fn a_view_keeps_the_last_entry_of_each_identity_it_names_in_its_slot() {
+        // The heads 0x24 and 0x04 are both identity 1 (bit 5 is no bit of
+        // it), 0x08 is 2, 0x14 is 5, which the view keeps nowhere, and 0x0C is
+        // 3, which the chain does not know and reads past.
+        let mut slots: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
+        let mut keep = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut slots);
+        let mut r = SceReader::new(&[0x24, 0x08, 0x14, 0x0C, 0x04]);
+        let count = walk_chain_with::<Walk, _, _, 1>(
+            &mut r,
+            &FRAME_ADMITTING,
+            &mut below_all(),
+            scan(),
+            Some(&mut keep),
+        )
+        .count;
+        assert_eq!((count, r.verdict()), (5, Ok(())));
+        assert_eq!(kept_heads(&slots), [Some(0x04), Some(0x08)]);
+        // A chain that holds no entry of a kept identity leaves its slot none.
+        let mut slots: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
+        let mut keep = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut slots);
+        let mut r = SceReader::new(&[0x14, 0x08]);
+        let count = walk_chain_with::<Walk, _, _, 1>(
+            &mut r,
+            &FRAME_ADMITTING,
+            &mut below_all(),
+            scan(),
+            Some(&mut keep),
+        )
+        .count;
+        assert_eq!(count, 2);
+        assert_eq!(kept_heads(&slots), [None, Some(0x08)]);
+    }
+
+    /// The identity a view keeps by is the whole one its admission reads, its
+    /// mandatory mark among its bits: the number 1 marked mandatory is
+    /// identity 5, which a view that keeps 1 does not keep in 1's slot.
+    #[test]
+    fn a_view_keeps_an_entry_by_its_whole_identity() {
+        static KEPT_ONE: [(u64, usize); 1] = [(1, 0)];
+        let mut slots: [Maybe<Entry>; 1] = [Maybe::none()];
+        let marked = Entry {
+            head: 0x14,
+            ..Entry::default()
+        };
+        Judge::judge(
+            &mut KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE, &mut slots),
+            &marked,
+        );
+        assert_eq!(kept_heads(&slots), [None]);
+        let unmarked = Entry {
+            head: 0x04,
+            ..Entry::default()
+        };
+        Judge::judge(
+            &mut KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE, &mut slots),
+            &unmarked,
+        );
+        assert_eq!(kept_heads(&slots), [Some(0x04)]);
+    }
+
+    /// Two views that keep different identities of chains of one entry type
+    /// keep them by one function, each by its own table (docs/adr/0224, D2):
+    /// what differs between them is data, and neither declares a judge.
+    #[test]
+    fn two_views_keep_their_entries_by_one_function_and_two_tables() {
+        static KEPT_TWO_FIRST: [(u64, usize); 2] = [(2, 0), (1, 1)];
+        // The one function, named once and called for both views.
+        let judge = <KeepByIdentity<'_, Entry> as Judge<Entry>>::judge;
+        let one = Entry {
+            head: 0x04,
+            ..Entry::default()
+        };
+        let two = Entry {
+            head: 0x08,
+            ..Entry::default()
+        };
+        let mut first: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
+        let mut second: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
+        let mut keep_first = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut first);
+        let mut keep_second = KeepByIdentity::new(&ADMIT, 0, &KEPT_TWO_FIRST, &mut second);
+        for entry in [&one, &two] {
+            judge(&mut keep_first, entry);
+            judge(&mut keep_second, entry);
+        }
+        assert_eq!(kept_heads(&first), [Some(0x04), Some(0x08)]);
+        assert_eq!(kept_heads(&second), [Some(0x08), Some(0x04)]);
     }
 
     #[test]

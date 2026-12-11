@@ -333,7 +333,7 @@ pub use crate::records::{
 pub use crate::chain::{
     read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead, ChainAdmit,
     ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScan, ChainScanRule, ChainScanTable,
-    ChainScanned, EntryCarriers, KeptEntry, KnownBody, Repeat, KNOWN_IDENTITIES,
+    ChainScanned, EntryCarriers, KeepByIdentity, KeptEntry, KnownBody, Repeat, KNOWN_IDENTITIES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).
