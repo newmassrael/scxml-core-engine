@@ -59,6 +59,15 @@ pub struct Import {
     pub other: BTreeMap<String, Value>,
 }
 
+/// A file the judge read: where it read it, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// The path it was read at: the directory of the manifest it was read
+    /// for, as the judge was given it, joined with the file's name.
+    pub path: PathBuf,
+    pub text: String,
+}
+
 /// One import as it was resolved: what it takes and its digest.
 #[derive(Debug, Clone)]
 pub struct Resolved {
@@ -66,10 +75,13 @@ pub struct Resolved {
     pub manifest: String,
     /// The declaration of each module taken, by its own manifest.
     pub models: Vec<Model>,
-    /// Each module a run is given for the import, by file name and text:
-    /// each module taken and each it reads, but a module of the semantics,
-    /// which the judge stages into every run itself.
-    pub files: BTreeMap<String, String>,
+    /// Each module a run is given for the import, by file name, with where
+    /// it was read: each module taken and each it reads, but a module of the
+    /// semantics, which the judge stages into every run itself.
+    pub files: BTreeMap<String, Source>,
+    /// Each manifest read to resolve it: the one it names, then those its
+    /// own imports name, in turn.
+    pub manifests: Vec<Source>,
     /// The digest of what it takes (D3).
     pub digest: String,
     /// The digest the importing manifest records of it.
@@ -87,16 +99,28 @@ impl Imported {
     /// Every module a run is given beside the manifest's own, each once, by
     /// file name and text.
     pub fn files(&self) -> Vec<(String, String)> {
-        let mut files: BTreeMap<&str, &str> = BTreeMap::new();
+        self.brought()
+            .into_iter()
+            .map(|(name, source)| (name.to_string(), source.text.clone()))
+            .collect()
+    }
+
+    /// Every module a run is given beside the manifest's own, each once, by
+    /// file name, with where it was read.
+    pub fn brought(&self) -> BTreeMap<&str, &Source> {
+        let mut files: BTreeMap<&str, &Source> = BTreeMap::new();
         for resolved in &self.imports {
-            for (name, text) in &resolved.files {
-                files.entry(name.as_str()).or_insert(text.as_str());
+            for (name, source) in &resolved.files {
+                files.entry(name.as_str()).or_insert(source);
             }
         }
         files
-            .into_iter()
-            .map(|(name, text)| (name.to_string(), text.to_string()))
-            .collect()
+    }
+
+    /// Every manifest read to resolve the imports, each as often as an
+    /// import reads it.
+    pub fn manifests(&self) -> impl Iterator<Item = &Source> {
+        self.imports.iter().flat_map(|resolved| &resolved.manifests)
     }
 
     /// The declaration of `module` by the manifest it is imported from,
@@ -126,7 +150,7 @@ impl Imported {
         self.imports
             .iter()
             .flat_map(|resolved| resolved.files.values())
-            .map(String::as_str)
+            .map(|source| source.text.as_str())
             .any(models::extends_apalache)
     }
 
@@ -380,11 +404,15 @@ impl Resolver {
             declarations.push((name.as_str(), value["models"][at].clone()));
             self.read_module(name, directory_of(&path), &library, &label, &mut files);
         }
+        let manifests = std::iter::once(Source { path, text })
+            .chain(nested.into_iter().flat_map(|nested| nested.manifests))
+            .collect();
         Some(Resolved {
             manifest: import.manifest.clone(),
             models,
             digest: digest(&declarations, &files),
             files,
+            manifests,
             recorded: import.sha256.clone(),
         })
     }
@@ -399,13 +427,13 @@ impl Resolver {
         label: &str,
         manifest: &Manifest,
         resolved: &[Resolved],
-    ) -> BTreeMap<String, String> {
+    ) -> BTreeMap<String, Source> {
         let dir = directory_of(path);
-        let mut brought: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut brought: BTreeMap<String, (String, Source)> = BTreeMap::new();
         for import in resolved {
-            for (name, text) in &import.files {
+            for (name, source) in &import.files {
                 if let Some((by, held)) = brought.get(name) {
-                    if held != text {
+                    if held.text != source.text {
                         found(
                             &mut self.clash,
                             format!(
@@ -422,7 +450,7 @@ impl Resolver {
                         format!("{name}: brought by {}, and beside {label}", import.manifest),
                     );
                 }
-                brought.insert(name.clone(), (import.manifest.clone(), text.clone()));
+                brought.insert(name.clone(), (import.manifest.clone(), source.clone()));
             }
         }
         for module in declared_modules(manifest) {
@@ -435,7 +463,7 @@ impl Resolver {
         }
         brought
             .into_iter()
-            .map(|(name, (_, text))| (name, text))
+            .map(|(name, (_, source))| (name, source))
             .collect()
     }
 
@@ -450,9 +478,9 @@ impl Resolver {
         &mut self,
         name: &str,
         dir: &Path,
-        library: &BTreeMap<String, String>,
+        library: &BTreeMap<String, Source>,
         label: &str,
-        files: &mut BTreeMap<String, String>,
+        files: &mut BTreeMap<String, Source>,
     ) {
         let mut waiting = vec![name.to_string()];
         while let Some(module) = waiting.pop() {
@@ -461,9 +489,9 @@ impl Resolver {
                 continue;
             }
             let beside = dir.join(&file);
-            let text = if confine::exists(&beside) {
+            let source = if confine::exists(&beside) {
                 match confine::read_to_string(&beside) {
-                    Ok(text) => text,
+                    Ok(text) => Source { path: beside, text },
                     Err(e) => {
                         found(
                             &mut self.unresolved,
@@ -472,8 +500,8 @@ impl Resolver {
                         continue;
                     }
                 }
-            } else if let Some(text) = library.get(&file) {
-                text.clone()
+            } else if let Some(source) = library.get(&file) {
+                source.clone()
             } else {
                 if module == name {
                     found(
@@ -483,9 +511,9 @@ impl Resolver {
                 }
                 continue;
             };
-            let read = tla_lex::read(&text);
+            let read = tla_lex::read(&source.text);
             waiting.extend(read.extends.into_iter().chain(read.instances));
-            files.insert(file, text);
+            files.insert(file, source);
         }
     }
 }
@@ -545,21 +573,21 @@ fn directory_of(path: &Path) -> &Path {
 /// each object in order and no space, so a manifest written again with
 /// other spacing or another order of keys gives the same digest; a path is
 /// no part of it, so a manifest moved gives the same digest too.
-pub fn digest(declarations: &[(&str, Value)], files: &BTreeMap<String, String>) -> String {
+pub fn digest(declarations: &[(&str, Value)], files: &BTreeMap<String, Source>) -> String {
     let mut sorted: Vec<&(&str, Value)> = declarations.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let mut inputs = KeyInputs::import();
     for (name, declaration) in sorted {
         inputs = inputs.field(&format!("module {name}"), canonical(declaration).as_bytes());
     }
-    for (name, text) in files {
-        inputs = inputs.field(&format!("file {name}"), text.as_bytes());
+    for (name, source) in files {
+        inputs = inputs.field(&format!("file {name}"), source.text.as_bytes());
     }
     inputs.key().as_str().to_string()
 }
 
 /// `value` as JSON with the keys of each object in their order and no space.
-fn canonical(value: &Value) -> String {
+pub(super) fn canonical(value: &Value) -> String {
     match value {
         Value::Object(map) => {
             let mut fields: Vec<(&String, &Value)> = map.iter().collect();
@@ -1159,7 +1187,10 @@ mod tests {
         });
         let files = BTreeMap::from([(
             "Svc.tla".to_string(),
-            "---- MODULE Svc ----\n====\n".to_string(),
+            Source {
+                path: PathBuf::from("Svc.tla"),
+                text: "---- MODULE Svc ----\n====\n".to_string(),
+            },
         )]);
         assert_eq!(
             digest(&[("Svc", declaration)], &files),
@@ -1224,8 +1255,12 @@ mod tests {
                 models: vec![serde_json::from_value(json!({"module": "Svc"})).expect("a model")],
                 files: BTreeMap::from([(
                     "Svc.tla".to_string(),
-                    "---- MODULE Svc ----\n====\n".to_string(),
+                    Source {
+                        path: PathBuf::from("../service/Svc.tla"),
+                        text: "---- MODULE Svc ----\n====\n".to_string(),
+                    },
                 )]),
+                manifests: Vec::new(),
                 digest: "a".repeat(64),
                 recorded: Some("a".repeat(64)),
             }],

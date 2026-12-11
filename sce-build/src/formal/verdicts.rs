@@ -1237,29 +1237,51 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// What every run of the properties judge over a module reads beside the
-/// semantics each run is staged with (`super::stage_modules`) and the pinned
-/// TLC and Java: each module staged for it, by its name and its text, and
-/// whether TLC is given the pinned Apalache's standard modules, as it is
-/// where a module the run reads extends one. The judge stages and admits by
-/// it, and the obligation of an invariant it discharges is keyed by it
-/// (`super::obligations`), so no run reads what the key of its obligation
-/// leaves out.
+/// What a run of a formal judge reads beside the modules the judge carries
+/// and stages into every run (`super::stage_modules`) and the pinned TLC and
+/// Java: each module staged for it, by its name and its text, and whether
+/// TLC is given the pinned Apalache's standard modules, as it is where a
+/// module the run reads extends one. A judge stages and admits by it, and
+/// keys what it judges by it, so no run reads what its key leaves out: the
+/// properties judge, which keys the obligation of an invariant it discharges
+/// by it (`super::obligations`), and the judge of a models manifest, which
+/// keys each unit by it (`super::units`, docs/adr/0226).
 pub(super) struct Reads<'a> {
-    /// The modules a run of the properties reads beside the semantics
-    /// ([`PropertiesModule::modules`]).
+    /// The modules a run reads beside those the judge carries: of the
+    /// properties judge, [`PropertiesModule::modules`]; of a unit of a
+    /// models manifest, those its modules read beside the manifest or bring
+    /// by its imports.
     pub(super) modules: Vec<(String, &'a str)>,
     pub(super) apalache: bool,
 }
 
-/// What every run of the properties judge over `written` reads ([`Reads`]).
+impl<'a> Reads<'a> {
+    /// What a run staged with `modules` reads, where a module the judge
+    /// carries that it reads extends a standard module of Apalache's when
+    /// `carried_extend_apalache`: TLC is given Apalache's where that one or
+    /// a module of `modules` extends one.
+    pub(super) fn of(modules: Vec<(String, &'a str)>, carried_extend_apalache: bool) -> Self {
+        let apalache = carried_extend_apalache
+            || modules
+                .iter()
+                .any(|(_, text)| super::models::extends_apalache(text));
+        Self { modules, apalache }
+    }
+
+    /// Write each module the run is staged with into `dir`, where it reads
+    /// them beside the modules the judge carries.
+    pub(super) fn stage(&self, dir: &Path) -> Result<(), FormalError> {
+        for (module, text) in &self.modules {
+            stage_module(dir, module, text)?;
+        }
+        Ok(())
+    }
+}
+
+/// What every run of the properties judge over `written` reads ([`Reads`]):
+/// the modules it writes, and the semantics, which each reads.
 pub(super) fn reads(written: &PropertiesModule) -> Reads<'_> {
-    let modules = written.modules();
-    let apalache = semantics_extend_apalache()
-        || modules
-            .iter()
-            .any(|(_, text)| super::models::extends_apalache(text));
-    Reads { modules, apalache }
+    Reads::of(written.modules(), semantics_extend_apalache())
 }
 
 /// The configurations of the runs that decide the invariant `operator` of
@@ -1290,16 +1312,19 @@ pub(super) fn invariant_configs(
 /// where every run reads them beside the semantics each run is staged with
 /// (`super::stage_modules`).
 pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
-    for (module, text) in reads(written).modules {
-        stage_module(dir, &module, text)?;
-    }
-    Ok(())
+    reads(written).stage(dir)
 }
 
 /// Write the module `module`, whose text is `text`, into `dir`, where a run
 /// reads it.
 fn stage_module(dir: &Path, module: &str, text: &str) -> Result<(), FormalError> {
-    let path = dir.join(format!("{module}.tla"));
+    stage_file(dir, &format!("{module}.tla"), text)
+}
+
+/// Write the file `file`, whose text is `text`, into `dir`, where a run
+/// reads it.
+pub(super) fn stage_file(dir: &Path, file: &str, text: &str) -> Result<(), FormalError> {
+    let path = dir.join(file);
     std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
         tool: "a working directory".to_string(),
         detail: format!("cannot write {}: {e}", path.display()),

@@ -152,6 +152,18 @@ impl KeyInputs {
         Self { hasher }
     }
 
+    /// The inputs of the key of one unit of the judgement of a models
+    /// manifest under the definition `scheme` names (docs/adr/0226): what
+    /// the judge reads when it judges the unit. It is tagged as a unit's, so
+    /// it is never the key of a record the store keeps, an obligation's nor
+    /// an import's.
+    pub fn unit(scheme: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(DOMAIN);
+        feed(&mut hasher, "unit", scheme.as_bytes());
+        Self { hasher }
+    }
+
     /// One more input, `value` under the name `name`.
     pub fn field(mut self, name: &str, value: &[u8]) -> Self {
         feed(&mut self.hasher, name, value);

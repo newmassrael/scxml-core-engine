@@ -3607,8 +3607,12 @@ mod tests {
                 .expect("a model")],
                 files: BTreeMap::from([(
                     format!("{module}.tla"),
-                    format!("---- MODULE {module} ----\n====\n"),
+                    imports::Source {
+                        path: PathBuf::from(format!("../service/{module}.tla")),
+                        text: format!("---- MODULE {module} ----\n====\n"),
+                    },
                 )]),
+                manifests: Vec::new(),
                 digest: "a".repeat(64),
                 recorded: Some("a".repeat(64)),
             }],
