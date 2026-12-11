@@ -5,7 +5,7 @@
 \* AlarmClockFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
-\* sce-semantics-sha256: cfe8ba6d0754120fe738e198b96a43006780360c05d5709d7dae69375b721493
+\* sce-semantics-sha256: b135a2c24e23627ca1c48a99351588678106e02e5dcb2e1bf380838b42abc4c9
 EXTENDS Naturals
 
 CONSTANTS

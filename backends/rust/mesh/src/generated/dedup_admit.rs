@@ -29,7 +29,7 @@ pub fn dedup_admit<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     capacity: u32,
     out: &mut BoundedList<envelope_id::EnvelopeIdPayload, 256, SceStorage>,
 ) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-    if !(capacity > 0 && window.len() as u32 <= capacity) {
+    if !(capacity > 0 && window.len() <= capacity as usize) {
         return Err(sce_forge_runtime::algorithm::AlgorithmError::Precondition);
     }
     let mut held: bool = false;
@@ -40,7 +40,7 @@ pub fn dedup_admit<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
     }
     out.clear();
     out.reserve(256);
-    let skip: u32 = if held || (window.len() as u32) < capacity {
+    let skip: u32 = if held || window.len() < capacity as usize {
         0
     } else {
         1
