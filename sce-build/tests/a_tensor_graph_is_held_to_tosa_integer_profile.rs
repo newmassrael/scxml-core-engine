@@ -1155,8 +1155,16 @@ fn a_domain_narrower_than_its_type_is_checked_at_the_entry() {
         "{unit}"
     );
 
+    // A graph is named by its file, as `compile_forge_file` names it, so it is
+    // read under its own label here and not `LABEL`'s `probe`.
     let text = std::fs::read_to_string(&path).expect("reads");
-    let parsed = parsed(&text);
+    let label = DocumentLabel {
+        identifier: MLP,
+        diagnostic_label: "tensor_graph_mlp.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .unwrap_or_else(|e| panic!("the graph is read: {e:?}"))
+        .expect("a forge document");
     assert_eq!(parsed.document.runtime_dep(), RuntimeDep::ForgeRuntime);
     let graph = model(&parsed);
     assert!(tensor_graph::checks_its_domain(graph));
@@ -1204,13 +1212,16 @@ fn the_c_lane_prints_a_graph_as_one_header_of_arrays() {
         unit.contains("(sce_value < -10 ? -10 : (sce_value > 10 ? 10 : sce_value))"),
         "{unit}"
     );
-    assert!(!unit.contains("sce/forge/algorithm.h"), "{unit}");
+    assert!(!unit.contains("sce/c/forge/algorithm.h"), "{unit}");
 
+    // The C forge runtime's integer header, under its own directory
+    // (`sce/c/forge`), never the C++ one of the same name.
     let unit = unit_in(&resource_dir().join(format!("{MLP}.scxml")), Language::C11);
     assert!(
-        unit.contains("#include \"sce/forge/algorithm.h\""),
+        unit.contains("#include \"sce/c/forge/algorithm.h\""),
         "{unit}"
     );
+    assert!(!unit.contains("\"sce/forge/algorithm.h\""), "{unit}");
     assert!(
         unit.contains(
             "static inline tensor_graph_mlp_result_t tensor_graph_mlp(const int8_t x[4], \

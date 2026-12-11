@@ -90,7 +90,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 {% if unit.fails or uses_forge_algorithm %}
-#include "sce/forge/algorithm.h"  /* the precondition failure an input outside its domain reports */
+#include "sce/c/forge/algorithm.h"  /* the precondition failure an input outside its domain reports */
 {% endif %}
 
 /* The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
