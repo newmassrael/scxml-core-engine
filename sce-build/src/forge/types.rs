@@ -605,6 +605,14 @@ impl InferredType {
         )
     }
 
+    /// Whether a `<sce:foreach>` walks a value of this type element by
+    /// element: a byte string, a list, or a list buffer the body is building
+    /// (SCE_FORGE.md §4.12). The one rule the lowering of a walk takes a typed
+    /// source by ([`TypeCtx::walks`]).
+    pub fn is_walked(self) -> bool {
+        matches!(self, Self::Bytes | Self::List(_) | Self::ListBuffer(_))
+    }
+
     /// Whether a value of this type is what an append to a text buffer takes
     /// as a code point (docs/adr/0184, D3): an unsigned integer of at most 32
     /// bits, or an integer literal. The one rule the append's type is judged
@@ -2041,6 +2049,10 @@ pub struct TypeCtx<'a> {
     /// holds it ([`crate::forge::expr`]'s `lower_c11_algorithm_calls`). Read on
     /// C11 alone.
     pub algorithm_callees: std::collections::BTreeSet<String>,
+    /// The aliases of the bounded collections an algorithm imports, each a
+    /// `<sce:foreach>` source the collection's own walk visits, though no
+    /// expression reads the alias as a value ([`TypeCtx::walks`]).
+    pub walked_collections: std::collections::BTreeSet<String>,
     /// The pointer a C11 statement writes the whole value of its expression
     /// through, where the expression is, whole, a call of a generated
     /// algorithm that returns a record or an optional record
@@ -2311,6 +2323,7 @@ impl<'a> TypeCtx<'a> {
             unit_unions: HashMap::new(),
             c11_lent: std::collections::BTreeSet::new(),
             algorithm_callees: std::collections::BTreeSet::new(),
+            walked_collections: std::collections::BTreeSet::new(),
             c11_written_to: None,
             payload_key_feed: None,
             algorithm_maps: None,
@@ -2554,6 +2567,24 @@ impl<'a> TypeCtx<'a> {
             || self.funcs.contains_key(name)
             || self.enums.contains_key(name)
             || self.value_of(name).is_some()
+    }
+
+    /// Whether a `<sce:foreach>` walks `source`, its `in` as written: a value
+    /// [`InferredType::is_walked`] holds, a bounded collection's alias
+    /// ([`TypeCtx::walked_collections`]), or a name declared with no operand
+    /// type of its own, as a map or a set is, which its own lowering walks.
+    /// The lowering of a walk refuses any other source, a name nothing
+    /// declares among them, as `algorithm/foreach-source-not-iterable`, and
+    /// the range analysis judges no body that walks one.
+    pub fn walks(&self, source: &str) -> bool {
+        let source = source.trim();
+        if self.walked_collections.contains(source) {
+            return true;
+        }
+        match self.lookup_var(source) {
+            InferredType::Unknown => self.declares(source),
+            typed => typed.is_walked(),
+        }
     }
 
     /// Whether this scope types the fields of the element the list at the path

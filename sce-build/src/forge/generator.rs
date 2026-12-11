@@ -55169,14 +55169,7 @@ fn lower_algorithm_stmt(
                     let mut candidates: Vec<String> = type_ctx
                         .vars
                         .iter()
-                        .filter(|(_, ty)| {
-                            matches!(
-                                **ty,
-                                InferredType::Bytes
-                                    | InferredType::List(_)
-                                    | InferredType::ListBuffer(_)
-                            )
-                        })
+                        .filter(|(_, ty)| ty.is_walked())
                         .map(|(name, _)| (*name).to_string())
                         .collect();
                     candidates.extend(
@@ -59753,6 +59746,11 @@ impl<'a> AlgorithmTypes<'a> {
         // in the rename map (`const_renames`), but that only rewrites the
         // callee spelling — not its type.
         for imp in imports {
+            // A bounded collection's alias is a source a walk takes, read by
+            // no expression as a value ([`TypeCtx::walks`]).
+            if imp.kind == "bounded-collection" {
+                type_ctx.walked_collections.insert(imp.alias.clone());
+            }
             if imp.kind == "algorithm" {
                 // docs/adr/0175, D11: a generated algorithm, which C11 calls
                 // as its signature takes a call.

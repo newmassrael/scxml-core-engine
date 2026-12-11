@@ -1070,6 +1070,12 @@ impl Analysis<'_, '_> {
             AlgorithmStmt::Foreach {
                 item, source, body, ..
             } => {
+                // A source no walk takes is refused where the walk is lowered
+                // (`algorithm/foreach-source-not-iterable`), as an expression
+                // the typed pipeline refuses is: the body is not judged.
+                if !self.ctx.walks(source) {
+                    self.untyped.set(true);
+                }
                 // The item holds any element of the source, and the body runs
                 // once for each element the source holds when the walk starts:
                 // any number of times, or at most the length the facts or the
@@ -3033,6 +3039,48 @@ mod tests {
             ret("i"),
         ];
         assert!(hazards(&[], None, &body, &ctx, &BTreeMap::new()).is_none());
+    }
+
+    /// A walk of a source no walk takes, a name nothing declares or a number,
+    /// leaves the body unjudged: the lowering of the walk refuses the source
+    /// by name (`algorithm/foreach-source-not-iterable`), and `acc + 1` over
+    /// rounds nothing counts is not refused before it. A list and a bounded
+    /// collection's alias are walked, and the body is judged.
+    #[test]
+    fn a_walk_of_a_source_no_walk_takes_is_not_judged() {
+        let judged = |source: &str| {
+            let uint16 = InferredType::from_sce_type(&SceType::Uint16);
+            let mut ctx = TypeCtx::new();
+            ctx.insert_var("acc", uint16);
+            ctx.insert_var("reading", uint16);
+            ctx.insert_var("b", uint16);
+            ctx.insert_var(
+                "readings",
+                InferredType::List(
+                    crate::forge::types::ListElem::of(&SceType::Uint16)
+                        .expect("uint16 is a list element"),
+                ),
+            );
+            ctx.walked_collections.insert("entries".to_string());
+            ctx.reject_unknown_identifiers = true;
+            let body = [
+                var("acc", AlgorithmValueType::Scalar(SceType::Uint16), "0"),
+                AlgorithmStmt::Foreach {
+                    item: "b".into(),
+                    source: source.into(),
+                    source_spelling: None,
+                    key: None,
+                    key_spelling: None,
+                    body: vec![assign("acc", "acc + 1")],
+                },
+                ret("acc"),
+            ];
+            hazards(&[], None, &body, &ctx, &BTreeMap::new()).is_some()
+        };
+        assert!(!judged("readngs"), "a name nothing declares");
+        assert!(!judged("reading"), "a number");
+        assert!(judged("readings"), "a list");
+        assert!(judged("entries"), "a bounded collection's alias");
     }
 
     #[test]
