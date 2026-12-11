@@ -25,15 +25,16 @@
 //! no witness written for the same reason. That every macrostep of a member
 //! ends is that member's own judgement alone.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 
-use super::states::{self, Found, StateCheck};
+use super::states::{Found, StateCheck};
 use super::together::{self, Outcome};
 use super::{
     beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_verdict, push,
-    roots_over, show_violation, stage_module, stage_modules, state_verdict, unheld, vacuous,
-    vacuous_by, verdict_of, within_bound, within_integer_range, within_named, GuaranteeChecks,
-    PropertyVerdict, Verdict,
+    roots_over, search, show_violation, stage_module, stage_modules, state_verdict, unheld,
+    vacuous, vacuous_by, verdict_of, within_bound, within_integer_range, within_named,
+    GuaranteeChecks, PropertyVerdict, Searched, Searches, Verdict,
 };
 use crate::formal::models::{
     decided_over_graph, read_roots, semantics_extend_apalache, Over, Parsed, Report,
@@ -85,11 +86,14 @@ impl Judgement {
 /// be. The checks are made as of one machine (docs/adr/0115, D15, "One
 /// search for many checks" and "Each progress check a search of its own"):
 /// every check of the product's states over the one graph of one run, each
-/// temporal property by a run of its own, and an invariant the graph found
-/// broken alone, for the account TLC gives of the run that breaks it.
+/// temporal property by a run of its own, `at_once` of those searches made
+/// at the same time, each given an equal share of `resources` ("Searches
+/// made at once"), and an invariant the graph found broken alone, for the
+/// account TLC gives of the run that breaks it.
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
+    at_once: NonZeroUsize,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = product::write(documents)?;
@@ -112,8 +116,11 @@ pub fn judge(
 
     let questions = questions(&written);
     let checks = &questions.guarantees;
-    let found_states = runner.states(&questions.states)?;
-    let found = runner.apart(&questions.properties)?;
+    let Searched {
+        states: found_states,
+        found,
+    } = search(&questions.states, &questions.properties, &runner, at_once)
+        .map_err(|unmade| unmade.said(report_to))?;
     let holding = runner.holding(&questions, &found_states);
     // docs/adr/0214, D6: a progress guarantee holds of the behaviours that
     // are fair as named here and no others, so the judgement says so before
@@ -191,8 +198,8 @@ pub fn judge(
 }
 
 /// Where each check a judgement of a product asks is among the checks it is
-/// made by: of the states its search reaches ([`states::decide`]), or of its
-/// behaviours, each a run of its own ([`together::apart`]).
+/// made by: of the states its search reaches ([`super::states::decide`]),
+/// or of its behaviours, each a run of its own ([`super::search`]).
 struct Questions<'a> {
     /// The checks of the states.
     states: Vec<StateCheck<'a>>,
@@ -303,6 +310,49 @@ struct Runner<'a> {
     resources: tlc::Resources,
 }
 
+/// The searches of a judgement of a product, as of one machine: the graph
+/// of the product's states, a run of its invariants together, and a run of
+/// one temporal property alone, of its specification with what progress
+/// is judged with.
+impl Searches for Runner<'_> {
+    /// The product whose states carry every one of `predicates`.
+    fn graph(
+        &self,
+        predicates: &[&str],
+        over: &[Over],
+    ) -> Result<Result<Vec<bool>, String>, FormalError> {
+        let (name, text) = self.product.carrying_module(predicates);
+        let _step = crate::formal::progress::step(together::step_of_names(predicates));
+        decided_over_graph(
+            self.tools,
+            self.sources,
+            (name.as_str(), text.as_str()),
+            &self.product.config(Check::Nothing),
+            self.resources,
+            over,
+        )
+    }
+
+    fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
+        let _step = crate::formal::progress::step(together::step_of_names(invariants));
+        self.run(Check::Invariants(invariants))
+    }
+
+    fn property(&self, property: &str) -> Result<tlc::Answer, FormalError> {
+        let _step = crate::formal::progress::step(together::step_alone(property));
+        self.run(Check::Property(property))
+    }
+
+    fn shared(&self, at_once: NonZeroUsize) -> Self {
+        Runner {
+            tools: self.tools,
+            sources: self.sources,
+            product: self.product,
+            resources: self.resources.shared(at_once),
+        }
+    }
+}
+
 impl Runner<'_> {
     /// One run of the product checking `check`, refused where it gave a
     /// queue of a member more than its capacity ([`overflowed`]).
@@ -323,55 +373,6 @@ impl Runner<'_> {
             Some(refused) => Err(refused),
             None => Ok(answer),
         }
-    }
-
-    /// One run of the product's specification checking `invariants`
-    /// together.
-    fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
-        let _step = crate::formal::progress::step(together::step_of_names(invariants));
-        self.run(Check::Invariants(invariants))
-    }
-
-    /// Each of `properties` made by a run of its own of the product's
-    /// specification with what progress is judged with
-    /// ([`together::apart`]).
-    fn apart(&self, properties: &[&str]) -> Result<Vec<Outcome>, FormalError> {
-        together::apart(properties, |property| {
-            let _step = crate::formal::progress::step(together::step_alone(property));
-            self.run(Check::Property(property))
-        })
-    }
-
-    /// Every one of `checks` of the states the product's search reaches,
-    /// over the one graph of a run whose states carry each
-    /// ([`states::decide`]).
-    fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
-        states::decide(
-            checks,
-            |names, over| self.graph(names, over),
-            |invariants| self.invariants(invariants),
-            |name| Ok(self.graph(&[name], &[Over::Possible])?.map(|each| each[0])),
-        )
-    }
-
-    /// What `over` asks of each of `predicates`, decided over the one graph
-    /// of the product whose states carry them all, in order; or why the
-    /// graph was not read.
-    fn graph(
-        &self,
-        predicates: &[&str],
-        over: &[Over],
-    ) -> Result<Result<Vec<bool>, String>, FormalError> {
-        let (name, text) = self.product.carrying_module(predicates);
-        let _step = crate::formal::progress::step(together::step_of_names(predicates));
-        decided_over_graph(
-            self.tools,
-            self.sources,
-            (name.as_str(), text.as_str()),
-            &self.product.config(Check::Nothing),
-            self.resources,
-            over,
-        )
     }
 
     /// What a run that holds is said to show, `found` what the checks of the

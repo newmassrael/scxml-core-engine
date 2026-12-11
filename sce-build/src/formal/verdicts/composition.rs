@@ -45,6 +45,7 @@
 //! judges it.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 use super::{
@@ -231,10 +232,13 @@ const BROKEN_ALONE: &str =
 
 /// Judge every guarantee of `documents`, the properties of a deployment, by
 /// composition with the pinned TLC, `resources` the processors and memory
-/// each run is given, and write what each is said to be.
+/// each run is given, and write what each is said to be. Each machine is
+/// judged alone with `at_once` of the searches it plans made at the same
+/// time (docs/adr/0115, D15, "Searches made at once").
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
+    at_once: NonZeroUsize,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = composition::write(documents)?;
@@ -248,7 +252,10 @@ pub fn judge(
             &member.documents,
             &member.written,
             resources,
-            Asked::default(),
+            Asked {
+                coverage: false,
+                at_once,
+            },
             &mut Report {
                 out: &mut quiet,
                 detail: &mut silent,

@@ -1096,6 +1096,29 @@ pub struct Resources {
     pub memory: Memory,
 }
 
+impl Resources {
+    /// What each of `at_once` runs made at the same time is given of these
+    /// resources: an equal share of the processors, one at least, and an
+    /// equal share of the memory, split as [`Memory::of_total`] splits it
+    /// and never under [`MEMORY_FLOOR_MB`]. The resources are divided among
+    /// the runs, never given to each, so the runs together use no more than
+    /// the judge was given (where a share is not under the floor). This is
+    /// the one place a share is computed: TLC's `-workers`, the processors
+    /// its virtual machine sees and its `-Xmx` are read from what it gives.
+    pub fn shared(self, at_once: NonZeroUsize) -> Self {
+        let at_once = at_once.get();
+        if at_once == 1 {
+            return self;
+        }
+        let workers = NonZeroUsize::new(self.workers.get() / at_once).unwrap_or(NonZeroUsize::MIN);
+        let share = self.memory.total_mb() / at_once as u64;
+        Self {
+            workers,
+            memory: Memory::of_total(share.max(MEMORY_FLOOR_MB)),
+        }
+    }
+}
+
 /// What every run of a judge is given: `java`, the program of the pinned Java
 /// runtime, `jar`, the pinned TLC, and `library`, when given, a directory of
 /// standard modules TLC reads beside its own (SANY's `TLA-Library`): the
@@ -2510,6 +2533,59 @@ Finished in 00s at (2026-12-05 02:30:00)";
         let class_path = args.iter().position(|arg| arg == "-cp");
         let heap = args.iter().position(|arg| arg.starts_with("-Xmx"));
         assert!(heap < class_path, "{args:?}");
+    }
+
+    /// docs/adr/0115, D15, "Searches made at once": turns red if the runs
+    /// made at once are each given the whole of what the judge was given in
+    /// place of a share of it, if a share of the processors or of the memory
+    /// is not the one TLC's virtual machine is started with (`-workers`, the
+    /// processors it sees, `-Xmx`), if one run at a time is given less than
+    /// the whole, or if a share falls under a processor or the memory floor.
+    #[test]
+    fn runs_made_at_once_divide_the_processors_and_the_memory() {
+        let given = Resources {
+            workers: NonZeroUsize::new(24).expect("24 is not 0"),
+            memory: Memory::of_total(8192),
+        };
+        let two = NonZeroUsize::new(2).expect("2 is not 0");
+        assert_eq!(given.shared(NonZeroUsize::MIN), given);
+        let share = given.shared(two);
+        assert_eq!(share.workers.get(), 12);
+        assert_eq!(share.memory, Memory::of_total(4096));
+        assert!(2 * share.memory.total_mb() <= given.memory.total_mb());
+        let run = Run {
+            tools: Tools {
+                java: Path::new("/opt/jre/bin/java"),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: share,
+            graph: Graph::Unasked,
+        };
+        let args: Vec<String> = java_command(&run, Path::new("."))
+            .expect("a command")
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().any(|arg| arg == "-Xmx2458m"), "{args:?}");
+        assert!(
+            args.iter().any(|arg| arg == "-XX:ActiveProcessorCount=12"),
+            "{args:?}"
+        );
+        let workers = args.iter().position(|arg| arg == "-workers");
+        assert_eq!(
+            workers.and_then(|at| args.get(at + 1)).map(String::as_str),
+            Some("12"),
+            "{args:?}"
+        );
+        let many = given.shared(NonZeroUsize::new(64).expect("64 is not 0"));
+        assert_eq!(many.workers, NonZeroUsize::MIN);
+        assert_eq!(many.memory, Memory::of_total(MEMORY_FLOOR_MB));
     }
 
     /// Turns red if a run of TLC is not asked for its tool mode, the one in

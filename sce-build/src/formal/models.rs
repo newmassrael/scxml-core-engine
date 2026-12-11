@@ -2231,10 +2231,10 @@ fn readers(resources: tlc::Resources, count: usize) -> usize {
 
 /// What each of `at_once` virtual machines of SANY is given of
 /// `resources`' memory: an equal share, never less than the floor a virtual
-/// machine is given.
+/// machine is given ([`tlc::Resources::shared`]).
 fn memory_share(resources: tlc::Resources, at_once: usize) -> tlc::Memory {
-    let share = resources.memory.total_mb() / at_once as u64;
-    tlc::Memory::of_total(share.max(tlc::MEMORY_FLOOR_MB))
+    let at_once = NonZeroUsize::new(at_once).unwrap_or(NonZeroUsize::MIN);
+    resources.shared(at_once).memory
 }
 
 /// Each of `answers`, SANY's of the module the line of `shown` at its place

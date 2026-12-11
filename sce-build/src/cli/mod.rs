@@ -18489,6 +18489,15 @@ enum FormalCommand {
         /// TLC's heap and the store off it, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
+        /// The searches a judgement plans that are made at the same time,
+        /// each a TLC of its own: the graph of the machine's states, and
+        /// each temporal property alone (docs/adr/0115, D15, "Searches made at
+        /// once"). `--workers` and `--memory` are divided among them, never
+        /// given to each; one, where none is named, makes them one after
+        /// another, each given the whole. What is said, and in what order,
+        /// is the same however many are made at once.
+        #[arg(long, default_value = "1")]
+        jobs: std::num::NonZeroUsize,
         /// Write the judgement, with the digests of what it judged, to this
         /// file (`schemas/sce-formal-verdicts.v1.schema.json`).
         #[arg(long, conflicts_with = "recorded")]
@@ -19413,6 +19422,7 @@ fn cmd_formal(judge: FormalCommand) {
             exploration,
             workers,
             memory,
+            jobs,
             record,
             recorded,
             scenarios,
@@ -19478,10 +19488,10 @@ fn cmd_formal(judge: FormalCommand) {
                         // <sce:composed/> searches no product, and the
                         // machines' own judgements are composed.
                         let failure = if documents.exploration.model.composed {
-                            verdicts::composition::judge(&documents, resources, report)?
+                            verdicts::composition::judge(&documents, resources, jobs, report)?
                                 .failure(&shown)
                         } else {
-                            verdicts::deployment::judge(&documents, resources, report)?
+                            verdicts::deployment::judge(&documents, resources, jobs, report)?
                                 .failure(&shown)
                         };
                         if let Some(err) = failure {
@@ -19550,7 +19560,10 @@ fn cmd_formal(judge: FormalCommand) {
                     None => verdicts::judge(
                         &documents,
                         crate::formal::tlc::Resources { workers, memory },
-                        verdicts::Asked { coverage },
+                        verdicts::Asked {
+                            coverage,
+                            at_once: jobs,
+                        },
                         report,
                     )?,
                 };

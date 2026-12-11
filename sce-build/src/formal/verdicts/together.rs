@@ -165,9 +165,16 @@ pub(crate) fn apart<'a, E>(
 ) -> Result<Vec<Outcome>, E> {
     let mut found = Vec::with_capacity(properties.len());
     for &property in properties {
-        found.push(alone(run(property)?, tlc::LIVENESS));
+        found.push(of_property(run(property)?));
     }
     Ok(found)
+}
+
+/// What the run of one temporal property made alone answered of it: a
+/// violation where TLC ended with the status of a broken temporal property,
+/// and no answer where it ended with another but holding.
+pub(crate) fn of_property(answer: tlc::Answer) -> Outcome {
+    alone(answer, tlc::LIVENESS)
 }
 
 /// Mark as not asked each check of `plan` whose check it is asked under was

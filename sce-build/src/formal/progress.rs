@@ -68,6 +68,13 @@ pub(crate) fn step(named: String) -> Step {
     }
 }
 
+/// The steps the judgement on this thread is in, outermost first, which a
+/// thread that makes a run of TLC for it enters as its own ([`step`]), so
+/// the line of that run names them as a run made on this thread would.
+pub(crate) fn steps_here() -> Vec<String> {
+    STEPS.with(|steps| steps.borrow().clone())
+}
+
 impl Drop for Step {
     fn drop(&mut self) {
         STEPS.with(|steps| {

@@ -56,7 +56,10 @@
 //! A recorded judgement of other digests is none: [`read_record`] refuses it,
 //! naming each digest that moved.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -614,11 +617,27 @@ pub const UNBROKEN: &str =
     "no alteration of the machine breaks it, so it says nothing of what the machine does";
 
 /// What a judgement is asked for beside the verdicts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asked {
     /// Alter the machine in each way of the closed list and judge the
     /// guarantees that held over each (docs/adr/0115, D15).
     pub coverage: bool,
+    /// How many of the searches a judgement plans (the graph of its states,
+    /// each temporal property alone) are made at the same time, each a run
+    /// of TLC of its own given an equal share of the processors and memory
+    /// the judge was given (docs/adr/0115, D15, "Searches made at once"):
+    /// one makes them one after another, each given the whole.
+    pub at_once: NonZeroUsize,
+}
+
+impl Default for Asked {
+    /// No coverage, and one search at a time.
+    fn default() -> Self {
+        Self {
+            coverage: false,
+            at_once: NonZeroUsize::MIN,
+        }
+    }
 }
 
 /// Judge every guarantee of `documents` with the pinned TLC, `resources`
@@ -674,7 +693,13 @@ fn judge_written(
     };
 
     let questions = questions(written);
-    let Searched { states, found } = search(&questions, &runner)?;
+    let Searched { states, found } = search(
+        &questions.states,
+        &questions.properties,
+        &runner,
+        asked.at_once,
+    )
+    .map_err(|unmade| unmade.said(report_to))?;
     let bounds = runner.bounds_of(&questions.bounds, &states);
     let holding = &bounds.holding;
 
@@ -1392,29 +1417,202 @@ trait Searches {
     /// One run of the live specification checking the temporal property
     /// `property` alone.
     fn property(&self, property: &str) -> Result<tlc::Answer, FormalError>;
+
+    /// The same searches, each made with an equal share of what the judge
+    /// was given, where `at_once` of them are made at the same time
+    /// ([`tlc::Resources::shared`]).
+    fn shared(&self, at_once: NonZeroUsize) -> Self
+    where
+        Self: Sized;
 }
 
 /// What the searches of one judgement found: each check of the states, in
-/// the order of [`Questions::states`], and each temporal property, in the
-/// order of [`Questions::properties`].
+/// the order it was asked, and each temporal property, in the order it was
+/// asked.
 struct Searched {
     states: Vec<Found>,
     found: Vec<Outcome>,
 }
 
-/// Every check of `questions` made by `searches` (docs/adr/0115, D15, "One
-/// search for many checks" and "Each progress check a search of its own"):
-/// every check of the states over the one graph of one run, which no check
-/// broken ends ([`states_by`]), and each temporal property by a run of its
-/// own ([`together::apart`]). A temporal property broken answers itself
+/// One search a judgement plans, which reads nothing another search of it
+/// finds: the one graph of its states, or one temporal property alone.
+#[derive(Debug, Clone, Copy)]
+enum Search<'q> {
+    States,
+    Property(&'q str),
+}
+
+impl Search<'_> {
+    /// How the line of a search that could not be made names it.
+    fn named(self) -> String {
+        match self {
+            Search::States => "the graph of the states".to_string(),
+            Search::Property(property) => format!("the temporal property {property}"),
+        }
+    }
+}
+
+/// What one search found.
+enum Made {
+    States(Vec<Found>),
+    Property(Outcome),
+}
+
+/// What opens the line of a search that could not be made.
+const UNMADE_LINE: &str = "not made";
+
+/// A search that could not be made: a run it needed did not run, or ran out
+/// of what it was given, which is no verdict of any check. No search
+/// planned with it is read: none starts after it, and each made at the same
+/// time is ended ([`made_at_once`]).
+#[derive(Debug)]
+struct Unmade {
+    search: String,
+    error: FormalError,
+}
+
+impl Unmade {
+    /// Say in `report` which search could not be made, and give what it
+    /// failed with, the judgement's failure.
+    fn said(self, report: &mut Report<'_>) -> FormalError {
+        (report.out)(&format!(
+            "{UNMADE_LINE}: {}; no search planned with it is judged",
+            self.search
+        ));
+        self.error
+    }
+}
+
+/// Every check of `states` and `properties` made by `searches`
+/// (docs/adr/0115, D15, "One search for many checks", "Each progress check
+/// a search of its own" and "Searches made at once"): every check of the
+/// states over the one graph of one run, which no check broken ends
+/// ([`states_by`]), and each temporal property by a run of its own
+/// ([`together::of_property`]). A temporal property broken answers itself
 /// alone: no check of the states is searched again for it, and no other
 /// property's run is left out or made with it.
-fn search(questions: &Questions<'_>, searches: &impl Searches) -> Result<Searched, FormalError> {
-    let states = states_by(&questions.states, searches)?;
-    let found = together::apart(&questions.properties, |property| {
-        searches.property(property)
+///
+/// The searches read nothing of each other, so `at_once` of them are made
+/// at the same time, never more than are planned, each given an equal share
+/// of what the judge was given ([`Searches::shared`]); one at a time, each
+/// is given the whole. What each found is kept at its place in the plan, so
+/// what is said of it, and in what order, is the same whatever order the
+/// searches end in. A search that cannot be made is the answer, and no other
+/// is read ([`Unmade`]).
+fn search<'q, S: Searches + Sync>(
+    states: &[StateCheck<'q>],
+    properties: &[&'q str],
+    searches: &S,
+    at_once: NonZeroUsize,
+) -> Result<Searched, Unmade> {
+    let mut planned = Vec::with_capacity(1 + properties.len());
+    if !states.is_empty() {
+        planned.push(Search::States);
+    }
+    planned.extend(
+        properties
+            .iter()
+            .map(|&property| Search::Property(property)),
+    );
+    let at_once = at_once.min(NonZeroUsize::new(planned.len()).unwrap_or(NonZeroUsize::MIN));
+    let shared;
+    let searching = if at_once.get() > 1 {
+        shared = searches.shared(at_once);
+        &shared
+    } else {
+        searches
+    };
+    let made = made_at_once(&planned, at_once, |search| match *search {
+        Search::States => states_by(states, searching).map(Made::States),
+        Search::Property(property) => searching
+            .property(property)
+            .map(|answer| Made::Property(together::of_property(answer))),
+    })
+    .map_err(|(at, error)| Unmade {
+        search: planned[at].named(),
+        error,
     })?;
-    Ok(Searched { states, found })
+    let mut searched = Searched {
+        states: Vec::new(),
+        found: Vec::with_capacity(properties.len()),
+    };
+    for made in made {
+        match made {
+            Made::States(found) => searched.states = found,
+            Made::Property(outcome) => searched.found.push(outcome),
+        }
+    }
+    Ok(searched)
+}
+
+/// `make` of each of `planned`, `at_once` of them at a time, each on a
+/// thread of its own that takes the next in the order of `planned`, in
+/// the steps of the judgement on this thread ([`super::progress::steps_here`]):
+/// what each made, at its place in `planned`, whatever order they end in.
+/// The first that fails is the answer, by its place, and ends the others: no
+/// make starts after it, and every tool a make started at the same time is
+/// ended with its group ([`super::ending::Halt`]), so what they would have
+/// made is never read. One at a time, each is made on this thread, in order,
+/// and none after the first that fails.
+fn made_at_once<I: Sync, T: Send, E: Send>(
+    planned: &[I],
+    at_once: NonZeroUsize,
+    make: impl Fn(&I) -> Result<T, E> + Sync,
+) -> Result<Vec<T>, (usize, E)> {
+    let at_once = at_once.get().min(planned.len());
+    if at_once <= 1 {
+        return planned
+            .iter()
+            .enumerate()
+            .map(|(at, item)| make(item).map_err(|error| (at, error)))
+            .collect();
+    }
+    let halt = Arc::new(super::ending::Halt::default());
+    let next = AtomicUsize::new(0);
+    let made: Mutex<Vec<Option<T>>> = Mutex::new(planned.iter().map(|_| None).collect());
+    let failed: Mutex<Option<(usize, E)>> = Mutex::new(None);
+    let steps = super::progress::steps_here();
+    std::thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(|| {
+                let _steps: Vec<super::progress::Step> =
+                    steps.iter().cloned().map(super::progress::step).collect();
+                super::ending::Halt::within(&halt, || {
+                    while !halt.halted() {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = planned.get(at) else {
+                            break;
+                        };
+                        match make(item) {
+                            Ok(answer) => locked(&made)[at] = Some(answer),
+                            Err(error) => {
+                                let mut first = locked(&failed);
+                                if first.is_none() {
+                                    *first = Some((at, error));
+                                }
+                                drop(first);
+                                halt.halt();
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    });
+    if let Some(failed) = failed.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        return Err(failed);
+    }
+    Ok(made
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_iter()
+        .map(|made| made.expect("every search planned is made where none failed"))
+        .collect())
+}
+
+/// What `mutex` holds, whether or not a thread that held it panicked.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Every one of `checks` of the states the search reaches, over the one
@@ -1468,6 +1666,15 @@ impl Searches for Runner<'_> {
     fn property(&self, property: &str) -> Result<tlc::Answer, FormalError> {
         let _step = super::progress::step(together::step_alone(property));
         self.run(Spec::Live, Check::Property(property))
+    }
+
+    fn shared(&self, at_once: NonZeroUsize) -> Self {
+        Runner {
+            tools: self.tools,
+            sources: self.sources,
+            written: self.written,
+            resources: self.resources.shared(at_once),
+        }
     }
 }
 
@@ -2114,7 +2321,7 @@ pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
 mod tests {
     use super::*;
     use crate::formal::tlc::said;
-    use std::cell::RefCell;
+    use std::time::Duration;
 
     /// docs/adr/0156, D17: the judge's digest a verdict is recorded with is
     /// of the pinned Apalache, whose standard modules every run reads beside
@@ -3212,42 +3419,89 @@ mod tests {
 
     /// The searches of a judgement of a machine in which each check that
     /// `broken` names fails as it is asked and every other holds, each kept
-    /// by what it asked, in the order they were made: the graph decides each
+    /// by what it asked, in the order they began: the graph decides each
     /// check of the states it is given, a run of invariants breaks the first
     /// of them `broken` names, as TLC names it, and a run of a temporal
     /// property breaks it where `broken` names it, as TLC breaks one,
-    /// naming none.
+    /// naming none. What it keeps is shared with each share of it
+    /// ([`Searches::shared`]), as the runs of one judgement are.
     struct Breaking<'b> {
         broken: &'b [&'b str],
         /// Each search made, as `graph: `, `invariants: ` or `property: `
-        /// and the names it was given.
-        made: RefCell<Vec<String>>,
+        /// and the names it was given, in the order they began.
+        made: Arc<Mutex<Vec<String>>>,
+        /// Each search made, as it is kept in `made`, in the order they
+        /// ended, and told as each ends.
+        ended: Arc<(Mutex<Vec<String>>, std::sync::Condvar)>,
+        /// How many searches each share was asked for, in order.
+        shares: Arc<Mutex<Vec<usize>>>,
+        /// Where set, the graph of the states ends only once the search of
+        /// this temporal property has: a search planned later ends first.
+        graph_after: Option<&'b str>,
+        /// Where set, the search of this temporal property cannot be made,
+        /// as a run whose tool does not start cannot.
+        unmade: Option<&'b str>,
     }
 
     impl<'b> Breaking<'b> {
         fn new(broken: &'b [&'b str]) -> Self {
             Self {
                 broken,
-                made: RefCell::new(Vec::new()),
+                made: Arc::default(),
+                ended: Arc::default(),
+                shares: Arc::default(),
+                graph_after: None,
+                unmade: None,
             }
         }
 
-        /// Keep `search` as made, and give the number of the run it is.
+        /// Keep `search` as begun, and give the number of the run it is.
         fn keep(&self, search: String) -> usize {
-            let mut made = self.made.borrow_mut();
+            let mut made = locked(&self.made);
             made.push(search);
             made.len()
         }
 
+        /// Keep `search` as ended, and tell each search that waits for it.
+        fn end(&self, search: String) {
+            let (ended, told) = &*self.ended;
+            locked(ended).push(search);
+            told.notify_all();
+        }
+
         /// What each search of the kind `kind` began with was given, in the
-        /// order they were made.
+        /// order they began.
         fn of(&self, kind: &str) -> Vec<String> {
-            self.made
-                .borrow()
+            locked(&self.made)
                 .iter()
                 .filter_map(|made| made.strip_prefix(kind))
                 .map(str::to_string)
                 .collect()
+        }
+
+        /// Each search made, in the order they ended.
+        fn ended(&self) -> Vec<String> {
+            locked(&self.ended.0).clone()
+        }
+
+        /// How many searches each share was asked for, in order.
+        fn shares(&self) -> Vec<usize> {
+            locked(&self.shares).clone()
+        }
+
+        /// What a search of a temporal property is answered, numbered `run`.
+        fn answer(&self, run: usize, broken: bool) -> tlc::Answer {
+            let (status, output) = if broken {
+                (tlc::LIVENESS, said::temporal_violated())
+            } else {
+                (tlc::HOLDS, said::held(9, 7))
+            };
+            tlc::Answer {
+                run,
+                status,
+                output,
+                graph: None,
+            }
         }
     }
 
@@ -3257,12 +3511,28 @@ mod tests {
             predicates: &[&str],
             _: &[Over],
         ) -> Result<Result<Vec<bool>, String>, FormalError> {
-            self.keep(format!("graph: {}", predicates.join(", ")));
+            let search = format!("graph: {}", predicates.join(", "));
+            self.keep(search.clone());
+            if let Some(property) = self.graph_after {
+                let awaited = format!("property: {property}");
+                let (ended, told) = &*self.ended;
+                let (ended, waited) = told
+                    .wait_timeout_while(locked(ended), Duration::from_secs(60), |ended| {
+                        !ended.contains(&awaited)
+                    })
+                    .unwrap_or_else(PoisonError::into_inner);
+                assert!(
+                    !waited.timed_out(),
+                    "{awaited} never ended while the graph was searched: {ended:?}"
+                );
+            }
+            self.end(search);
             Ok(Ok(graph_breaking(self.broken, predicates)))
         }
 
         fn invariants(&self, invariants: &[&str]) -> Result<tlc::Answer, FormalError> {
-            let run = self.keep(format!("invariants: {}", invariants.join(", ")));
+            let search = format!("invariants: {}", invariants.join(", "));
+            let run = self.keep(search.clone());
             let (status, output) = match invariants
                 .iter()
                 .copied()
@@ -3271,6 +3541,7 @@ mod tests {
                 Some(name) => (tlc::SAFETY, said::invariant_violated(name)),
                 None => (tlc::HOLDS, said::held(9, 7)),
             };
+            self.end(search);
             Ok(tlc::Answer {
                 run,
                 status,
@@ -3280,18 +3551,223 @@ mod tests {
         }
 
         fn property(&self, property: &str) -> Result<tlc::Answer, FormalError> {
-            let run = self.keep(format!("property: {property}"));
-            let (status, output) = if self.broken.contains(&property) {
-                (tlc::LIVENESS, said::temporal_violated())
-            } else {
-                (tlc::HOLDS, said::held(9, 7))
-            };
-            Ok(tlc::Answer {
-                run,
-                status,
-                output,
-                graph: None,
+            let search = format!("property: {property}");
+            let run = self.keep(search.clone());
+            self.end(search);
+            if self.unmade == Some(property) {
+                return Err(FormalError::ToolUnavailable {
+                    tool: "Java".to_string(),
+                    detail: format!("{property} could not be run"),
+                });
+            }
+            Ok(self.answer(run, self.broken.contains(&property)))
+        }
+
+        fn shared(&self, at_once: NonZeroUsize) -> Self {
+            locked(&self.shares).push(at_once.get());
+            Self {
+                broken: self.broken,
+                made: Arc::clone(&self.made),
+                ended: Arc::clone(&self.ended),
+                shares: Arc::clone(&self.shares),
+                graph_after: self.graph_after,
+                unmade: self.unmade,
+            }
+        }
+    }
+
+    /// What `searched` found, in its order, as it is read: each check of the
+    /// states, and each temporal property by what its run answered, its
+    /// status and what TLC printed, and not by the number of its run, which
+    /// is the order the runs began in.
+    fn read_of(searched: &Searched) -> (Vec<String>, Vec<String>) {
+        let states = searched
+            .states
+            .iter()
+            .map(|found| format!("{found:?}"))
+            .collect();
+        let found = searched
+            .found
+            .iter()
+            .map(|outcome| match outcome {
+                Outcome::Holds => "holds".to_string(),
+                Outcome::Broken(answer) => format!("broken {}: {}", answer.status, answer.output),
+                Outcome::Unanswered(answer) => {
+                    format!("unanswered {}: {}", answer.status, answer.output)
+                }
+                Outcome::Unasked => "unasked".to_string(),
             })
+            .collect();
+        (states, found)
+    }
+
+    /// Search `questions` with `searches`, `at_once` at a time.
+    fn searched_by(
+        questions: &Questions<'_>,
+        searches: &Breaking<'_>,
+        at_once: usize,
+    ) -> Result<Searched, Unmade> {
+        search(
+            &questions.states,
+            &questions.properties,
+            searches,
+            NonZeroUsize::new(at_once).expect("at once is not 0"),
+        )
+    }
+
+    /// docs/adr/0115, D15, "Searches made at once": the searches of a
+    /// judgement made two or more at a time are the searches made one at a
+    /// time, each made once, and what each found is said at the same place,
+    /// in each of the ways the turnstile's checks can be broken. Turns red
+    /// if a search is left out or made twice when several are made at once,
+    /// if what one found is kept at another's place, or if the searches made
+    /// at once are not each given a share of the judge's resources, divided
+    /// by how many are made at once and never by more than are planned, while
+    /// one at a time each is given the whole.
+    #[test]
+    fn searches_made_at_once_find_what_one_at_a_time_finds() {
+        let written = turnstile();
+        let questions = questions(&written);
+        let (parts, owns) = parts_and_owns(&written);
+        let planned = 1 + questions.properties.len();
+        let ways: Vec<Vec<&str>> = vec![
+            Vec::new(),
+            parts.clone(),
+            owns.iter().chain(&parts).copied().collect(),
+            vec![MACROSTEPS_END],
+        ];
+        for broken in &ways {
+            let alone = Breaking::new(broken);
+            let one_at_a_time = searched_by(&questions, &alone, 1).expect("searched");
+            assert_eq!(alone.shares(), Vec::<usize>::new(), "{broken:?}");
+            let mut made_alone = locked(&alone.made).clone();
+            made_alone.sort_unstable();
+            for at_once in [2, planned + 3] {
+                let searches = Breaking::new(broken);
+                let at_the_same_time =
+                    searched_by(&questions, &searches, at_once).expect("searched");
+                assert_eq!(
+                    read_of(&at_the_same_time),
+                    read_of(&one_at_a_time),
+                    "{at_once} at once, broken: {broken:?}"
+                );
+                let mut made = locked(&searches.made).clone();
+                made.sort_unstable();
+                assert_eq!(made, made_alone, "{at_once} at once, broken: {broken:?}");
+                assert_eq!(searches.shares(), [at_once.min(planned)], "{broken:?}");
+            }
+        }
+    }
+
+    /// docs/adr/0115, D15, "Searches made at once": the search planned
+    /// first, the graph of the states, made beside the temporal properties
+    /// and ending only after the last of them, is still read first, and
+    /// each property at its own place, the one violated among them. Turns red
+    /// if what the searches found is kept in the order they ended rather
+    /// than in the order of the plan, or if the searches are not made at the
+    /// same time, which leaves the graph waiting for a property no search
+    /// makes.
+    #[test]
+    fn a_search_planned_first_and_ended_last_is_read_first() {
+        let written = turnstile();
+        let questions = questions(&written);
+        let leads_to = written
+            .guarantees
+            .iter()
+            .find(|guarantee| guarantee.form == "leads-to")
+            .expect("the turnstile's leads-to");
+        let last = *questions.properties.last().expect("a temporal property");
+        let broken = [leads_to.operator.as_str()];
+        let alone = Breaking::new(&broken);
+        let one_at_a_time = searched_by(&questions, &alone, 1).expect("searched");
+        let mut searches = Breaking::new(&broken);
+        searches.graph_after = Some(last);
+        let reversed = searched_by(&questions, &searches, 2).expect("searched");
+        let ended = searches.ended();
+        assert!(
+            ended
+                .last()
+                .is_some_and(|search| search.starts_with("graph: ")),
+            "the graph did not end last: {ended:?}"
+        );
+        assert_eq!(read_of(&reversed), read_of(&one_at_a_time));
+        for (property, outcome) in questions.properties.iter().zip(&reversed.found) {
+            assert_eq!(
+                matches!(outcome, Outcome::Broken(_)),
+                *property == leads_to.operator,
+                "{property}: {outcome:?}"
+            );
+        }
+    }
+
+    /// docs/adr/0115, D15, "Searches made at once": a search that cannot be
+    /// made is the answer of the judgement's searches, named, whether they
+    /// are made one at a time or at once, and one at a time no search
+    /// planned after it is made. Turns red if a search that could not be made
+    /// is read as a verdict, if another search is named in its place, or if
+    /// the searches go on past it.
+    #[test]
+    fn a_search_that_cannot_be_made_is_named_and_ends_the_others() {
+        let written = turnstile();
+        let questions = questions(&written);
+        let unmade = questions.properties[0];
+        for at_once in [1, 2] {
+            let mut searches = Breaking::new(&[]);
+            searches.unmade = Some(unmade);
+            let failed = match searched_by(&questions, &searches, at_once) {
+                Ok(_) => panic!("{at_once} at once: a search that cannot be made was read"),
+                Err(failed) => failed,
+            };
+            assert_eq!(failed.search, format!("the temporal property {unmade}"));
+            assert!(
+                matches!(&failed.error, FormalError::ToolUnavailable { detail, .. }
+                    if detail.contains(unmade)),
+                "{:?}",
+                failed.error
+            );
+            if at_once == 1 {
+                assert_eq!(searches.of("property: "), [unmade], "{:?}", searches.made);
+            }
+        }
+    }
+
+    /// Turns red if the searches made at once are not each made on a thread
+    /// of its own in the steps of the judgement that made them, if what each
+    /// made is not kept at its place, or if the first that fails is not the
+    /// answer, by its place, with no make started after it one at a time.
+    #[test]
+    fn what_is_made_at_once_is_kept_at_its_place() {
+        let planned: Vec<usize> = (0..12).collect();
+        let _step = super::super::progress::step("a judgement".to_string());
+        for at_once in [1, 3, 20] {
+            let at_once = NonZeroUsize::new(at_once).expect("not 0");
+            let made = made_at_once(&planned, at_once, |&at| {
+                std::thread::sleep(Duration::from_millis(((12 - at) * 3) as u64));
+                Ok::<_, String>((at * 2, super::super::progress::steps_here()))
+            })
+            .expect("every make answers");
+            let expected: Vec<(usize, Vec<String>)> = planned
+                .iter()
+                .map(|at| (at * 2, vec!["a judgement".to_string()]))
+                .collect();
+            assert_eq!(made, expected, "{at_once} at once");
+            let started = Mutex::new(Vec::new());
+            let failed = made_at_once(&planned, at_once, |&at| {
+                locked(&started).push(at);
+                if at == 4 {
+                    Err(format!("{at} failed"))
+                } else {
+                    Ok(at)
+                }
+            });
+            assert_eq!(
+                failed,
+                Err((4, "4 failed".to_string())),
+                "{at_once} at once"
+            );
+            if at_once.get() == 1 {
+                assert_eq!(*locked(&started), [0, 1, 2, 3, 4]);
+            }
         }
     }
 
@@ -3388,7 +3864,7 @@ mod tests {
         let mut broken = parts.clone();
         broken.push(WITHIN_MOST);
         let searches = Breaking::new(&broken);
-        let Searched { states, found } = search(&questions, &searches).expect("searched");
+        let Searched { states, found } = searched_by(&questions, &searches, 1).expect("searched");
         assert_eq!(searches.of("graph: ").len(), 1, "{:?}", searches.made);
         assert_eq!(searches.of("invariants: "), Vec::<String>::new());
         assert_eq!(searches.of("property: "), properties);
@@ -3427,7 +3903,8 @@ mod tests {
         for violated in [leads_to.operator.as_str(), MACROSTEPS_END] {
             let broken = [violated];
             let searches = Breaking::new(&broken);
-            let Searched { states, found } = search(&questions, &searches).expect("searched");
+            let Searched { states, found } =
+                searched_by(&questions, &searches, 1).expect("searched");
             assert_eq!(searches.of("graph: "), [checked.join(", ")], "{violated}");
             assert_eq!(
                 searches.of("invariants: "),
@@ -3440,7 +3917,7 @@ mod tests {
                 "{violated}"
             );
             assert_eq!(
-                searches.made.borrow().len(),
+                locked(&searches.made).len(),
                 1 + questions.properties.len(),
                 "{violated}: {:?}",
                 searches.made
@@ -3531,7 +4008,8 @@ mod tests {
                 .collect();
 
             let searches = Breaking::new(broken);
-            let Searched { states, found } = search(&questions, &searches).expect("searched");
+            let Searched { states, found } =
+                searched_by(&questions, &searches, 1).expect("searched");
             assert_eq!(
                 searches.of("invariants: "),
                 Vec::<String>::new(),

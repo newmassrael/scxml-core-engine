@@ -23,11 +23,12 @@
 //! so a directory another host's process made, whose number this host does
 //! not know, is never taken for one left behind.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long a tool's group is given to end after SIGTERM before what is left
@@ -134,11 +135,75 @@ impl Drop for Dir {
     }
 }
 
+/// Tools started together, on several threads, that one failure ends
+/// together: where one of the searches a judgement makes at once cannot be
+/// made, the others are of no use, and each is ended rather than left to run
+/// to an answer no one reads (docs/adr/0115, D15, "Searches made at once").
+/// A thread holds the tools it starts here while it works [`Halt::within`]
+/// it; once [`Halt::halt`] is called, every tool held is ended with its
+/// group and none is started after.
+#[derive(Debug, Default)]
+pub(crate) struct Halt {
+    held: Mutex<Halting>,
+}
+
+/// What a [`Halt`] holds.
+#[derive(Debug, Default)]
+struct Halting {
+    /// The tools were ended, and no tool is started.
+    halted: bool,
+    /// The process that leads each tool's group, by the key it is held under
+    /// in the registry of the tools a signal ends.
+    groups: BTreeMap<u64, u32>,
+}
+
+thread_local! {
+    /// The halt the tools this thread starts are held by, where any is.
+    static HALT: RefCell<Option<Arc<Halt>>> = const { RefCell::new(None) };
+}
+
+impl Halt {
+    fn halting(&self) -> MutexGuard<'_, Halting> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Do `work` on this thread with every tool it starts held by `halt`,
+    /// and the thread's halt as it was after.
+    pub(crate) fn within<T>(halt: &Arc<Halt>, work: impl FnOnce() -> T) -> T {
+        /// Gives the thread back the halt it had, however `work` ends.
+        struct Restored(Option<Arc<Halt>>);
+        impl Drop for Restored {
+            fn drop(&mut self) {
+                let before = self.0.take();
+                HALT.with(|halt| *halt.borrow_mut() = before);
+            }
+        }
+        let _restored = Restored(HALT.with(|held| held.replace(Some(Arc::clone(halt)))));
+        work()
+    }
+
+    /// End every tool held, each with its group, and start none after.
+    pub(crate) fn halt(&self) {
+        let mut halting = self.halting();
+        halting.halted = true;
+        for &leader in halting.groups.values() {
+            end_group(leader);
+        }
+    }
+
+    /// Whether the tools were ended.
+    pub(crate) fn halted(&self) -> bool {
+        self.halting().halted
+    }
+}
+
 /// A tool's process, which leads a process group of its own; a signal ends
-/// the group with the process.
+/// the group with the process, and so does the halt it is held by, where
+/// the thread that started it had one ([`Halt`]).
 pub(crate) struct Spawned {
     key: u64,
     child: Child,
+    halt: Option<Arc<Halt>>,
 }
 
 impl Spawned {
@@ -148,7 +213,8 @@ impl Spawned {
 }
 
 /// Start `command` in a process group of its own, held so a signal ends the
-/// group.
+/// group, and so does the halt of the thread that starts it, where it has
+/// one ([`Halt`]); where that halt was called, nothing is started.
 pub(crate) fn spawn(command: &mut Command) -> io::Result<Spawned> {
     watch()?;
     #[cfg(unix)]
@@ -158,11 +224,27 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Spawned> {
     }
     #[cfg(target_os = "linux")]
     dies_with_this_process(command);
+    let halt = HALT.with(|held| held.borrow().clone());
+    // The halt is held while the tool starts, so a halt called as it starts
+    // finds it held and ends it.
+    let mut halting = halt.as_deref().map(Halt::halting);
+    if halting.as_ref().is_some_and(|halting| halting.halted) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "not started: a search made at the same time could not be made, and every one \
+             made with it was ended",
+        ));
+    }
     let mut holding = going();
     let child = command.spawn()?;
     let key = holding.key();
     holding.groups.insert(key, child.id());
-    Ok(Spawned { key, child })
+    drop(holding);
+    if let Some(halting) = halting.as_mut() {
+        halting.groups.insert(key, child.id());
+    }
+    drop(halting);
+    Ok(Spawned { key, child, halt })
 }
 
 impl Drop for Spawned {
@@ -172,6 +254,9 @@ impl Drop for Spawned {
         if matches!(self.child.try_wait(), Ok(None)) {
             end_tool(&mut self.child);
             let _ = self.child.wait();
+        }
+        if let Some(halt) = &self.halt {
+            halt.halting().groups.remove(&self.key);
         }
         let mut holding = held();
         holding.groups.remove(&self.key);
@@ -243,7 +328,8 @@ pub(crate) fn output_within(
     ))
 }
 
-/// End the group `leader` leads at once, where a guard on its run has passed.
+/// End the group `leader` leads at once, where a guard on its run has passed
+/// or the halt it is held by was called ([`Halt::halt`]).
 fn end_group(leader: u32) {
     #[cfg(unix)]
     signal_group(leader, rustix::process::Signal::KILL);
@@ -721,6 +807,65 @@ pub(crate) mod tests {
         );
         assert!(!stdout.contains("formal: TLC run"), "{stdout}");
         assert_eq!(run_dir_of(process), None, "the run's directory is left");
+    }
+
+    /// docs/adr/0115, D15, "Searches made at once": turns red if a halt
+    /// leaves a tool it holds running, if a tool is started on a thread
+    /// after the halt it works within was called, or if a tool started
+    /// outside the halt is refused by it.
+    #[test]
+    fn a_halt_ends_the_tools_it_holds_and_starts_none_after() {
+        use std::os::unix::process::ExitStatusExt;
+        let halt = Arc::new(Halt::default());
+        let begun = std::sync::Barrier::new(2);
+        let started = std::time::Instant::now();
+        let ran = std::thread::scope(|scope| {
+            let held = scope.spawn(|| {
+                Halt::within(&halt, || {
+                    output(
+                        Command::new("/bin/sh").args(["-c", "echo begun; sleep 600"]),
+                        &|line: &str| {
+                            if line == "begun" {
+                                begun.wait();
+                            }
+                        },
+                    )
+                })
+            });
+            begun.wait();
+            assert!(!halt.halted());
+            halt.halt();
+            held.join()
+                .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+        })
+        .expect("the run");
+        assert_eq!(
+            ran.status.signal(),
+            Some(signal_hook::consts::SIGKILL),
+            "{:?}",
+            ran.status
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the run outlived its halt"
+        );
+        assert!(halt.halted());
+        let late = Halt::within(&halt, || {
+            output(
+                Command::new("/bin/sh").args(["-c", "echo late"]),
+                &|_line: &str| {},
+            )
+        });
+        assert_eq!(
+            late.expect_err("a tool started after its halt").kind(),
+            io::ErrorKind::Interrupted
+        );
+        let outside = output(
+            Command::new("/bin/sh").args(["-c", "echo outside"]),
+            &|_line: &str| {},
+        )
+        .expect("a tool outside the halt");
+        assert!(outside.status.success());
     }
 
     /// Turns red if a run past its guard is not ended, or is not said to be,
