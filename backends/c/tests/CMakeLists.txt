@@ -3057,7 +3057,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         STAGE_ALSO schema_shipment.scxml
     )
     # A record's field takes a list whole from a call of an algorithm and from a list
-    # variable (docs/adr/0222, D1 and D2), so the staging carries the schema of the
+    # variable (docs/adr/0223, D1 and D2), so the staging carries the schema of the
     # record, the schema of its event and the algorithm, whose header is generated
     # beside it (`_STATE_ALGORITHM_HEADERS`).
     sce_generate_static_integration_c_test(static_whole_field
@@ -3439,7 +3439,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         STAGE_ALSO schema_entry.scxml algorithm_amounts_above.scxml
     )
     # A map machine lends a list of texts and a map to an algorithm and takes the list it
-    # returns whole into a record's field, the map into another (docs/adr/0222, D1 and
+    # returns whole into a record's field, the map into another (docs/adr/0223, D1 and
     # D6). The algorithm's header is generated beside it (`_STATE_ALGORITHM_HEADERS`).
     sce_generate_static_integration_c_test(static_code_bits
         "${SCE_C_INTEGRATION_GENERATED_DIR}"

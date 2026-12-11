@@ -620,7 +620,7 @@ class StaticScenarioTest {
     }
 
     // A record's field takes a list whole from a call of an algorithm and from a list
-    // variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+    // variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3).
     @Test
     fun staticWholeFieldTakesAListWholeIntoARecordsField() {
         val sm = StaticWholeFieldStateMachine()

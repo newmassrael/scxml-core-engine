@@ -12483,7 +12483,7 @@
     "algorithm_code_bits": {
       "fixture": "algorithm_code_bits",
       "signature": "(codes: list<string[64]>[8], dict: list<string[64]>[128]) -> list<u64>[2] may-fail",
-      "formula": "two words of bits over the slots of dict: bit s % 64 of word s / 64 is set when a text of codes equals the text at slot s, compared byte for byte — a list of texts handed to an algorithm's parameter (docs/adr/0222, D6)",
+      "formula": "two words of bits over the slots of dict: bit s % 64 of word s / 64 is set when a text of codes equals the text at slot s, compared byte for byte — a list of texts handed to an algorithm's parameter (docs/adr/0223, D6)",
       "cases": [
         { "args": [["a","c"], ["a","b","c"]], "expected": [5, 0], "note": "the first and the third slot" },
         { "args": [[], ["a"]], "expected": [0, 0], "note": "no code" },

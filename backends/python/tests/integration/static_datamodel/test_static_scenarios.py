@@ -803,7 +803,7 @@ def test_a_record_whose_schema_holds_a_list_is_filled_a_field_at_a_time() -> Non
 
 
 # A record's field takes a list whole from a call of an algorithm and from a list
-# variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+# variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3).
 def test_a_records_field_takes_a_list_whole() -> None:
     replay("static_whole_field")
 

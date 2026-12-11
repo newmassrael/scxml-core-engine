@@ -88,7 +88,7 @@ pub type Fields = Vec<(String, Shape)>;
 /// of an enum or a value whose kind the analysis does not read one, a text or
 /// a byte string a cell a byte, a list each element's, a map each entry's key
 /// and value, a record each field's. What a store of the value whole copies
-/// (docs/adr/0222, D5).
+/// (docs/adr/0223, D5).
 fn cells(shape: &Shape) -> Term {
     match shape {
         Shape::Scalar | Shape::Unknown => Term::constant(1),
@@ -1244,7 +1244,7 @@ impl Analysis<'_> {
     /// What a store into a place of `shape` costs, the statement's own tick
     /// its base: a text or a byte string a byte a tick, and a list, a map, a
     /// set or a record taken whole each cell it holds at its bound
-    /// ([`cells`], docs/adr/0222, D5).
+    /// ([`cells`], docs/adr/0223, D5).
     fn stored(&self, shape: &Shape) -> Term {
         match shape {
             Shape::Text(len) => contract(Operation::TextStore, len),

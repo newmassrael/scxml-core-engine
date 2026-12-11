@@ -1,6 +1,6 @@
 {
   "machine": "static_whole_field",
-  "about": "A record's field takes a list whole (docs/adr/0222, D1 and D2): `grant.set` writes the grant's id and then the two words of bits SlotBits answers for the request's two slots into `grant.bits`, `grant.keep` copies the field into the list variable `kept`, and `grant.restore` takes `kept` whole back into the field. A slot past the second word fails the call: error.execution is raised, the field keeps what it held, and the id written by the statement before stays written. Expected values are derived from the documents, not observed from a backend.",
+  "about": "A record's field takes a list whole (docs/adr/0223, D1 and D2): `grant.set` writes the grant's id and then the two words of bits SlotBits answers for the request's two slots into `grant.bits`, `grant.keep` copies the field into the list variable `kept`, and `grant.restore` takes `kept` whole back into the field. A slot past the second word fails the call: error.execution is raised, the field keeps what it held, and the id written by the statement before stays written. Expected values are derived from the documents, not observed from a backend.",
   "steps": [
     { "note": "the field starts empty",
       "expect": { "state": "open", "variables": { "grant": { "id": 0, "bits": [] }, "kept": [], "errors": 0 } } },

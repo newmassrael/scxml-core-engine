@@ -744,7 +744,7 @@ const WHOLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// A list or a map taken whole by an `<assign>` costs each cell it holds at
-/// its bound besides the store's tick (docs/adr/0222, D5): the list sixteen
+/// its bound besides the store's tick (docs/adr/0223, D5): the list sixteen
 /// numbers, the map four entries of an 8-byte key and a number. Each
 /// transition reads one variable, so the difference from the store of a
 /// number is the copy's cells.

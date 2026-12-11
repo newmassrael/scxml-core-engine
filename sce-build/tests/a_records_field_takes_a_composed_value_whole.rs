@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! A record's field takes a composed value whole (docs/adr/0222): from a place
+//! A record's field takes a composed value whole (docs/adr/0223): from a place
 //! that holds one, a list, a map or a set variable among them (D1), and from a
 //! call of an imported algorithm that returns one (D1 and D2), where the value's
 //! type fits the field's (docs/adr/0086, section 5.1). And an algorithm's
@@ -129,7 +129,7 @@ fn every_lane_takes_a_calls_list_and_a_list_variable_whole_into_a_records_field(
 }
 
 /// The Interpreter lowers the same machine, the call made where the field is
-/// written (docs/adr/0222, D2).
+/// written (docs/adr/0223, D2).
 #[test]
 fn the_interpreter_takes_a_calls_list_whole_into_a_records_field() {
     let path = fixtures().join("static_whole_field.scxml");
@@ -288,7 +288,7 @@ fn every_lane_generates_an_algorithm_that_takes_a_list_of_texts() {
 }
 
 /// ... while a local or a return of the type is still no slot of an algorithm
-/// (docs/adr/0222, D6): only a parameter holds it, as the caller's.
+/// (docs/adr/0223, D6): only a parameter holds it, as the caller's.
 #[test]
 fn a_local_list_of_texts_is_still_refused_by_name() {
     let dir = tempfile::tempdir().expect("a scratch directory");

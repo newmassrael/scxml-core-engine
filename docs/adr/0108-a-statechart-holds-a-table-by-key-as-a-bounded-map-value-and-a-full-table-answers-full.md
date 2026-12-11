@@ -48,7 +48,7 @@
   Amended by: ADR 0151 (accepted 2026-11-28), D2: a map's order is the order its keys were put, a fact of its
   history and not of its contents, and no operator of a view reads it; a view orders its rows by the one total
   comparison each type has.
-  Amended by: ADR 0222 (2026-12-11), D1 and D4: a record's field that holds a map takes a map variable and a map an
+  Amended by: ADR 0223 (2026-12-11), D1 and D4: a record's field that holds a map takes a map variable and a map an
   algorithm returns whole, as a map variable does (D5); a field whose map holds a map or a set takes one only on a
   lane that does not name its map types, and is refused by name on Rust and C11 (D12 rule 6).
 - Date: 2026-11-19

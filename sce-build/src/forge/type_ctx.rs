@@ -376,7 +376,7 @@ pub enum StaticSlot {
     /// `list<record:<alias>>`.
     RecordList(String),
     /// `list<string[N]>`, a list of texts each of at most `N` bytes, which an
-    /// algorithm's parameter alone holds (docs/adr/0222, D6): lent by the name
+    /// algorithm's parameter alone holds (docs/adr/0223, D6): lent by the name
     /// of a list variable whose element is a text of exactly that bound, where
     /// it stands.
     TextList(u32),
@@ -2046,7 +2046,7 @@ impl StaticScope {
             }
             // A list of texts is lent where it stands, so its element is the
             // parameter's own: a text of exactly the bound the parameter states
-            // (docs/adr/0222, D6).
+            // (docs/adr/0223, D6).
             (StaticSlot::TextList(bound), ArgShape::Name(name)) => {
                 self.text_list_argument(*bound, name).map(|()| 'v')
             }
@@ -2465,7 +2465,7 @@ impl StaticScope {
     }
 
     /// Whether the variable `name` is a list a call may lend to a parameter that
-    /// takes a list of texts of at most `bound` bytes each (docs/adr/0222, D6): a
+    /// takes a list of texts of at most `bound` bytes each (docs/adr/0223, D6): a
     /// list of texts whose element states exactly that bound. The list is lent
     /// where it stands, its elements never copied into another bound, so the
     /// element is the parameter's own and not one that fits it.

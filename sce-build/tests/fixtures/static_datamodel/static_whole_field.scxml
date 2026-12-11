@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  datamodel="sce-static" (docs/adr/0222, D1 and D2): a record's field takes a
+  datamodel="sce-static" (docs/adr/0223, D1 and D2): a record's field takes a
   list whole, from a call of an imported algorithm that returns one and from
   a list variable of the machine's, where the field's type fits the value's.
 

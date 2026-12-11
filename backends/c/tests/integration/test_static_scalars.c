@@ -80,7 +80,7 @@
 //     from a typed payload a field at a time, the list taken whole, each field
 //     written into the machine's own record; it is read out of the machine's
 //     saved state.
-//   * `static_whole_field` (docs/adr/0222): a record's field takes a list whole
+//   * `static_whole_field` (docs/adr/0223): a record's field takes a list whole
 //     from a call of an algorithm and from a list variable, and keeps what it
 //     held where the call fails; it is read out of the machine's saved state.
 //   * `static_record_list_rows`: a list whose element is a record that holds a
@@ -3308,7 +3308,7 @@ STATIC_SCENARIO_CORE_SAVED(static_record_list_fields, record_list_fields_states,
                            NULL, NULL, NULL, NULL, NULL, NULL, NULL, static_record_list_fields_saved)
 
 // static_whole_field: a record's field takes a list whole from a call of an algorithm and from a
-// list variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3). The record
+// list variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3). The record
 // holds its list in the buffer of its bound, which no reader of this file walks, so `grant` and
 // `kept` are read out of the machine's saved state.
 VARIABLE_READER(static_whole_field, errors)
@@ -4378,7 +4378,7 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //   * `static_map_returned`: a map an algorithm returns, built in the destination of the machine's
 //     storage for the call and taken whole into a map variable of a larger bound, which keeps what
 //     it held where the call fails.
-//   * `static_code_bits` (docs/adr/0222): a list of texts lent to an algorithm with a map, each
+//   * `static_code_bits` (docs/adr/0223): a list of texts lent to an algorithm with a map, each
 //     text's buffer handed by its address, and the list the algorithm returns taken whole into a
 //     record's field; the map is taken whole into another field.
 //   * `static_map_nested`, `static_map_list` and `static_map_record_list` (docs/adr/0108, D12): a

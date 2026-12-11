@@ -196,7 +196,7 @@ fn misfit(expr: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// A field that holds a list takes one a place holds, or a call of an imported
-/// algorithm returns, whole (docs/adr/0222, D1): any other value is refused by name,
+/// algorithm returns, whole (docs/adr/0223, D1): any other value is refused by name,
 /// since nothing else in an expression makes a list.
 #[test]
 fn a_composed_field_takes_no_value_no_place_holds() {

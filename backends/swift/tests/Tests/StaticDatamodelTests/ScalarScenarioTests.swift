@@ -1514,7 +1514,7 @@ private func recordBytes() -> Machine {
 }
 
 // A record's field takes a list whole from a call of an algorithm and from a list variable, and
-// keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+// keeps what it held where the call fails (docs/adr/0223, D1 to D3).
 @Test func aRecordsFieldTakesAListWhole() {
     replay("static_whole_field", wholeField())
 }

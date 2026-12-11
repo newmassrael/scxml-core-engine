@@ -2,7 +2,7 @@
 <!--
   Two words of bits, bit `s % 32` of word `s / 32` set for each of the two
   slots it is given, which a statechart takes whole into a record's field
-  (static_whole_field.scxml, docs/adr/0222, D1). A slot past the second word
+  (static_whole_field.scxml, docs/adr/0223, D1). A slot past the second word
   fails the precondition, which the statechart receives as error.execution
   with the field as it was.
 -->

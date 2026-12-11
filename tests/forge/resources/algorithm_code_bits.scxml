@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  A list of texts handed to an algorithm's parameter (docs/adr/0222, D6):
+  A list of texts handed to an algorithm's parameter (docs/adr/0223, D6):
   two words of bits over the slots of `dict`, bit `s % 64` of word
   `s / 64` set when a text of `codes` equals the text at slot `s`,
   compared byte for byte. Each element is a `string[64]` the caller holds,
   read by a <sce:foreach> as a text local is and compared by `===`.
 
   The shape is the one a statechart's record field takes whole from a call
-  (docs/adr/0222, D1 and D2): a list of codes in, a bounded bitset out. The
+  (docs/adr/0223, D1 and D2): a list of codes in, a bounded bitset out. The
   words are appended once each, at the end, so the list returned never
   passes its bound of two; a dictionary of more than 128 slots is refused
   at the call by the parameter's bound (docs/adr/0169, D2.4).

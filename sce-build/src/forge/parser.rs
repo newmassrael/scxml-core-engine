@@ -22676,7 +22676,7 @@ fn read_algorithm_slot_type(
     // algorithm, and no backend holds one inside another type yet. A list of
     // enum values is refused the same way by a backend that lowers none.
     // A parameter holds a list of texts besides what every slot of an
-    // algorithm holds (docs/adr/0222, D6).
+    // algorithm holds (docs/adr/0223, D6).
     match slot {
         AlgorithmSlot::Parameter => written.parameter_view(),
         AlgorithmSlot::Held { .. } => written.algorithm_view(),

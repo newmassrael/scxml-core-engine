@@ -1131,7 +1131,7 @@ pub enum Operation {
     TextStore,
     /// A list, a map, a set or a record stored whole in a place: each cell it
     /// holds at its bound copied, a number, a byte or a value whose kind the
-    /// analysis does not read a tick each (docs/adr/0222, D5).
+    /// analysis does not read a tick each (docs/adr/0223, D5).
     WholeStore,
     /// A text or a byte string appended to a buffer, a byte a tick.
     Append,

@@ -1,4 +1,4 @@
-# ADR 0222 — A record's field takes a composed value whole from a variable or a call whose type fits it, and an algorithm's parameter holds a list of texts its caller lends where it stands
+# ADR 0223 — A record's field takes a composed value whole from a variable or a call whose type fits it, and an algorithm's parameter holds a list of texts its caller lends where it stands
 
 - Status: Accepted (2026-12-11, at a downstream consumer's request, under the owner's standing rule: the most
   long-term correct structure, textbook in its foundations, cost ignored; decided, not asked).

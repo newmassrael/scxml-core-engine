@@ -982,7 +982,7 @@ fn value_signature(
                 }
                 AlgorithmValueType::Record { alias } => Ok(StaticSlot::RecordList(record(alias)?)),
                 // A list of texts, which a parameter alone holds, is lent by
-                // the name of a list variable of the same element (docs/adr/0222,
+                // the name of a list variable of the same element (docs/adr/0223,
                 // D6).
                 AlgorithmValueType::Text { max: Some(bound) } => {
                     Ok(StaticSlot::TextList(bound.max))

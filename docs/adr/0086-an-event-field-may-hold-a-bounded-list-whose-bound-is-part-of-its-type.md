@@ -43,7 +43,7 @@
   bound (`tooManyNodes`); and every lane holds it in an arena.
 - Amended by: ADR 0192 D1 (2026-12-05, accepted, not yet built): section 1's bound, in a document with bound
   parameters, may be an expression of them (`+`, `*`, `/` by a positive natural), evaluated at each instance.
-- Amended by: ADR 0222 D1 to D3 and D6 (2026-12-11): section 6.1's whole value is also taken into a record's field
+- Amended by: ADR 0223 D1 to D3 and D6 (2026-12-11): section 6.1's whole value is also taken into a record's field
   from a variable of a type that fits it and from a call of an imported algorithm, the call made before the field is
   written; section 7.3's compositions gain `list<string[N]>` in an algorithm's parameter, and in no other slot.
 - Amends:

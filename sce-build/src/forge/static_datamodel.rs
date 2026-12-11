@@ -723,7 +723,7 @@ pub(crate) fn map_read_refusal(map: &str) -> crate::forge::expr::Refusal {
             "reading the map or set `{map}` as a value (a map is written by <sce:put>, \
              <sce:remove> and <sce:clear>, read by len({map}), has({map}, k) and {map}[k], \
              walked by a <foreach>, and taken whole only by an <assign> to a map variable \
-             or to a field of a record variable whose type it fits, docs/adr/0222, D1)"
+             or to a field of a record variable whose type it fits, docs/adr/0223, D1)"
         ),
         observed: Some(map.to_string()),
     }
@@ -8377,7 +8377,7 @@ impl<'a> Judge<'a> {
     /// The place `written` names, when it is one taken whole: a name a value
     /// is held under and the fields, elements and present values read after it
     /// ([`TypeCtx::value_of`]), and a list, map or set variable named whole by
-    /// its bare name ([`Self::whole_variable`], docs/adr/0222, D1). `None` for
+    /// its bare name ([`Self::whole_variable`], docs/adr/0223, D1). `None` for
     /// an expression that is no place, and for one that reads a list variable
     /// any other way, which is no value an expression reads
     /// ([`StaticScope::list_read_as_value`]).
@@ -8399,7 +8399,7 @@ impl<'a> Judge<'a> {
     /// operand of an expression ([`StaticScope::list_read_as_value`],
     /// [`StaticScope::map_read_as_value`]), and a value an `<assign>` takes whole
     /// into a place whose type it fits, as it takes one a field holds
-    /// (docs/adr/0222, D1). `None` for any other text.
+    /// (docs/adr/0223, D1). `None` for any other text.
     fn whole_variable(&self, written: &str) -> Option<&Variable> {
         let name = written.trim();
         self.scope.variables.iter().find(|v| {
@@ -8459,7 +8459,7 @@ impl<'a> Judge<'a> {
     /// `<assign location="last.tags" expr="_event.data.tags"/>`: the field of a
     /// record variable at the place `to`, which holds a composition
     /// ([`Self::composed_field`]), takes a whole value of its type
-    /// (docs/adr/0222, D1): the value a place holds (docs/adr/0086, section 6.1),
+    /// (docs/adr/0223, D1): the value a place holds (docs/adr/0086, section 6.1),
     /// a list, map or set variable named whole among them, a copy that cannot
     /// fail where the value's type fits the field's (section 5.1), as a list
     /// variable takes one ([`Self::list_copy`]); or what an imported algorithm
@@ -8516,8 +8516,8 @@ impl<'a> Judge<'a> {
     /// the type takes it ([`Self::list_from_call`], [`Self::state_from_call`]):
     /// the type the call returns, a list, a record, a union, a map or a set,
     /// read in the statechart's names, fits the field's (docs/adr/0086, section
-    /// 5.1; docs/adr/0222, D1 and D3). A call that fails raises
-    /// `error.execution` and leaves the field as it was (docs/adr/0222, D3), as
+    /// 5.1; docs/adr/0223, D1 and D3). A call that fails raises
+    /// `error.execution` and leaves the field as it was (docs/adr/0223, D3), as
     /// it leaves a variable. `None` where the right side is no such call.
     fn composed_field_from_call(
         &self,

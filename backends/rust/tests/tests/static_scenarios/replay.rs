@@ -517,7 +517,7 @@ fn static_record_list_fields_fills_a_record_whose_schema_holds_a_list_a_field_at
 }
 
 // A record's field takes a list whole from a call of an algorithm and from a list
-// variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3).
+// variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3).
 #[test]
 fn static_whole_field_takes_a_list_whole_into_a_records_field() {
     on_a_stack_the_machine_fits(|| {
@@ -901,7 +901,7 @@ fn static_map_take_lends_its_table_to_an_algorithm_that_writes_it_in_place() {
 
 // A list of texts the machine keeps lent to an algorithm with a map, and the list
 // it returns taken whole into a record's field, a map variable into another
-// (docs/adr/0222, D1, D2 and D6).
+// (docs/adr/0223, D1, D2 and D6).
 #[test]
 fn static_code_bits_takes_what_an_algorithm_returns_whole_into_a_records_field() {
     on_a_stack_the_machine_fits(|| {

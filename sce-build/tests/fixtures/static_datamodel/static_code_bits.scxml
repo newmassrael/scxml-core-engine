@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  datamodel="sce-static" (docs/adr/0222): an index of releases hands an
+  datamodel="sce-static" (docs/adr/0223): an index of releases hands an
   imported algorithm the list of texts and the map it keeps and takes the
   list the algorithm returns whole into a record's field, and takes a map
   variable whole into another field.

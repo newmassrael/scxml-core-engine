@@ -3527,7 +3527,7 @@ impl WrittenType {
     /// algorithm holds ([`Self::algorithm_view`]), and `list<string[N]>`, a list
     /// of texts each of the bound its element type states, read by `len`, by an
     /// index and by a `<sce:foreach>` whose item is a text of that bound
-    /// (docs/adr/0222, D6). A parameter is a view of its argument that the body
+    /// (docs/adr/0223, D6). A parameter is a view of its argument that the body
     /// reads and never writes, so each element is the text the argument holds,
     /// as a `string[N]` parameter is; a return and a local hold no list of texts,
     /// which no body builds an element of.
@@ -10318,7 +10318,7 @@ mod tests {
     /// docs/adr/0086, section 7.3: a statechart's variable holds
     /// `list<string[N]>[M]` on a lowering that holds a list of texts, and
     /// nothing more than a slot does on one that holds none, which refuses it
-    /// by its element. An algorithm's parameter holds one (docs/adr/0222, D6),
+    /// by its element. An algorithm's parameter holds one (docs/adr/0223, D6),
     /// its return and its local none, and no list of byte strings is held by
     /// any of them.
     #[test]

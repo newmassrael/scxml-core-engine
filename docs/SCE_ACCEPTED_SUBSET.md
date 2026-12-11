@@ -6609,7 +6609,7 @@ and a value no place holds is `scxml/static-datamodel-rule` on the `expr`. A
 field that holds a list, a map, a record, a union or a set also takes what a call
 of an imported algorithm returns whole, `<assign location="grant.bits"
 expr="SlotBits(first, second)"/>`, where the return's type fits the field's
-(docs/adr/0222, D1 and D2): the call is made before the field is written, so a
+(docs/adr/0223, D1 and D2): the call is made before the field is written, so a
 call that fails raises `error.execution` and leaves the field as it was (D3), and
 the copy is counted at the field's bound in the macrostep's budget (D5). A return
 that does not fit is `scxml/static-datamodel-rule`, naming the field and the
@@ -7821,7 +7821,7 @@ element (`generate/unsupported-feature`), until its own step. A list of texts he
 at a key of a map is not held yet. `scenarios/static_list_text.json` holds this on
 the Interpreter, Rust and C11. Such a list is lent by its name to an algorithm's
 `list<string[N]>[M]` parameter whose element is the list's own, exactly, and whose
-bound is at least the list's (docs/adr/0222, D6): the algorithm reads the
+bound is at least the list's (docs/adr/0223, D6): the algorithm reads the
 machine's texts where they stand, Rust as `&[&str]` and C11 as the view of each
 buffer's address, and copies none. A list of another element is
 `expression/unsupported-construct`, naming the call and the list. `scenarios/static_code_bits.json`
@@ -7960,7 +7960,7 @@ as a list does, and its entries are in the order their keys were first put
 `expression/unsupported-construct`, and so is a whole-map `<assign>` from
 anything but another map variable whose type it fits, which copies it whole. A
 record's field that holds a map takes a map variable whole by the same rule
-(`<assign location="entry.seen" expr="slots"/>`, docs/adr/0222, D1); one whose
+(`<assign location="entry.seen" expr="slots"/>`, docs/adr/0223, D1); one whose
 value is a map or a set is taken whole only into a variable, and into a field is
 `generate/unsupported-feature` by name (D4).
 **The Interpreter, Rust and C11 run a map; no other backend generates one yet**
@@ -9296,14 +9296,14 @@ other slots are scalar expressions as in any call, a text among them handed on a
 view the algorithm's own parameter takes (`&str` in Rust, `const std::string&` in
 C++). A call of such an algorithm is refused for a backend, naming the slot, where the
 slot is a list of byte strings, or a list of texts on a backend that holds no list of
-texts in a variable (all but the Interpreter, Rust and C11, which lend one: docs/adr/0222,
+texts in a variable (all but the Interpreter, Rust and C11, which lend one: docs/adr/0223,
 D6); until 2026-11-23 a text parameter was refused too, under a message that named the
 list. A byte string parameter and a text or a byte
 string the algorithm returns are taken as they are beside scalars alone (A text or a
 byte string an algorithm returns, above), on the backends that lower them, and refused
 by name on every other. What the algorithm returns is a
 number, a text or a byte string, or a record or a list that the call hands over whole: an `<assign>` to a
-variable of that record or list, or to a record's field whose type it fits (docs/adr/0222,
+variable of that record or list, or to a record's field whose type it fits (docs/adr/0223,
 D1), is the only place one is taken; it is no operand,
 no field read (`Bump(total, 1).count`), no host action's argument.
 

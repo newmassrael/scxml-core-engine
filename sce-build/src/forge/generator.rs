@@ -41304,7 +41304,7 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
     }
     // A byte string is a read-only parameter, the `[UInt8]` its length and bytes are
     // read from; and so is a list of texts, the `[String]` each element is read from as
-    // a `String` parameter is (docs/adr/0222, D6).
+    // a `String` parameter is (docs/adr/0223, D6).
     fn lowered_param(ty: &AlgorithmValueType) -> bool {
         lowered(ty)
             || ty.scalar().is_some_and(|ty| matches!(ty, SceType::Bytes))
@@ -47538,7 +47538,7 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
     match elem.value() {
         crate::forge::value_type::ValueType::Scalar(ty) => ty.clone(),
         // A text element, of a list a parameter alone holds, is a text read
-        // as a `string` parameter is (docs/adr/0222, D6).
+        // as a `string` parameter is (docs/adr/0223, D6).
         crate::forge::value_type::ValueType::Text { .. } => SceType::String,
         // A record element is typed by its schema and a union element by its
         // unit, which a caller resolves before asking for a scalar (the foreach
@@ -50802,7 +50802,7 @@ impl<'a> ListSpelling<'a> {
             AlgorithmValueType::Union { alias } => algorithm_union_type(l, imports, alias)?,
             // A text element, of a list a parameter alone holds, is what a
             // `string` parameter is handed, the caller's text
-            // (docs/adr/0222, D6): borrowed on Rust and C11, the language's
+            // (docs/adr/0223, D6): borrowed on Rust and C11, the language's
             // own string elsewhere.
             AlgorithmValueType::Text { .. } => match l.lang {
                 crate::generator::Language::Rust => rust_param_type(&SceType::String),
@@ -50850,7 +50850,7 @@ impl<'a> ListSpelling<'a> {
     }
 
     /// Whether the element is a text: a list a parameter alone holds
-    /// (docs/adr/0222, D6), held in the containers a record element is held in
+    /// (docs/adr/0223, D6), held in the containers a record element is held in
     /// on Kotlin and in the runtime's view of texts on C11.
     fn is_text(&self) -> bool {
         matches!(self.elem, AlgorithmValueType::Text { .. })
@@ -51160,7 +51160,7 @@ impl<'a> ListSpelling<'a> {
 }
 
 /// The C11 view of a list of texts, an algorithm's `list<string[N]>` parameter
-/// (docs/adr/0222, D6): the runtime's `{const char *const *data; size_t len}`
+/// (docs/adr/0223, D6): the runtime's `{const char *const *data; size_t len}`
 /// (`sce/c/forge/list_view.h`), each element the caller's NUL-terminated text, as
 /// a `string` parameter is handed one, so a `.data[i]` / `.len` body lowers as
 /// it does over every other view.
@@ -58790,7 +58790,7 @@ impl<'a> AlgorithmTypes<'a> {
                         Some(AlgorithmValueType::Scalar(elem)) => elem.clone(),
                         // An item over a list of texts, which a parameter alone
                         // holds, is a text of the element's bound, read as a
-                        // `string` parameter is (docs/adr/0222, D6).
+                        // `string` parameter is (docs/adr/0223, D6).
                         Some(AlgorithmValueType::Text { .. }) => SceType::String,
                         Some(AlgorithmValueType::Record { alias }) => {
                             record_list_items.push((

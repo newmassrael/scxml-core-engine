@@ -1515,7 +1515,7 @@ pub struct AdapterSpec<'a> {
     /// struct of an argument held as `p` is that event's.
     pub payload_events: &'a std::collections::BTreeMap<String, String>,
     /// For each parameter of the callee, by its index, the largest bound of
-    /// the lists of records, or of texts (docs/adr/0222, D6), the parameter
+    /// the lists of records, or of texts (docs/adr/0223, D6), the parameter
     /// could be lent (`StaticScope::record_list_argument`,
     /// `StaticScope::text_list_argument`), a value the deployment supplies
     /// among them, for a target that copies a lent list, or the address of
@@ -4165,7 +4165,7 @@ pub trait StaticTarget {
     /// [`Self::assign_list`] into field `field` (as [`Self::record_field`] spells
     /// it) of the record variable the machine reaches as `target`: the field
     /// takes what an imported algorithm returns as a list whole, as a list
-    /// variable takes it (docs/adr/0222, D2). The field's assignment by default
+    /// variable takes it (docs/adr/0223, D2). The field's assignment by default
     /// ([`Self::assign_field`]), which is right where that is the list's own kind
     /// of value.
     fn assign_list_field(&self, target: &str, field: &str, value: &str) -> String {
@@ -7459,7 +7459,7 @@ impl StaticTarget for RustTarget {
                 // texts, each of the bound the parameter states, and handed on
                 // as the `&[&str]` the algorithm's parameter takes: a borrow of
                 // each element where the machine holds it, none copied
-                // (docs/adr/0222, D6).
+                // (docs/adr/0223, D6).
                 AdapterParam::State {
                     slot: StaticSlot::TextList(bound),
                     ..
@@ -7625,7 +7625,7 @@ impl StaticTarget for RustTarget {
             // them in (docs/adr/0108, D5 and D6 item 4): handed back whole.
             StaticSlot::Map(_) => (spec.returned_map_type.clone()?, "r".to_string()),
             // No algorithm returns a list of texts: a parameter alone holds one
-            // (docs/adr/0222, D6).
+            // (docs/adr/0223, D6).
             StaticSlot::TextList(_) => return None,
         };
         // A list the algorithm returns is written into a destination the adapter
@@ -19096,7 +19096,7 @@ impl StaticTarget for CppTarget {
                 // A map this lane takes back from no call: a scope that imports
                 // an algorithm that returns one is refused before the walk
                 // ([`lent_map_unlowered`]); and no algorithm returns a list of
-                // texts (docs/adr/0222, D6).
+                // texts (docs/adr/0223, D6).
                 StaticSlot::Map(_) | StaticSlot::TextList(_) => return None,
                 // The machine's own struct, built case by case from the one the
                 // union's unit declares, which the algorithm gave back
@@ -26103,7 +26103,7 @@ impl StaticTarget for CTarget {
                 // ([`Self::state_argument`]), and handed on as the view of a
                 // text per element the algorithm's parameter takes: the address
                 // of each buffer, written into the call's storage, sized as a
-                // list of records is (docs/adr/0222, D6). No text is copied.
+                // list of records is (docs/adr/0223, D6). No text is copied.
                 AdapterParam::State {
                     slot: StaticSlot::TextList(text_bound),
                     ..
@@ -26461,7 +26461,7 @@ impl StaticTarget for CTarget {
                     ));
                 }
                 // The address of each text of a list of texts lent
-                // (docs/adr/0222, D6).
+                // (docs/adr/0223, D6).
                 StaticSlot::TextList(_) => members.push(format!(
                     "const char *a{index}[{}u];",
                     c11_lent_list_bound(spec, index)
@@ -27447,7 +27447,7 @@ impl StaticTarget for CTarget {
                 Some(StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) | StaticSlot::Map(_))
             );
             // A list of records or of texts is copied into the call's storage
-            // (docs/adr/0222, D6).
+            // (docs/adr/0223, D6).
             let copies_lists = value
                 .params
                 .iter()
@@ -29817,7 +29817,7 @@ fn c11_lent_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
 }
 
 /// The view a C11 machine lends a list of its texts of at most `bound` bytes
-/// each through, to the adapter of a call that takes one (docs/adr/0222, D6):
+/// each through, to the adapter of a call that takes one (docs/adr/0223, D6):
 /// the buffers the list holds, each a [`c_string_storage_type`], and their
 /// count, in the layout of the library's views (`.data`, `.len`), declared
 /// beside the adapter ([`c11_text_list_view_def`]).
@@ -32849,7 +32849,7 @@ fn lower_action(
             // fits, so the copy cannot fail (docs/adr/0108, D2 and D3); and so
             // does a field of a record variable that holds a map or a set, which
             // the machine holds as it holds a map variable of its type
-            // (docs/adr/0108, D13 item 2; docs/adr/0222, D2).
+            // (docs/adr/0108, D13 item 2; docs/adr/0223, D2).
             let map_into = match rewrites.scope.map_variable(&action.location) {
                 Some((_, to)) => Some((to.clone(), None)),
                 None => field_location(action.location.trim(), rewrites)
@@ -32935,7 +32935,7 @@ fn lower_action(
                 // target's own, is taken whole only from a map of that type: a
                 // nested value widened between two bounds is not decided
                 // (docs/adr/0108, D12 rule 6). A field's is taken only into a
-                // variable, whose type the target names (docs/adr/0222, D4).
+                // variable, whose type the target names (docs/adr/0223, D4).
                 let held = rewrites.held_map(location, 0);
                 let holds_maps = to
                     .map_value()
@@ -32944,7 +32944,7 @@ fn lower_action(
                     return Err(GenerateError::unsupported(format!(
                         "{element}: `{location}` is a record's field that holds a map whose \
                          value is a map or a set, and {lang} takes one whole only into a map \
-                         variable (docs/adr/0222, D4)"
+                         variable (docs/adr/0223, D4)"
                     )));
                 }
                 if let Some((var, _)) = rewrites.scope.map_variable(&action.expr) {
@@ -33287,7 +33287,7 @@ fn lower_action(
             }
             // A field of a record variable takes what an imported algorithm
             // returns whole as a variable of its type takes it, written after
-            // every way the call can fail (docs/adr/0222, D2).
+            // every way the call can fail (docs/adr/0223, D2).
             let whole_into_field = record_field
                 .filter(|(var, field)| {
                     !field.contains('.') && !rewrites.optional_records.contains_key(*var)
@@ -36140,7 +36140,7 @@ fn composed_field_copy(
     }
     // What an imported algorithm returns, the call the whole of the right
     // side, is taken as a variable of the field's type takes it, where the
-    // call is lowered (docs/adr/0222, D2).
+    // call is lowered (docs/adr/0223, D2).
     if whole_call_into_place(&action.expr, rewrites) {
         return Ok(None);
     }
@@ -36169,7 +36169,7 @@ fn composed_field_copy(
 /// Where an `<assign>` writes a list an imported algorithm returns whole: a
 /// list variable as the machine reaches it, or field `field` (as
 /// [`StaticTarget::record_field`] spells it) of the record variable the machine
-/// reaches as `record` (docs/adr/0222, D2).
+/// reaches as `record` (docs/adr/0223, D2).
 enum ListPlace<'a> {
     Variable(&'a str),
     Field { record: &'a str, field: String },
@@ -36213,7 +36213,7 @@ fn field_list(
 /// Whether `written` is, whole, a call of an imported algorithm that returns a
 /// list, a record, a union, a map or a set: a value an `<assign>` takes whole
 /// into a variable or a field of a record variable of a type it fits, written
-/// once the call has made it (docs/adr/0222, D2), and not a place a copy reads.
+/// once the call has made it (docs/adr/0223, D2), and not a place a copy reads.
 fn whole_call_into_place(written: &str, rewrites: &Rewrites<'_>) -> bool {
     rewrites.scope.whole_list_call(written).is_some()
         || rewrites

@@ -1533,7 +1533,7 @@ fn holds(ty: &AlgorithmValueType) -> bool {
 
 /// Whether `ty` is a parameter this lowering can hold: what [`holds`] holds,
 /// and a list of texts, which a parameter alone holds
-/// ([`AlgorithmValueType::parameter_view`], docs/adr/0222, D6): the array of
+/// ([`AlgorithmValueType::parameter_view`], docs/adr/0223, D6): the array of
 /// the strings it is handed, each read as a `string` parameter is.
 fn holds_parameter(ty: &AlgorithmValueType) -> bool {
     ty.is_list_of_texts() || holds(ty)

@@ -5,7 +5,7 @@
   A code with no slot, and a slot past the second word, sets nothing. A
   statechart hands it the list of texts and the map it keeps and takes the
   words whole into a record's field (static_code_bits.scxml,
-  docs/adr/0222, D1 and D6).
+  docs/adr/0223, D1 and D6).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

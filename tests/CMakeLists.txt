@@ -680,7 +680,7 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # a text by the grammar of a text codec (docs/adr/0163, D12), are served on Rust
 # alone, and C++ refuses each by name as a text codec it does not serve
 # (`codegen/text-codec-not-served`, static_print and static_lift_version). A machine
-# that lends a list of texts and a map to an algorithm (docs/adr/0222, D6,
+# that lends a list of texts and a map to an algorithm (docs/adr/0223, D6,
 # static_code_bits) holds both, and C++ refuses it by name as it refuses each.
 sce_add_static_scenario_suite(
     TARGET static_datamodel_generated_cpp_test
@@ -794,7 +794,7 @@ sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_day_repeat.scxml
 )
-# ... and static_whole_field's, whose list a record's field takes whole (docs/adr/0222,
+# ... and static_whole_field's, whose list a record's field takes whole (docs/adr/0223,
 # D1).
 sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test

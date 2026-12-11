@@ -1035,7 +1035,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_returned"), replayed.end())
         << "static_map_returned was not replayed: a map an algorithm returns has no lowering for the Interpreter";
     // ... and a record's field that takes a list whole, from a call of an algorithm and from a
-    // list variable, and keeps what it held where the call fails (docs/adr/0222, D1 to D3); and
+    // list variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3); and
     // a list of texts lent to an algorithm with a map, what it returns and the map each taken
     // whole into a record's field (D6).
     for (const char *whole : {"static_whole_field", "static_code_bits"}) {
