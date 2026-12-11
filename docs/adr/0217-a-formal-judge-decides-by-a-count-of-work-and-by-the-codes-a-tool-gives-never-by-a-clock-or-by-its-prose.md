@@ -10,6 +10,10 @@
 - Amended by: ADR 0221 (2026-12-10): a theorem may declare its bound of z3's work in its manifest entry, which the
   skeleton prints as `USE SMTT("rN"), Zenon` in every module it writes; the bound is still declared in the proof, in
   tlapm's syntax, and reaches z3 by D2's one path.
+- Amended by: ADR 0179 (2026-12-11, "Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221"): a
+  line of an obligation not proved, failed or undecided, names every back end tlapm tried, why each gave up and the time
+  each was given and used, which no discharge record keeps; a run of tlapm a signal ended is told by `signals::named`,
+  whether it printed that it ran out of memory, and the last lines it printed outside the toolbox's messages.
 
 ## Context
 

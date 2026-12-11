@@ -45,6 +45,12 @@
   (D2's cells), the type invariant may be declared by its parts, a cell for each (D2, D3), the invariant's definition
   is held to the conjunction the entry reads before tlapm runs (D4), and a theorem may declare a bound of z3's work,
   printed into every module of its skeleton (D3).
+- Amended 2026-12-11 in carrying order step 5 onto the judges of ADRs 0217, 0220 and 0221, under the owner's
+  standing rule: the strict folds fold through `Iteration`, which gains `SeqOf`, so `Values` reads no operator of
+  `Apalache.tla`; a line of an obligation not proved names every back end tried and a record keeps none of it; the
+  types of a record are the parts of the type invariant; and a Houdini bound is recorded with the obligations
+  ("Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221"). It amends ADR 0115 (the strict folds),
+  ADR 0217 (what a line of an obligation not proved names) and ADR 0221 D2 (a theorem on a Houdini record).
 
 ## Context
 
@@ -742,6 +748,62 @@ end by that back end's time (`Util.run_with_timeout`, `src/backend/prep.ml`, rep
    record the obligation holds. Its lemma is now `<D>Def`, its definition, which SMT reads as a set of records.
 4. **No time is raised.** No obligation has been measured to need more than tlapm's default; the next run's verdicts
    per back end decide it.
+
+## Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221
+
+Step 5's work (the amendments of 2026-12-06 and 2026-12-07 above) was built on a judge that had not yet decided by a
+count of work (ADR 0217), imported another manifest's modules (ADR 0220), declared a type invariant by its parts or a
+budget (ADR 0221), or folded the semantics strictly (ADR 0115, "Every fold of the semantics gives its step the value of
+the folds before it, read once"). It was carried onto that judge whole. Where the two disagreed, decided:
+
+1. **The strict folds fold through `Iteration`.** Values.tla's `RepeatStrict` and `FoldSeqLeftStrict` keep their
+   record of one field the step replaces by `EXCEPT`, and fold it by `Iteration`'s `FoldUpTo` and `FoldSeqLeft`;
+   every module of the semantics and every module the judge writes keeps calling the strict folds, and `texts_held` and
+   DocumentTables.tla call `FoldSeqLeft`. The text the checkers read of each is Apalache's own fold, so TLC and
+   Apalache evaluate what they evaluated before, and tlapm reads the folds by recursion of item 1 of "the proof side
+   reads core TLA+".
+2. **`Values` reads no operator of `Apalache.tla`, and nothing written against it does.** Two modules the judge writes
+   read an operator of `Apalache.tla` through `Values`, which extended it. A seam's byte strings were each
+   `FunAsSeq(f, k, k)`: `Iteration` gains `SeqOf(f, n)`, the sequence of a function's values at `1..n`, which is
+   `FunAsSeq(f, n, n)` in the checkers' text and `[i \in 1..n |-> f[i]]` in tlapm's, and `IterationLaws` holds the
+   two to one sequence of every input (`SeqOfAgree`). A witness of a symbolic trace writes a function by `SetAsFun`,
+   which no module of the semantics gives: its module extends `Apalache` itself, and only Apalache reads it. `Values`
+   then extends `Iteration` and, of Apalache's modules, `Variants` alone.
+3. **Clocks decide nothing (ADR 0217).** The amendment of 2026-12-07 read the fifth run's 31 obligations as failed by
+   "timeout"; on this judge an obligation a clock ended is undecided (`formal/tool-undecided`), and only one no clock
+   ended is a failure. Its first decision stands: a line of an obligation not proved, failed or undecided,
+   names every back end tlapm tried, in order, with why each gave up and the time each was given and used, and whether
+   a clock ended it is still the last back end's to say. How long a back end ran is the machine's, so the discharge
+   record keeps none of it (`Obligation::tried` is the reading's alone), as it keeps no time at all. A run a signal
+   ended is told by ADR 0217's names of signals (`signals::named`, one table for every judge), whether tlapm printed
+   that it ran out of memory (OCaml's collector's abort among the words) and the last lines it printed outside the
+   toolbox's messages. Its item 4 ("No time is raised") is ADR 0217 D2's: what a theorem raises is z3's bound, by the
+   budget of ADR 0221 D3, and never a clock.
+4. **The types of a record are the parts of the type invariant (ADR 0221 D2).** Item 1 of "a theorem rests on
+   Houdini's record" named the candidates that type the variables `types`, and every leaf expanded each. On this
+   judge a theorem on a record declares its type invariant by its parts, each a candidate the subset holds, each a cell
+   of its own, and every module uses `DEF` of the type invariant and its parts; a type invariant declared by its name
+   alone, or a part that is no candidate of the entry, is refused before tlapm runs. `DoorFlatProof` declares
+   `InvTyped` by the sixteen parts of `VariablesTyped`.
+5. **What a proof leaves closed is cited by the same cells.** A cell of a part over a set (ADR 0221 D1), at its new
+   element and in its step from its group, opens what its action reaches and cites the lemmas of what it leaves closed,
+   as a cell of a part of no argument does; the lemmas are stated by the base, which carries the budget's `USE` as
+   every module of the skeleton does, so the proof of a lemma is bounded as every other is.
+6. **A Houdini bound is a part of what is recorded.** `gen` is written into the obligations of a model's Houdini
+   entry (`schemas/sce-obligations.v1.schema.json`, an integer of at least 1) and given to each discharge of one
+   (`houdini::Start`), so a check of an obligation starts where a round of the judge starts it.
+7. **Imported modules (ADR 0220).** The modules a theorem's model reads are its manifest's directory's and those the
+   manifest imports (`theorems::Library::importing`), both for the variables of the model and for what a proof opens;
+   `--emit-skeleton` stages them beside each skeleton, with the semantics as tlapm reads it, and names Apalache's
+   standard modules as the one thing a run by hand gives tlapm with `-I`. `formal models --record` judges every
+   problem of the declaration but the records it writes, the digests of the imported modules among them.
+
+**What must still hold.** Every run of TLC and of Apalache judges as before; `IterationLaws` holds `SeqOfAgree`
+beside its other invariants at the same 720 states. The flat modules and every module `sce-codegen model` writes are
+written again (the semantics' digest moved, a stage of each chain is an operator, and no `AnyState` is written), and
+`Door`'s Houdini record and its obligations are recorded again (`formal models --record`). `DoorFlatProof` records
+no count: the next run of `formal theorems --only DoorFlatProof` on this judge is the sixth, and its lines name each
+back end of each cell not proved.
 
 ## Sources
 

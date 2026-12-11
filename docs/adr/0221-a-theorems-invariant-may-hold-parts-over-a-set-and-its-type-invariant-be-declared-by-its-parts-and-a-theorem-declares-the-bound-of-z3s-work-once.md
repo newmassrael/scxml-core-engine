@@ -15,6 +15,10 @@
   manifest entry) and D4 (what is refused before tlapm runs); ADR 0217 D2 (where a bound of z3's work is declared) and
   its rejected alternative of a bound in the manifest.
 - Related: ADR 0169 D6 (the key of a discharged module), ADR 0146 (the formal judges and their codes).
+- Amended by: ADR 0179 (2026-12-11, "Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221"): D2,
+  a theorem on a Houdini record declares its type invariant by its parts, each a candidate of the entry, and one that
+  declares it by its name alone is refused; D1 and D3, a cell of a part over a set cites the lemmas of what its proof
+  leaves closed, which the base, under the budget's `USE`, states.
 
 ## Context
 

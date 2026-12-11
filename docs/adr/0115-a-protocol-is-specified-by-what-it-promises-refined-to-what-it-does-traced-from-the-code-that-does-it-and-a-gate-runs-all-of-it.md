@@ -106,6 +106,10 @@
   machine's output does not change.
 - Related: ADR 0034, ADR 0062, ADR 0064, ADR 0089, ADR 0091, ADR 0113, ADR 0114, RFC §synth-5-P (GenMC, which judges the
   atomics of the code itself).
+- Amended by: ADR 0179 (2026-12-11, "Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221"):
+  Values.tla's `RepeatStrict` and `FoldSeqLeftStrict` fold their record through `Iteration`'s `FoldUpTo` and
+  `FoldSeqLeft`, and DocumentTables.tla's folds are `Iteration`'s; the text the checkers read of each is Apalache's own
+  fold, so what TLC and Apalache evaluate is unchanged.
 
 ## Context
 
