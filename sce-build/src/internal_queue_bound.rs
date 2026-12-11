@@ -613,10 +613,22 @@ impl MacrostepLength {
     /// lowered, as the queue's bound is read; or why it has none: the queue's
     /// bound is not proven, or a chain of eventless transitions has no end.
     pub fn of(model: &SCXMLModel) -> Result<Self, String> {
-        let case = match InternalQueueBound::of(model) {
-            InternalQueueBound::Proven { case, .. } => case,
-            InternalQueueBound::NotProven { reason, .. } => return Err(reason),
+        Self::with_events(model).map(|(length, _)| length)
+    }
+
+    /// [`Self::of`], with the events the internal queue of a macrostep can
+    /// hold and the events a delayed `<send>` to it starts a macrostep with
+    /// ([`InternalEvents`]), read by the one walk of the document the length
+    /// is read by.
+    pub fn with_events(model: &SCXMLModel) -> Result<(Self, InternalEvents), String> {
+        let mut analysis = Analysis::new(model);
+        let case = match analysis.run() {
+            Ok(InternalQueueBound::Proven { case, .. }) => case,
+            Ok(InternalQueueBound::NotProven { reason, .. }) | Err(Stop { reason, .. }) => {
+                return Err(reason)
+            }
         };
+        let events = analysis.internal_events();
         // Asked again where nothing is raised, which the queue's bound does
         // not need and the length does.
         let eventless_depth = Analysis::new(model)
@@ -632,10 +644,13 @@ impl MacrostepLength {
                 ..
             } => first(per_microstep).saturating_mul(followed_by.saturating_add(1)),
         };
-        Ok(Self {
-            eventless_depth,
-            internal_events,
-        })
+        Ok((
+            Self {
+                eventless_depth,
+                internal_events,
+            },
+            events,
+        ))
     }
 
     /// `(1 + D) x (1 + E)`.
@@ -1139,6 +1154,25 @@ impl<'a, 'm> Chains<'a, 'm> {
     }
 }
 
+/// The events that reach the internal queue of a statechart in Appendix D's
+/// main event loop, by name: what a microstep after the first of a macrostep is
+/// started by, besides an eventless transition, and what the transitions that
+/// take each can cost (`crate::macrostep_cost`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InternalEvents {
+    /// Each event the queue can hold within a macrostep: each a `<raise>`, a
+    /// `<send>` to `#_internal` and the end of a compound or a parallel state
+    /// names, and each error event a site can raise that the document names.
+    pub held: BTreeSet<String>,
+    /// Each event a delayed `<send>` to `#_internal` names: it joins the
+    /// queue between macrosteps and starts a macrostep of its own.
+    pub delayed: BTreeSet<String>,
+    /// Whether a delayed `<send>` to `#_internal` computes its event's name,
+    /// so that any event the document names can start a macrostep from the
+    /// queue.
+    pub delayed_computed: bool,
+}
+
 /// One walk of a document, collecting what the bound needs.
 struct Analysis<'m> {
     model: &'m SCXMLModel,
@@ -1156,6 +1190,10 @@ struct Analysis<'m> {
     /// so a handler of `error.communication` that can fail only to compute
     /// raises no `error.communication` (docs/adr/0169, D2 item 4).
     may_raise: BTreeSet<&'static str>,
+    /// The events a delayed `<send>` to `#_internal` names, and whether one
+    /// computes its event's name ([`InternalEvents::delayed`]).
+    delayed: BTreeSet<String>,
+    delayed_computed: bool,
     /// The places that hold a value where the walk stands, which a
     /// `<foreach>` walks.
     places: BlockPlaces,
@@ -1169,7 +1207,29 @@ impl<'m> Analysis<'m> {
             raises_communication: model.events.contains(COMMUNICATION),
             held: BTreeSet::new(),
             may_raise: BTreeSet::new(),
+            delayed: BTreeSet::new(),
+            delayed_computed: false,
             places: BlockPlaces::of(model),
+        }
+    }
+
+    /// Each event the queue can hold by name, the error events last: those
+    /// the walk gathered, and each error event a counted site can raise that
+    /// the document names (a handler takes it).
+    fn queued(&self) -> Vec<String> {
+        let errors = ERROR_EVENTS
+            .iter()
+            .filter(|name| self.may_raise.contains(**name) && self.model.events.contains(**name))
+            .map(|name| (*name).to_string());
+        self.held.iter().cloned().chain(errors).collect()
+    }
+
+    /// The events of the internal queue the walk found, once it has run.
+    fn internal_events(&self) -> InternalEvents {
+        InternalEvents {
+            held: self.queued().into_iter().collect(),
+            delayed: self.delayed.clone(),
+            delayed_computed: self.delayed_computed,
         }
     }
 
@@ -1184,7 +1244,7 @@ impl<'m> Analysis<'m> {
         run
     }
 
-    fn run(mut self) -> Result<InternalQueueBound, Stop> {
+    fn run(&mut self) -> Result<InternalQueueBound, Stop> {
         if self.model.needs_script_engine {
             return Err(Stop::uncounted(
                 Uncounted::ScriptEngine,
@@ -1667,6 +1727,11 @@ impl<'m> Analysis<'m> {
                 // its own as an external event does, whatever its name: it is
                 // not held in this one, and counted as the one slot it takes
                 // then (the module's account of a `<send>`).
+                if computed_event {
+                    self.delayed_computed = true;
+                } else {
+                    self.delayed.insert(action.event.clone());
+                }
                 1
             } else if to_own_external {
                 0
@@ -1822,11 +1887,7 @@ impl<'m> Analysis<'m> {
         // Where each event of the first generation is raised, read by a walk of
         // the document that adds no event the first one did not.
         let first_generation = self.first_generation()?;
-        let errors = ERROR_EVENTS
-            .iter()
-            .filter(|name| self.may_raise.contains(**name) && model.events.contains(**name))
-            .map(|name| (*name).to_string());
-        let held: Vec<String> = self.held.iter().cloned().chain(errors).collect();
+        let held: Vec<String> = self.queued();
         // Each transition that takes an event the queue can hold, in words.
         let mut taking: Vec<String> = Vec::new();
         // What the microstep a dequeued event starts can enqueue, for each

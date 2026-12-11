@@ -3632,7 +3632,10 @@ pub enum ValidationError {
     /// (`<sce:budget ticks>`), the default of its kind, or the reaction budget
     /// a deployment declares. `term` is the term as a reader reads it
     /// (`7*|known|^2 + 3*|known| + 6`), `at` the value of each bound it
-    /// reads at this build, `value` its value there, the record's `actual`.
+    /// reads at this build, `value` its value there, the record's `actual`,
+    /// and `parts` what a macrostep's cost is made of: the microstep that
+    /// starts it and each one after it, each at most what it costs
+    /// (`crate::macrostep_cost::MacrostepCost::parts`), empty for a call.
     /// A budget a deployment declares is judged where the deployment is read,
     /// at `generate` (`by_deployment`); every other at `validation`.
     ///
@@ -3642,7 +3645,7 @@ pub enum ValidationError {
     ///
     /// Wire code: `obligation/cost-over-budget`.
     #[error(
-        "{subject}: the cost of {what} is at most `{term}` ticks{at}, {value} in all, past {budget} — {remedy} (docs/adr/0169, D2)"
+        "{subject}: the cost of {what} is at most `{term}` ticks{at}, {value} in all{parts}, past {budget} — {remedy} (docs/adr/0169, D2)"
     )]
     ObligationCostOverBudget {
         /// `algorithm 'name'` or `statechart 'name'`.
@@ -3654,6 +3657,10 @@ pub enum ValidationError {
         /// comma; empty for a term that reads no bound.
         at: String,
         value: String,
+        /// What the cost is made of, in parentheses after its value: a
+        /// macrostep's first microstep and each one after it; empty for a
+        /// cost read whole.
+        parts: String,
         /// The budget and where it comes from.
         budget: String,
         /// What makes the document pass.

@@ -9,8 +9,8 @@
 //!
 //! A statechart's macrostep is listed with its length, the most microsteps the
 //! bound of its internal queue admits ([`crate::internal_queue_bound::MacrostepLength`]),
-//! what one microstep costs, and what each transition costs when it is tested
-//! and taken, by its state and its event: the term per state and event a
+//! what the microstep that starts it and each one after it cost, and what each
+//! transition costs when it is tested and taken, by its state and its event: the term per state and event a
 //! deployment sizes a reaction by. A term with no value at the build (a length
 //! nothing bounds) is listed with no value, and a macrostep whose length has no
 //! bound with the reason, so a listing never reads as a bound it is not.
@@ -125,8 +125,12 @@ pub struct Macrostep {
     pub internal_events: Option<String>,
     /// Why a macrostep has no length, where it has none.
     pub unbounded: Option<String>,
-    /// What one microstep costs at most.
-    pub microstep: String,
+    /// What the microstep that starts a macrostep costs at most, with the
+    /// selection that ends it ([`MacrostepCost::first`]).
+    pub first_microstep: String,
+    /// What each microstep after the first costs at most
+    /// ([`MacrostepCost::later`]).
+    pub later_microstep: String,
     /// What a macrostep costs; `None` where it has no length.
     pub cost: Option<Cost>,
     /// What each transition costs when it is tested and taken.
@@ -227,7 +231,8 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
         eventless_depth,
         internal_events,
         unbounded,
-        microstep: cost.microstep.to_string(),
+        first_microstep: cost.first.to_string(),
+        later_microstep: cost.later.to_string(),
         cost: cost.term().map(|term| {
             held(
                 &term,
@@ -334,8 +339,9 @@ pub fn listing(listing: &Listing) -> Vec<String> {
         if let Some(macrostep) = &document.macrostep {
             match (&macrostep.microsteps, &macrostep.unbounded) {
                 (Some(microsteps), _) => lines.push(format!(
-                    "  a macrostep takes at most {microsteps} microstep(s), each at most {} ticks",
-                    macrostep.microstep
+                    "  a macrostep takes at most {microsteps} microstep(s): the first at most {} \
+                     ticks, each after it at most {}",
+                    macrostep.first_microstep, macrostep.later_microstep
                 )),
                 (None, Some(why)) => lines.push(format!("  a macrostep has no length: {why}")),
                 (None, None) => {}
@@ -600,7 +606,7 @@ mod tests {
         );
         assert!(
             lines.iter().any(|line| line
-                .starts_with("  a macrostep takes at most 1 microstep(s), each at most ")),
+                .starts_with("  a macrostep takes at most 1 microstep(s): the first at most ")),
             "{lines:#?}"
         );
         assert!(

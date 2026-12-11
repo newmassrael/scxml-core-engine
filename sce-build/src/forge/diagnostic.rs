@@ -22974,6 +22974,7 @@ mod tests {
                     term: "7*|known|^2 + 3*|known| + 6".into(),
                     at: ", `|known|` = 4096 at this build's limits".into(),
                     value: "117452806".into(),
+                    parts: String::new(),
                     budget: "the default budget of an algorithm call, 2^24 = 16777216".into(),
                     remedy: "make the work it does smaller, or declare the budget it needs in its \
                              signature, <sce:budget ticks=\"N\"/>"
@@ -22990,17 +22991,18 @@ mod tests {
                 ValidationError::ObligationCostOverBudget {
                     subject: "machine 'macrostep_xor'".into(),
                     what: "a macrostep".into(),
-                    term: "92".into(),
+                    term: "90".into(),
                     at: String::new(),
-                    value: "92".into(),
+                    value: "90".into(),
+                    parts: " (one microstep, at most 90)".into(),
                     budget: "the reaction budget its deployment declares, 10".into(),
-                    remedy: "make the work a macrostep does smaller, or raise the deployment's \
-                             reaction_budget_ticks"
+                    remedy: "make the microstep that starts a macrostep, or each one after it, \
+                             cost less, or raise the deployment's reaction_budget_ticks"
                         .into(),
                     by_deployment: true,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `92` ticks, 92 in all, past the reaction budget its deployment declares, 10 — make the work a macrostep does smaller, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)","actual":"92"}"#,
+                r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `90` ticks, 90 in all (one microstep, at most 90), past the reaction budget its deployment declares, 10 — make the microstep that starts a macrostep, or each one after it, cost less, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)","actual":"90"}"#,
             ),
             // ── An exemption, its reason and what it waives (docs/adr/0169, D4) ─
             (
