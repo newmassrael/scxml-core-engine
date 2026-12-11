@@ -1300,9 +1300,12 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
              static_optional_record_record_item_t)",
             "sce_optional_record_static_optional_record_record_item_t v_pick;",
             "sce_optional_record_static_optional_record_record_item_t v_found;",
-            // It starts absent, and a record taken whole is lifted into it.
-            "sce_optional_record_static_optional_record_record_item_none()",
-            "sce_optional_record_static_optional_record_record_item_some(",
+            // It starts absent, and a record taken whole is lifted into it, each
+            // written where the variable stands (docs/adr/0175, D11): zeroed,
+            // and a present one's record written into its value and its flag
+            // set.
+            "{ memset(&(sm->policy.v_pick), 0, sizeof(sm->policy.v_pick)); }",
+            "(sm->policy.v_pick).value = sm->policy.v_draft; (sm->policy.v_pick).present = true; }",
             // A list's element, whole, as a checked index read.
             "sce_forge_checked_index_from_i(&sce_failure_, (int64_t)(",
             // A field is read where a test proves the record present, and its text
@@ -1326,6 +1329,13 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
             "(*call_FirstAtLeast__v(",
             "&sm->scratch.answered.call_FirstAtLeast__v",
         ],
+    );
+    // docs/adr/0175, D11: no constructor hands an optional record through the
+    // frame to the place that holds it.
+    assert!(
+        !written.contains("sce_optional_record_static_optional_record_record_item_none(")
+            && !written.contains("sce_optional_record_static_optional_record_record_item_some("),
+        "an optional record is written where it stands:\n{written}"
     );
 }
 
@@ -1461,11 +1471,13 @@ fn c11_hands_an_algorithm_an_optional_record_whatever_holds_it() {
             "call_PickCount__ov(",
             "call_PickCount__vv(",
             "call_PickCount__nv(",
-            // `null` is the absent value, a record variable is lifted by its
-            // adapter, and an optional record variable is handed as it is.
-            "sce_optional_record_probe_record_item_none()",
-            "call_PickCount__vv(sm->policy.v_draft,",
-            "call_PickCount__ov(sm->policy.v_pick,",
+            // `null` is the absent value, handed as no address; a record
+            // variable is lent by its address and lifted by its adapter, and
+            // an optional record variable is lent as it is (docs/adr/0175,
+            // D11).
+            "call_PickCount__nv(NULL,",
+            "call_PickCount__vv(&(sm->policy.v_draft),",
+            "call_PickCount__ov(&(sm->policy.v_pick),",
         ],
     );
     assert!(

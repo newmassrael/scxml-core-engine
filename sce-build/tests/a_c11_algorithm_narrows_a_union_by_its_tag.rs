@@ -154,7 +154,7 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
             && !text.contains("(ShapeRadiusMinimalPayload_t){"),
         "no case and no record of the union handed through the frame:\n{text}"
     );
-    holds(&text, ";\n    return;\n}");
+    holds(&text, ".radius = radius; }\n    return;\n}");
     assert!(
         !text.contains(&format!("{SHAPE} grown")) && !text.contains("(*sce_out_) = grown;"),
         "no union local in the frame:\n{text}"
