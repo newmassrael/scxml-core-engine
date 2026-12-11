@@ -4117,6 +4117,7 @@ mod tests {
             vec!["sce_holds".to_string()],
         ];
         let primed = Regex::new(r"([A-Za-z0-9_]*)(\)?)'").expect("a valid expression");
+        let arguments = Regex::new(r"PossibleAt\(([^)]*)\)").expect("a valid expression");
         for (module, labels) in written.iter().zip(&labels) {
             assert!(!module.contains("ALIAS"), "an alias in\n{module}");
             for found in primed.captures_iter(module) {
@@ -4155,8 +4156,7 @@ mod tests {
             let binding = "\n    /\\ \\E sce_next_1 \\in {queue'}, sce_next_2 \\in {phase'}, \
                            sce_next_3 \\in {x1'} :\n";
             assert!(module.contains(binding), "{binding} in\n{module}");
-            let given = Regex::new(r"PossibleAt\(([^)]*)\)").expect("a valid expression");
-            for found in given.captures_iter(module) {
+            for found in arguments.captures_iter(module) {
                 assert!(
                     !found[1].contains('\''),
                     "a primed argument of the instance: {}\n{module}",
