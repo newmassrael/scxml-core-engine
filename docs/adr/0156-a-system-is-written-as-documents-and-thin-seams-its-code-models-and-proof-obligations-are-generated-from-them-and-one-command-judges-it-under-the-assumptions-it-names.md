@@ -103,6 +103,8 @@
   its coming due however often its turn is taken away"): the amendment for delayed sends, item 5, owes each entry its
   coming due strongly, by the send, so the steps between that take its turn away each time it comes cannot keep it
   waiting for ever.
+- Amended by: ADR 0214 (its amendment of 2026-12-11, D21): D6 as built, item 2, a text a map gives by `value` is
+  written as the model holds a text, its code points, and no longer as a TLA+ string.
 - Amends, as each step lands (each amended document gains an "Amended by: ADR 0156" line in the landing that moves
   it):
   - ADR 0115: D3 (TLAPS approved, and candidates pruned to an inductive invariant, D9), D7 (the semantics a public
@@ -967,7 +969,8 @@ is called. Each is decided by the textbook reading named with it.
    any other name is a standard module of TLC. `spec` names a definition of the promise, or of a module it extends
    beside it, that takes no parameter. `req` is a token the document's properties do not state.
 2. **The mapping** (Abadi and Lamport 1991). One `<sce:map name>` per constant and per variable of the promise, with
-   `expr` (an expression of ADR 0115 D15's condition language) or `value` (a text, written as a TLA+ string), or with
+   `expr` (an expression of ADR 0115 D15's condition language) or `value` (a text, written as its code points since
+   ADR 0214's amendment of 2026-12-11, D21; a TLA+ string before), or with
    one or more `<sce:case when>`, each with `expr` or `value`, and a last `<sce:otherwise>`: the first case whose
    condition holds. A refinement mapping is a function of the implementation's whole state, so a map reads every
    `<data>` of the machine, published or not, its states, its observers, `_event.name` and its prophecies; it never

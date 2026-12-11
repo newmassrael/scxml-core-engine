@@ -1574,3 +1574,52 @@ said by TLC's account alone, which names actions and variables and no line of a 
   `a_step_of_several_machines_is_said_as_an_always_of_them_is` (`formal/verdicts/composition.rs`).
 - Migration: none. A step of several machines was refused by composition before; the module of the discharges of a
   deployment with none is the text it was.
+
+## Amendment, 2026-12-11: what was sent, read by a field of any kind, and a map's text as a text (D20, D21, D22)
+
+- Requested by: a downstream consumer, 2026-12-11, refining its service machines against hand-written promises
+  through maps that read `sent()`. Three things stopped it. `sent()` refused a field that is neither an integer nor
+  a boolean ("sent() reads those alone"), and every answer it maps is a text, a value of an enumeration, an optional
+  value or a record. A map whose `<sce:otherwise value=""/>` gave the empty answer ended TLC with an evaluation error
+  (75) at the promise's `told = <<>>` in `Init`: `value` was written as the TLA+ string `""` (ADR 0156, D6 as
+  built, item 2), the promise holds every text as the machine's model does, its code points, and TLC refuses to
+  compare a string with a sequence. And the run that ended so was told by its last twelve lines, which are the
+  behaviour TLC printed after the error and say nothing of it.
+- **D20. A field `sent()` holds a send's data to is of any kind the model holds, compared with what is written for
+  it as a condition compares a value of that kind.** `sent('<destination>', '<event>', {field: expr, ...})` reads
+  each field by the kind the event's schema declares (`Ty::of_held`), and holds it equal to `expr` by the one
+  comparison a condition makes (`document_model::compare_terms`): an integer or a boolean as TLA+ compares them, and
+  any other value through the comparison the model compares its own values by (`static_terms::compare_read`). The
+  expression is read as the other side of a comparison is (`document_model::translate_against`): a string compared
+  with a text is that text, its code points, and elsewhere an event's name (so a value of an enumeration is given as
+  `Alias.variant`); `null` is the absent value of an optional field and of nothing else, and a value an optional
+  field is compared with is present and equal; any other expression is read in the scope of the condition, the
+  machine's `<data>` among it in a map (`{answer: 'reserved', holder_id: holder}`). A field held to a value of
+  another kind is refused by the field and the event, in the words a condition's comparison is refused in.
+- **D21. A text a map gives by `value` is a text, written as the model holds one, its code points.** This amends
+  ADR 0156 D6 as built, item 2, whose `value` was "a text, written as a TLA+ string". A promise a machine refines is
+  of the machine's values, so its texts are of the one form D17 writes a text in; `value=""` is `<<>>`, the empty
+  text, wherever the map is taken, the observation not yet made among them. A map whose cases give a text the machine
+  holds and a text by `value` gives values of that text's type. A text holds any character, so no `value` is
+  refused for one. `sent()` in a map is defined at the observation not yet made as everywhere: that observation holds
+  no send (`sent |-> {}` of `NoObservation`), so it is false there.
+- **D22. A run of TLC that ends without a verdict is told by the error TLC named, then by its last lines.**
+  `verdicts::not_answered` shows what a report shows of TLC's output (`tlc::reported`): SANY's report of a module it
+  refused, or else each block above the last twelve lines that names an error, then `...`, then those lines. A block
+  opens at TLC's `Error:` line, or at an evaluation error's message `Attempted to ...` where TLC printed it without
+  one (`tlc::opens_error_block`), and runs through the places TLC was evaluating, up to the behaviour it prints.
+- Why: D20 is the reading D17 already gives a condition, so a send's data is compared in the one form the model holds
+  each value in, and no second encoding is written for `sent()`. D21 is D17's encoding of a text applied to the one
+  place it was not: a refinement mapping's values are values of the implementation's state (Abadi and Lamport 1991),
+  so they are written as the implementation's model writes them. D22: an error that ends a run is what a reader must
+  act on, and TLC prints it before the behaviour that reached it.
+- Tests: `a_map_reads_what_was_sent_by_a_field_of_every_kind`,
+  `a_field_of_what_was_sent_is_held_to_a_value_of_its_kind` and
+  `a_map_gives_the_empty_text_at_the_observation_not_yet_made` (`formal/properties/refinement.rs`), over the fixture's
+  `keeper_refines_properties.scxml`, which `scripts/gates/formal-models.sh` judges under TLC to hold;
+  `a_run_that_ends_without_a_verdict_is_told_by_the_error_tlc_named` (`formal/verdicts.rs`);
+  `a_report_carries_an_evaluation_error_tlc_printed_without_error` (`formal/tlc.rs`); and the expectations of
+  `sent()` in `formal/properties.rs`, each field now written as the comparison a condition writes.
+- Migration: a map's `value` that a promise compared with a TLA+ string is now a text: a promise that held such a
+  value as a string holds it as its code points. No fixture of this repository held one. A `sent()` field that was
+  an integer or a boolean is written as before, inside the parentheses a comparison is written in.

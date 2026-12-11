@@ -152,8 +152,9 @@ observer calls no host: an `<sce:action>` of one is refused.
   the absent value of an optional value alone (`since === null` is `~IsPresent(obs.data.since)`), and a value it
   is compared with is present and equal; a field of a record is read by a name its schema declares
   (`slot.number`). A string compared with a text is read as a text, and elsewhere as an event's name; a map of a
-  refinement (`<sce:map>`) that gives a text the machine holds writes a text it gives by `value` as code points as
-  well. The fixture's `published_values.scxml` is judged so, one properties document of each kind.
+  refinement (`<sce:map>`) writes a text it gives by `value` as a text, its code points, as the promise holds one
+  (`value=""` is `<<>>`, never the TLA+ string `""`; docs/adr/0214, the amendment of 2026-12-11). The fixture's
+  `published_values.scxml` is judged so, one properties document of each kind.
 - `<sce:invariant id cond>` (ADR 0115, D16) is an invariant of the machine's own state: its condition is read by the
   same translation, of the states and of every `<data>` the machine holds, published or not, and of nothing else
   (`_event`, `sent()`, `previous()` and an observer are refused by name). It is judged as an `<sce:always>` is, each
@@ -348,7 +349,10 @@ the data it carries; a `<content expr>` that names a record a place holds (the p
 `_event.data`, among them) carries each field of that record, so a relayed value is in the model. The properties
 module gathers the sends the steps of a macrostep tell (`sending`) and the observation at its end holds them (`sent`):
 a condition reads one as `sent('<destination>', '<event>')`, with the fields its data must have after them where it
-names any (`sent('#ledger', 'ledger.reserve', {seat: seat})`, a field an integer or a boolean). A `sent()` of a send
+names any (`sent('#ledger', 'ledger.reserve', {seat: seat})`), a field of any kind the model holds, compared with what
+is written for it as a condition compares a value of that kind: a string as a text or a variant's name, `null` as the
+absent value of an optional field, a `<data>` of the machine as it holds it (`{answer: 'reserved', holder_id: holder}`;
+the amendment of 2026-12-11, judged by the fixture's `keeper_refines_properties.scxml`). A `sent()` of a send
 the machine never makes is refused by name, since it would pass for nothing. Whoever the machine sends to is its
 environment, and the weakest one: nothing is assumed of what it answers or when, an answer is an event from outside
 like any other, and each event the machine takes that the exploration gives none of is named as a bound of every
