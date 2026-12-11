@@ -1717,6 +1717,7 @@
         {
           "config": "ViewDeskSelfComposed.cfg",
           "expect": "holds",
+          "states": 1487,
           "outside": [
             "setup"
           ]
@@ -1758,6 +1759,7 @@
         {
           "config": "ViewLeakSelfComposed.cfg",
           "expect": "holds",
+          "states": 3480,
           "outside": [
             "setup",
             "count"
