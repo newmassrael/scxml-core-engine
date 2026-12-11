@@ -56,7 +56,9 @@ this file says what is here and how to read it.
 `AppendixD` is declared `abstract`: it is the semantics a document's model instantiates, and is run only by those. A
 document's module instantiates it over its tables and promises Appendix D with every part in (`Refines`). Its holding
 runs keep that promise by construction; what shows a part is the run that takes it out, which must break an invariant of
-the document and the promise both.
+the document and the promise both. The parts of the value modules the promise leaves to the run, as the reference does:
+Appendix D reads none of them, the document's operators it is given read them, and a value the promise gave one would
+bind the declaration those operators read too, since TLC evaluates them within Appendix D's instance of `Effects`.
 
 The three W3C modules are generated: `sce-codegen model <document> --module <name> --w3c-verdict` writes each from the
 tables the generated code is printed from, row `r` of `DocTransitions` being the transition the code numbers `r - 1`,

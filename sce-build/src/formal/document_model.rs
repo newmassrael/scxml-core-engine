@@ -5257,16 +5257,28 @@ impl<'m> Writer<'m> {
         );
         line(
             &mut text,
-            "\\* out must break, beside the invariant it names.",
+            "\\* out must break, beside the invariant it names. The parts of the value",
+        );
+        line(
+            &mut text,
+            "\\* modules are the run's, as in the reference: Appendix D reads none of",
+        );
+        line(
+            &mut text,
+            "\\* them, and the document's operators it is given read them.",
         );
         line(&mut text, &format!("Promise == INSTANCE {SEMANTICS} WITH"));
+        // Only Appendix D's own parts are given TRUE. A part of the value
+        // modules is declared once, in the module the document's module and
+        // Appendix D's instance of Effects both reach, so a substitution of
+        // it here binds the declaration the document's operators read too:
+        // TLC evaluates an operator given to the instance inside it, within
+        // that instance of Effects (the strict folds of Values.tla), so it read
+        // the run's AdditionChecked = FALSE as TRUE in StaticOverflow's guard.
+        // Appendix D reads no part of the value modules, so leaving each to
+        // its own name, as the reference does, changes nothing it says.
         let mut promised = reference_substitutions();
-        promised.extend(
-            PARTS
-                .iter()
-                .chain(VALUE_PARTS.iter())
-                .map(|part| format!("{part} <- TRUE")),
-        );
+        promised.extend(PARTS.iter().map(|part| format!("{part} <- TRUE")));
         push_substitutions(&mut text, &promised);
         line(&mut text, "");
         text.push_str(AGREEMENT);
@@ -13560,8 +13572,10 @@ topology:
 
     /// Turns red if the promise every model makes stops being Appendix D with
     /// every part in over the module's tables and the reference's operators,
-    /// or the refinement it is checked by stops asking that the flat module
-    /// agrees with the reference at every state.
+    /// if it gives a part of the value modules a value of its own, which the
+    /// document's operators would read too, or the refinement it is checked by
+    /// stops asking that the flat module agrees with the reference at every
+    /// state.
     #[test]
     fn every_model_promises_appendix_d_with_every_part_in() {
         let model = modelled(BARE);
@@ -13576,14 +13590,16 @@ topology:
         for (variable, sequence) in document_flat::QUEUES {
             promise.push_str(&format!("    {variable} <- {sequence}({variable}),\n"));
         }
-        for part in PARTS {
-            promise.push_str(&format!("    {part} <- TRUE,\n"));
-        }
-        promise.push_str(
-            "    BoundInBytes <- TRUE,\n    AdditionChecked <- TRUE,\n    TruncatedQuotient <- TRUE,\n    \
-             PutInPlace <- TRUE,\n    WalkInPutOrder <- TRUE,\n    FailureEndsBlock <- TRUE\n",
-        );
+        let parts: Vec<String> = PARTS
+            .iter()
+            .map(|part| format!("    {part} <- TRUE"))
+            .collect();
+        promise.push_str(&parts.join(",\n"));
+        promise.push_str("\n\n");
         assert!(text.contains(&promise), "{text}");
+        for part in VALUE_PARTS {
+            assert!(!text.contains(&format!("{part} <- ")), "{part}: {text}");
+        }
         assert!(
             text.contains("\nRefines == Promise!Spec /\\ []Agrees\n"),
             "{text}"
