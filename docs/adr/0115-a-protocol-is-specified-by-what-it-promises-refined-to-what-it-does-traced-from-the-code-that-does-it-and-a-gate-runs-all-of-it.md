@@ -30,6 +30,10 @@
   name: each temporal property is a run of its own, every macrostep ending and the machine settling again among them,
   as properties judged under fairness the graph of the states cannot decide (section D15, "Each progress check a search
   of its own").
+- Amended 2026-12-11 by the main session under the owner's standing rule, at the same consumer's figures of one
+  search's memory and processors: the searches a judgement plans are made up to `--jobs` at the same time, each given
+  an equal share of the processors and memory the judge was given, and what each found is said in the plan's order
+  (section D15, "Searches made at once").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -854,6 +858,34 @@ answers only where every one holds, and where one is broken each is then run alo
 - The gate formal-models runs `each_verdict_of_a_judgement_is_tlcs_of_its_check_alone`, which holds the judgement of
   the turnstile's documents (every guarantee holding, one broken, one vacuous) to TLC's verdict of each check alone,
   the account and scenario of a violation among it.
+
+**Searches made at once** (amended 2026-12-11, at the same consumer's next figures: its machine has 32 processors and
+71 GB free, one search took at most 11.8 GB, and a run given 24 workers kept 13.4 of them busy on average, while the
+four searches of its judgement were made one after another). The searches a judgement plans, the graph of its states
+and each temporal property alone, read nothing of each other: each is a run of TLC over the modules staged once, and
+what one finds is no input of another. Decided:
+
+- `formal properties --jobs <n>` makes up to n of them at the same time, each a TLC of its own, never more than are
+  planned. One, the default, makes them one after another, each given the whole, as before. The repository reads no
+  option of a judge from the environment, so `--jobs` has no default there either.
+- What the judge was given is divided among the searches made at once, never given to each: each is given
+  `--workers` divided by how many are made at once, one at least, and `--memory` divided the same way and split as
+  every run's is, never under the floor a virtual machine is given (`tlc::Resources::shared`, the one place a share is
+  computed; TLC's `-workers`, the processors its virtual machine sees and its `-Xmx` are read from it, and the reads of
+  SANY made at once take their memory from it too). So n searches use together no more than one did, and n is chosen
+  where a search is held by what it waits on and not by its processors, as the consumer's 13.4 of 24 were: at
+  `--memory` 71 GB and `--jobs 4` each is given 17.75 GB, above the 11.8 GB one took.
+- What each search found is kept at its place in the plan, and every verdict and account is said after the searches
+  end, in the plan's order, so what a judgement says, and in what order, is the same whatever order the searches end
+  in (`a_search_planned_first_and_ended_last_is_read_first`). The number of a run, which a line of progress and the
+  head of an account name, counts the runs as they start: with several made at once it may differ from one judgement
+  to the next, and it still names the run the lines of progress name.
+- A search that cannot be made (its run did not start, or ran out of what it was given), which is no verdict of any
+  check, is the answer: no search starts after it, every TLC a search made at the same time started is ended with its
+  process group (`ending::Halt`), and the judgement says which search it was (`not made: ...`) before it fails with
+  that search's error. A violation is a verdict and ends nothing.
+- A search made at once is made in the steps of the judgement that planned it, so its line of progress names them as
+  one made on the judgement's own thread does.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on
