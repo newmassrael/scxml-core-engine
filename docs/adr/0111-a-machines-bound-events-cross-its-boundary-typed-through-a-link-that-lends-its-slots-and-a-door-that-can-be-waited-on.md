@@ -2921,15 +2921,16 @@ that decides:
   again.
 - **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool, and
   `stream_peer_server` with `stream_peer_link`, its header and its two codecs, which receive into no pool, so that
-  a posted event carries its record. The `stream_peer_*` documents are those of the deployment's shape the
-  refusal work added beside the other link fixtures, the same bytes. The tests are
+  a posted event carries its record. The `stream_peer_*` documents are the deployment's shape that
+  `an_instance_its_host_opens_is_claimed_by_the_machine` reads too. The tests are
   `one_event_stays_within_its_stack_bound.rs` of `sce-forge-conformance` and
   `test_one_event_stays_within_its_stack_bound.c` (`c11_integration_one_event_stays_within_its_stack_bound`);
   each machine is one Rust test and one part of the C11 run.
-- **What it holds that is not yet so.** Where the Rust record a post queues holds a byte string of its row in place,
-  at its bound, the step that takes it holds a copy of 262140 bytes and `stream_peer_server` is past its bound in
-  Rust. The record that holds what it copied on the heap makes the Rust test pass; until it lands the Rust
-  `stream_peer_server` test is red, which is what it is there to say.
-- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`), measured the same way once
-  it lands; the table's rows measured on the reference build; a bare-metal target's own measure of its build, by the
-  same painting on a task's stack.
+- **What the copying machine holds.** Where a Rust post copies a row's value, its record holds each text and byte
+  string on the heap at the length it has (the amendment "a copy holds the bytes it has"). So no step and no pump's
+  call of `stream_peer_server` holds a copy of its body of 262140 bytes on the stack, and its Rust test is red the
+  day a record holds a row's bytes in place again. In C11 a post copies the row into the inbox entry, which the
+  machine holds, and the measure says what its step takes of the stack.
+- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`, of the amendment "a copy
+  holds the bytes it has"), measured the same way; the table's rows measured on the reference build; a bare-metal
+  target's own measure of its build, by the same painting on a task's stack.
