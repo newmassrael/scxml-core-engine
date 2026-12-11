@@ -5,8 +5,8 @@
 //! states, built by syntax-directed rules (docs/adr/0169, D2 item 5): a
 //! sequence costs the sum of its statements, a branch its condition and the
 //! larger of its arms, a walk of `x` `|x| * (1 + body)`, a loop its `max-iter`
-//! passes and one test more, and a call the callee's term read at the
-//! arguments. Its value at the build's limits is held to the budget the
+//! passes and one test more, or fewer passes where its condition counts them,
+//! and a call the callee's term read at the arguments. Its value at the build's limits is held to the budget the
 //! signature declares, or to the default of a call, 2^24 ticks, and a body past
 //! it is refused (`obligation/cost-over-budget`) on every backend and in the
 //! Interpreter, the term and its value in the message.
@@ -171,6 +171,131 @@ fn a_loop_costs_its_max_iter_passes_and_one_test_more() {
     </sce:while>"#,
     );
     assert_eq!(term, (FRAME + 1 + 11 * 3 + 10 * 4).to_string());
+}
+
+/// A loop whose condition counts its passes, a counter that starts at 0, rises
+/// by one at the top of its body and stays below `len(data)`, makes at most
+/// `|data|` passes, fewer than its `max-iter`; a conjunct that counts nothing
+/// (`s` never rises) is passed over for one that does. Turns red if the
+/// passes are read from `max-iter` again (`Analysis::counted`), or a
+/// conjunct of `&&` or the bound `E > v` is not read (`conjuncts_of`,
+/// `below`).
+#[test]
+fn a_loop_whose_condition_counts_its_passes_costs_those_passes() {
+    // 1 + `i = 0` (2) + the loop's own 1 + its last test, `s < 1000` (3) and
+    // `len(data) > i` (4) and the `&&` (1), and |data| passes of the test
+    // (8) and `i = i + 1` (4).
+    let (term, value) = term_of(
+        DATA,
+        r#"    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="s &lt; 1000 &amp;&amp; len(data) &gt; i" max-iter="100">
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>"#,
+    );
+    assert_eq!(term, format!("12*|data| + {}", FRAME + 2 + 9));
+    assert_eq!(value, Some(12 * 64 + FRAME + 2 + 9));
+}
+
+/// The triangular walk of every pair: a counter that starts one past the
+/// counter of the loop around it makes `|data| - 1 - i` passes at the `i`th
+/// pass of that loop, `C(|data|, 2) = |data|(|data|-1)/2` passes in all, where
+/// the rule that multiplies the passes of the two loops counts `|data|^2`, as
+/// it still does for an inner counter that starts at 0 each time. Turns red if
+/// the inner passes are not summed over the outer loop's
+/// (`Analysis::summed_passes`), or their sum is not the count of pairs
+/// (`Term::pairs`).
+#[test]
+fn a_loop_that_starts_past_its_outer_counter_costs_the_pairs() {
+    let nested = |start: &str| {
+        format!(
+            r#"    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)" max-iter="64">
+      <sce:var name="j" type="uint32" init="{start}"/>
+      <sce:while cond="j &lt; len(data)" max-iter="64">
+        <sce:assign target="s" expr="s ^ 1"/>
+        <sce:assign target="j" expr="j + 1"/>
+      </sce:while>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>"#
+        )
+    };
+    // `i = 0` (2), the outer loop's own 5, a pass of it the test (4), `j`'s
+    // start (4), the inner loop's own 5 and `i = i + 1` (4): 17; a pass of
+    // the inner loop the test (4), `s ^ 1` (4) and `j = j + 1` (4): 12.
+    let (term, value) = term_of(DATA, &nested("i + 1"));
+    assert_eq!(term, format!("12*C(|data|,2) + 17*|data| + {}", FRAME + 7));
+    assert_eq!(value, Some(12 * (64 * 63 / 2) + 17 * 64 + FRAME + 7));
+    // Started at 0, `j`'s start costs 2 and the passes multiply.
+    let (term, value) = term_of(DATA, &nested("0"));
+    assert_eq!(term, format!("12*|data|^2 + 15*|data| + {}", FRAME + 7));
+    assert_eq!(value, Some(12 * 64 * 64 + 15 * 64 + FRAME + 7));
+}
+
+/// A loop whose body writes what its bound reads, or raises its counter only
+/// in a branch, counts nothing by its condition: it is held to its
+/// `max-iter`, 40 and 100 passes, where the same loop with the write before
+/// it, or the raise at its top, makes 16 and `|data|`. Turns red if a bound
+/// the body writes is read as fixed (`Analysis::loop_bound`), or a counter
+/// raised in a branch as one that rises each pass (`rises`).
+#[test]
+fn a_loop_whose_bound_moves_or_whose_counter_may_stand_is_held_to_its_max_iter() {
+    // A body that may fail: an append past the list's 16 elements fails the
+    // call.
+    let appending = |before: &str, inside: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:signature>
+    <sce:return type="uint16" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint16" init="0"/>
+    <sce:var name="out" type="list&lt;uint8&gt;[16]"/>
+    <sce:var name="i" type="uint32" init="0"/>
+{before}
+    <sce:while cond="i &lt; len(out)" max-iter="40">
+{inside}
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#
+        )
+    };
+    let append = r#"      <sce:append target="out" expr="1"/>"#;
+    // The frame (4), `out` (1), `i = 0` (2) and the loop's own 5: 12. The
+    // append is its contract over one element (2) and its expression (1).
+    let moving = cost_of(&appending("", append));
+    assert_eq!(moving.term.to_string(), (12 + 40 * (4 + 3 + 4)).to_string());
+    let fixed = cost_of(&appending(append, ""));
+    assert_eq!(fixed.term.to_string(), (12 + 3 + 16 * (4 + 4)).to_string());
+
+    let raised = |raise: &str| {
+        format!(
+            r#"    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)" max-iter="100">
+{raise}
+    </sce:while>"#
+        )
+    };
+    // `i = 0` (2) and the loop's own 5; a pass the test (4) and the branch,
+    // its own tick, `s > 3` (3) and `i = i + 1` (4), or the raise alone.
+    let (term, _) = term_of(
+        DATA,
+        &raised(
+            r#"      <sce:if cond="s &gt; 3">
+        <sce:assign target="i" expr="i + 1"/>
+      </sce:if>"#,
+        ),
+    );
+    assert_eq!(term, (FRAME + 7 + 100 * (4 + 8)).to_string());
+    let (term, _) = term_of(
+        DATA,
+        &raised(r#"      <sce:assign target="i" expr="i + 1"/>"#),
+    );
+    assert_eq!(term, format!("8*|data| + {}", FRAME + 7));
 }
 
 /// A call costs the callee's term with the length of its parameter read at

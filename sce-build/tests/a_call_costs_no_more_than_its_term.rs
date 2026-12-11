@@ -14,7 +14,10 @@
 //!   counts it;
 //! * `tally`, whose round takes one of two branches, spends its term where
 //!   every round takes the larger and less where every round takes the
-//!   smaller.
+//!   smaller;
+//! * `triangle`, a loop whose counter starts one past the counter of the loop
+//!   around it, spends exactly its term, whose inner passes are the count of
+//!   pairs of its length.
 //!
 //! A rule of the term that counts less than a run spends (a walk not
 //! multiplied by its length, a branch read as its smaller arm, a loop's passes
@@ -174,6 +177,16 @@ fn runs() -> Vec<Run> {
             exact: true,
         });
     }
+    for n in [0u64, 1, 2, 5, 32] {
+        // Every pair once: C(n, 2) inner passes, each a statement the term
+        // counts.
+        runs.push(Run {
+            call: format!("triangle::triangle(&[0x3cu8; {n}])"),
+            algorithm: "triangle",
+            lengths: vec![("data", n)],
+            exact: true,
+        });
+    }
     for n in [1u64, 32] {
         // Every byte at most 127: every round takes the smaller branch.
         runs.push(Run {
@@ -192,6 +205,10 @@ fn the_terms_of_the_counted_algorithms_are_the_rules_sums() {
     assert_eq!(cost("xor_all").term.to_string(), "5*|data| + 6");
     assert_eq!(cost("xor_framed").term.to_string(), "5*|frame| + 9");
     assert_eq!(cost("tally").term.to_string(), "13*|data| + 45");
+    assert_eq!(
+        cost("triangle").term.to_string(),
+        "14*C(|data|,2) + 17*|data| + 11"
+    );
 }
 
 /// Each algorithm is generated to count, compiled into one program with the
@@ -208,7 +225,7 @@ fn a_counted_call_spends_no_more_than_its_term() {
     };
     let dir = tempfile::tempdir().expect("a scratch directory");
     let mut modules = String::new();
-    for name in ["xor_all", "xor_framed", "tally"] {
+    for name in ["xor_all", "xor_framed", "tally", "triangle"] {
         std::fs::write(
             dir.path().join(format!("{name}.rs")),
             unit(name, &counting()),
@@ -264,7 +281,7 @@ fn a_counted_call_spends_no_more_than_its_term() {
         })
         .collect();
     assert_eq!(counts.len(), runs.len(), "one count per call:\n{printed}");
-    let costs: Vec<(&str, AlgorithmCost)> = ["xor_all", "xor_framed", "tally"]
+    let costs: Vec<(&str, AlgorithmCost)> = ["xor_all", "xor_framed", "tally", "triangle"]
         .into_iter()
         .map(|name| (name, cost(name)))
         .collect();

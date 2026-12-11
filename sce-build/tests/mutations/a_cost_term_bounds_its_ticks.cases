@@ -43,8 +43,8 @@ PY
 # tally's loop makes its three passes.
 mutation_case "a loop's body is counted once, not once a pass" <<'PY'
 edit("sce-build/src/forge/cost_term.rs",
-     "most.times(&self.body(body))",
-     "self.body(body)")
+     "None => per_entry.times(&pass).plus(&frame.summed),",
+     "None => pass.plus(&frame.summed),")
 PY
 
 # xor_framed's term then reads xor_all's own parameter, a length no run of

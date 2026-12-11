@@ -87,7 +87,7 @@
       "additionalProperties": false,
       "properties": {
         "term": {
-          "description": "The term, as a refusal prints it: a polynomial in the bounds with natural coefficients, or the max of several.",
+          "description": "The term, as a refusal prints it: a polynomial in the bounds with natural coefficients, a factor of which may be the count of pairs of a bound, `C(|x|,2)`, or the max of several.",
           "type": "string",
           "minLength": 1
         },

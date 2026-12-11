@@ -4547,6 +4547,16 @@ fn integer_literal_parts(node: &TypedExpr) -> Option<(String, bool)> {
     }
 }
 
+/// The value of `node` where it is an integer literal as written, a minus that
+/// leads it included (SCE_FORGE.md §3.4); `None` for anything else: the start,
+/// the step and the bound a counted loop's passes are read from
+/// (`crate::forge::cost_term`).
+pub(crate) fn integer_literal(node: &TypedExpr) -> Option<i128> {
+    let (text, negated) = integer_literal_parts(node)?;
+    let magnitude = i128::from(integer_literal_value(&text)?);
+    Some(if negated { -magnitude } else { magnitude })
+}
+
 /// `node`, the integer literal `text` (negated when `negated`), refused when
 /// `context` is an integer type that cannot hold its value.
 fn literal_fits(

@@ -15,13 +15,30 @@
 //! * an `<sce:if>` its condition and the larger of its branches;
 //! * a `<sce:foreach>` over `x` costs `|x| * (1 + body)`, with `|x|` at most the
 //!   bound of `x`;
-//! * a `<sce:while>` its `max-iter` passes of its body and one test more than
-//!   that of its condition;
+//! * a `<sce:while>` one test of its condition more than it makes passes, and
+//!   each pass a test and its body; it makes at most `max-iter` passes, and
+//!   fewer where its condition counts them (a counted loop, below);
 //! * a call the callee's term, each length of a parameter replaced by the
 //!   length of the argument the call hands it, so a summary of each algorithm
 //!   composes into its callers';
 //! * a `return` ends nothing the sum counts: the term is of every statement
 //!   of the body, an over-approximation of any one path through it.
+//!
+//! A counted loop (docs/adr/0169, the amendment of 2026-12-11) is a
+//! `<sce:while>` whose condition holds, as a conjunct, `v < E` or `v <= E`
+//! (or `E > v`, `E >= v`) of a counter `v` that the statement before it in
+//! its block sets last, to an integer or to an enclosing loop's counter plus
+//! or minus one, and that its body raises by an integer of at least 1 once, at
+//! its top, and writes nowhere else; `E` is an integer, the length of a text
+//! or a list its body does not write, or a sum of them. A pass is made only
+//! where `v` is below `E`, and each raises `v`, so its passes are at most
+//! the values from `v`'s least start to `E`'s bound: the least of that and
+//! `max-iter` at the build's values. Where the counter starts at an enclosing
+//! counted loop's counter plus `c`, it starts later each pass of that loop,
+//! and its passes summed over the passes of that loop are at most the sum
+//! `1 + 2 + ... + (E - c)`, the count of pairs `C(E - c + 1, 2)` (`Term::pairs`):
+//! the triangular walk of every pair costs `n(n-1)/2` passes, not `n^2`. Every
+//! other loop is held to its `max-iter`.
 //!
 //! A length the document states no bound for (a bound of a generic's bound
 //! parameters, an open value, a record of a document that cannot be read) is
@@ -48,6 +65,7 @@ use crate::forge::model::{
     AlgorithmConstType, AlgorithmModel, AlgorithmStmt, EventSchemaModel, ForgeDocument,
     ForgeImport, ForgeKind, SceType,
 };
+use crate::forge::narrowing::Writes;
 use crate::forge::term::{Atom, Term};
 use crate::forge::value_type::{Bound, TypeOf, WrittenType};
 
@@ -464,6 +482,13 @@ impl<'a> OwnTicks<'a> {
     pub fn of_statement(&self, stmt: &AlgorithmStmt) -> Term {
         self.analysis.own(stmt)
     }
+
+    /// What each pass of `stmt` spends of its own where the pass starts, for
+    /// a `<sce:while>`: the test of its condition that let the pass in.
+    /// `None` for every other statement.
+    pub fn of_pass(&self, stmt: &AlgorithmStmt) -> Option<Term> {
+        self.analysis.pass(stmt)
+    }
 }
 
 /// What the content of a statechart reads and writes costs, over the
@@ -484,6 +509,7 @@ impl<'a> ContentCost<'a> {
                 imports,
                 scope: Vec::new(),
                 callees: true,
+                loops: Vec::new(),
             },
         }
     }
@@ -559,6 +585,7 @@ impl<'a> Analysis<'a> {
             imports,
             scope: Vec::new(),
             callees,
+            loops: Vec::new(),
         };
         analysis.declare_signature(m);
         analysis
@@ -905,12 +932,197 @@ fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term
     })
 }
 
-/// How many passes the loop over `cond` makes at most: its `max-iter`.
+/// How many passes the loop over `cond` makes at most by what it declares: its `max-iter`.
 fn passes(cond: &str, max_iter: &Bound) -> Term {
     fixed_length(
         &format!("passes of <sce:while cond=\"{}\">", cond.trim()),
         Some(max_iter),
     )
+}
+
+/// `bound + extra` where `extra` is positive, `bound` otherwise: at least
+/// `max(0, bound + extra)` passes for every value of `bound`.
+fn trips(bound: &Term, extra: i128) -> Term {
+    match u128::try_from(extra) {
+        Ok(extra) => bound.plus(&Term::constant(extra)),
+        Err(_) => bound.clone(),
+    }
+}
+
+/// Each conjunct of `e`, its `&&` taken apart, into `out`.
+fn conjuncts_of<'e>(e: &'e TypedExpr, out: &mut Vec<&'e TypedExpr>) {
+    match &e.kind {
+        ExprKind::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
+            conjuncts_of(left, out);
+            conjuncts_of(right, out);
+        }
+        _ => out.push(e),
+    }
+}
+
+/// The counter, the bound and the reach of a test `v < E` (reach 0), `v <= E`
+/// (reach 1), `E > v` or `E >= v`; `None` for any other expression.
+fn below(test: &TypedExpr) -> Option<(&str, &TypedExpr, i128)> {
+    let ExprKind::Binary { op, left, right } = &test.kind else {
+        return None;
+    };
+    let (counter, bound, reach) = match op {
+        BinOp::Lt => (left, right, 0),
+        BinOp::LtEq => (left, right, 1),
+        BinOp::Gt => (right, left, 0),
+        BinOp::GtEq => (right, left, 1),
+        _ => return None,
+    };
+    match &counter.kind {
+        ExprKind::Ident(name) => Some((name.as_str(), &**bound, reach)),
+        _ => None,
+    }
+}
+
+/// Whether `body` raises `counter` by an integer of at least 1 once in each
+/// pass, a store `counter = counter + k` (or `k + counter`) among its own
+/// statements, and writes it nowhere else.
+fn rises(counter: &str, body: &[AlgorithmStmt]) -> bool {
+    let mut raises = 0;
+    for stmt in body {
+        match stmt {
+            AlgorithmStmt::Assign { target, expr, .. } if target.trim() == counter => {
+                if !parse_to_ast(expr).is_ok_and(|tree| raised(&tree, counter)) {
+                    return false;
+                }
+                raises += 1;
+            }
+            other if Writes::of(other).reaches(counter) => return false,
+            _ => {}
+        }
+    }
+    raises == 1
+}
+
+/// Whether `e` is `counter + k` or `k + counter` of an integer `k` of at
+/// least 1.
+fn raised(e: &TypedExpr, counter: &str) -> bool {
+    let ExprKind::Binary {
+        op: BinOp::Add,
+        left,
+        right,
+    } = &e.kind
+    else {
+        return false;
+    };
+    let is_counter =
+        |side: &TypedExpr| matches!(&side.kind, ExprKind::Ident(name) if name == counter);
+    let at_least_one =
+        |side: &TypedExpr| crate::forge::expr::integer_literal(side).is_some_and(|k| k >= 1);
+    (is_counter(left) && at_least_one(right)) || (at_least_one(left) && is_counter(right))
+}
+
+/// Where `counter` starts when the loop after `before` is entered: the last
+/// statement of `before` that writes it declares it or stores into it an
+/// integer, a variable, or a variable plus or minus an integer. `None` where
+/// no statement of `before` writes it, or the last writes it otherwise.
+fn start_of(counter: &str, before: &[AlgorithmStmt]) -> Option<Start> {
+    let last = before
+        .iter()
+        .rev()
+        .find(|stmt| Writes::of(*stmt).reaches(counter))?;
+    let value = match last {
+        AlgorithmStmt::Var {
+            name,
+            init: Some(init),
+            ..
+        } if name.trim() == counter => init,
+        AlgorithmStmt::Assign { target, expr, .. } if target.trim() == counter => expr,
+        _ => return None,
+    };
+    let tree = parse_to_ast(value).ok()?;
+    if let Some(value) = crate::forge::expr::integer_literal(&tree) {
+        return Some(Start::At(value));
+    }
+    let variable = |side: &TypedExpr| match &side.kind {
+        ExprKind::Ident(name) => Some(name.clone()),
+        _ => None,
+    };
+    let integer = crate::forge::expr::integer_literal;
+    let (from, by) = match &tree.kind {
+        ExprKind::Ident(name) => (name.clone(), 0),
+        ExprKind::Binary {
+            op: BinOp::Add,
+            left,
+            right,
+        } => match (
+            variable(left),
+            integer(right),
+            variable(right),
+            integer(left),
+        ) {
+            (Some(from), Some(by), _, _) | (_, _, Some(from), Some(by)) => (from, by),
+            _ => return None,
+        },
+        ExprKind::Binary {
+            op: BinOp::Sub,
+            left,
+            right,
+        } => (variable(left)?, integer(right)?.checked_neg()?),
+        _ => return None,
+    };
+    Some(Start::After { from, by })
+}
+
+/// Of two counts of passes that each bound a loop, the one with the smaller
+/// value at the build: `counted` where it has one and `declared` none or a
+/// larger one, `declared` otherwise. Either bounds the loop, so the choice
+/// is sound whichever it makes.
+fn least_of(counted: Term, declared: Term) -> Term {
+    match (counted.at_build(), declared.at_build()) {
+        (Some(a), Some(b)) if a <= b => counted,
+        (Some(_), None) => counted,
+        _ => declared,
+    }
+}
+
+/// Where the counter of a counted loop starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Start {
+    /// At the integer.
+    At(i128),
+    /// At the variable `from`, plus `by`.
+    After { from: String, by: i128 },
+}
+
+/// A `<sce:while>` whose passes its condition counts (the module's "counted
+/// loop"): the counter, where it starts, the bound it stays below and how far
+/// past the bound it may reach, 1 for `<=` and 0 for `<`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Counted {
+    counter: String,
+    start: Start,
+    bound: Term,
+    reach: i128,
+}
+
+/// The counter of a loop the walk is inside, and the least value it holds
+/// there: what a loop inside it whose counter starts after it reads.
+#[derive(Debug, Clone)]
+struct Counter {
+    name: String,
+    least: i128,
+}
+
+/// A loop the walk is inside: a `<sce:while>` or a `<sce:foreach>`.
+#[derive(Debug, Clone)]
+struct Frame {
+    /// The counter of a counted loop; `None` for a walk or another loop.
+    counter: Option<Counter>,
+    /// How many passes one entry of the loop makes at most.
+    passes: Term,
+    /// What the counted loops directly inside it whose start moves with its
+    /// counter cost, summed over every pass of one entry of it.
+    summed: Term,
 }
 
 /// The walk of a body: what each name in scope is.
@@ -921,6 +1133,8 @@ struct Analysis<'a> {
     /// of a call, and not in the ticks a statement counts of its own, where
     /// the callee counts its own.
     callees: bool,
+    /// The loops the walk is inside, the innermost last.
+    loops: Vec<Frame>,
 }
 
 impl Analysis<'_> {
@@ -1215,8 +1429,8 @@ impl Analysis<'_> {
     fn body(&mut self, stmts: &[AlgorithmStmt]) -> Term {
         let mark = self.scope.len();
         let mut cost = Term::zero();
-        for stmt in stmts {
-            cost = cost.plus(&self.stmt(stmt));
+        for (at, stmt) in stmts.iter().enumerate() {
+            cost = cost.plus(&self.stmt(stmt, &stmts[..at]));
         }
         self.scope.truncate(mark);
         cost
@@ -1224,8 +1438,9 @@ impl Analysis<'_> {
 
     /// What `stmt` costs run once: its own ticks ([`Self::own`]) and those
     /// of the statements it holds, each body as often as the statement runs
-    /// it. The name it declares is in scope after it.
-    fn stmt(&mut self, stmt: &AlgorithmStmt) -> Term {
+    /// it, `before` the statements of its block that run before it. The name
+    /// it declares is in scope after it.
+    fn stmt(&mut self, stmt: &AlgorithmStmt, before: &[AlgorithmStmt]) -> Term {
         let own = self.own(stmt);
         let held = match stmt {
             AlgorithmStmt::If {
@@ -1245,10 +1460,7 @@ impl Analysis<'_> {
                 body,
                 max_iter,
                 ..
-            } => {
-                let most = passes(cond, max_iter);
-                most.times(&self.body(body))
-            }
+            } => self.loop_passes(cond, body, max_iter, before),
             AlgorithmStmt::Foreach {
                 item,
                 source,
@@ -1262,14 +1474,197 @@ impl Analysis<'_> {
                 if let Some(key) = key {
                     self.declare(key, key_shape);
                 }
+                self.loops.push(Frame {
+                    counter: None,
+                    passes: rounds.clone(),
+                    summed: Term::zero(),
+                });
                 let round = self.body(body);
+                let frame = self.loops.pop().expect("the frame of this walk");
                 self.scope.truncate(mark);
-                rounds.times(&round)
+                rounds.times(&round).plus(&frame.summed)
             }
             _ => Term::zero(),
         };
         self.bind(stmt);
         own.plus(&held)
+    }
+
+    /// What the passes of the `<sce:while>` over `cond` cost, apart from the
+    /// loop's own ticks: each pass's test and its body, as often as it makes
+    /// passes ([`Self::counted`] where it counts them, its `max-iter`
+    /// otherwise). A counted loop whose counter starts after the counter of
+    /// the counted loop it stands in, with only branches between, has its
+    /// passes summed over that loop's ([`Self::summed_passes`]) where the sum
+    /// is the smaller: they are added to that loop's frame, and none here.
+    fn loop_passes(
+        &mut self,
+        cond: &str,
+        body: &[AlgorithmStmt],
+        max_iter: &Bound,
+        before: &[AlgorithmStmt],
+    ) -> Term {
+        let declared = passes(cond, max_iter);
+        let counted = self.counted(cond, body, before);
+        let least = counted
+            .as_ref()
+            .and_then(|counted| self.least_start(&counted.start));
+        let per_entry = match (&counted, least) {
+            (Some(counted), Some(least)) => {
+                least_of(trips(&counted.bound, counted.reach - least), declared)
+            }
+            _ => declared,
+        };
+        let summed = counted
+            .as_ref()
+            .and_then(|counted| self.summed_passes(counted, &per_entry));
+        self.loops.push(Frame {
+            counter: counted.zip(least).map(|(counted, least)| Counter {
+                name: counted.counter,
+                least,
+            }),
+            passes: per_entry.clone(),
+            summed: Term::zero(),
+        });
+        let pass = self.expr(cond).plus(&self.body(body));
+        let frame = self.loops.pop().expect("the frame of this loop");
+        match summed {
+            Some(summed) => {
+                if let Some(parent) = self.loops.last_mut() {
+                    parent.summed = parent.summed.plus(&summed.times(&pass));
+                }
+                frame.summed
+            }
+            None => per_entry.times(&pass).plus(&frame.summed),
+        }
+    }
+
+    /// The loop over `cond` with `body`, `before` the statements of its
+    /// block before it, as a counted loop (the module's "counted loop"), or
+    /// `None` where it is none.
+    fn counted(
+        &self,
+        cond: &str,
+        body: &[AlgorithmStmt],
+        before: &[AlgorithmStmt],
+    ) -> Option<Counted> {
+        let tree = parse_to_ast(cond).ok()?;
+        let mut conjuncts = Vec::new();
+        conjuncts_of(&tree, &mut conjuncts);
+        conjuncts.into_iter().find_map(|conjunct| {
+            let (counter, bound, reach) = below(conjunct)?;
+            let bound = self.loop_bound(bound, body)?;
+            if !rises(counter, body) {
+                return None;
+            }
+            Some(Counted {
+                counter: counter.to_string(),
+                start: start_of(counter, before)?,
+                bound,
+                reach,
+            })
+        })
+    }
+
+    /// The term a bound of a counted loop is at most at every test of its
+    /// condition: an integer, the length of a text or a list `body` does not
+    /// write (a parameter's at the call, a local's at its capacity), or a sum
+    /// of them. `None` for anything else.
+    fn loop_bound(&self, bound: &TypedExpr, body: &[AlgorithmStmt]) -> Option<Term> {
+        if let Some(value) = crate::forge::expr::integer_literal(bound) {
+            return Some(Term::constant(u128::try_from(value.max(0)).ok()?));
+        }
+        match &bound.kind {
+            ExprKind::Binary {
+                op: BinOp::Add,
+                left,
+                right,
+            } => Some(
+                self.loop_bound(left, body)?
+                    .plus(&self.loop_bound(right, body)?),
+            ),
+            ExprKind::Call { callee, args, .. } => {
+                let (ExprKind::Ident(name) | ExprKind::Raw(name), [arg]) =
+                    (&callee.kind, args.as_slice())
+                else {
+                    return None;
+                };
+                let ExprKind::Ident(of) = &arg.kind else {
+                    return None;
+                };
+                if name != "len"
+                    || self.import(name).is_some()
+                    || Writes::of_block(body).reaches(of)
+                {
+                    return None;
+                }
+                match self.declared(of)? {
+                    Shape::Text(len) | Shape::Seq { len, .. } => Some(len.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The least value the counter of a loop that starts at `start` holds
+    /// where it starts: the integer, or the least value of the enclosing
+    /// counted loop's counter it starts after, moved by its offset. `None`
+    /// where it starts after a variable that is no enclosing counter.
+    fn least_start(&self, start: &Start) -> Option<i128> {
+        match start {
+            Start::At(value) => Some(*value),
+            Start::After { from, by } => self
+                .loops
+                .iter()
+                .rev()
+                .find_map(|frame| {
+                    frame
+                        .counter
+                        .as_ref()
+                        .filter(|counter| &counter.name == from)
+                })
+                .and_then(|counter| counter.least.checked_add(*by)),
+        }
+    }
+
+    /// The passes of `counted` summed over every pass of the loop it stands
+    /// in, where its counter starts after that loop's counter, the frame of
+    /// that loop is the innermost the walk is inside (only branches between),
+    /// and the sum is smaller at the build than `per_entry` passes at each of
+    /// that loop's passes; `None` otherwise.
+    ///
+    /// The outer counter rises at each of its passes, so the inner counter
+    /// starts at a different integer each pass, each at least `l`, the outer
+    /// counter's least plus the offset; a start `j` makes at most
+    /// `max(0, E + reach - j)` passes. Summed over distinct starts of at least
+    /// `l`, that is at most `1 + 2 + ... + (E + reach - l)`, the count of
+    /// pairs `C(E + reach - l + 1, 2)`.
+    fn summed_passes(&self, counted: &Counted, per_entry: &Term) -> Option<Term> {
+        let Start::After { from, by } = &counted.start else {
+            return None;
+        };
+        let parent = self.loops.last()?;
+        let outer = parent
+            .counter
+            .as_ref()
+            .filter(|counter| &counter.name == from)?;
+        let first = outer.least.checked_add(*by)?;
+        let summed = trips(&counted.bound, 1 + counted.reach - first).pairs();
+        let each = parent.passes.times(per_entry);
+        match (summed.at_build(), each.at_build()) {
+            (Some(a), Some(b)) if a < b => Some(summed),
+            _ => None,
+        }
+    }
+
+    /// What each pass of `stmt` spends of its own where it starts: a
+    /// `<sce:while>`'s test of its condition. `None` for any other statement.
+    fn pass(&self, stmt: &AlgorithmStmt) -> Option<Term> {
+        match stmt {
+            AlgorithmStmt::While { cond, .. } => Some(self.expr(cond)),
+            _ => None,
+        }
     }
 
     /// The name `stmt` declares, put in scope with what it holds.
@@ -1384,13 +1779,9 @@ impl Analysis<'_> {
                 contract(Operation::Append, &units).plus(&self.expr(expr))
             }
             AlgorithmStmt::If { cond, .. } => one.plus(&self.expr(cond)),
-            // At most `max-iter` passes, and one test more than passes: the
-            // one that ends the loop.
-            AlgorithmStmt::While { cond, max_iter, .. } => one.plus(
-                &passes(cond, max_iter)
-                    .plus(&Term::constant(1))
-                    .times(&self.expr(cond)),
-            ),
+            // The test that ends the loop, one more than its passes; each
+            // pass's own test is the pass's ([`Self::pass`]).
+            AlgorithmStmt::While { cond, .. } => one.plus(&self.expr(cond)),
             AlgorithmStmt::Foreach { source, .. } => {
                 let (rounds, _, _) = self.walked(source);
                 one.plus(&self.expr(source)).plus(&rounds)
