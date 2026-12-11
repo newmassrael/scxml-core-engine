@@ -362,13 +362,14 @@ pub(super) fn write(
             continue;
         };
         let target = format!("#_{}", child.id);
-        let mut wired: BTreeSet<String> = parent_model
+        let handed: BTreeSet<String> = parent_model
             .tables
             .sends
             .iter()
             .filter(|sent| sent.via.is_empty() && sent.to == target)
             .map(|sent| sent.event.clone())
             .collect();
+        let mut wired = handed.clone();
         wired.extend(sent_up(read, Some(at)));
         let wired: Vec<String> = wired.into_iter().collect();
         let module = format!("{}Child{}", machine.module, at + 1);
@@ -417,6 +418,32 @@ pub(super) fn write(
                  S21)",
                 child.id
             ));
+        }
+        // What passes between a child and its parent is the value its sender
+        // made, which the receiver reads by its own import of the event's
+        // schema, as a member of a product reads what another sends it.
+        let parent = parent_label(machine, &written, child.parent);
+        for event in &handed {
+            if super::held_apart(&parent_model.tables, &model.tables, event) {
+                refusals.push(format!(
+                    "{parent} sends the child `{}` ({label}) the event `{event}`, whose data \
+                     the two hold by different schemas: each imports the event's schema, and the \
+                     composition hands the child the value its parent made (docs/adr/0214, the \
+                     amendment of 2026-12-09, S23)",
+                    child.id
+                ));
+            }
+        }
+        for event in &up {
+            if super::held_apart(&model.tables, &parent_model.tables, event) {
+                refusals.push(format!(
+                    "the child `{}` ({label}) sends {parent} the event `{event}`, whose data \
+                     the two hold by different schemas: each imports the event's schema, and the \
+                     composition puts on its parent's queue the value the child made \
+                     (docs/adr/0214, the amendment of 2026-12-09, S24)",
+                    child.id
+                ));
+            }
         }
         written.push(Some(ChildModel {
             number: at + 1,

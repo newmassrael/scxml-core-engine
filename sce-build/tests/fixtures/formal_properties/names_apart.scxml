@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S20, S23 and S24: a keeper
+     that starts the child names_apart_kid.scxml, keeps each name the child
+     sends it (`keeper.name` to `#_parent`) and hands it back (`keeper.name`
+     to `#_kid`). It imports the event's schema from names_kept.scxml and the
+     child from names_wide.scxml, so the two hold its data by different
+     schemas, and the composition is refused by name each way. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_apart" initial="keeping">
+  <sce:import kind="event-schema" src="names_kept.scxml" as="Kept"/>
+  <datamodel>
+    <data id="kept" sce:type="string[32]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="keeping">
+    <invoke id="kid" type="scxml" src="names_apart_kid.scxml"/>
+    <transition event="keeper.name">
+      <assign location="kept" expr="_event.data.text"/>
+      <send target="#_kid" event="keeper.name">
+        <param name="text" expr="kept"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

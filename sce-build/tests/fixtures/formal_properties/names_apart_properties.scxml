@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D16 and docs/adr/0214, the amendment of 2026-12-09, S24:
+     what the keeper names_apart.scxml promises judged alone: it keeps on
+     keeping (NAMES-5). Its model composes the child it starts, which holds
+     the data of the event the two hand each other by another schema, and is
+     refused by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="names_apart_properties">
+  <sce:machine src="names_apart.scxml"/>
+  <sce:guarantee>
+    <sce:always req="NAMES-5" cond="In('keeping')"/>
+  </sce:guarantee>
+</scxml>

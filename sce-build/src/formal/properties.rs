@@ -1595,6 +1595,24 @@ pub(super) fn written_with_nothing_given(
     Ok((model, gathered))
 }
 
+/// Whether a session whose model's tables are `receiver` holds the data of
+/// `event`, which comes to it from one whose tables are `sender`, by another
+/// schema than the sender does: each imports the event's schema, and the
+/// receiver reads the value the sender made by its own (docs/adr/0214, D6, and
+/// the amendment of 2026-12-09, S24). An event whose data the receiver holds
+/// none of is read by no schema. A member of a product and the members it
+/// sends, and a child and its parent, are held to it alike.
+fn held_apart(
+    sender: &document_model::ModelTables,
+    receiver: &document_model::ModelTables,
+    event: &str,
+) -> bool {
+    receiver
+        .payloads
+        .get(event)
+        .is_some_and(|taken| sender.payloads.get(event) != Some(taken))
+}
+
 /// The module of `documents`' properties as [`write_meeting`] writes it, of
 /// a machine that is the member of a product `member` says.
 fn write_as(
@@ -8081,6 +8099,41 @@ mod tests {
         ] {
             assert!(model.contains(arm), "missing {arm:?} in\n{model}");
         }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S23 and S24: a child and its
+    /// parent that hold the data of an event they hand each other by
+    /// different schemas are refused by name, each way, as two members of a
+    /// product are: names_apart.scxml imports `keeper.name` of at most 32
+    /// bytes and its child names_apart_kid.scxml of at most 64, and each sends
+    /// the other the event. Turns red if either refusal of `children::write`
+    /// is lost, names another way, or the schemas are no longer compared
+    /// (`held_apart`).
+    #[test]
+    fn a_child_and_its_parent_that_hold_an_event_by_different_schemas_are_refused() {
+        let documents = read(
+            &fixture("names_apart_properties.scxml"),
+            &fixture("names_apart_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        assert_eq!(documents.children.len(), 1);
+        let (kind, refusals) = refusals_of(write(&documents));
+        assert_eq!(kind, "no-translation", "{refusals:#?}");
+        let apart = "the event `keeper.name`, whose data the two hold by different schemas";
+        let down = refusals.iter().any(|refusal| {
+            refusal.starts_with("the machine `")
+                && refusal.contains("` sends the child `kid` (")
+                && refusal.contains(apart)
+                && refusal.ends_with("the amendment of 2026-12-09, S23)")
+        });
+        let up = refusals.iter().any(|refusal| {
+            refusal.starts_with("the child `kid` (")
+                && refusal.contains(") sends the machine `")
+                && refusal.contains(apart)
+                && refusal.ends_with("the amendment of 2026-12-09, S24)")
+        });
+        assert!(down && up, "{refusals:#?}");
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09, S28: a machine with

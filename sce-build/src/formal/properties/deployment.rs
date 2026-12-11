@@ -1500,12 +1500,11 @@ fn sent_to(sent: &Sent) -> SentTo {
 /// which comes from the one to the other, by different schemas: the receiver
 /// reads the value the sender made by its own import of the event's schema.
 fn held_apart(written: &[WrittenMember], from: usize, to: usize, event: &str) -> bool {
-    let sender = &written[from].written.machine.tables;
-    let receiver = &written[to].written.machine.tables;
-    receiver
-        .payloads
-        .get(event)
-        .is_some_and(|taken| sender.payloads.get(event) != Some(taken))
+    super::held_apart(
+        &written[from].written.machine.tables,
+        &written[to].written.machine.tables,
+        event,
+    )
 }
 
 /// The name of the wire from the member named `from` to the one named

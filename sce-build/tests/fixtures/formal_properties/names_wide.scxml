@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S24: `keeper.name` as the
+     child names_apart_kid.scxml imports it, a name of at most 64 bytes, where
+     the parent names_apart.scxml imports names_kept.scxml, of at most 32. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="names_wide"
+       sce:event-name="keeper.name">
+  <datamodel>
+    <data id="text" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

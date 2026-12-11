@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S20: the child
+     names_apart.scxml starts, which sends its parent one name, `Kid`, as
+     `keeper.name`, and ends as the name comes back. It imports the event's
+     schema from names_wide.scxml, which its parent does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="names_apart_kid" initial="naming">
+  <sce:import kind="event-schema" src="names_wide.scxml" as="Wide"/>
+  <state id="naming">
+    <onentry>
+      <send target="#_parent" event="keeper.name">
+        <param name="text" expr="'Kid'"/>
+      </send>
+    </onentry>
+    <transition event="keeper.name" target="named"/>
+  </state>
+  <final id="named"/>
+</scxml>
