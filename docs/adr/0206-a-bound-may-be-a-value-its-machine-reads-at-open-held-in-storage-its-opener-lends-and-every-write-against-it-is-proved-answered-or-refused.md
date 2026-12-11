@@ -363,3 +363,10 @@ Decided while landing it:
    the profile's runtime starts it with no value and lends it no run (D1).
 8. **The conformance fixtures** of S11 15's and S11 35's shapes are not written in this step: the fixture above is
    S11 15's shape at two opens, replayed by the lanes that open it, and S11 35's waits for its list.
+9. **A function handed the event's data names its type.** The projection `Self::EventData<'e>` holds only where the
+   policy outlives `'e`, which a policy that borrows proves nowhere a runtime hook (`execute_entry_actions` and the
+   others) is written: the hook states no such bound, and an implementation may not add one its trait does not
+   state. So each hook a generated machine writes, and each function of its own that runs a guard or content, takes
+   the type the policy's `EventData` is, `<Machine>EventData<'_>` or `()`, which the compiler holds to the trait's
+   projection, and the policy's `type EventData<'e>` states the trait's `where Self: 'e` again. Every machine is
+   written so, whether its policy borrows or not.

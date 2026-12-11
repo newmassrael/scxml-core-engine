@@ -3446,8 +3446,12 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // transition guard reads a typed `_event.data.<field>` (NL→IR C1 Path A).
     type Payload = {{ event_payload_type }};
     // docs/adr/0124: the data of the event being processed, as every guard,
-    // `<sce:arg>` and transition content reads it, queued or lent alike.
-    type EventData<'e> = {{ event_data_type }};
+    // `<sce:arg>` and transition content reads it, queued or lent alike. The
+    // trait's bound is stated again, which a policy that borrows what its
+    // opener lends needs (docs/adr/0206, D3). Every function handed the data
+    // names the type itself, `{{ event_data_param_type }}`: the projection
+    // holds only where the policy outlives the data, which no hook states.
+    type EventData<'e> = {{ event_data_type }} where Self: 'e;
 {% if no_std %}
     // SCE Protocol-Synthesis RFC §synth-5-J-2: under no_std the std-backed `StdHal`
     // (`std::time::Instant` / `OnceLock`) does not implement `Hal`. The
@@ -3890,7 +3894,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // `released` or `delivery-ended` is, which the engine tells the door's
     // table of the kind it took.
     fn host_handle_end(
-        event_data: Self::EventData<'_>,
+        event_data: {{ event_data_param_type }},
     ) -> ::core::option::Option<(usize, ::sce_rust_runtime::host_handle::HandleEnd)> {
         let (kind, event, handle, how, scoped) = match event_data {
 {% for k in host_door.kinds %}{% for e in k.ends %}            {{ machine_name }}EventData::{{ e.variant }}(end) => (
@@ -3922,7 +3926,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // the handle its record carries, which the engine holds to the link's table
     // when it takes the event.
     fn link_row(
-        event_data: Self::EventData<'_>,
+        event_data: {{ event_data_param_type }},
     ) -> ::core::option::Option<(usize, ::sce_rust_runtime::portable::SlotIndex)> {
         let (kind, slot, generation) = match event_data {
 {% for kind in link_coupling.kinds %}{% for row in kind.rows %}            {{ machine_name }}EventData::{{ row.variant }}(row) => ({{ kind.index }}, row.link.slot, row.link.generation),

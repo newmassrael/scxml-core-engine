@@ -121,7 +121,7 @@
 {% from 'guard_macros.rs.jinja2' import guard_expr %}
 {% set form_ident = (machine_name | to_snake_case | upper) ~ "_FORM" %}
 {% set compiled_policy = machine_name ~ "Policy" ~ policy_generics_use %}
-{% set compiled_event_data = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::EventData<'_>" %}
+{% set compiled_event_data = event_data_param_type %}
 {% set timed = compiled and compiled.timed %}
 {% set macrostep = compiled and compiled.macrostep %}
 {% set done_data = compiled and compiled.done_data %}
@@ -265,7 +265,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% set function_body %}
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
 {% endset %}
-    fn sce_guard_{{ function.number }}(&mut self, {{ "sce_event_data" | named_if_read(function_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>) -> bool {
+    fn sce_guard_{{ function.number }}(&mut self, {{ "sce_event_data" | named_if_read(function_body) }}: {{ event_data_param_type }}) -> bool {
 {{ function_body }}    }
 
 {% endfor %}

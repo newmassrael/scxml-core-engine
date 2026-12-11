@@ -174,7 +174,7 @@
     fn guard_holds(
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
-        {{ "sce_event_data" | named_if_read(guard_dispatch) }}: Self::EventData<'_>,
+        {{ "sce_event_data" | named_if_read(guard_dispatch) }}: {{ event_data_param_type }},
         {{ "engine" | named_if_read(guard_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>,
     ) -> bool {
 {{ guard_dispatch }}    }
@@ -266,7 +266,7 @@
     // {{ state_id }}, transition {{ trans.transition_index }}: its content, a
     // function of its own (docs/adr/0175, D8).
     #[cfg_attr(debug_assertions, inline(never))]
-    fn sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(&mut self, {{ "sce_event_data" | named_if_read(transition_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, {{ "engine" | named_if_read(transition_body) }}: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(trans, "rust", "                ") }}
+    fn sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(&mut self, {{ "sce_event_data" | named_if_read(transition_body) }}: {{ event_data_param_type }}, {{ "engine" | named_if_read(transition_body) }}: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(trans, "rust", "                ") }}
 {{ transition_body }}    }
 
 {% else %}
@@ -300,7 +300,7 @@
     fn execute_transition_content(
         &mut self,
         {{ "transition" | named_if_read(transition_dispatch) }}: ::sce_rust_runtime::TransitionId,
-        {{ "sce_event_data" | named_if_read(transition_dispatch) }}: Self::EventData<'_>,
+        {{ "sce_event_data" | named_if_read(transition_dispatch) }}: {{ event_data_param_type }},
         {{ "engine" | named_if_read(transition_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>,
     ) {
 {{ transition_dispatch }}    }

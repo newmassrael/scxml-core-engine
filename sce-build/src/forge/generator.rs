@@ -6656,6 +6656,14 @@ pub struct RustEventPayload {
     /// machine's `<Machine>EventData`, with its lifetime `'e` when a variant
     /// borrows, or `()` when no typed channel is active.
     pub data_type: String,
+    /// The same type as a signature of the machine takes it, its lifetime
+    /// elided: `<Machine>EventData<'_>`, `<Machine>EventData` or `()`. Every
+    /// hook and every function of the machine that is handed the data names
+    /// this type rather than the projection `Self::EventData<'_>`, which a
+    /// policy that borrows (docs/adr/0206, D3) could not name in a hook: the
+    /// projection holds only where the policy outlives the data, which the
+    /// runtime's hooks do not state and an implementation of one may not add.
+    pub data_param_type: String,
     pub guard_writes: Vec<NativeGuardWrite>,
     /// The per-event typed inject wrappers — one `Engine<Policy>` method
     /// per guarded event (`raise_<event>`), each binding the event name
@@ -6779,6 +6787,7 @@ pub fn build_rust_event_payload(
         defs: String::new(),
         type_name: "()".to_string(),
         data_type: "()".to_string(),
+        data_param_type: "()".to_string(),
         guard_writes: Vec::new(),
         entries: String::new(),
         lift: String::new(),
@@ -7161,6 +7170,7 @@ self.process_event_with({machine_name}Event::{variant}, {data_enum}::{variant}(e
     } else {
         (data_enum.clone(), "")
     };
+    let data_param_type = format!("{data_enum}{data_lifetime}");
     let defs = format!(
         "{structs}/// NL\u{2192}IR Item C1 Path A: typed `_event.data` payload sum for the \
 EventSchema-imported events whose transition guards lowered natively.\n\
@@ -7229,7 +7239,7 @@ match event {{\n{lift_arms}            _ => {{}}\n        }}\n        Ok(())\n  
         String::new()
     } else {
         format!(
-            "    fn admit_event_data(\n        event_data: Self::EventData<'_>,\n    ) -> \
+            "    fn admit_event_data(\n        event_data: {data_param_type},\n    ) -> \
 ::core::result::Result<(), ::sce_rust_runtime::LentBreach> {{\n        \
 match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok(())\n    }}\n"
         )
@@ -7241,7 +7251,7 @@ match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok((
         String::new()
     } else {
         format!(
-            "    fn trace_event_data(\n        event_data: Self::EventData<'_>,\n    ) -> \
+            "    fn trace_event_data(\n        event_data: {data_param_type},\n    ) -> \
 ::core::option::Option<::std::string::String> {{\n        \
 match event_data {{\n{trace_arms}            _ => None,\n        }}\n    }}\n"
         )
@@ -7263,6 +7273,7 @@ _ => ::std::string::String::new(),\n        }}\n    }}\n}}\n"
         defs,
         type_name: enum_name,
         data_type,
+        data_param_type,
         guard_writes,
         entries,
         lift,

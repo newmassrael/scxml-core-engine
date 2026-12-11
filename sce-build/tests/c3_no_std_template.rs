@@ -364,7 +364,7 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
             // of what it is handed and names each parameter unread.
             "fn execute_exit_actions(\n        &mut self,\n        \
              _state: ::sce_rust_runtime::StateId,\n        \
-             _sce_event_data: Self::EventData<'_>,\n        \
+             _sce_event_data: (),\n        \
              _engine: &mut sce_rust_runtime::EngineState<Self>,\n    ) {",
         ] {
             assert!(

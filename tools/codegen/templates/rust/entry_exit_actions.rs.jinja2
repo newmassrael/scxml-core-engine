@@ -197,7 +197,7 @@
 {% endset %}
     // W3C SCXML 3.7: what entering `{{ state_id }}` runs, a function of its own (docs/adr/0175, D8).
     #[cfg_attr(debug_assertions, inline(never))]
-    fn sce_on_entry_{{ state_id | to_state_variant }}(&mut self, {{ "sce_event_data" | named_if_read(entry_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, {{ "engine" | named_if_read(entry_body) }}: &mut sce_rust_runtime::EngineState<Self>, {{ "is_default_entry" | named_if_read(entry_body) }}: bool) {  {{- annot.annotation_comment(state, "rust", "                ") }}
+    fn sce_on_entry_{{ state_id | to_state_variant }}(&mut self, {{ "sce_event_data" | named_if_read(entry_body) }}: {{ event_data_param_type }}, {{ "engine" | named_if_read(entry_body) }}: &mut sce_rust_runtime::EngineState<Self>, {{ "is_default_entry" | named_if_read(entry_body) }}: bool) {  {{- annot.annotation_comment(state, "rust", "                ") }}
 {{ entry_body }}    }
 
 {% else %}
@@ -227,7 +227,7 @@
        above `execute_entry_actions`. `#[doc]` attaches to the function
        item; the `//` comment-form survives stable as a grep target. #}
     {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
-    fn execute_entry_actions(&mut self, {{ "state" | named_if_read(entry_dispatch) }}: ::sce_rust_runtime::StateId, {{ "sce_event_data" | named_if_read(entry_dispatch) }}: Self::EventData<'_>, {{ "engine" | named_if_read(entry_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>, {{ "is_default_entry" | named_if_read(entry_dispatch) }}: bool) {
+    fn execute_entry_actions(&mut self, {{ "state" | named_if_read(entry_dispatch) }}: ::sce_rust_runtime::StateId, {{ "sce_event_data" | named_if_read(entry_dispatch) }}: {{ event_data_param_type }}, {{ "engine" | named_if_read(entry_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>, {{ "is_default_entry" | named_if_read(entry_dispatch) }}: bool) {
 {{ entry_dispatch }}    }
 
     // §scxml-3.10.2: a <history>'s default transition content, run after its
@@ -268,7 +268,7 @@
         }
 {% endset %}
     {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
-    fn execute_history_default_content(&mut self, history: ::sce_rust_runtime::HistoryId, {{ "sce_event_data" | named_if_read(history_dispatch) }}: Self::EventData<'_>, {{ "engine" | named_if_read(history_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>) {
+    fn execute_history_default_content(&mut self, history: ::sce_rust_runtime::HistoryId, {{ "sce_event_data" | named_if_read(history_dispatch) }}: {{ event_data_param_type }}, {{ "engine" | named_if_read(history_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>) {
 {{ history_dispatch }}    }
 {% endif %}
 {% endif %}
@@ -308,7 +308,7 @@
 {% endset %}
     // W3C SCXML 3.8: the <onexit> blocks of `{{ state_id }}`, a function of its own (docs/adr/0175, D8).
     #[cfg_attr(debug_assertions, inline(never))]
-    fn sce_on_exit_{{ state_id | to_state_variant }}(&mut self, {{ "sce_event_data" | named_if_read(exit_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, {{ "engine" | named_if_read(exit_body) }}: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(state, "rust", "                ") }}
+    fn sce_on_exit_{{ state_id | to_state_variant }}(&mut self, {{ "sce_event_data" | named_if_read(exit_body) }}: {{ event_data_param_type }}, {{ "engine" | named_if_read(exit_body) }}: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(state, "rust", "                ") }}
 {{ exit_body }}    }
 
 {% else %}
@@ -350,7 +350,7 @@
     fn execute_exit_actions(
         &mut self,
         {{ "state" | named_if_read(exit_dispatch) }}: ::sce_rust_runtime::StateId,
-        {{ "sce_event_data" | named_if_read(exit_dispatch) }}: Self::EventData<'_>,
+        {{ "sce_event_data" | named_if_read(exit_dispatch) }}: {{ event_data_param_type }},
         {{ "engine" | named_if_read(exit_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // §scxml-D-exitStates orders one state's exit as onexit, then

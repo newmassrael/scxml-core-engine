@@ -5681,6 +5681,7 @@ fn render_rust(
         event_payload_defs => &payload.defs,
         event_payload_type => &payload.type_name,
         event_data_type => &payload.data_type,
+        event_data_param_type => &payload.data_param_type,
         event_payload_entries => &payload.entries,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
