@@ -292,14 +292,14 @@ Shl(w, x, n) ==
     IF n < 0 THEN Fail(OutOfRange)
     ELSE LET \* @type: (Ok(Int) | Fail(Str) | Beyond(UNIT), Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
              DoubleOnce(r, i) == IF i > n \/ ~IsOk(r) THEN r ELSE Doubled(w, ValueOf(r))
-         IN Repeat(DoubleOnce, 64, Ok(x))
+         IN RepeatStrict(DoubleOnce, 64, Ok(x))
 
 \* x halved n times, each the floor: the floor of x / 2^n.
 \* @type: (Int, Int) => Int;
 Halved(x, n) ==
     LET \* @type: (Int, Int) => Int;
         HalveOnce(r, i) == IF i > n THEN r ELSE r \div 2
-    IN Repeat(HalveOnce, 64, x)
+    IN RepeatStrict(HalveOnce, 64, x)
 
 \* x >> n: the floor of x / 2^n.
 \* @type: (Str, Int, Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);
@@ -329,7 +329,7 @@ Ushr(w, x, n) ==
 Digits(x) ==
     LET \* @type: ({rest: Int, digits: Seq(Int)}, Int) => {rest: Int, digits: Seq(Int)};
         TakeDigit(acc, i) == [rest |-> acc.rest \div 2, digits |-> Append(acc.digits, acc.rest % 2)]
-        halved == Repeat(TakeDigit, 64, [rest |-> x, digits |-> <<>>])
+        halved == RepeatStrict(TakeDigit, 64, [rest |-> x, digits |-> <<>>])
     IN [digits |-> halved.digits, sign |-> IF halved.rest < 0 THEN 1 ELSE 0]
 
 \* The integer whose two's complement digits, least first, are ds with the
@@ -339,7 +339,7 @@ Digits(x) ==
 FromDigits(ds, s) ==
     LET \* @type: (Int, Int) => Int;
         HornerStep(r, i) == 2 * r + ds[65 - i]
-    IN Repeat(HornerStep, 64, IF s = 1 THEN -1 ELSE 0)
+    IN RepeatStrict(HornerStep, 64, IF s = 1 THEN -1 ELSE 0)
 
 \* A bitwise operation, by its truth table Op on two digits.
 \* @type: (Int, Int, (Int, Int) => Int) => Int;
@@ -348,7 +348,7 @@ Bitwise(a, b, Op(_, _)) ==
         db == Digits(b)
         \* @type: (Seq(Int), Int) => Seq(Int);
         CombineDigit(acc, i) == Append(acc, Op(da.digits[i], db.digits[i]))
-    IN FromDigits(Repeat(CombineDigit, 64, <<>>), Op(da.sign, db.sign))
+    IN FromDigits(RepeatStrict(CombineDigit, 64, <<>>), Op(da.sign, db.sign))
 
 \* @type: (Int, Int) => Int;
 AndDigit(p, q) == p * q
