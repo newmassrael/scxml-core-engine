@@ -1395,11 +1395,12 @@ pub enum FixtureSpec {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         builds_text: bool,
         /// Derived at harness-rendering time: the algorithm builds working lists
-        /// beside the value it returns (SCE_FORGE.md §4.12, v2), or takes a list
-        /// whole from a call ([`crate::forge::model::AlgorithmModel::holds_work`]),
-        /// read with the parse the generator reads. C11 holds both in a
-        /// `<fn>_work_t` its caller hands after the destination (docs/adr/0082,
-        /// section 7), so its harness holds one and hands it. Never present in
+        /// (SCE_FORGE.md §4.12, v2), takes a list whole from a call, or calls an
+        /// algorithm that holds work ([`crate::forge::static_imports::holds_work`]),
+        /// read with the parse the generator reads. C11 holds them in a
+        /// `<fn>_work_t` its caller hands after the destination, or after the
+        /// arguments where it writes into none (docs/adr/0082, sections 7 and 8),
+        /// so its harness holds one and hands it. Never present in
         /// fixtures.json.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         holds_work: bool,
@@ -3403,16 +3404,29 @@ fn read_algorithm_builds_text(
         .is_empty())
 }
 
-/// Whether an algorithm fixture builds working lists beside the value it
-/// returns (SCE_FORGE.md §4.12, v2) or takes a list whole from a call, which a
-/// C11 caller holds in the `<fn>_work_t` it hands the call (docs/adr/0082,
-/// section 7): the question the generator asks (`AlgorithmModel::holds_work`),
-/// of the parse it reads.
+/// Whether an algorithm fixture builds working lists (SCE_FORGE.md §4.12, v2),
+/// takes a list whole from a call or calls an algorithm that holds work, which
+/// a C11 caller holds in the `<fn>_work_t` it hands the call (docs/adr/0082,
+/// sections 7 and 8): the question every caller asks
+/// (`forge::static_imports::holds_work`), of the parse the generator reads and
+/// of the documents it imports, read from where the fixture is.
 fn read_algorithm_holds_work(
     document: &FixtureDocument,
     fixture_name: &str,
 ) -> Result<bool, String> {
-    Ok(read_algorithm_model(document, fixture_name)?.holds_work())
+    let text = document.expanded()?;
+    let parsed = crate::forge::parser::parse_forge_with_imports(
+        &text,
+        crate::DocumentLabel::symmetric(fixture_name),
+    )
+    .map_err(|e| format!("{}: {e}", document.display()))?
+    .ok_or_else(|| format!("{} is not a forge document", document.display()))?;
+    let base_dir = document.path.parent().unwrap_or_else(|| Path::new("."));
+    Ok(crate::forge::static_imports::holds_work(
+        &parsed.document,
+        &parsed.imports,
+        base_dir,
+    ))
 }
 
 /// The algorithm fixture's document, as the generator parses it.

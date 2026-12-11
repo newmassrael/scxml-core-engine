@@ -175,11 +175,13 @@ pub struct StaticCallee {
     /// Each call hands it the seed the machine keeps for it
     /// ([`crate::forge::static_lowering::StaticTarget::algorithm_seed`]).
     pub takes_map_seed: bool,
-    /// It builds working lists beside the list or the byte string it returns
-    /// (SCE_FORGE.md §4.12, v2), or takes a list whole from a call
-    /// ([`crate::forge::model::AlgorithmModel::holds_work`]). A C11 call of it
-    /// hands the `<symbol>_work_t` the machine holds for them in its scratch
-    /// after the destination (docs/adr/0082, section 7).
+    /// It builds working lists (SCE_FORGE.md §4.12, v2), takes a list whole
+    /// from a call, or calls an algorithm that holds work, a fixed point over
+    /// the algorithms its calls reach
+    /// ([`crate::forge::static_imports::holds_work`]). A C11 call of it hands
+    /// the `<symbol>_work_t` the machine holds for them in its scratch, after
+    /// the destination or, where it writes into none, after the arguments
+    /// (docs/adr/0082, sections 7 and 8).
     pub holds_work: bool,
     /// The `<sce:import>` element's row, for a refusal of the import itself.
     pub line: Option<u32>,

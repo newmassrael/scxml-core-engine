@@ -293,6 +293,78 @@ fn calls_one_that_takes_map_seed_within(
         .any(|import| imported_takes_map_seed(import, base_dir, within))
 }
 
+/// Whether the document `document`, an algorithm whose own imports are
+/// `imports`, written relative to `base_dir`, takes a `<symbol>_work_t` from its
+/// C11 caller (docs/adr/0082, sections 7 and 8): it builds working lists or
+/// takes a list whole from a call ([`AlgorithmModel::holds_work`]), or calls an
+/// algorithm that holds work, whose work it holds in its own. The one answer a
+/// statechart's callee ([`StaticCallee::holds_work`]), an algorithm's import
+/// ([`crate::forge::generator::ImportContext::holds_work`]) and the
+/// conformance harness carry, and the one the generator gives from the imports
+/// it renders with ([`crate::forge::generator::c11_holds_work`]). `false` for
+/// any other document.
+///
+/// Whether it holds work turns on whether an algorithm it calls does, so the
+/// answer is the least fixed point over the algorithms the call reaches, as
+/// [`takes_map_seed`]'s is: each callee it names is answered first, read from
+/// where it is, and a callee the walk is already inside answers `false`.
+pub(crate) fn holds_work(
+    document: &ForgeDocument,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+) -> bool {
+    holds_work_within(document, imports, base_dir, &mut Vec::new())
+}
+
+/// [`holds_work`], with `within` the documents the walk is inside. The
+/// callees are the algorithms the document names
+/// ([`crate::forge::import_use::named_aliases`]), the ones its generated unit
+/// calls.
+fn holds_work_within(
+    document: &ForgeDocument,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    within: &mut Vec<std::path::PathBuf>,
+) -> bool {
+    let ForgeDocument::Algorithm(algorithm) = document else {
+        return false;
+    };
+    if algorithm.holds_work() {
+        return true;
+    }
+    let named = crate::forge::import_use::named_aliases(document, &[], imports).unwrap_or_default();
+    imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Algorithm && named.contains(&import.alias))
+        .any(|import| imported_holds_work(import, base_dir, within))
+}
+
+/// Whether the algorithm `import` names, read relative to `base_dir`, holds
+/// work ([`holds_work`]), read from where it is; `false` for one the walk is
+/// already inside (`within`) and for one that cannot be read, which the
+/// resolution of its import refuses.
+fn imported_holds_work(
+    import: &ForgeImport,
+    base_dir: &Path,
+    within: &mut Vec<std::path::PathBuf>,
+) -> bool {
+    let Ok(crate::forge::import_source::Imported {
+        source,
+        parsed: Some(parsed),
+    }) = crate::forge::import_source::imported(base_dir, import)
+    else {
+        return false;
+    };
+    if within.contains(&source.path) {
+        return false;
+    }
+    let callee_base = source.path.parent().unwrap_or(base_dir);
+    within.push(source.path.clone());
+    let holds = holds_work_within(&parsed.document, &parsed.imports, callee_base, within);
+    within.pop();
+    holds
+}
+
 /// The return, as written, of the algorithm `document` (whose own imports are
 /// `imports`, written relative to `base_dir`) where a C11 body of it builds the
 /// value it returns where its caller's place stands (docs/adr/0175, D11): a
@@ -1322,7 +1394,7 @@ pub(crate) fn resolve(
             host_only,
             may_fail: signature.may_fail,
             takes_map_seed: algorithm.takes_map_seed(|| calls_seeded),
-            holds_work: algorithm.holds_work(),
+            holds_work: holds_work(&parsed.document, &parsed.imports, callee_base),
             // A list of numbers returned by an algorithm that takes a value of an enum
             // is taken through the adapter that maps the enum, by the signature above,
             // and not as the scalars-only list it would otherwise be.

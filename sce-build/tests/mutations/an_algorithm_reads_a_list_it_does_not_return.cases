@@ -1,0 +1,103 @@
+# Mutation cases for "an algorithm holds a list it does not return"
+# (SCE_FORGE.md §4.12, byte-buffer-build v2; docs/adr/0082, section 8).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_algorithm_reads_a_list_it_does_not_return.cases`.
+#
+# The parser admits a list local in a body whose signature returns no buffer,
+# a working list the rules of the output do not bind; every append to it is
+# proven within its bound in a body that declares no `may-fail` and checked
+# where it runs in one that does. Rust holds it in the body's frame and reads a
+# proven append through `proven::appended`; C11 holds it in the
+# `<symbol>_work_t` its caller hands after the arguments and before the place
+# the value is written through, holds in that struct the work of each algorithm
+# it calls that holds one, and a machine holds and hands the work of each such
+# algorithm it calls. The judges are `an_algorithm_reads_a_list_it_does_not_return`
+# (the list on every backend, the proof at its bound, the work a C11 caller
+# holds for the algorithms it calls, the refusals) and
+# `a_c11_machine_hands_an_algorithm_the_work_it_holds` (a call by name and a
+# call through an adapter). The mutants take one decision away each:
+#
+#   every list of a body that returns no buffer is refused, as before;
+#   Rust does not import the working list's type beside no output;
+#   Kotlin does not import the working list's type beside no output;
+#   a proven list a body holds hands a failure on all the same;
+#   C11 takes no work where the body writes into no destination;
+#   a C11 caller holds no work for an algorithm it calls;
+#   whether an algorithm holds work is read from its own body alone;
+#   a C11 machine hands no work to an algorithm it calls by name;
+#   a C11 adapter hands no work to an algorithm that returns no list.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test an_algorithm_reads_a_list_it_does_not_return --test a_c11_machine_hands_an_algorithm_the_work_it_holds
+mutation_targets sce-build/src/forge/parser.rs sce-build/src/forge/generator.rs sce-build/src/forge/static_imports.rs sce-build/src/forge/static_lowering.rs
+mutation_oracles sce-build/tests/an_algorithm_reads_a_list_it_does_not_return.rs sce-build/tests/a_c11_machine_hands_an_algorithm_the_work_it_holds.rs
+
+# The rule before section 8: a buffer of a body that returns none is refused
+# as a buffer the signature does not return.
+mutation_case "every list of a body that returns no buffer is refused, as before" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     "    if let Some(built) = buffers.iter().find(|b| b.ty.list_elem().is_none()) {\n",
+     "    if let Some(built) = buffers.iter().next() {\n")
+PY
+
+# A Rust working list beside no output is a `BoundedList` the body names.
+mutation_case "Rust does not import the working list's type beside no output" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        (_, Language::Rust) if working_list => rust_portable_use(&[\"BoundedList\"]),\n",
+     "        (_, Language::Rust) if working_list && false => rust_portable_use(&[\"BoundedList\"]),\n")
+PY
+
+# A Kotlin working list of numbers beside no output is a `SceListBuf`.
+mutation_case "Kotlin does not import the working list's type beside no output" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "        (_, Language::Kotlin) if kotlin_list_import.is_some() => {\n",
+     "        (_, Language::Kotlin) if kotlin_list_import.is_some() && false => {\n")
+PY
+
+# A body that declares no `may-fail` has no failure to hand on: Rust's `?` in
+# a function that returns no `Result`, and C11's `return false;` in one that
+# returns a number.
+mutation_case "a proven list a body holds hands a failure on all the same" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "    let working_lists_proven = m.output_buffer().is_none()\n",
+     "    let working_lists_proven = false && m.output_buffer().is_none()\n")
+PY
+
+# The body names `sce_work_`, which its function then does not take.
+mutation_case "C11 takes no work where the body writes into no destination" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "    if let Some(work) = c11_value_work {\n",
+     "    if let Some(work) = c11_value_work.filter(|_| false) {\n")
+PY
+
+# The caller's work declares no member for the callee's.
+mutation_case "a C11 caller holds no work for an algorithm it calls" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "    for imp in called {\n",
+     "    for imp in called.into_iter().take(0) {\n")
+PY
+
+# `probe_twice` builds no list and holds work only through the call it makes:
+# its caller then holds none for it.
+mutation_case "whether an algorithm holds work is read from its own body alone" <<'PY'
+edit("sce-build/src/forge/static_imports.rs",
+     "        .any(|import| imported_holds_work(import, base_dir, within))\n",
+     "        .any(|import| imported_holds_work(import, base_dir, within) && false)\n")
+PY
+
+# The machine holds the work and hands none: the call ends at its argument.
+mutation_case "a C11 machine hands no work to an algorithm it calls by name" <<'PY'
+edit("sce-build/src/forge/static_lowering.rs",
+     "        for callee in called_by_name_with_work(scope) {\n",
+     "        for callee in called_by_name_with_work(scope).take(0) {\n")
+PY
+
+# The adapter's storage holds the work, and the adapter hands none.
+mutation_case "a C11 adapter hands no work to an algorithm that returns no list" <<'PY'
+edit("sce-build/src/forge/static_lowering.rs",
+     "        if spec.callee.holds_work && !writes_destination {\n",
+     "        if spec.callee.holds_work && !writes_destination && false {\n")
+PY

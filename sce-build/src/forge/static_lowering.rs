@@ -14940,6 +14940,23 @@ pub fn lower(
             scratch_imports.extend(callee_import(callee));
         }
     }
+    // docs/adr/0082, section 8: an algorithm called by its own name that holds
+    // work and writes into no destination the machine holds for it
+    // ([`called_by_name_with_work`]) is handed that work from where the work of
+    // one that does is held.
+    for callee in called_by_name_with_work(&scope) {
+        if let Some(reached) = target.callee(callee) {
+            let held = scratch_sites.iter().any(
+                |site| matches!(site, ScratchSite::Work { symbol } if *symbol == reached.call),
+            );
+            if !held {
+                scratch_sites.push(ScratchSite::Work {
+                    symbol: reached.call,
+                });
+            }
+            scratch_imports.extend(callee_import(callee));
+        }
+    }
     let adapted: Vec<String> = if target.has_state_adapters() {
         rewrites.state_calls.borrow().iter().cloned().collect()
     } else {
@@ -17875,6 +17892,22 @@ pub(crate) fn judges_saved_maps(model: &SCXMLModel) -> bool {
             &|common| common.child_judges_saved_maps,
             &|candidate| candidate.child_judges_saved_maps,
         )
+}
+
+/// Each algorithm `scope` imports that holds work (docs/adr/0082, sections 7
+/// and 8; [`StaticCallee::holds_work`]) and is called by its own name rather
+/// than through an adapter, and that returns neither a list nor a byte string,
+/// which are written into a destination the machine holds for the call beside
+/// the work ([`c11_direct_call_storage`]): a lane that holds an algorithm's
+/// work in its caller's storage holds this one's for the call too, and hands it
+/// after the arguments.
+fn called_by_name_with_work(scope: &StaticScope) -> impl Iterator<Item = &StaticCallee> {
+    scope.callees.iter().filter(|callee| {
+        callee.holds_work
+            && !callee.value.as_ref().is_some_and(|value| value.adapted())
+            && callee.list_return.is_none()
+            && callee.returned_text().is_none()
+    })
 }
 
 /// Each algorithm `scope` imports that takes its caller's map seed and is
@@ -26782,6 +26815,18 @@ impl StaticTarget for CTarget {
         for index in 0..maps.copies.len() {
             arguments.push(format!("&s->w{index}.core"));
         }
+        // docs/adr/0082, sections 7 and 8: the work of an algorithm that holds
+        // one follows the destination of the list or the map it writes, and
+        // otherwise its arguments, before the place its value is written through
+        // and the failure record.
+        let work = format!("&s->{C11_ADAPTER_WORK}");
+        let writes_destination = matches!(
+            value.ret,
+            Some(StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) | StaticSlot::Map(_))
+        );
+        if spec.callee.holds_work && !writes_destination {
+            arguments.push(work.clone());
+        }
         let call = format!("{}({})", spec.call, arguments.join(", "));
         // The storage the machine holds for the call, which the adapter is handed after
         // the values it converts.
@@ -26972,7 +27017,6 @@ impl StaticTarget for CTarget {
         // (docs/adr/0082).
         // The working lists it builds beside the list follow the destination
         // (docs/adr/0082, section 7), in the storage the adapter is handed.
-        let work = format!("&s->{C11_ADAPTER_WORK}");
         let written = format!(
             "{}({})",
             spec.call,
@@ -27060,7 +27104,9 @@ impl StaticTarget for CTarget {
                 arguments
                     .iter()
                     .map(String::as_str)
-                    .chain(["&s->r.core", "failure"])
+                    .chain(["&s->r.core"])
+                    .chain(spec.callee.holds_work.then_some(work.as_str()))
+                    .chain(["failure"])
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -27159,14 +27205,15 @@ impl StaticTarget for CTarget {
                 "{} r;",
                 crate::forge::generator::c11_list_destination_type(&spec.call)
             ));
-            // docs/adr/0082, section 7: the working lists it builds beside the
-            // list, handed after the destination `r`.
-            if spec.callee.holds_work {
-                members.push(format!(
-                    "{} {C11_ADAPTER_WORK};",
-                    crate::forge::generator::c11_algorithm_work_type(&spec.call)
-                ));
-            }
+        }
+        // docs/adr/0082, sections 7 and 8: the work of an algorithm that holds
+        // one, handed after the destination `r` of a list or a map it writes,
+        // and otherwise after the arguments.
+        if spec.callee.holds_work {
+            members.push(format!(
+                "{} {C11_ADAPTER_WORK};",
+                crate::forge::generator::c11_algorithm_work_type(&spec.call)
+            ));
         }
         // docs/adr/0108, D5: the destination a map it returns is built in, of
         // the bound the return states, which the variable takes it from.
@@ -28054,6 +28101,20 @@ impl StaticTarget for CTarget {
                 sig.may_fail = callee.may_fail;
             }
         }
+        // docs/adr/0082, section 8: the work of an algorithm called by its own
+        // name that writes into no destination the machine holds
+        // ([`called_by_name_with_work`]), handed after its arguments and the
+        // storage of its maps, and before the place its value is written
+        // through, as its parameters are declared.
+        for callee in called_by_name_with_work(scope) {
+            let symbol = generated_callee(Language::C11, callee, None).call;
+            if let Some(sig) = ctx.funcs.get_mut(callee.alias.as_str()) {
+                sig.storage = Some(CallStorage::handed(format!(
+                    "&{}",
+                    c11_scratch_in(C11_CALL_WORK, &c11_direct_work(&symbol))
+                )));
+            }
+        }
         // docs/adr/0108, D4 "Storage": the maps of its own an algorithm called
         // by its own name holds ([`ScratchSite::Maps`]), handed after the seed
         // and before any list's destination, as its parameters are declared.
@@ -28103,6 +28164,9 @@ impl StaticTarget for CTarget {
             // seed one that takes its caller's is handed comes before it, as every
             // lane hands it ([`StaticTarget::algorithm_seed`]).
             let holds_maps = !value.map_storage.is_empty();
+            // docs/adr/0082, sections 7 and 8: and the work of one that holds
+            // work, whatever it returns.
+            let holds_work = callee.holds_work;
             // docs/adr/0175, D11: a record, an optional record or a union is
             // written where the machine holds the adapter's answer, handed after
             // its storage, and read through the address the adapter answers.
@@ -28114,9 +28178,13 @@ impl StaticTarget for CTarget {
             let Some(sig) = ctx.funcs.get_mut(call.name.as_str()) else {
                 continue;
             };
-            let storage =
-                (into_destination || copies_lists || lends || answers_in_place || holds_maps)
-                    .then(|| CallStorage::handed(format!("&{}", c11_scratch(&adapter))));
+            let storage = (into_destination
+                || copies_lists
+                || lends
+                || answers_in_place
+                || holds_maps
+                || holds_work)
+                .then(|| CallStorage::handed(format!("&{}", c11_scratch(&adapter))));
             if into_destination {
                 sig.reading = CallReading::IntoDestination;
             } else if value.ret.is_some() {

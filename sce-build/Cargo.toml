@@ -2697,6 +2697,12 @@ name = "a_statechart_takes_a_text_an_algorithm_returns"
 path = "tests/a_statechart_takes_a_text_an_algorithm_returns.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l c` on a machine that calls an algorithm holding work, so it carries the `cli` gate.
+[[test]]
+name = "a_c11_machine_hands_an_algorithm_the_work_it_holds"
+path = "tests/a_c11_machine_hands_an_algorithm_the_work_it_holds.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen check` on a text its codec's grammar lifts, so it carries the `cli` gate.
 [[test]]
 name = "a_text_is_lifted_by_the_grammar_of_its_codec"

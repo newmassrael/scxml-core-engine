@@ -323,6 +323,14 @@ static void test_{{ f.name }}(void) {
         {{ arg_ty | c_type }} arg{{ loop.index0 }} = cases[i].input_arg{{ loop.index0 }};
 {% endif %}
 {% endfor %}
+{# The working lists it builds beside its answer and the storage of the calls
+   it makes (docs/adr/0082, sections 7 and 8), in the `<fn>_work_t` handed after
+   the destination, or after the arguments and before the place a value is
+   written through, held static as a caller on a small stack holds it, and
+   emptied by the algorithm where it declares each. #}
+{% if f.holds_work %}
+        static {{ f.function }}_work_t work;
+{% endif %}
 {% if destination or out_value %}
 {# The destination the algorithm writes its list, bytes or text into, held here
    by the harness as any caller holds it (docs/adr/0082; docs/adr/0184, D3), or
@@ -333,20 +341,13 @@ static void test_{{ f.name }}(void) {
 {% else %}
         {{ out_type }} actual;
 {% endif %}
-{# The working lists it builds beside its answer (docs/adr/0082, section 7),
-   in the `<fn>_work_t` handed after the destination or the place, held static
-   as a caller on a small stack holds it, and emptied by the algorithm where it
-   declares each. #}
-{% if f.holds_work %}
-        static {{ f.function }}_work_t work;
-{% endif %}
 {% if f.may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
 {% if written_always or (out_value and not f.may_fail) %}
-        {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.holds_work %}, &work{% endif %});
+        {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}{% if f.holds_work and not destination %}&work, {% endif %}&actual{% if f.holds_work and destination %}, &work{% endif %});
 {% else %}
-        const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.holds_work %}, &work{% endif %}{% if f.may_fail %}, &failure{% endif %});
+        const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}{% if f.holds_work and not destination %}&work, {% endif %}&actual{% if f.holds_work and destination %}, &work{% endif %}{% if f.may_fail %}, &failure{% endif %});
 {% endif %}
 {% if f.may_fail %}
         if (cases[i].fails != NULL) {
@@ -490,7 +491,7 @@ static void test_{{ f.name }}(void) {
         }
 {% elif f.output.optional is defined %}
 {% if not out_value %}
-        const {{ f.output.optional | c_optional_type }} actual = {{ f.function }}({{ call_args }});
+        const {{ f.output.optional | c_optional_type }} actual = {{ f.function }}({{ call_args }}{% if f.holds_work %}{% if f.args %}, {% endif %}&work{% endif %});
 {% endif %}
         if (actual.present != cases[i].expected.present
             || (actual.present && actual.value != cases[i].expected.value)) {
@@ -528,7 +529,7 @@ static void test_{{ f.name }}(void) {
 {% endfor %}
 {% else %}
 {% if not out_value %}
-        {{ f.output.type | c_type }} actual = {{ f.function }}({{ call_args }});
+        {{ f.output.type | c_type }} actual = {{ f.function }}({{ call_args }}{% if f.holds_work %}{% if f.args %}, {% endif %}&work{% endif %});
 {% endif %}
 {% if f.output.compare == "tolerance" %}
         if (!close_enough((double)actual, (double)cases[i].expected, FLOAT_TOL)) {

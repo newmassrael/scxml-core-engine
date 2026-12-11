@@ -7148,10 +7148,11 @@ impl AlgorithmModel {
     }
 
     /// Every working buffer the body declares (SCE_FORGE.md §4.12, v2): each
-    /// buffer local but the output, by its name, once, in document order. C11
+    /// buffer local but the output, by its name, once, in document order, and
+    /// every buffer local of a body whose signature returns no buffer. C11
     /// holds them in a struct of their own its caller hands the call
-    /// (docs/adr/0082, section 7), which a body that declares none takes no
-    /// parameter for; a conformance harness and a machine ask the same
+    /// (docs/adr/0082, sections 7 and 8), which a body that declares none takes
+    /// no parameter for; a conformance harness and a machine ask the same
     /// question to hand it.
     pub fn working_buffers(&self) -> Vec<&str> {
         let output = self.output_buffer();
@@ -7188,12 +7189,13 @@ impl AlgorithmModel {
         callees
     }
 
-    /// Whether a C11 caller hands the body a struct of the storage it works in
-    /// beside its output (docs/adr/0082, section 7): its working lists
+    /// Whether the body itself holds storage a C11 caller hands it in a struct
+    /// (docs/adr/0082, sections 7 and 8): its working lists
     /// ([`Self::working_buffers`]) and what each list it takes whole from a
-    /// call is built in ([`Self::lists_taken_whole`]). A body that holds
-    /// neither takes no parameter for it; a conformance harness and a machine
-    /// ask the same question to hand it.
+    /// call is built in ([`Self::lists_taken_whole`]). The work of an algorithm
+    /// it calls is held in that struct too, which this body alone cannot answer:
+    /// [`crate::forge::static_imports::holds_work`] is the whole answer, which a
+    /// caller, a conformance harness and a machine hand the struct by.
     pub fn holds_work(&self) -> bool {
         !self.working_buffers().is_empty() || !self.lists_taken_whole().is_empty()
     }

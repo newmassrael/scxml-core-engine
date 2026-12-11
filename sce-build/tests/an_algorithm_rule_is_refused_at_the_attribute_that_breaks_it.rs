@@ -267,6 +267,25 @@ const BUFFER_NOT_RETURNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A list local returned by an algorithm whose signature returns a number —
+/// refused at the return's value: a body that returns no list holds its list
+/// locals and returns none of them (SCE_FORGE.md §4.12; docs/adr/0082,
+/// section 8).
+const RETURN_WORKING_LIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_working_list" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="int64"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="list&lt;int64&gt;[4]"/>
+    <sce:append target="seen" expr="n"/>
+    <sce:return
+        expr="seen"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// An element of a list of records read whole by index: a record is read
 /// through a name — a foreach item — or by a field at an index, `xs[i].f`,
 /// and `xs[i]` stands whole only as the `init` of a record local of its
@@ -1226,6 +1245,14 @@ const CASES: &[Case] = &[
         code: "validation/incompatible-attributes",
         line: 9,
         col: 20,
+        actual: None,
+    },
+    Case {
+        file: "probe_return_working_list.scxml",
+        document: RETURN_WORKING_LIST,
+        code: "validation/incompatible-attributes",
+        line: 11,
+        col: 15,
         actual: None,
     },
     Case {

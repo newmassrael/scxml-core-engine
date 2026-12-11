@@ -63,8 +63,8 @@ PY
 # returned another buffer would have two.
 mutation_case "a return of a working list is let through" <<'PY'
 edit("sce-build/src/forge/parser.rs",
-     "                if name != output && buffers.contains(&name) {\n",
-     "                if name == \"\" && buffers.contains(&name) {\n")
+     "                if Some(name) != output && buffers.contains(&name) {\n",
+     "                if Some(name) == Some(\"\") && buffers.contains(&name) {\n")
 PY
 
 # A working list is held in the destination: Rust empties a parameter the
@@ -130,16 +130,16 @@ PY
 # nowhere the body reads it from (docs/adr/0082, section 7).
 mutation_case "a C11 working list is held in the frame of the function" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "            format!(\"{C11_WORK}->{}\", l.local_id(name))\n",
-     "            l.local_id(name)\n")
+     "            None => format!(\"{C11_WORK}->{}\", l.local_id(name)),\n",
+     "            None => l.local_id(name),\n")
 PY
 
 # Every C11 algorithm takes a work, one that builds no working list and takes
 # no list whole from a call among them, whose header declares no type for it.
 mutation_case "a C11 algorithm that builds no working list takes a work all the same" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "(lang == Language::C11 && m.holds_work())",
-     "(lang == Language::C11)")
+     "    let c11_work_param = (lang == Language::C11 && c11_holds_work(m, imports))\n",
+     "    let c11_work_param = (lang == Language::C11)\n")
 PY
 
 # A body that declares no buffer returns its list whole: the parameter goes

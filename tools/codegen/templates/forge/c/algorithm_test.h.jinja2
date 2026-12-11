@@ -17,8 +17,10 @@
    algorithm returns, and a text it builds in a text buffer, are written into
    the caller's `<fn>_bytes_t` / `<fn>_text_t` (`destination`), with the
    `<fn>_work_t` of the working lists it builds beside it after that, held
-   static, where it builds any (`work_type`, docs/adr/0082 section 7); a text it
-   returns otherwise is a pointer, and either is compared by whether it was
+   static, where it builds any (`work_type`, docs/adr/0082 section 7); an
+   algorithm that writes into no destination is handed its work after the
+   arguments and before the place its value is written through (section 8); a
+   text it returns otherwise is a pointer, and either is compared by whether it was
    written, then length, then byte. A byte string returned with no
    `may-fail` has every append proven within its capacity (SCE_FORGE.md
    §4.12): its call returns `void` (`answers_nothing`), and the row compares
@@ -55,14 +57,20 @@ static inline int test_vector_{{ name }}(void) {
 {% for decl in tv.decls %}
         {{ decl }}
 {% endfor %}
-{% set call %}{{ primary_symbol }}({{ tv.args }}){% endset %}
+{% if work_type %}
+        static {{ work_type }} work;
+{% endif %}
+{# The arguments and the work, which every call of an algorithm that writes
+   into no destination is handed before anything else. #}
+{% set handed %}{{ tv.args }}{% if work_type and not destination %}{% if tv.args %}, {% endif %}&work{% endif %}{% endset %}
+{% set call %}{{ primary_symbol }}({{ handed }}){% endset %}
 {% if return_kind == "scalar" %}
 {% if may_fail %}
         /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. The
          * value is written where `actual` is (docs/adr/0175, D11). */
         {{ return_type }} actual = ({{ return_type }})0;
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
-        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual, &failure);
+        const bool ok = {{ primary_symbol }}({{ handed }}{% if handed %}, {% endif %}&actual, &failure);
 {% else %}
         {{ return_type }} actual = {{ call }};
 {% endif %}
@@ -101,9 +109,6 @@ static inline int test_vector_{{ name }}(void) {
 {% else %}
 {% if destination %}
         {{ destination_type }} actual;
-{% if work_type %}
-        static {{ work_type }} work;
-{% endif %}
 {% if may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
@@ -117,7 +122,7 @@ static inline int test_vector_{{ name }}(void) {
          * text is written where `actual` is (docs/adr/0175, D11). */
         const char *actual = NULL;
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
-        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual, &failure);
+        const bool ok = {{ primary_symbol }}({{ handed }}{% if handed %}, {% endif %}&actual, &failure);
 {% else %}
         const char *const actual = {{ call }};
         const bool ok = actual != NULL;

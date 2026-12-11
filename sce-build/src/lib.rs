@@ -10578,10 +10578,12 @@ fn validate_and_enrich_imports(
                 // algorithm's body is judged by, where the call stands
                 // (`forge::buffer_call`).
                 ctx.returned_buffer = forge::buffer_call::ReturnedBuffer::of(&am.signature);
-                // docs/adr/0082, section 7: whether its C11 function takes the
-                // struct of its working storage after its destination, which a
-                // C11 caller that takes its list whole holds for it.
-                ctx.holds_work = am.holds_work();
+                // docs/adr/0082, sections 7 and 8: whether its C11 function
+                // takes the struct of its working storage, the fixed point over
+                // the algorithms it calls, read from where it is: a C11 caller
+                // holds it for every call it makes of it.
+                ctx.holds_work =
+                    forge::static_imports::holds_work(&doc, &parsed.imports, &callee_base);
                 // docs/adr/0184, D1: a Rust algorithm writes such a value into
                 // a destination its caller holds. An algorithm's body hands it
                 // the room of a buffer it declares (docs/adr/0210, D8); a
