@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A fold over every pair of the bytes of data, each pair once: a counter that
+  starts one past the counter of the loop around it, the triangular walk. Its
+  inner passes summed over the outer loop are C(|data|, 2) = |data|(|data|-1)/2,
+  so it costs 14*C(|data|,2) + 17*|data| + 11 ticks (docs/adr/0169, the
+  amendment of 2026-12-11), and a run spends exactly that at every length.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="triangle" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[32]"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint8" init="0"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)" max-iter="32">
+      <sce:var name="j" type="uint32" init="i + 1"/>
+      <sce:while cond="j &lt; len(data)" max-iter="32">
+        <sce:assign target="s" expr="s ^ data[j]"/>
+        <sce:assign target="j" expr="j + 1"/>
+      </sce:while>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>

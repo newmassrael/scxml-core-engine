@@ -51202,8 +51202,28 @@ impl<'a> TickCount<'a> {
     /// A statement whose cost reads a length with no bound is refused: there
     /// is no count to write for it.
     fn line(&self, s: &AlgorithmStmt, l: &LangCtx, pad: &str) -> Result<String, ForgeError> {
+        self.count(&self.own.of_statement(s), l, pad)
+    }
+
+    /// The Rust statement that counts what each pass of the loop `s` spends
+    /// of its own, at `pad` where a pass starts: the test of its condition
+    /// that let the pass in ([`crate::forge::cost_term::OwnTicks::of_pass`]).
+    /// Nothing for a statement that makes no passes of its own.
+    fn pass_line(&self, s: &AlgorithmStmt, l: &LangCtx, pad: &str) -> Result<String, ForgeError> {
+        match self.own.of_pass(s) {
+            Some(term) => self.count(&term, l, pad),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// The Rust statement that adds `term` to the runtime's count, at `pad`.
+    fn count(
+        &self,
+        term: &crate::forge::term::Term,
+        l: &LangCtx,
+        pad: &str,
+    ) -> Result<String, ForgeError> {
         use crate::forge::term::Atom;
-        let term = self.own.of_statement(s);
         let written = term
             .render(
                 &|atom: &Atom| match atom {
@@ -52838,7 +52858,7 @@ fn lower_algorithm_stmt(
         unions,
         searches: _,
         maps,
-        ticks: _,
+        ticks,
         wholes,
     } = ctx;
     // The statement's expressions are read where `proven` holds: a `.value` the
@@ -54511,6 +54531,11 @@ fn lower_algorithm_stmt(
                 Language::Python => {
                     out.push_str(&format!("{pad}while {cond_lowered}:\n"));
                     let inner_pad = "    ".repeat(indent + 1);
+                    // docs/adr/0169, D2 item 5: each pass counts the test
+                    // that let it in, where it starts.
+                    if let Some(ticks) = ticks {
+                        out.push_str(&ticks.pass_line(s, l, &inner_pad)?);
+                    }
                     lower_algorithm_block(body, ctx, &inner_pad, indent + 1, &in_body, out)?;
                 }
                 Language::Rust
@@ -54539,6 +54564,11 @@ fn lower_algorithm_stmt(
                     };
                     out.push_str(&header_open);
                     let inner_pad = "    ".repeat(indent + 1);
+                    // docs/adr/0169, D2 item 5: each pass counts the test
+                    // that let it in, where it starts.
+                    if let Some(ticks) = ticks {
+                        out.push_str(&ticks.pass_line(s, l, &inner_pad)?);
+                    }
                     lower_algorithm_block(body, ctx, &inner_pad, indent + 1, &in_body, out)?;
                     out.push_str(&format!("{pad}}}\n"));
                 }

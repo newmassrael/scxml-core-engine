@@ -4,13 +4,19 @@
 //! A bound as a term of its named limits (docs/adr/0118, D2), the one algebra of
 //! every bound and every cost (docs/adr/0169, D2 item 5 and Open question 2).
 //!
-//! A term is built from natural constants and variables under `+`, `*` and
-//! `max`. A variable is a named limit (docs/adr/0050), whose value at a build is
+//! A term is built from natural constants and variables under `+`, `*`,
+//! `max` and the count of pairs, `C(x, 2) = x(x-1)/2`. A variable is a named limit (docs/adr/0050), whose value at a build is
 //! the number the build gives it, or the length of the collection a parameter is
 //! handed (`|known|`), whose value at a build is the bound the parameter states,
 //! and which has none where it states none. Every such term is monotone in each
 //! variable, so its value at larger values is never smaller: its value at a
-//! build's limits bounds every input those limits admit.
+//! build's limits bounds every input those limits admit. The count of pairs is
+//! the one factor that is no product of atoms: the sum `0 + 1 + ... + (x-1)`
+//! a loop whose start moves one further each pass of the loop around it runs
+//! (docs/adr/0169, the amendment of 2026-12-11), which no polynomial with
+//! natural coefficients writes without doubling it. It is a factor of the
+//! binomial basis Hoffmann, Aehlig and Hofmann's resource analysis writes its
+//! bounds in, monotone and natural at every natural value as an atom is.
 //!
 //! A term is held in a normal form: the largest of a set of polynomials with
 //! natural coefficients, a sum distributed over a `max` and a product
@@ -110,8 +116,62 @@ impl fmt::Display for Atom {
     }
 }
 
-/// A product of atoms, each with its power.
-type Monomial = BTreeMap<Atom, u32>;
+/// A factor of a monomial: an atom, or the count of pairs of an atom's value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Factor {
+    /// The atom's value.
+    Atom(Atom),
+    /// `C(x, 2) = x(x-1)/2` of the atom's value `x`: how many pairs of
+    /// `x` things there are, the sum `0 + 1 + ... + (x-1)`.
+    Pairs(Atom),
+}
+
+impl Factor {
+    /// The atom the factor reads.
+    fn atom(&self) -> &Atom {
+        match self {
+            Self::Atom(atom) | Self::Pairs(atom) => atom,
+        }
+    }
+
+    /// The factor's value where its atom's value is `value`.
+    fn value(&self, value: u128) -> u128 {
+        match self {
+            Self::Atom(_) => value,
+            Self::Pairs(_) => pairs_of(value),
+        }
+    }
+
+    /// The degree of the factor in its atom.
+    fn degree(&self) -> u32 {
+        match self {
+            Self::Atom(_) => 1,
+            Self::Pairs(_) => 2,
+        }
+    }
+}
+
+impl fmt::Display for Factor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Atom(atom) => write!(f, "{atom}"),
+            Self::Pairs(atom) => write!(f, "C({atom},2)"),
+        }
+    }
+}
+
+/// `C(value, 2)`, saturating.
+fn pairs_of(value: u128) -> u128 {
+    let less = value.saturating_sub(1);
+    if value.is_multiple_of(2) {
+        (value / 2).saturating_mul(less)
+    } else {
+        value.saturating_mul(less / 2)
+    }
+}
+
+/// A product of factors, each with its power.
+type Monomial = BTreeMap<Factor, u32>;
 
 /// A polynomial: each monomial with its coefficient, the constant the empty
 /// monomial's. No coefficient is 0.
@@ -148,11 +208,47 @@ impl Term {
 
     /// The variable `atom`.
     pub fn atom(atom: Atom) -> Self {
+        Self::factor(Factor::Atom(atom))
+    }
+
+    /// The monomial of the one factor `factor`.
+    fn factor(factor: Factor) -> Self {
         let mut monomial = Monomial::new();
-        monomial.insert(atom, 1);
+        monomial.insert(factor, 1);
         let mut poly = Poly::new();
         poly.insert(monomial, 1);
         Self { arms: vec![poly] }
+    }
+
+    /// How many pairs of the term's value there are, `C(t, 2) = t(t-1)/2`:
+    /// the sum `0 + 1 + ... + (t-1)`. Exact where the term is a constant or
+    /// an atom; through a sum by Vandermonde's identity,
+    /// `C(a + b, 2) = C(a, 2) + a*b + C(b, 2)`, and through a coefficient by
+    /// `C(c*m, 2) = c^2*C(m, 2) + C(c, 2)*m`; a monomial of more than one
+    /// factor counts as its square, which is at least its pairs. Of the
+    /// largest of several polynomials, the largest of their pairs, since the
+    /// count is monotone.
+    pub fn pairs(&self) -> Self {
+        let mut arms = Vec::with_capacity(self.arms.len());
+        for arm in &self.arms {
+            let mut sum = Poly::new();
+            let monomials: Vec<(&Monomial, u128)> = arm.iter().map(|(m, c)| (m, *c)).collect();
+            for (at, (monomial, coefficient)) in monomials.iter().enumerate() {
+                // C(c*m, 2) = c^2*C(m, 2) + C(c, 2)*m.
+                let square = coefficient.saturating_mul(*coefficient);
+                for (pairs, times) in monomial_pairs(monomial) {
+                    add_into(&mut sum, pairs, square.saturating_mul(times));
+                }
+                add_into(&mut sum, (*monomial).clone(), pairs_of(*coefficient));
+                // Each product of two distinct monomials once.
+                for (other, by) in &monomials[at + 1..] {
+                    let product = monomial_times(monomial, other);
+                    add_into(&mut sum, product, coefficient.saturating_mul(*by));
+                }
+            }
+            arms.push(sum);
+        }
+        Self::normal(arms)
     }
 
     /// Whether the term is 0.
@@ -208,8 +304,13 @@ impl Term {
             let mut value = Self::zero();
             for (monomial, coefficient) in arm {
                 let mut product = Self::constant(*coefficient);
-                for (atom, power) in monomial {
-                    let factor = with(atom).unwrap_or_else(|| Self::atom(atom.clone()));
+                for (read, power) in monomial {
+                    let atom = read.atom();
+                    let base = with(atom).unwrap_or_else(|| Self::atom(atom.clone()));
+                    let factor = match read {
+                        Factor::Atom(_) => base,
+                        Factor::Pairs(_) => base.pairs(),
+                    };
                     for _ in 0..*power {
                         product = product.times(&factor);
                     }
@@ -232,8 +333,8 @@ impl Term {
             let mut sum = 0u128;
             for (monomial, coefficient) in arm {
                 let mut product = *coefficient;
-                for (atom, power) in monomial {
-                    let base = env(atom)?;
+                for (read, power) in monomial {
+                    let base = read.value(env(read.atom())?);
                     for _ in 0..*power {
                         product = product.saturating_mul(base);
                     }
@@ -264,7 +365,13 @@ impl Term {
                 for (monomial, coefficient) in arm {
                     let mut product = BoundExpr::natural(u64::try_from(*coefficient).ok()?);
                     for (read, power) in monomial {
-                        let factor = atom(read)?;
+                        let factor = atom(read.atom())?;
+                        // C(x, 2) is at most x*x: a bound expression has no
+                        // subtraction, and the arm stays at least the term.
+                        let factor = match read {
+                            Factor::Atom(_) => factor,
+                            Factor::Pairs(_) => factor.times(&factor)?,
+                        };
                         for _ in 0..*power {
                             product = product.times(&factor)?;
                         }
@@ -283,6 +390,7 @@ impl Term {
             .iter()
             .flat_map(|arm| arm.keys())
             .flat_map(|monomial| monomial.keys())
+            .map(Factor::atom)
             .collect();
         out.sort();
         out.dedup();
@@ -303,7 +411,7 @@ impl Term {
         self.arms
             .iter()
             .flat_map(|arm| arm.keys())
-            .map(|monomial| monomial.values().sum::<u32>())
+            .map(monomial_degree)
             .max()
             .unwrap_or(0)
     }
@@ -312,7 +420,8 @@ impl Term {
     /// atom as `atom` writes it, a product as its factors joined by `*` (each
     /// in parentheses where there is more than one), a sum as its terms joined
     /// by `+`, and the larger of two arms as `max` writes it. `None` where
-    /// `atom` writes no atom the term reads: a generated count of the ticks a
+    /// `atom` writes no atom the term reads, or the term counts the pairs of
+    /// one, which no statement's own ticks do: a generated count of the ticks a
     /// statement spends (docs/adr/0169, D2 item 5) is written so.
     pub fn render(
         &self,
@@ -328,7 +437,10 @@ impl Term {
                     factors.push(coefficient.to_string());
                 }
                 for (read, power) in monomial {
-                    let factor = atom(read)?;
+                    let factor = match read {
+                        Factor::Atom(read) => atom(read)?,
+                        Factor::Pairs(_) => return None,
+                    };
                     for _ in 0..*power {
                         factors.push(factor.clone());
                     }
@@ -367,7 +479,7 @@ impl Term {
     }
 
     /// The wire form of the term (docs/adr/0118, D5): a tree of `max`, `sum`,
-    /// `product`, `const`, `limit` and `size` nodes, which a consumer
+    /// `product`, `pairs`, `const`, `limit` and `size` nodes, which a consumer
     /// evaluates at its own values without reading an expression language.
     pub fn tree(&self) -> serde_json::Value {
         let mut arms: Vec<serde_json::Value> = self.arms.iter().map(poly_tree).collect();
@@ -421,15 +533,48 @@ fn poly_times(a: &Poly, b: &Poly) -> Poly {
     let mut product = Poly::new();
     for (left, x) in a {
         for (right, y) in b {
-            let mut monomial = left.clone();
-            for (atom, power) in right {
-                let held = monomial.entry(atom.clone()).or_insert(0);
-                *held = held.saturating_add(*power);
-            }
-            add_into(&mut product, monomial, x.saturating_mul(*y));
+            add_into(
+                &mut product,
+                monomial_times(left, right),
+                x.saturating_mul(*y),
+            );
         }
     }
     product
+}
+
+/// The product of two monomials.
+fn monomial_times(left: &Monomial, right: &Monomial) -> Monomial {
+    let mut monomial = left.clone();
+    for (factor, power) in right {
+        let held = monomial.entry(factor.clone()).or_insert(0);
+        *held = held.saturating_add(*power);
+    }
+    monomial
+}
+
+/// The total degree of `monomial`, a count of pairs of degree two.
+fn monomial_degree(monomial: &Monomial) -> u32 {
+    monomial
+        .iter()
+        .map(|(factor, power)| factor.degree().saturating_mul(*power))
+        .sum()
+}
+
+/// `C(m, 2)` of the monomial `m` as monomials with their coefficients: none
+/// for the constant 1, the pairs of an atom read once, and the monomial's
+/// square, at least its pairs, for any other.
+fn monomial_pairs(monomial: &Monomial) -> Vec<(Monomial, u128)> {
+    let mut factors = monomial.iter();
+    match (factors.next(), factors.next()) {
+        (None, _) => Vec::new(),
+        (Some((Factor::Atom(atom), 1)), None) => {
+            let mut pairs = Monomial::new();
+            pairs.insert(Factor::Pairs(atom.clone()), 1);
+            vec![(pairs, 1)]
+        }
+        _ => vec![(monomial_times(monomial, monomial), 1)],
+    }
 }
 
 /// Whether `held` is at least `other` coefficient by coefficient, and so at
@@ -454,9 +599,13 @@ fn poly_tree(poly: &Poly) -> serde_json::Value {
             if coefficient != 1 || monomial.is_empty() {
                 factors.push(serde_json::json!({ "const": wire_number(coefficient) }));
             }
-            for (atom, power) in monomial {
+            for (factor, power) in monomial {
+                let tree = match factor {
+                    Factor::Atom(atom) => atom.tree(),
+                    Factor::Pairs(atom) => serde_json::json!({ "pairs": atom.tree() }),
+                };
                 for _ in 0..*power {
-                    factors.push(atom.tree());
+                    factors.push(tree.clone());
                 }
             }
             if factors.len() == 1 {
@@ -478,8 +627,9 @@ fn poly_tree(poly: &Poly) -> serde_json::Value {
 fn ordered(poly: &Poly) -> Vec<(&Monomial, u128)> {
     let mut terms: Vec<(&Monomial, u128)> = poly.iter().map(|(m, c)| (m, *c)).collect();
     terms.sort_by(|(a, _), (b, _)| {
-        let degree = |m: &Monomial| m.values().sum::<u32>();
-        degree(b).cmp(&degree(a)).then_with(|| a.cmp(b))
+        monomial_degree(b)
+            .cmp(&monomial_degree(a))
+            .then_with(|| a.cmp(b))
     });
     terms
 }
@@ -493,11 +643,11 @@ fn poly_text(poly: &Poly) -> String {
             if coefficient != 1 || monomial.is_empty() {
                 factors.push(coefficient.to_string());
             }
-            for (atom, power) in monomial {
+            for (factor, power) in monomial {
                 factors.push(if *power == 1 {
-                    atom.to_string()
+                    factor.to_string()
                 } else {
-                    format!("{atom}^{power}")
+                    format!("{factor}^{power}")
                 });
             }
             factors.join("*")
@@ -618,6 +768,58 @@ mod tests {
         assert_eq!(
             term.tree(),
             serde_json::json!({ "sum": [{ "limit": "peers", "value": 4 }, { "const": 1 }] })
+        );
+    }
+
+    /// Turns red if a count of pairs is read as its square or as nothing, or
+    /// a sum's pairs lose the products of its parts (`Term::pairs`).
+    #[test]
+    fn the_pairs_of_a_length_are_counted_exactly_and_through_a_sum() {
+        let n = size("n", 64);
+        let pairs = n.pairs();
+        assert_eq!(pairs.to_string(), "C(|n|,2)");
+        assert_eq!(pairs.at_build(), Some(64 * 63 / 2));
+        assert_eq!(pairs.degree(), 2);
+        assert_eq!(
+            pairs.atoms(),
+            vec![&Atom::Size {
+                of: "n".to_string(),
+                bound: Some(64),
+                limit: None,
+                over: None,
+            }]
+        );
+        // C(2n + 3, 2) = 4*C(n,2) + C(2,2)*n + 2*3*n + C(3,2), exact at each n.
+        let sum = n.times(&Term::constant(2)).plus(&Term::constant(3)).pairs();
+        assert_eq!(sum.to_string(), "4*C(|n|,2) + 7*|n| + 3");
+        for at in [0u128, 1, 2, 5, 64] {
+            let whole = 2 * at + 3;
+            assert_eq!(
+                sum.value(&|_| Some(at)),
+                Some(whole * (whole - 1) / 2),
+                "at {at}"
+            );
+        }
+        assert_eq!(Term::constant(5).pairs(), Term::constant(10));
+        assert_eq!(Term::constant(1).pairs(), Term::zero());
+        // A product counts as its square, at least its pairs.
+        let product = n.times(&n).pairs();
+        assert_eq!(product.to_string(), "|n|^4");
+        // Read at a caller's argument, the pairs are of the argument.
+        let caller = pairs.substitute(&|atom| match atom {
+            Atom::Size { of, .. } if of == "n" => Some(size("m", 8).plus(&Term::constant(1))),
+            _ => None,
+        });
+        assert_eq!(caller.to_string(), "C(|m|,2) + |m|");
+        assert_eq!(caller.at_build(), Some(9 * 8 / 2));
+        assert_eq!(
+            pairs.tree(),
+            serde_json::json!({ "pairs": { "size": "n", "bound": { "const": 64 } } })
+        );
+        assert_eq!(
+            pairs.render(&|_| Some("n".to_string()), &|a, _| a.to_string()),
+            None,
+            "no statement's own ticks count pairs, so none is written"
         );
     }
 
