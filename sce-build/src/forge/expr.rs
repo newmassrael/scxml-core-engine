@@ -445,6 +445,11 @@ enum Position {
     /// the element stands whole ([`reject_unnamed_record_elements`] admits it
     /// there), read by the checked read of its index as any element is.
     ElementCopied,
+    /// A record handed whole to a parameter of an `<sce:call>`, as the
+    /// statement lists its arguments ([`transpile_argument`]): its name stands
+    /// as the whole expression, as it stands as an argument of the expression
+    /// form's call ([`RecordPlace::Argument`]), and is lowered as an operand is.
+    RecordArgument,
 }
 
 fn transpile_at(
@@ -1602,7 +1607,15 @@ fn resolve_names(
     reject_misdirected_indexing(ast, ctx, source)?;
     reject_misread_keys(ast, ctx, source)?;
     reject_unreadable_element_fields(ast, ctx, source)?;
-    reject_records_as_operands(ast, ctx, source, RecordPlace::Whole)?;
+    // A record's name stands whole where an `<sce:call>` hands it to a
+    // parameter ([`Position::RecordArgument`]), as an argument of the
+    // expression form's call does.
+    let record_place = if position == Position::RecordArgument {
+        RecordPlace::Argument
+    } else {
+        RecordPlace::Whole
+    };
+    reject_records_as_operands(ast, ctx, source, record_place)?;
     reject_record_text_misuse(ast, ctx, source, position == Position::LentRecordText)?;
     reject_buffers_as_values(ast, ctx, source)?;
     reject_optional_misuse(ast, &ctx.proven, source)?;
@@ -3457,8 +3470,9 @@ pub(crate) fn transpile_lent_record_text(
 /// body reads it, by its rename ([`reject_record_text_misuse`] admits it there
 /// alone); any other text handed to a `string` parameter is lent as a copied
 /// text is ([`Position::Copied`], the Rust rule [`emit_rust_argument`] writes
-/// for the expression form); and every other argument lands in its parameter
-/// ([`transpile_expecting`]).
+/// for the expression form); a record is handed by its name, which stands whole
+/// there ([`Position::RecordArgument`]); and every other argument lands in its
+/// parameter as an operand does ([`transpile_expecting`]).
 pub(crate) fn transpile_argument(
     written: &str,
     target: ExprTarget,
@@ -3490,6 +3504,13 @@ pub(crate) fn transpile_argument(
         return lower_at(written, target, ctx, renames, param, Position::Copied)
             .map(|lowered| lowered.text);
     }
+    // A record is handed by its name, which stands whole here as it stands as
+    // an argument of the expression form's call ([`Position::RecordArgument`]).
+    let position = if matches!(param.ty(), InferredType::Record(_)) {
+        Position::RecordArgument
+    } else {
+        Position::Operand
+    };
     // docs/adr/0175, D11: a record and an optional record a C11 algorithm
     // takes are lent by their address, the place the caller holds them in; one
     // the caller is lent itself is handed on as the pointer it was lent by.
@@ -3511,7 +3532,7 @@ pub(crate) fn transpile_argument(
             }
             .at(ast.span.clone()));
         }
-        let held = transpile_expecting(written, target, ctx, renames, param)?;
+        let held = transpile_at(written, target, ctx, renames, param, position)?;
         return Ok(
             if held
                 .chars()
@@ -3523,7 +3544,7 @@ pub(crate) fn transpile_argument(
             },
         );
     }
-    transpile_expecting(written, target, ctx, renames, param)
+    transpile_at(written, target, ctx, renames, param, position)
 }
 
 /// The C11 call `written` is, whole, when it is a call of a generated

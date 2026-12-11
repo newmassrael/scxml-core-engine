@@ -618,9 +618,9 @@ fn a_c11_call_of_an_algorithm_that_writes_a_wide_value_is_refused_inside_an_expr
 /// `lower_algorithm_stmt` and by `static_imports::c11_builds_in_place`.
 #[test]
 fn a_c11_call_made_for_nothing_is_refused_an_algorithm_that_builds_its_value_in_place() {
-    for (caller, callee) in [
-        ("page_dropped", "picked"),
-        ("page_forward_dropped", "forwarded"),
+    for (caller, callee, symbol) in [
+        ("page_dropped", "picked", "page_picked("),
+        ("page_forward_dropped", "forwarded", "page_forwarded("),
     ] {
         let why =
             generated(caller, Language::C11).expect_err("C11 refuses the call made for nothing");
@@ -630,8 +630,12 @@ fn a_c11_call_made_for_nothing_is_refused_an_algorithm_that_builds_its_value_in_
             )) && why.contains("a call made for nothing but its failure hands no place"),
             "{caller}: the refusal names the call and the value: {why}"
         );
-        generated(caller, Language::Rust)
+        // A record argument of an `<sce:call>` is handed by its name, as an
+        // argument of the expression form's call is (`Position::RecordArgument`,
+        // `sce-build/src/forge/expr.rs`).
+        let rust = generated(caller, Language::Rust)
             .unwrap_or_else(|why| panic!("{caller}: Rust takes the call: {why}"));
+        holds(&rust, symbol);
     }
     // One that hands its place on to an algorithm that builds nothing in it is
     // still called for nothing, handed no place.
