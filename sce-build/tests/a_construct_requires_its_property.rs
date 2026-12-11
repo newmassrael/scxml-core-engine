@@ -397,8 +397,8 @@ fn the_statement_of_a_machine_that_leaks_is_an_obligation_of_it() {
     assert_eq!(
         names,
         vec![
-            of("/scxml/datamodel/desk:ViewLeakSelfComposed:LEAK-1"),
-            of("/scxml:ViewLeakSelfComposed:LEAK-2"),
+            of("/scxml/datamodel/desk:view_leakSelfComposed:LEAK-1"),
+            of("/scxml:view_leakSelfComposed:LEAK-2"),
         ]
     );
 }
