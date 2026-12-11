@@ -538,7 +538,7 @@ fn the_python_locator_refuses_a_generator_not_built_from_its_checkout() {
         std::fs::create_dir_all(&fake_path).expect("create fake PATH dir");
         common::executable::install_executable(
             &bin_dir.join("sce-codegen"),
-            &format!(
+            format!(
                 "#!/bin/sh\ncase \"$1\" in verify-generator)\n  \
                  echo \"$@\" > {sandbox}/asked\n  \
                  echo 'built from other sources than these' >&2\n  \
