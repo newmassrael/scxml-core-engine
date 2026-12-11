@@ -9929,7 +9929,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`value`: a text, which the promise reads as a string.",
+          "description": "`value`: a text, which the promise reads as a text, its code points.",
           "properties": {
             "text": {
               "type": "string"

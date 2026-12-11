@@ -9992,7 +9992,7 @@ pub enum RefinementValue {
     /// `expr`: an expression of the observation, the observers and the
     /// prophecies.
     Expr(String),
-    /// `value`: a text, which the promise reads as a string.
+    /// `value`: a text, which the promise reads as a text, its code points.
     Text(String),
 }
 

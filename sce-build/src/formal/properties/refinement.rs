@@ -36,12 +36,12 @@ use regex::Regex;
 
 use crate::ecmascript::parser::parse_expression;
 use crate::forge::model::{PropertyRefinement, RefinementValue};
-use crate::formal::document_model::{self, tla_string, Held, Tla, Ty, Typed};
+use crate::formal::document_model::{self, Held, Tla, Ty, Typed};
 use crate::formal::isolation::{uncommented, DEFINITION};
+use crate::formal::static_terms;
 
 use super::{
-    printable, Documents, Guarantee, Judged, PropertyScope, Reading, Strengthened, Unread, World,
-    Writer,
+    Documents, Guarantee, Judged, PropertyScope, Reading, Strengthened, Unread, World, Writer,
 };
 
 /// The header of a module, and its name.
@@ -291,7 +291,8 @@ fn declared_list(text: &str) -> Vec<(String, bool)> {
     listed
 }
 
-/// The type of a map's value: a value of the model's domain, or a text.
+/// The type of a map's value: a value of the model's domain, or a text a map
+/// gives by `value=`, which is of the type of any text the machine holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Valued {
     Typed(Ty),
@@ -339,7 +340,11 @@ fn expression(scope: &mut PropertyScope<'_>, source: &str) -> Result<Typed<Tla>,
     document_model::translate(&expr, scope)
 }
 
-/// `value`, a value of a map, over `scope`, with its type.
+/// `value`, a value of a map, over `scope`, with its type. A text given by
+/// `value=` is a text, written as the model holds every text, its code
+/// points (docs/adr/0156, D17; docs/adr/0214, the amendment of 2026-12-11):
+/// `value=""` is `<<>>`, the empty text a promise holds, and never the
+/// TLA+ string `""`, which TLC refuses to compare with a sequence.
 fn value_of(
     scope: &mut PropertyScope<'_>,
     value: &RefinementValue,
@@ -348,11 +353,8 @@ fn value_of(
         RefinementValue::Expr(source) => {
             expression(scope, source).map(|typed| (typed.term.written(), Valued::Typed(typed.ty)))
         }
-        RefinementValue::Text(text) if printable(text) => {
-            Ok((Tla::atom(tla_string(text)), Valued::Text))
-        }
         RefinementValue::Text(text) => {
-            Err(format!("'{text}' holds a character a TLA+ string cannot"))
+            Ok((Tla::atom(static_terms::code_points(text)), Valued::Text))
         }
     }
 }
@@ -530,7 +532,7 @@ pub(super) fn write(
                 (when, then) => failed.extend(when.err().into_iter().chain(then.err())),
             }
         }
-        let mut otherwise = match value_of(&mut read, &map.otherwise) {
+        let otherwise = match value_of(&mut read, &map.otherwise) {
             Ok((otherwise, ty)) => {
                 types.push(ty);
                 Some(otherwise)
@@ -565,30 +567,13 @@ pub(super) fn write(
             whole = false;
             continue;
         }
-        // docs/adr/0156, D17: a text a map gives by `value=` where it gives
-        // a text the machine holds as well is written as the model holds that
-        // text, its code points, so the map gives values of one encoding.
-        if let Some(held) = types.iter().find_map(Valued::held) {
-            let given = map
-                .cases
-                .iter()
-                .map(|case| &case.then)
-                .chain(std::iter::once(&map.otherwise));
-            let terms = arms
-                .iter_mut()
-                .map(|(_, then)| then)
-                .chain(otherwise.iter_mut());
-            for ((value, term), ty) in given.zip(terms).zip(types.iter_mut()) {
-                let RefinementValue::Text(text) = value else {
-                    continue;
-                };
-                if let Some(read) = super::text_literal(text, &held) {
-                    *term = read.term.written();
-                    *ty = Valued::Typed(match held {
-                        Ty::Value(Held::Text { .. }) => held.clone(),
-                        _ => read.ty,
-                    });
-                }
+        // docs/adr/0156, D17: a text a map gives by `value=` is written as the
+        // model holds every text, its code points (`value_of`), so where the
+        // map gives a text the machine holds as well it is a value of that
+        // text's type, and the map gives values of one encoding.
+        if let Some(held @ Ty::Value(Held::Text { .. })) = types.iter().find_map(Valued::held) {
+            for ty in types.iter_mut().filter(|ty| **ty == Valued::Text) {
+                *ty = Valued::Typed(held.clone());
             }
         }
         if let Some(other) = types.iter().find(|ty| **ty != types[0]) {
@@ -1290,6 +1275,43 @@ mod tests {
              compares a string[4] with null, the absent value of an optional value alone",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    /// docs/adr/0156, D6 and D17; docs/adr/0214, the amendment of
+    /// 2026-12-11: a text a map gives by `value=` is a text, written as the
+    /// model holds one, its code points, whether or not another case gives a
+    /// text the machine holds, so `value=""` is the empty text `<<>>` a
+    /// promise starts from; and `sent()` in a map reads the observation's
+    /// sends, which the observation before the first one holds empty, so it is
+    /// false there. Turns red if `value_of` writes a TLA+ string (`""`,
+    /// which TLC refuses to compare with `<<>>` in the promise's `Init`), or
+    /// the observation not yet made holds no `sent`.
+    #[test]
+    fn a_map_gives_the_empty_text_at_the_observation_not_yet_made() {
+        let written = write_module(&keeping()).expect("a module");
+        let text = &written.text;
+        let answer = between(text, "RefinementMap_answer ==", "RefinementMap_toHolder ==");
+        for expected in [
+            "THEN <<114, 101, 115, 101, 114, 118, 101, 100>>\n",
+            "THEN <<116, 97, 107, 101, 110>>\n",
+            "THEN <<110, 111, 116, 95, 104, 111, 108, 100, 101, 114>>\n",
+            "\n    ELSE <<>>\n\n",
+        ] {
+            assert!(
+                answer.contains(expected),
+                "missing {expected:?} in\n{answer}"
+            );
+        }
+        for string in ["ELSE \"\"", "THEN \"reserved\""] {
+            assert!(!answer.contains(string), "{string:?} in\n{answer}");
+        }
+        for expected in [
+            ", sent |-> {}]\n",
+            "    /\\ obs = NoObservation\n",
+            "    answer <- RefinementMap_answer,\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
     }
 

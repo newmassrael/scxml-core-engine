@@ -293,6 +293,12 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # never equals the promise's and the refinement fails.
     judge_properties published_values_refines_properties.scxml published_values_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0214, the amendment of 2026-12-11: the keeper's maps read what
+    # it sent by a field of each kind, and its answer is the empty text
+    # `value=""` gives at the start, the promise's `<<>>`: a TLA+ string there
+    # ends TLC with an evaluation error before any step.
+    judge_properties keeper_refines_properties.scxml keeper_exploration.scxml 0 \
+        "every property holds as judged"
     REFINED="$(mktemp -d)"
     PROPERTIES_FLAGS=(--scenarios "$REFINED")
     judge_properties turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 1 \
