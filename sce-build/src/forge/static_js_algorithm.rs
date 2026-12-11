@@ -1531,6 +1531,14 @@ fn holds(ty: &AlgorithmValueType) -> bool {
     }
 }
 
+/// Whether `ty` is a parameter this lowering can hold: what [`holds`] holds,
+/// and a list of texts, which a parameter alone holds
+/// ([`AlgorithmValueType::parameter_view`], docs/adr/0222, D6): the array of
+/// the strings it is handed, each read as a `string` parameter is.
+fn holds_parameter(ty: &AlgorithmValueType) -> bool {
+    ty.is_list_of_texts() || holds(ty)
+}
+
 /// Whether this lowering holds an optional value of `elem`
 /// ([`holds`]).
 fn holds_optional(elem: &AlgorithmValueType) -> bool {
@@ -1595,7 +1603,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
     let mut lent: Vec<(&str, String)> = Vec::new();
     for (index, param) in m.signature.params.iter().enumerate() {
         check_name(&m.name, &param.name)?;
-        if !holds(&param.sce_type) {
+        if !holds_parameter(&param.sce_type) {
             return Err(refusal(
                 &m.name,
                 format!(

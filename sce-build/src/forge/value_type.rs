@@ -3362,6 +3362,12 @@ impl WrittenType {
         Self::read(s).ok().filter(|ty| ty.algorithm_view().is_ok())
     }
 
+    /// [`Self::algorithm_from_attr`] for an algorithm's parameter, whose type is
+    /// held by [`Self::parameter_view`].
+    pub fn parameter_from_attr(s: &str) -> Option<Self> {
+        Self::read(s).ok().filter(|ty| ty.parameter_view().is_ok())
+    }
+
     /// The type as the lowerings of a slot (an algorithm's parameter, return
     /// and local, a statechart's variable) hold it today: a scalar, a text or a
     /// byte string; a record; a list of fixed-width numbers, `bool` or
@@ -3515,6 +3521,21 @@ impl WrittenType {
             | Self::Param { .. }
             | Self::Inductive { .. } => self.slot_view(),
         }
+    }
+
+    /// The type as an algorithm's parameter holds it: what every slot of an
+    /// algorithm holds ([`Self::algorithm_view`]), and `list<string[N]>`, a list
+    /// of texts each of the bound its element type states, read by `len`, by an
+    /// index and by a `<sce:foreach>` whose item is a text of that bound
+    /// (docs/adr/0222, D6). A parameter is a view of its argument that the body
+    /// reads and never writes, so each element is the text the argument holds,
+    /// as a `string[N]` parameter is; a return and a local hold no list of texts,
+    /// which no body builds an element of.
+    pub fn parameter_view(&self) -> Result<&Self, Composition> {
+        if self.is_list_of_texts() {
+            return Ok(self);
+        }
+        self.algorithm_view()
     }
 
     /// The bound stated on the outermost text, byte string or list of the
@@ -10297,8 +10318,9 @@ mod tests {
     /// docs/adr/0086, section 7.3: a statechart's variable holds
     /// `list<string[N]>[M]` on a lowering that holds a list of texts, and
     /// nothing more than a slot does on one that holds none, which refuses it
-    /// by its element. An algorithm's slot holds no list of texts yet, and no
-    /// list of byte strings is held by either.
+    /// by its element. An algorithm's parameter holds one (docs/adr/0222, D6),
+    /// its return and its local none, and no list of byte strings is held by
+    /// any of them.
     #[test]
     fn a_variable_holds_a_list_of_texts_only_where_its_lowering_holds_one() {
         let texts = WrittenType::read("list<string[8]>[4]").unwrap();
@@ -10311,8 +10333,10 @@ mod tests {
         );
         assert_eq!(texts.slot_view().unwrap_err().place, "string[8]");
         assert_eq!(texts.algorithm_view().unwrap_err().place, "string[8]");
+        assert_eq!(texts.parameter_view(), Ok(&texts));
         let bytes = WrittenType::read("list<bytes[8]>[4]").unwrap();
         assert!(!bytes.is_list_of_texts());
+        assert_eq!(bytes.parameter_view().unwrap_err().place, "bytes[8]");
         assert_eq!(
             bytes.variable_view(true, true).unwrap_err().place,
             "bytes[8]"

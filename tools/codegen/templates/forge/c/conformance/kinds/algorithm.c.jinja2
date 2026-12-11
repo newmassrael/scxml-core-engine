@@ -271,6 +271,10 @@ static void test_{{ f.name }}(void) {
 {% elif arg_ty.list_of is defined and arg_ty.list_of.record is defined %}
 {# The view the algorithm's header declares beside it for this record. #}
         const {{ arg_ty.list_of.record | to_pascal_case }}Payload_view_t arg{{ loop.index0 }} = { cases[i].input_arg{{ loop.index0 }}, cases[i].input_arg{{ loop.index0 }}_len };
+{% elif arg_ty.list_of == "string" %}
+{# A list of texts is the runtime's view of the caller's texts
+   (`sce_forge_text_view_t`, docs/adr/0222, D6). #}
+        const sce_forge_text_view_t arg{{ loop.index0 }} = { cases[i].input_arg{{ loop.index0 }}, cases[i].input_arg{{ loop.index0 }}_len };
 {% elif arg_ty.list_of is defined %}
         const sce_forge_{{ (arg_ty.list_of | c_type) | replace("_t", "") }}_view_t arg{{ loop.index0 }} = { cases[i].input_arg{{ loop.index0 }}, cases[i].input_arg{{ loop.index0 }}_len };
 {% elif arg_ty.map is defined %}

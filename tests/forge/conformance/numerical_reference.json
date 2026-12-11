@@ -12480,6 +12480,24 @@
         { "args": [[-7, -8, 6], 18], "expected": [-7, -8], "note": "fuzz" }
       ]
     },
+    "algorithm_code_bits": {
+      "fixture": "algorithm_code_bits",
+      "signature": "(codes: list<string[64]>[8], dict: list<string[64]>[128]) -> list<u64>[2] may-fail",
+      "formula": "two words of bits over the slots of dict: bit s % 64 of word s / 64 is set when a text of codes equals the text at slot s, compared byte for byte — a list of texts handed to an algorithm's parameter (docs/adr/0222, D6)",
+      "cases": [
+        { "args": [["a","c"], ["a","b","c"]], "expected": [5, 0], "note": "the first and the third slot" },
+        { "args": [[], ["a"]], "expected": [0, 0], "note": "no code" },
+        { "args": [["z"], ["a"]], "expected": [0, 0], "note": "a code the dictionary does not hold" },
+        { "args": [["b","b"], ["a","b"]], "expected": [2, 0], "note": "a code given twice sets its bit once" },
+        { "args": [["a"], ["a","a"]], "expected": [3, 0], "note": "each slot of the dictionary is its own" },
+        { "args": [[], []], "expected": [0, 0], "note": "both lists empty" },
+        { "args": [["x"], ["d0","d1","d2","d3","d4","d5","d6","d7","d8","d9","d10","d11","d12","d13","d14","d15","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31","d32","d33","d34","d35","d36","d37","d38","d39","d40","d41","d42","d43","d44","d45","d46","d47","d48","d49","d50","d51","d52","d53","d54","d55","d56","d57","d58","d59","d60","d61","d62","x"]], "expected": [9223372036854775808, 0], "note": "the last bit of the first word" },
+        { "args": [["x"], ["d0","d1","d2","d3","d4","d5","d6","d7","d8","d9","d10","d11","d12","d13","d14","d15","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31","d32","d33","d34","d35","d36","d37","d38","d39","d40","d41","d42","d43","d44","d45","d46","d47","d48","d49","d50","d51","d52","d53","d54","d55","d56","d57","d58","d59","d60","d61","d62","d63","x"]], "expected": [0, 1], "note": "the first bit of the second word" },
+        { "args": [["x","d0"], ["d0","d1","d2","d3","d4","d5","d6","d7","d8","d9","d10","d11","d12","d13","d14","d15","d16","d17","d18","d19","d20","d21","d22","d23","d24","d25","d26","d27","d28","d29","d30","d31","d32","d33","d34","d35","d36","d37","d38","d39","d40","d41","d42","d43","d44","d45","d46","d47","d48","d49","d50","d51","d52","d53","d54","d55","d56","d57","d58","d59","d60","d61","d62","d63","x"]], "expected": [1, 1], "note": "a bit in each word" },
+        { "args": [["\u00e9t\u00e9","ete"], ["ete","\u00e9t\u00e9"]], "expected": [3, 0], "note": "texts are compared byte for byte, a two-byte letter included" },
+        { "args": [["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], ["a","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]], "expected": [2, 0], "note": "a code at the 64-byte bound" }
+      ]
+    },
     "algorithm_crc16": {
       "fixture": "algorithm_crc16",
       "signature": "(data: bytes) -> u16",

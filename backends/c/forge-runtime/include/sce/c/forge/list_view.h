@@ -39,6 +39,13 @@ SCE_FORGE_LIST_VIEW(bool, bool)
 
 #undef SCE_FORGE_LIST_VIEW
 
+/* A list of texts (a `list<string[N]>` parameter): each element the caller's
+ * NUL-terminated UTF-8 text, as a `string` parameter is handed one. */
+typedef struct {
+    const char *const *data;
+    size_t len;
+} sce_forge_text_view_t;
+
 #ifdef __cplusplus
 }
 #endif

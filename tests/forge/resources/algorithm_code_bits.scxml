@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A list of texts handed to an algorithm's parameter (docs/adr/0222, D6):
+  two words of bits over the slots of `dict`, bit `s % 64` of word
+  `s / 64` set when a text of `codes` equals the text at slot `s`,
+  compared byte for byte. Each element is a `string[64]` the caller holds,
+  read by a <sce:foreach> as a text local is and compared by `===`.
+
+  The shape is the one a statechart's record field takes whole from a call
+  (docs/adr/0222, D1 and D2): a list of codes in, a bounded bitset out. The
+  words are appended once each, at the end, so the list returned never
+  passes its bound of two; a dictionary of more than 128 slots is refused
+  at the call by the parameter's bound (docs/adr/0169, D2.4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="codes" type="list&lt;string[64]&gt;[8]"/>
+    <sce:param name="dict" type="list&lt;string[64]&gt;[128]"/>
+    <sce:return type="list&lt;uint64&gt;[2]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint64&gt;[2]"/>
+    <sce:var name="one" type="uint64" init="1"/>
+    <sce:var name="low" type="uint64" init="0"/>
+    <sce:var name="high" type="uint64" init="0"/>
+    <sce:var name="slot" type="uint32" init="0"/>
+    <sce:foreach item="entry" in="dict">
+      <sce:foreach item="code" in="codes">
+        <sce:if cond="code === entry &amp;&amp; slot &lt; 64">
+          <sce:assign target="low" expr="low | (one &lt;&lt; (slot % 64))"/>
+        </sce:if>
+        <sce:if cond="code === entry &amp;&amp; slot &gt;= 64">
+          <sce:assign target="high" expr="high | (one &lt;&lt; (slot % 64))"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:assign target="slot" expr="slot + 1"/>
+    </sce:foreach>
+    <sce:append target="out" expr="low"/>
+    <sce:append target="out" expr="high"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

@@ -41303,9 +41303,12 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
         })
     }
     // A byte string is a read-only parameter, the `[UInt8]` its length and bytes are
-    // read from.
+    // read from; and so is a list of texts, the `[String]` each element is read from as
+    // a `String` parameter is (docs/adr/0222, D6).
     fn lowered_param(ty: &AlgorithmValueType) -> bool {
-        lowered(ty) || ty.scalar().is_some_and(|ty| matches!(ty, SceType::Bytes))
+        lowered(ty)
+            || ty.scalar().is_some_and(|ty| matches!(ty, SceType::Bytes))
+            || ty.is_list_of_texts()
     }
     // A byte string is also the one buffer local a body appends to and returns by name
     // (SCE_FORGE.md §4.12, byte-buffer-build): an `Array` of bytes pre-sized for the
@@ -47534,11 +47537,13 @@ fn render_observer(
 fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
     match elem.value() {
         crate::forge::value_type::ValueType::Scalar(ty) => ty.clone(),
+        // A text element, of a list a parameter alone holds, is a text read
+        // as a `string` parameter is (docs/adr/0222, D6).
+        crate::forge::value_type::ValueType::Text { .. } => SceType::String,
         // A record element is typed by its schema and a union element by its
         // unit, which a caller resolves before asking for a scalar (the foreach
         // lowering does), and no list holds another element.
-        other @ (crate::forge::value_type::ValueType::Text { .. }
-        | crate::forge::value_type::ValueType::Bytes { .. }
+        other @ (crate::forge::value_type::ValueType::Bytes { .. }
         | crate::forge::value_type::ValueType::Optional { .. }
         | crate::forge::value_type::ValueType::Record { .. }
         | crate::forge::value_type::ValueType::Union { .. }
@@ -50795,10 +50800,22 @@ impl<'a> ListSpelling<'a> {
             // A union element is the type the union's own unit declares, as a
             // union parameter is (docs/adr/0099, "Still open" item 2).
             AlgorithmValueType::Union { alias } => algorithm_union_type(l, imports, alias)?,
+            // A text element, of a list a parameter alone holds, is what a
+            // `string` parameter is handed, the caller's text
+            // (docs/adr/0222, D6): borrowed on Rust and C11, the language's
+            // own string elsewhere.
+            AlgorithmValueType::Text { .. } => match l.lang {
+                crate::generator::Language::Rust => rust_param_type(&SceType::String),
+                crate::generator::Language::Cpp
+                | crate::generator::Language::C11
+                | crate::generator::Language::Go
+                | crate::generator::Language::Kotlin
+                | crate::generator::Language::Python
+                | crate::generator::Language::Swift => l.type_name(&SceType::String).into_owned(),
+            },
             // A list of anything else is a composition no algorithm's list
             // lowers yet, refused by name (docs/adr/0086, section 7.3).
-            other @ (AlgorithmValueType::Text { .. }
-            | AlgorithmValueType::Bytes { .. }
+            other @ (AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
@@ -50832,6 +50849,13 @@ impl<'a> ListSpelling<'a> {
         )
     }
 
+    /// Whether the element is a text: a list a parameter alone holds
+    /// (docs/adr/0222, D6), held in the containers a record element is held in
+    /// on Kotlin and in the runtime's view of texts on C11.
+    fn is_text(&self) -> bool {
+        matches!(self.elem, AlgorithmValueType::Text { .. })
+    }
+
     /// A read-only `list<T>` parameter: a borrowed view of the caller's
     /// elements on every backend, as a `bytes` parameter is — Rust a slice,
     /// C++ the runtime's `SCE::Forge::Span`, C11 its `{const T *data; size_t len}`
@@ -50844,10 +50868,11 @@ impl<'a> ListSpelling<'a> {
             Language::Rust => format!("&[{t}]"),
             Language::Cpp => format!("{}<const {t}>", expr::CPP_SPAN),
             Language::C11 if self.is_record() => c11_record_view_type(t),
+            Language::C11 if self.is_text() => C11_TEXT_VIEW.to_string(),
             Language::C11 => format!("sce_forge_{}_view_t", t.trim_end_matches("_t")),
             Language::Go => format!("[]{t}"),
             Language::Python => format!("list[{t}]"),
-            Language::Kotlin if self.is_record() => format!("List<{t}>"),
+            Language::Kotlin if self.is_record() || self.is_text() => format!("List<{t}>"),
             Language::Kotlin => self.kotlin_array_type().to_string(),
             // An `Array`, a value: the callee reads the caller's elements and cannot
             // write through them.
@@ -51133,6 +51158,13 @@ impl<'a> ListSpelling<'a> {
         }
     }
 }
+
+/// The C11 view of a list of texts, an algorithm's `list<string[N]>` parameter
+/// (docs/adr/0222, D6): the runtime's `{const char *const *data; size_t len}`
+/// (`sce/c/forge/list_view.h`), each element the caller's NUL-terminated text, as
+/// a `string` parameter is handed one, so a `.data[i]` / `.len` body lowers as
+/// it does over every other view.
+pub(crate) const C11_TEXT_VIEW: &str = "sce_forge_text_view_t";
 
 /// The C11 view of a read-only list of `record_type` — `HlcPayload_t` gives
 /// `HlcPayload_view_t`, beside the struct as the runtime's scalar views sit
@@ -58756,6 +58788,10 @@ impl<'a> AlgorithmTypes<'a> {
                         .or_else(|| buffer_elems.get(source.trim()).copied());
                     match elem {
                         Some(AlgorithmValueType::Scalar(elem)) => elem.clone(),
+                        // An item over a list of texts, which a parameter alone
+                        // holds, is a text of the element's bound, read as a
+                        // `string` parameter is (docs/adr/0222, D6).
+                        Some(AlgorithmValueType::Text { .. }) => SceType::String,
                         Some(AlgorithmValueType::Record { alias }) => {
                             record_list_items.push((
                                 name,

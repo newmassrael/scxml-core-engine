@@ -1684,7 +1684,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             line: head.number,
             why: format!("`{p}` is not `<name>: <type>`"),
         })?;
-        let written = AlgorithmValueType::algorithm_from_attr(ptype).ok_or_else(|| ParseError {
+        let written = AlgorithmValueType::parameter_from_attr(ptype).ok_or_else(|| ParseError {
             line: head.number,
             why: format!("`{ptype}` is not an sce:type"),
         })?;

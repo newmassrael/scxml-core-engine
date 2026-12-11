@@ -22675,7 +22675,13 @@ fn read_algorithm_slot_type(
     // that does not lower one refuses it by name where it renders the
     // algorithm, and no backend holds one inside another type yet. A list of
     // enum values is refused the same way by a backend that lowers none.
-    written.algorithm_view().map_err(|composition| {
+    // A parameter holds a list of texts besides what every slot of an
+    // algorithm holds (docs/adr/0222, D6).
+    match slot {
+        AlgorithmSlot::Parameter => written.parameter_view(),
+        AlgorithmSlot::Held { .. } => written.algorithm_view(),
+    }
+    .map_err(|composition| {
         composition_refusal(node, doc_name, element, "an algorithm", &composition)
     })?;
     // docs/adr/0207, D2 and D6: the comparison the type of a map or a set
