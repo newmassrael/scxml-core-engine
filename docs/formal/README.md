@@ -717,7 +717,10 @@ them. The semantics reads its two folds through the module `Iteration` the judge
 TLC and Apalache read Apalache's own, and tlapm each defined by a function defined by recursion over the naturals, since
 it reads neither `Apalache.tla` nor an operator declared `RECURSIVE` (ADR 0179, "Amended 2026-12-06: the proof side
 reads core TLA+"). tlapm proves the equations Apalache's definitions state of each fold with every theorem that reads
-them, and `IterationLaws` holds the two texts to one fold under TLC. So no module a theorem reads extends `Apalache` or
+them, and `IterationLaws` holds the two texts to one fold under TLC. `Iteration` gives the sequence of a function's
+values at `1..n` too (`SeqOf`: `FunAsSeq` in the checkers' text, the function itself in tlapm's, held to one sequence
+by `SeqOfAgree`), which a module a theorem reads builds a sequence by in place of `MkSeq` (`ByPos` of
+`EventJournal`). So no module a theorem reads extends `Apalache` or
 declares an operator `RECURSIVE`, which the judge of theorems refuses by name. Two rules of the fragment hold every module a document's model is flattened with: no
 numeral past TLC's range, which TLC refuses as it reads the module even where it is never evaluated (a larger value is
 a product of numerals TLC reads, formed only where it is evaluated), and no two definitions, a `LET`'s among them,
