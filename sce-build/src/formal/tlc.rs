@@ -754,12 +754,13 @@ const ERROR_BLOCK_LINES: usize = 60;
 
 /// What a report shows of TLC's `output`: SANY's report where SANY refused a
 /// module ([`sany_report`]); otherwise its last `count` lines, and before
-/// them each block above those lines that TLC opened with a line `Error:`.
-/// TLC names an error there (what it could not evaluate, and the expressions
-/// it was evaluating when it could not) and prints the behaviour that reached
-/// it after, so the last lines of a run that ended in an error of its own (an
-/// evaluation error, 75; a failure of the tool, 255) are that behaviour, and
-/// say nothing of the error.
+/// them each block above those lines that names an error
+/// ([`opens_error_block`]). TLC names an error there (what it could not
+/// evaluate, and the expressions it was evaluating when it could not, their
+/// places in the modules) and prints the behaviour that reached it after, so
+/// the last lines of a run that ended in an error of its own (an evaluation
+/// error, 75; a failure of the tool, 255) are that behaviour, and say nothing
+/// of the error.
 pub fn reported(output: &str, count: usize) -> String {
     if let Some(refused) = sany_report(output) {
         return refused;
@@ -770,7 +771,7 @@ pub fn reported(output: &str, count: usize) -> String {
     let mut shown: Vec<&str> = Vec::new();
     let mut at = 0;
     while at < tail {
-        if !lines[at].starts_with("Error:") {
+        if !opens_error_block(lines[at]) {
             at += 1;
             continue;
         }
@@ -788,9 +789,21 @@ pub fn reported(output: &str, count: usize) -> String {
     shown.join("\n")
 }
 
-/// Whether `line` begins what follows a block TLC opened with `Error:`: the
-/// next such block, a state of the behaviour it prints, or the counts and
-/// the time it ends with.
+/// Whether `line` opens a block that names an error of TLC's: one TLC opens
+/// with `Error:`, or the message of an evaluation error, `Attempted to ...`
+/// (after a colon where TLC prints it below the exception it was raised as),
+/// which TLC prints without `Error:` where the message is of no class, the
+/// places it was evaluating after it.
+fn opens_error_block(line: &str) -> bool {
+    line.starts_with("Error:")
+        || line
+            .trim_start_matches([':', ' '])
+            .starts_with("Attempted to ")
+}
+
+/// Whether `line` begins what follows a block that names an error
+/// ([`opens_error_block`]): the next block TLC opened with `Error:`, a state
+/// of the behaviour it prints, or the counts and the time it ends with.
 fn ends_error_block(line: &str) -> bool {
     line.starts_with("Error:")
         || line.starts_with("State ")
@@ -2263,6 +2276,43 @@ Finished in 01s at (2026-12-02 18:27:22)";
         );
         let long = format!("Error: x\n{}\nend", "a\n".repeat(100));
         assert_eq!(reported(&long, 1).lines().count(), ERROR_BLOCK_LINES + 2);
+    }
+
+    /// A run whose evaluation error TLC printed as a message of no class: its
+    /// `Attempted to ...` line, what it could not evaluate and the places it
+    /// was evaluating, with no `Error:` line above them, then the behaviour.
+    const UNOPENED_EVALUATION_ERROR: &str = "Computing initial states...
+Attempted to check equality of string \"\" with non-string:
+<<>>
+The error occurred when TLC was evaluating the nested
+expressions at the following positions:
+0. Line 71, column 5 to line 74, column 20 in X
+State 1: <Initial predicate>
+/\\ told = <<>>
+State 2: <Next line 9, col 1 to line 9, col 20 of module X>
+/\\ told = <<114>>
+Finished in 01s at (2026-12-11 10:00:01)";
+
+    /// docs/adr/0214, the amendment of 2026-12-11: a report carries the
+    /// message of an evaluation error TLC printed without `Error:` above its
+    /// last lines, through the places TLC was evaluating, as it carries a
+    /// block TLC opened with `Error:`. Turns red if `opens_error_block`
+    /// reads `Error:` alone, or a block of it runs into the behaviour.
+    #[test]
+    fn a_report_carries_an_evaluation_error_tlc_printed_without_error() {
+        assert_eq!(
+            reported(UNOPENED_EVALUATION_ERROR, 2),
+            "Attempted to check equality of string \"\" with non-string:\n\
+             <<>>\n\
+             The error occurred when TLC was evaluating the nested\n\
+             expressions at the following positions:\n\
+             0. Line 71, column 5 to line 74, column 20 in X\n\
+             ...\n\
+             /\\ told = <<114>>\n\
+             Finished in 01s at (2026-12-11 10:00:01)"
+        );
+        assert!(opens_error_block(": Attempted to apply function:"));
+        assert!(!opens_error_block("/\\ note = \"Attempted to\""));
     }
 
     /// A run whose module SANY could not parse: the file SANY was parsing,

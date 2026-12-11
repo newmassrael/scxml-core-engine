@@ -2358,15 +2358,18 @@ fn overflowed_past(module: &str, answer: &tlc::Answer, invariants: &[&str]) -> O
         })
 }
 
-/// Why a run judged nothing: what it was to decide, TLC's status, and SANY's
-/// report of the module it refused ([`tlc::sany_report`]), or else the end
-/// of what TLC printed.
+/// The last lines of what TLC printed that a run which judged nothing is
+/// told with, below the errors TLC named above them ([`not_answered`]).
+const UNANSWERED_LINES: usize = 12;
+
+/// Why a run judged nothing: what it was to decide, TLC's status, and what a
+/// report shows of what TLC printed ([`tlc::reported`]): SANY's report of the
+/// module it refused, or else each block above its last lines that names an
+/// error, TLC's message and the places it was evaluating, then those lines
+/// (docs/adr/0214, the amendment of 2026-12-11). The last lines alone are the
+/// behaviour TLC printed after the error, which say nothing of it.
 pub(super) fn not_answered(what: &str, status: i32, output: &str) -> String {
-    let shown = tlc::sany_report(output).unwrap_or_else(|| {
-        let output = tlc::plain(output);
-        let lines: Vec<&str> = output.lines().collect();
-        lines[lines.len().saturating_sub(12)..].join("\n")
-    });
+    let shown = tlc::reported(output, UNANSWERED_LINES);
     format!("TLC answered {status} where it was to decide {what}:\n{shown}")
 }
 
@@ -2994,6 +2997,103 @@ mod tests {
             format!(
                 "TLC answered 75 where it was to decide the property:\n{}",
                 last.join("\n")
+            )
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-11: a run that ends without a
+    /// verdict (an evaluation error, 75) is told by the block above its last
+    /// lines that names the error, from TLC's `Error:` line, or the
+    /// `Attempted to ...` message it printed without one, through the places
+    /// it was evaluating, and then by its last lines, which are the behaviour
+    /// that reached the error. Turns red if `not_answered` keeps the last
+    /// lines alone (the trace with no error), or a block opened by
+    /// `Attempted to` is not shown (`tlc::opens_error_block`).
+    #[test]
+    fn a_run_that_ends_without_a_verdict_is_told_by_the_error_tlc_named() {
+        let opening = [
+            "Starting... (2026-12-11 10:00:00)",
+            "Computing initial states...",
+        ];
+        let error = [
+            "Error: TLC threw an unexpected exception.",
+            "This was probably caused by an error in the spec or model.",
+            "See the User Output or TLC Console for clues to what happened.",
+            "The exception was a java.lang.RuntimeException",
+            ": Attempted to check equality of string \"\" with non-string:",
+            "<<>>",
+            "The error occurred when TLC was evaluating the nested",
+            "expressions at the following positions:",
+            "0. Line 71, column 5 to line 74, column 20 in keeperProperties",
+            "1. Line 20, column 13 to line 20, column 24 in KeeperService",
+            "",
+        ];
+        let behaviour = [
+            "Error: The behavior up to this point is:",
+            "State 1: <Initial predicate>",
+            "/\\ who = <<>>",
+        ];
+        let last: Vec<String> = (2..=5)
+            .flat_map(|state| {
+                [
+                    format!("/\\ answer = <<{state}>>"),
+                    format!(
+                        "State {state}: <PExternal line 90, col 1 to line 90, col 60 of module \
+                         keeperProperties>"
+                    ),
+                    format!("/\\ who = <<{state}>>"),
+                ]
+            })
+            .collect();
+        assert_eq!(last.len(), UNANSWERED_LINES);
+        let printed: Vec<String> = opening
+            .iter()
+            .chain(&error)
+            .chain(&behaviour)
+            .map(|line| line.to_string())
+            .chain(last.iter().cloned())
+            .collect();
+        let told: Vec<String> = error
+            .iter()
+            .chain(&behaviour[..1])
+            .chain(&["..."])
+            .map(|line| line.to_string())
+            .chain(last.iter().cloned())
+            .collect();
+        assert_eq!(
+            not_answered("the property", 75, &printed.join("\n")),
+            format!(
+                "TLC answered 75 where it was to decide the property:\n{}",
+                told.join("\n")
+            )
+        );
+
+        let unopened = [
+            "Attempted to apply function:",
+            "<<1, 2>>",
+            "to argument 3, which is not in the domain of the function.",
+            "The error occurred when TLC was evaluating the nested",
+            "expressions at the following positions:",
+            "0. Line 26, column 9 to line 29, column 22 in M",
+        ];
+        let printed: Vec<String> = opening
+            .iter()
+            .chain(&unopened)
+            .chain(&behaviour[1..])
+            .map(|line| line.to_string())
+            .chain(last.iter().cloned())
+            .collect();
+        let told: Vec<String> = unopened
+            .iter()
+            .chain(&["..."])
+            .map(|line| line.to_string())
+            .chain(last.iter().cloned())
+            .collect();
+        assert_eq!(
+            not_answered("the property", 75, &printed.join("\n")),
+            format!(
+                "TLC answered 75 where it was to decide the property:\n{}",
+                told.join("\n")
             )
         );
     }
