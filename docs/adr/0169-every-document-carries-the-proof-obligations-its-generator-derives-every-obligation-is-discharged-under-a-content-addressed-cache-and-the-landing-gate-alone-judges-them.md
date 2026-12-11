@@ -1487,6 +1487,98 @@ waits.
    `sce-build/src/formal/obligations.rs`, the desk's two statements, each of its node and specification on one
    self-composed model.
 
+## Amended 2026-12-11: the microsteps of a macrostep, each at its own cost, and the passes of a counted loop
+
+Two refinements of D2.5's terms, each a tighter upper bound read by the same rules, never an estimate. The rule of
+2026-12-09 charged every microstep of a macrostep at the dearest microstep the machine has, and every `<sce:while>` at
+its `max-iter`. A machine whose external event's transition is dear and raises many internal events whose
+transitions are cheap was refused for a cost no run can reach: the machine of activation measured downstream has
+`L = 1220` microsteps and a dearest one of 82849 ticks, `1220 x 82849 = 101075780`, past 2^26, where a run costs the
+dear microstep once and 1219 cheap ones. What each built, and what stays as it was:
+
+1. **A macrostep is its first microstep and `L - 1` later ones** (`sce-build/src/macrostep_cost.rs`). `L = (1 + D) x
+   (1 + E)` is unchanged (`MacrostepLength`). The term is `first + (L - 1) x later`, with `k` the most states a
+   configuration holds and `n` the most transitions one selection enables (`MicrostepBounds`), `B` every block of
+   content but a transition's (each entry and exit block, the transition of an `<initial>` and of a `<history>`'s
+   default, a `<donedata>`, the start of an `<invoke>`, and a state's data under late binding), and for a set of
+   transitions `X` the selection `Sel(X) = k x` the sum of their tests and `K(X)` the most one of their contents
+   costs:
+   - an eventless microstep costs `Sel(eventless) + B + n x K(eventless)`;
+   - the microstep of an internal event `e` costs `Sel(eventless) + Sel(T_e) + B + n x K(T_e)`, `T_e` the transitions
+     whose descriptor matches `e` (a wildcard among them);
+   - `later` is the largest of the eventless microstep and the microstep of each event the internal queue can hold
+     (`InternalEvents::held`, read by the one walk the queue's bound is read by: each `<raise>`, each `<send>` to
+     `#_internal`, each `done.state` a compound or a parallel state ends with, each error a site can raise that the
+     document names); where those events are not known, the microstep of any event;
+   - `first` is the largest of three ways a macrostep starts, each with the selection of the eventless transitions
+     that ends the macrostep: an external event, `F + Sel(evented) + B + n x K(evented)`, `F` the dearest
+     `<finalize>` and the forward of the event to each invocation that asks for it; the start of the machine, its
+     data stored once and `B`; and an event a delayed `<send>` to `#_internal` puts on the queue between macrosteps,
+     the microstep of that event (of any event where the send computes its name).
+   The refusal says the parts: `... 7401 in all (the microstep that starts it at most 1851, and each of the 3 after it
+   at most 1850), past ...`, and its remedy names both: make the microstep that starts a macrostep, or each one
+   after it, cost less, or declare the budget. `sce-codegen formal costs` lists `first_microstep` and
+   `later_microstep` where it listed `microstep` (`schemas/sce-costs.v1.schema.json`, `pre-release`).
+2. **Why it is sound** (§scxml-D-mainEventLoop). A macrostep is the run of the main event loop from the event that
+   starts it to the selection of eventless transitions that finds none with the internal queue empty. Its first
+   microstep is the one an external event starts: `<finalize>` of the invocation it came from, its forward to each
+   that asks, the selection of the transitions that take an event (§scxml-D-selectTransitions reads no eventless
+   one), and the microstep; at the start of the machine it is the entry of the first configuration after its data
+   (§scxml-D-interpret); a delayed event to `#_internal` is alone on the queue when it comes due and starts a
+   macrostep of its own. Every later microstep is reached by a pass of the inner loop that first selects the
+   eventless transitions: either it finds some, an eventless microstep, or it finds none and dequeues an internal
+   event, the microstep of that event, whose selection reads only the transitions that match it. The queue's bound
+   counts every event that can be dequeued and `L` every microstep, so the macrostep has at most `L - 1` later
+   microsteps, each at most `later`; the last pass, which finds no eventless transition and an empty queue, is the
+   selection `first` ends with. Each microstep's exit and entry sets are sets, so each block runs at most once in it,
+   which `B` holds; at most `n` transitions are taken, each at most `K`. Every term is a sum over a superset of what
+   runs, so the term is at least what any run costs, under the same tick table and the same proven bounds the rule
+   of 2026-12-09 read.
+3. **The passes of a counted loop** (`sce-build/src/forge/cost_term.rs`). An `<sce:while>` makes at most `max-iter`
+   passes, and fewer where it counts them: a conjunct of its condition is `v < E` or `v <= E` (or `E > v`, `E >= v`);
+   its body raises `v` once at its top level by `v = v + k`, `k` an integer of at least 1, and writes it nowhere else;
+   `v` was last written before the loop to an integer or to `u + c`, `u` the counter of the counted loop it stands
+   in; and `E` is an integer, `len(x)` of a text or a list the body does not write, or a sum of them. Each test of
+   the condition then reads `v` at least one more than the last, and `E` alike, so the loop makes at most
+   `E + [<=] - start` passes, `start` the least value `v` begins at; the term is the smaller of that and `max-iter`
+   by their values at the build. A counter cannot wrap: an integer overflow fails (E12). A loop whose counter starts
+   at `u + c` inside the loop that counts `u` makes `E' - u - c` passes on each of the outer loop's, at most
+   `C(E' + 1 - c - start_u, 2)` in all, `E' = E + [<=]`: the triangular loop `j` from `i + 1` while `j < n` costs
+   `n(n-1)/2` passes, not `n^2`. That sum is taken where its value is the smaller. Every other shape, a bound the
+   body writes, a counter raised in a branch or by a variable, a start not known, costs `max-iter` passes as before.
+   Each pass also counts its condition's test where the generated code counts ticks, so a run is held to the term
+   test by test (`sce-build/tests/a_call_costs_no_more_than_its_term.rs`, `triangle`).
+4. **The count of pairs** (`sce-build/src/forge/term.rs`). A factor of a monomial is an atom or `C(x, 2)`, the
+   count of pairs of an atom, the binomial basis of multivariate amortized analysis: `C(x, 2)` is a natural for
+   every natural `x`, so a term stays a max of polynomials with natural coefficients, its value exact at the build,
+   its substitution exact through Vandermonde's identity, `C(a + b, 2) = C(a, 2) + C(b, 2) + ab`. It prints as
+   `C(|n|,2)` and writes its tree as `{"pairs": ...}`. A bound expression, which has no subtraction, reads it as
+   `x * x`, at least it, so a generic's term compared with its budget coefficient by coefficient stays sound. No
+   statement's own ticks count pairs, so the generated count of ticks never writes one.
+5. **What is proven, and what is not.** Proven, under D2's assumptions: each term bounds every run of what it is the
+   term of. Not proven, and not claimed: that a term is the least bound. The selection still charges every test of
+   the transitions it reads once per state of the configuration; a later microstep is charged at the dearest of
+   them all, not the dearest the events of one macrostep can follow each other in; a count of passes is read only
+   in the shapes above and from the counter's least start; a counted loop's pairs are summed only one level deep.
+   Each may be refined under this record's rules, never past what a run can reach.
+6. **Rejected.** `L x` the dearest microstep, the rule this replaces: sound and far from the run where one
+   transition is dear. Rational coefficients, or `min` inside the algebra, to write `n(n-1)/2` and the smaller of two
+   counts: a term would no longer be a max of polynomials with natural coefficients, and comparing a term with a
+   budget coefficient by coefficient, which a generic's judgment rests on, would no longer be sound; the count of
+   pairs and the choice by value at the build keep it. Every factor in the binomial basis: every printed term would
+   change for no bound it tightens. Charging the test of every transition in every microstep, as before: it is
+   what each microstep's selection reads, no more. A trip count from a solver of the loop's recurrences: a
+   dependency this build does not hold for a shape the syntactic rule reads.
+7. **Tests.** `sce-build/tests/a_macrostep_is_held_to_its_budget.rs`: an external microstep that is dear and three
+   cheap internal ones, 1857 ticks, within the 4096 the machine declares where the rule replaced reads 7424; the same
+   machine with the dear transition on the internal event, 7401, refused with its parts; the start of a machine
+   storing its data; the machine of activation in miniature, 1220 microsteps, 59419 ticks where the rule replaced
+   reads 71006440, within the default. `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`: a loop whose
+   condition counts its passes, a triangular loop at `C(|data|,2)` and the same loop from 0 at `|data|^2`, and a loop
+   whose bound moves in its body or whose counter is raised in a branch held to its `max-iter`. The tests of
+   `term.rs` hold the count of pairs, its substitution and its tree. `triangle` runs at five lengths in
+   `a_call_costs_no_more_than_its_term.rs`.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
@@ -1532,7 +1624,8 @@ problems", PODC); Raynal, Schiper and Toueg 1991 ("The causal ordering abstracti
 Information Processing Letters 39(6)); Shapiro, Preguica, Baquero and Zawirski 2011 ("Conflict-free replicated data
 types", SSS); Gomes, Kleppmann, Mulligan and Beresford 2017 ("Verifying strong eventual consistency in distributed
 systems", OOPSLA); Herlihy and Wing 1990 ("Linearizability: a correctness condition for concurrent objects", TOPLAS
-12(3)); Knuth 1998 (*The Art of Computer Programming*, vol. 3, *Sorting and Searching*, 2nd ed.).
+12(3)); Graham, Knuth and Patashnik 1994 (*Concrete Mathematics*, 2nd ed., the binomial coefficients and
+Vandermonde's convolution); Knuth 1998 (*The Art of Computer Programming*, vol. 3, *Sorting and Searching*, 2nd ed.).
 
 What was checked, and what was not:
 
