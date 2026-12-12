@@ -9,6 +9,10 @@
   a call is the build's optimization level's to decide (D4 as amended). The generated Rust compares an index with a
   length in `usize`, so the read's test is the guard's and the optimizer removes it where it copies the read (D7).
   The probe holds that the algorithm it builds reaches no stop (D5 as amended).
+- Amended (2026-12-12, on the same consumer's census of inlined copies): a runtime body of several callers that is
+  larger than its call is split into a shell no larger than a call, inlined, and a core out of line; the inliner,
+  which judges each call site alone, is left only bodies no larger than their call (D4 as amended, and the section
+  "Amendment, 2026-12-12").
 - Scope: `backends/rust/forge-runtime/src/stop.rs` (new: the one stop), `algorithm.rs` (`proven`), `bounded.rs`
   (`CountedEntries`, the write of a walked run), `law.rs`, `codec.rs` (`Measured::write_into`, the slot a list
   gives up); the hint the Rust templates of an algorithm, a transform and a condition print
@@ -156,7 +160,10 @@ An operation is every node of the expression's tree but a literal or a name, and
 walked and its callee not. The rule covers an algorithm whose body is one `<sce:return>`, a transform's output, and
 a condition. Every other function carries no attribute, and the compiler decides, seeing each call site. At
 `opt-level = "s"` or `"z"` it inlines a body only where that saves bytes, and a function with one caller is
-inlined with no copy left over.
+inlined with no copy left over. Amended 2026-12-12: the first of those holds of a body no larger than its call, the
+second of any body; the inliner judges each site alone and counts no other copy, so a body larger than its call
+with several callers is copied at each site it rates cheap. The runtime states where such a body of its own goes
+(section "Amendment, 2026-12-12").
 
 Three operations is a call's size on the targets SCE builds for. On thumbv7em a call is a four-byte `bl` and a move
 for each argument not already in its register; an integer operation is one or two two-byte instructions. On x86-64 a
@@ -174,7 +181,9 @@ How a case is judged on the target, which is what the proxy above stands for:
 2. `nm --print-size --size-sort` gives each out-of-line body's bytes.
 3. `objdump -d` of a caller shows an inlined copy as the callee's instructions in place, and a call as `bl` (ARM)
    or `call` (x86-64) and its argument moves.
-4. A helper is outlined where the bytes of its copies, summed, are more than as many call sequences.
+4. A helper is outlined where the bytes of its copies, summed, are more than as many call sequences. Amended
+   2026-12-12: a call sequence is counted with what its caller does with the answer (the test of an `Option` it
+   answers), and a generic helper outlined is one body for each of its instances.
 
 The probe of D5 holds the runtime's half of this to the image it builds: its algorithm root reaches no stop, so
 every proven read of that root lost its test (D7). Whether a read is copied is not held; that is the optimization
@@ -291,3 +300,129 @@ Rejected:
   `algorithm_crc16`, `algorithm_crc16_table` and the body of `algorithm_cobs_encode`. So does every committed
   tree's algorithm whose body is larger than one short expression. The trees are generated output and are
   regenerated, not edited.
+
+## Amendment, 2026-12-12: a body larger than its call is placed by the runtime, not left to the inliner
+
+### Context
+
+The consumer counted, in its bare-metal image (thumbv7em, `opt-level = "s"`, fat LTO, at the pin `3924b0aa64`), the
+runtime functions whose copies, summed, are larger than as many calls. Its census names a function by its module;
+read against the source, the rows are these. The files named are unchanged from that pin to `ed24b34eeb8`.
+
+| Function | Copies | Bytes copied | Bytes as calls |
+|---|---:|---:|---:|
+| `FrameRun::len`, the count of a run laid out (`table/layout.rs`) | 21 to 23 | 2,014 | about 10 a call |
+| `SceCursor::read_frame` (`reader.rs`) | 15 | 2,090 | 147 |
+| `<FrameRun as ByteRun>::write_to` (`bounded.rs`) | 12 | 642 | 110 |
+| `SceReader::take_slice` (`reader.rs`) | 10 | 603 | 94 |
+| `Maybe::as_option` (`table/layout.rs`) | 71 | 994 | 672 |
+| `Bounded::new` (`bounded.rs`) | 90 | 828 | 766 |
+| `ArrayBytes::as_slice` (`storage.rs`) | 35 | 763 | 370 |
+
+The count of a run laid out appeared with the laid out form (`70af63462b`).
+
+### Why they were copied
+
+D4 left every function that carries no attribute to the compiler, on the ground that at `opt-level = "s"` it inlines
+a body only where that saves bytes. That holds of a body no larger than its call. LLVM's inliner judges each call
+site alone, the callee's cost against a threshold of its own model, and counts no other copy of the callee; under
+fat LTO every function of the runtime is a candidate at every site of the image. A body a few times a call's size
+that the model rates cheap, a short loop or a match of two arms, is copied at every site. Body by body:
+
+- `FrameRun::len` carries no attribute and is generic over nothing: the inliner's own choice, at each reader of a
+  run's length.
+- The run's `write_to` carries no attribute and is generic over the sink: one instance for each sink, copied at
+  each write of a run by the same choice.
+- `ArrayBytes::as_slice` and `Bounded::new` carry none and are generic over their capacity and their list;
+  `Maybe::as_option` carries `#[inline]`, a hint, and is generic over the value. Each is copied by the same choice.
+- `SceReader::take_slice` carries `#[inline]` by decision: a field's read held where the field is (ADR 0128), its
+  refusal one call (ADR 0137, section 2).
+- `SceCursor::read_frame` carries `#[inline]` and is generic over the read it is handed, by decision (ADR 0137,
+  section 4): each decode is an instance of its own.
+
+### Decision
+
+1. **A runtime body of several callers that is larger than its call is a shell and a core.** The shell, `#[inline]`,
+   holds what is no larger than a call: a match on a form, the read of a field. The core, `#[inline(never)]`, holds
+   the rest, generic over nothing where it can be, and over the sink alone where it writes one, one copy for each
+   sink as `write_walked` is (docs/adr/0204, decision 8). Only a body no larger than its call is left to the
+   inliner with no attribute.
+2. **A case is judged with the call's whole cost.** A call sequence is counted with what its caller does with the
+   answer, the test of an `Option` the call answers among it, and a generic helper outlined is one body for each of
+   its instances (D4, step 4, as amended).
+3. **A decision that holds a copy in place keeps it.** The forms held in place of a hot body (ADR 0140), the field
+   forms ADR 0173 decision 3 prints, and a proven read whose guard the optimizer is to see (D7) are the decisions of
+   their ADRs; this rule outlines none of them.
+
+Body by body:
+
+- **`FrameRun::len`**: the shell matches the form and answers a walked run's kept length; a run laid out is counted
+  by `laid_len`, out of line and generic over nothing. A caller that made the run where it reads it folds the
+  match away.
+- **`<FrameRun as ByteRun>::write_to`**: the shell matches the form; a run laid out is written by `write_laid`, out
+  of line and one copy for each sink, beside `write_walked`, which writes a walked run.
+- **`ArrayBytes::as_slice`** (21.8 B a copy against 10.6 a call; changed): the copy held a test no value can fail. A
+  value holds at most `CAP` bytes, as each constructor checks, and `get(..len)` with an empty answer beside it kept
+  a branch and the empty answer. The length is now taken at most `CAP`, which the compiler sees, so the prefix is
+  always there and the read is a load, a comparison and a conditional move: a call's size, held in place, with no
+  call made. Outlining it would have added a call at each site and a body for each capacity to save what the
+  rewrite saves without either.
+- **`Maybe::as_option`** (14.0 B a copy against 9.5 a call; not changed): the call answers an `Option<&T>` its
+  caller tests. In a copy the test of the flag is that test; after a call it is a comparison and a branch of its
+  own, two to four bytes on Thumb, which puts the calls at 814 to 956 B before any body, and `Maybe<T>` outlined is
+  one body for each value type. The copy is no larger than its call.
+- **`Bounded::new`** (9.2 B a copy against 8.5 a call; not changed): within a byte of its call before the test of
+  the `Option<Self>` it answers and a body for each list and bounds. The copy is no larger than its call.
+- **`SceReader::take_slice`** (60 B a copy against 9.4 a call; not changed): every copy is a field's read whose place
+  a decision states. A hot body's form held in place reads it where the field is, once per byte string of every
+  message on the receive path (ADR 0140). An entry point reads it in place as ADR 0173 decision 3 prints it, the
+  hot root's own fields read through its `decode` among them; a body outside the hot closure calls
+  `cold::take_slice`. In the consumer's generated set every `cursor.take_slice` is in a hot codec, in its entry
+  point or in its form held in place, and every cold codec calls `cold::take_slice`. A call at a hot site costs a
+  call and a return for each byte string read and the registers the call clobbers in the caller, on the receive
+  path; the refusal is a call already (`SceReader::fail`). Whether an entry point of a hot body reads its fields by the cold forms is ADR 0173
+  decision 3's question, for every field form at once, reads and writes, and is not reopened here.
+- **`SceCursor::read_frame`** (139 B a copy against 9.8 a call; not changed): it is generic over the read, so each
+  decode is an instance of its own, whose one caller is that decode. No two copies are of one body, and no one body
+  can serve them but by calling the read through a pointer, which ADR 0137 refused (a stack bound cannot follow
+  it), at a cost of an indirect call for each frame received. Its part generic over nothing is out of line already,
+  `begin_frame` and `end_frame` (ADR 0137, section 4; ADR 0138); what an instance holds beyond the read is those two
+  calls and the move of the read's answer into the `Result`. A decode the consumer calls from several sites is
+  copied with its instance at each, which is the placement of the consumer's own call (ADR 0137, section 1).
+
+### What holds the decision
+
+The runtime's unit tests read its own source, as they hold ADR 0137's, ADR 0138's and D4's placements as amended
+2026-12-11: `a_runs_length_and_write_hold_only_the_match_on_its_form_in_place` holds that each shell matches the
+form and calls its core, that `laid_len` is `#[inline(never)]` and generic over nothing and that `write_laid` is
+`#[inline(never)]` and generic over the sink alone; `the_bytes_of_an_array_are_read_with_no_branch_to_an_empty_answer`
+holds the bound `as_slice` reads by and what it answers.
+
+A ledger of copies was considered and is not added. The probe of D5 builds one image at the bare-metal profile, but
+it holds one or two call sites of each body, where a copy is the cheaper placement; a body's copies are counted in
+a consumer's image, at the sites that image has. What the tests hold is that a placement once decided stays
+decided; a new case is found by the census of a consumer's image, as these were.
+
+### Rejected
+
+- **`#[inline(never)]` on the whole of `FrameRun::len` and the run's write.** A walked run's length is a field read,
+  and its reader would pay a call for one load.
+- **A write of a run laid out through `&mut dyn SceSink`, one function for every sink**, as `cold::put_run` writes
+  for a cold body. Each slice's write would be a call through a pointer on every encode; a program has few sinks,
+  so one copy for each costs little.
+- **Outlining `take_slice` behind a form held in place for hot sites**, as a ZInt is read (ADR 0140, section 3).
+  Every entry point's byte string would be a call, the hot root's own fields read through its `decode` among them.
+- **A lower inline threshold in the consumer's build** (`-C llvm-args=-inline-threshold=..`). It is a property of
+  every crate of the image, and would outline bodies no larger than their call with the others.
+
+### Consequences
+
+- No public signature changes: `laid_len` and `write_laid` are private, and `FrameRun::len`, the run's
+  `write_to` and `ArrayBytes::as_slice` keep theirs. No golden and no generated tree changes; nothing is
+  regenerated.
+- A run is a value an encode reads, never a decode (a decoded frame is read as `FrameBytes`), so no read of a
+  received frame changes. On an encode, a run laid out costs one call for its length and one for its write, each a
+  call and a return for each run, not for each slice.
+- Expected at the consumer's next census: each copy of `FrameRun::len` and of the run's write is the match alone,
+  beside one `laid_len` and one `write_laid` for each sink; each copy of `ArrayBytes::as_slice` is about a call's
+  size; the other rows as they were.
