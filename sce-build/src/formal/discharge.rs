@@ -44,7 +44,7 @@
 //! the judges run on it: a record of it is a machine's memory of its own runs,
 //! and never evidence for another machine. ADR 0169 D6's namespace of the
 //! integrator, whose records are signed by the executor that wrote them, and
-//! the sample of records a judge recomputes, are [`super::attestation`]'s;
+//! the sample of records a judge recomputes, are `super::attestation`'s;
 //! certificates a small checker reads are not built.
 
 use std::collections::BTreeMap;

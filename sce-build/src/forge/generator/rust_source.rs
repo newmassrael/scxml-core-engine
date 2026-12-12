@@ -6236,11 +6236,11 @@ impl<'a> Plan<'a> {
         Ok(assemble(&entries))
     }
 
-    /// `size_of` (docs/adr/0200): the bytes [`Self::encode_form`] writes for
+    /// `size_of` (docs/adr/0200): the bytes `encode_form` writes for
     /// `src`, found without writing them, and the refusal the encode would give
     /// where it can refuse one. Public, so a caller reserves the exact window,
     /// and what a parent measures a body it holds by, and what the encode's
-    /// guard and [`::sce_forge_runtime::codec::measure`] run.
+    /// guard and `sce_forge_runtime::codec::measure` run.
     ///
     /// It is the program the write runs with each write replaced by the width
     /// it adds (`Plan::sizing`): a fixed field its bytes, a VLE the runtime's one

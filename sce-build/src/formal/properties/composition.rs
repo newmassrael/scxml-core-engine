@@ -11,7 +11,7 @@
 //! properties it is judged alone by (`<sce:contract>`), and which guarantee
 //! of one machine discharges which assumption of another
 //! (`<sce:discharge>`); nothing is discharged that the document does not
-//! name. [`write`] writes:
+//! name. [`write()`] writes:
 //!
 //! - **Each machine alone.** Its contract's properties, with each guarantee
 //!   of the deployment's properties that reads it alone after its own, over

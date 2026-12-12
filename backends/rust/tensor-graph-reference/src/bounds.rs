@@ -919,7 +919,7 @@ pub fn reduce(
 
 /// CAST's bounds: each element's interval converted as CAST converts a value,
 /// a conversion nondecreasing in it but for a truncation, whose wrap
-/// [`truncated`] holds.
+/// `truncated` holds.
 pub fn cast(input: &Bounds, out_t: DType, input_unsigned: bool) -> Result<Bounds, Invalid> {
     let in_t = input.dtype;
     check_cast(

@@ -1288,7 +1288,7 @@ enum NotWritten {
 /// (docs/adr/0209, D8), with the line of the arm's import that writes it.
 type Recursions = Vec<(String, Option<u32>)>;
 
-/// An instance as [`write`] writes it: its text, the aliases of the imports
+/// An instance as [`write()`] writes it: its text, the aliases of the imports
 /// it adds ([`InstanceOf::added`]), and of those the ones that import its own
 /// generic.
 struct Written {

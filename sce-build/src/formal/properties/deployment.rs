@@ -5,7 +5,7 @@
 //! (`<sce:deployment src>`). The exploration names the members of the product,
 //! each by its name in the deployment with the exploration it is judged alone
 //! with, and the most events a wire holds. [`read`] reads the deployment's
-//! YAML, each member's machine and its exploration; [`write`] writes one
+//! YAML, each member's machine and its exploration; [`write()`] writes one
 //! module for each member, the module the member is judged alone as, and the
 //! product's module beside them:
 //!

@@ -5,7 +5,7 @@
 //! its settlement 4): of the attested records of a set of documents'
 //! obligations, every one made by a tool whose digest no judgment has judged
 //! before and a uniform sample of one in the rate of the others, drawn by the
-//! judgment's seed and each record's key ([`attestation::to_recompute`]), is
+//! judgment's seed and each record's key ([`super::attestation::to_recompute`]), is
 //! discharged again, and the verdict the run reaches is held to the one the
 //! record states. A recomputation that disagrees voids the record, which is
 //! `formal/discharge-unattested`; one whose run reaches no verdict judges

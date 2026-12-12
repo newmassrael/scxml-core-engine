@@ -545,7 +545,7 @@ impl Emitter<'_> {
     /// A *string* literal never reaches here: [`super::parser`] folds it into
     /// [`ExprKind::Member`], because ECMA-262 11.2.1 makes `a['k']` and `a.k`
     /// the same operation and this datamodel's rules are stated about the
-    /// property being named. [`member`] emits the same `a["k"]` for a key it
+    /// property being named. [`Self::member`] emits the same `a["k"]` for a key it
     /// has no rule for.
     fn index_access(&self, object: &Expr, index: &Expr) -> Result<String, Refusal> {
         if let ExprKind::Number(text) = &index.kind {
