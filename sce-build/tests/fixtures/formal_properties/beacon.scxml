@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D9, the amendment of 2026-12-11: a beacon a deployment
      turns on or leaves off. On, it publishes `on` and goes dark and lit in
-     turn, each phase a delayed send to its internal queue of the period the
-     deployment supplies; off, it rests in `off` and is never lit. -->
+     turn, each state left by a delayed send to its internal queue of the
+     period the deployment supplies; off, it rests in `off` and is never
+     lit. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="beacon" initial="start">
   <sce:import kind="event-schema" src="beacon_config.scxml" as="Config"/>

@@ -2,8 +2,8 @@
 <!-- docs/adr/0115, D15, the amendment of 2026-12-12: an alarm its deployment
      arms or leaves idle, which publishes nothing. Armed, where the threshold
      the deployment supplies is above 0 and its level is high, it watches and
-     rings in turn, each phase a delayed send to its internal queue; else it
-     rests in `idle` and never rings. Its properties read the record the
+     rings in turn, each state left by a delayed send to its internal queue;
+     else it rests in `idle` and never rings. Its properties read the record the
      deployment supplies, a constant of the run its user gave it, which the
      machine never writes. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
