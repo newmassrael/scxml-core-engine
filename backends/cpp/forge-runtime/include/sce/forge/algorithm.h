@@ -44,11 +44,11 @@ enum class AlgorithmError : std::uint8_t {
     Overflow,
     /// An integer `/` or `%` by zero.
     DivideByZero,
-    /// A buffer append past its declared capacity, or a text, a byte string or
-    /// a list past the bound of the place it is written to (`Checked::held`,
-    /// `Checked::heldList`). This backend's algorithm buffers grow past their
-    /// capacity (SCE_FORGE.md §4.12), so a buffer never reports one; the
-    /// failure has one name everywhere.
+    /// An append to an algorithm's list past its bound (`Checked::append`),
+    /// or a text, a byte string or a list past the bound of the place it is
+    /// written to (`Checked::held`, `Checked::heldList`). This backend's byte
+    /// and text buffers grow past their capacity (SCE_FORGE.md §4.12), so a
+    /// buffer append never reports one; the failure has one name everywhere.
     CapacityExceeded,
     /// A `<sce:require>` precondition that does not hold: an input outside
     /// the algorithm's domain.
@@ -213,10 +213,10 @@ template <typename B, typename V> B held(AlgorithmFailure &f, const V &value) {
 /// The list `value`, an algorithm's or an adapter's answer, held in the
 /// `OwnedList<T, Max>` of the variable it is written to, or the empty list with
 /// a capacity failure recorded in `f` where it holds more than `Max` elements
-/// (`held`): an algorithm's list may hold more than the bound it declared on a
-/// backend whose lists grow, and the machine holds the same list wherever it
-/// runs. The element type is the list's own, so the place's type is named by
-/// its bound alone.
+/// (`held`): a list an algorithm returns is held to the bound the algorithm
+/// declared, which need not be the variable's, and the machine holds the same
+/// list wherever it runs. The element type is the list's own, so the place's
+/// type is named by its bound alone.
 template <std::size_t Max, typename T> OwnedList<T, Max> heldList(AlgorithmFailure &f, std::vector<T> value) {
     auto made = OwnedList<T, Max>::make(std::move(value));
     if (!made.has_value()) {
@@ -224,6 +224,25 @@ template <std::size_t Max, typename T> OwnedList<T, Max> heldList(AlgorithmFailu
         return OwnedList<T, Max>{};
     }
     return std::move(*made);
+}
+
+/// The append of a `may-fail` algorithm to one of its lists, of at most
+/// `capacity` elements (SCE_FORGE.md §4.12): `value` appended where the list
+/// holds fewer, and a capacity failure recorded in `f`, with nothing appended,
+/// where it holds `capacity` already. The list's bound is part of its type,
+/// so the append fails here where a bounded backend's would, though a vector
+/// could grow. Nothing is appended past a failure already recorded: the
+/// element is computed before it is handed here, so an element that failed is
+/// the failure the statement around it returns.
+template <typename T> void append(AlgorithmFailure &f, std::vector<T> &list, std::size_t capacity, T value) {
+    if (f.failed()) {
+        return;
+    }
+    if (list.size() >= capacity) {
+        f.fail(AlgorithmError::CapacityExceeded);
+        return;
+    }
+    list.push_back(std::move(value));
 }
 
 template <typename T> constexpr T add(AlgorithmFailure &f, T a, T b) noexcept {
