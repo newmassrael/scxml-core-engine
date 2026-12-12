@@ -400,7 +400,7 @@ static inline bool sce_saved_link_entry_read(sce_jv_t v, const char *what, sce_l
                                              sce_saved_error_t *err) {
     sce_jv_t generation;
     sce_jv_t open;
-    char field[SCE_SAVED_WHAT_LEN];
+    char field[SCE_SAVED_AT_LEN];
     uint64_t read = 0u;
     if (sce_jv_kind(v) != SCE_JSON_OBJECT || !sce_jv_get(v, "generation", &generation) ||
         sce_jv_kind(generation) != SCE_JSON_STRING) {
