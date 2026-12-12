@@ -2212,7 +2212,7 @@
           "invariant": "MarksHeld",
           "against": "no mark for the send the document keeps pending",
           "promise": "kept",
-          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+          "why": "the promise owes a send its coming due by a mark Marks names, so the timeout's, not named, it owes none, and the interpreter still ends the session"
         },
         {
           "config": "W3CTest388Timed_live_without_fairness.cfg",
@@ -2271,7 +2271,7 @@
           "invariant": "MarksHeld",
           "against": "no mark for the send the document keeps pending",
           "promise": "kept",
-          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+          "why": "the promise owes a send its coming due by a mark Marks names, so the timeout's, not named, it owes none, and the interpreter still ends the session"
         },
         {
           "config": "W3CTest570Timed_live_without_fairness.cfg",
@@ -2330,7 +2330,7 @@
           "invariant": "MarksHeld",
           "against": "no mark for the send the document keeps pending",
           "promise": "kept",
-          "why": "the promise owes a send its coming due by a mark Marks names, so with none named it owes none, and the interpreter still ends the session"
+          "why": "the promise owes a send its coming due by a mark Marks names, so the timeout's, not named, it owes none, and the interpreter still ends the session"
         },
         {
           "config": "W3CTest403cTimed_live_without_fairness.cfg",
