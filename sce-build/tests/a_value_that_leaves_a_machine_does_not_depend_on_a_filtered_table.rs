@@ -411,6 +411,7 @@ fn a_filtered_table_bound_as_a_public_one_is_refused() {
         "public binding",
         &doc,
         "the variable 'projects', bound to the table 'projects' the view 'Titles' declares public",
-        "'projects' is the filtered table itself",
+        "'projects' -> the variable 'projects', bound to the table 'projects' the view 'Titles' \
+         declares public (explicit: every viewer is shown its rows)",
     );
 }

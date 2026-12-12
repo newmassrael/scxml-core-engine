@@ -12,7 +12,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
   <sce:signature>
-    <sce:param name="projects" type="map&lt;uint8, record:Project&gt;"/>
+    <sce:param name="projects" type="map&lt;uint8, record:Project&gt;[desk_projects=2]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
