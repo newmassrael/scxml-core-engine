@@ -31,6 +31,10 @@
    dimension is of the input (`within`), and writes its `pad` elsewhere;
    CONCAT reads the input whose coordinates along the axis hold the
    element's. #}
+{# CONCAT's pieces are a macro, so that the line that writes it ends in an
+   expression: a line that ends in a block tag gives its newline to
+   `trim_blocks`, and the next statement runs onto it. #}
+{% macro pieces(c) %}{% for p in c.pieces %}{% if p.below is not none %}if ({{ part(c.along) }} < {{ p.below }}) {{ at(p.input) }} else {% else %}{{ at(p.input) }}{% endif %}{% endfor %}{% endmacro %}
 {% macro wide(r) %}{{ at(r) }}.toLong(){% endmacro %}
 {% macro pick_at(c, i) %}{% if c.one is not none %}{{ long(c.one) }}{% else %}kotlin.longArrayOf({% for v in c.each %}{{ long(v) }}{% if not loop.last %}, {% endif %}{% endfor %})[{{ i }}]{% endif %}{% endmacro %}
 {% macro pick(c) %}{{ pick_at(c, "sce_channel") }}{% endmacro %}
@@ -47,6 +51,10 @@
 {% macro low(a, q) %}{% if a.lift %}maxOf({{ q }}, 1) - 1{% else %}{{ q }} - 1{% endif %}{% endmacro %}
 {% macro high(a, v) %}{% if a.cap is not none %}minOf({{ v }}, {{ a.cap }}){% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro sample_at(a) %}{% if a.start %}{{ part(a.start) }}{% if a.add %} + {{ a.add }}{% endif %}{% else %}{{ a.add }}{% endif %}{% endmacro %}
+{# A sample's quotient by its unit is a macro, so that the line that writes it ends in an
+   expression: a line that ends in a block tag gives its newline to
+   `trim_blocks`, and the next statement runs onto it. #}
+{% macro quotient(a) %}sce_{{ a.name }}s{% if a.unit != 1 %} / {{ a.unit }}{% endif %}{% endmacro %}
 {% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
 {# An elementwise step (docs/adr/0177, step 7): its arguments read as
    `sce_a`, `sce_b` and `sce_c`, an integer one widened to a `Long`, in
@@ -227,7 +235,7 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
 {% elif c.kind == "pad" %}
         {{ s.ident }}[sce_o] = if ({{ within(c.within) }}) {{ at(c.input) }} else {{ element(s.held, c.pad) }}
 {% elif c.kind == "concat" %}
-        {{ s.ident }}[sce_o] = {% for p in c.pieces %}{% if p.below is not none %}if ({{ part(c.along) }} < {{ p.below }}) {{ at(p.input) }} else {% else %}{{ at(p.input) }}{% endif %}{% endfor %}
+        {{ s.ident }}[sce_o] = {{ pieces(c) }}
 {% elif c.kind == "gather" %}
         val sce_k = {{ at(c.index) }}
         {{ s.ident }}[sce_o] = {{ at(c.input) }}
@@ -317,7 +325,7 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
 {% set widen = ".toInt()" if z.read.kind == "nearest" or z.read.accumulator == "i32" else ".toLong()" %}
 {% for a in [z.rows, z.columns] %}
         val sce_{{ a.name }}s = {{ sample_at(a) }}
-        val sce_{{ a.name }}q = sce_{{ a.name }}s{% if a.unit != 1 %} / {{ a.unit }}{% endif %}
+        val sce_{{ a.name }}q = {{ quotient(a) }}
 {% if z.read.kind == "nearest" %}
 {% if a.cap is not none %}
         val sce_{{ a.name }}l = {{ low(a, "sce_" ~ a.name ~ "q") }}

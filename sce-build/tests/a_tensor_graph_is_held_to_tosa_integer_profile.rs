@@ -1095,6 +1095,80 @@ fn no_lane_writes_a_table_of_types_into_a_graph() {
     }
 }
 
+/// Each statement a lane writes for a graph ends its own line. The templates
+/// are rendered with `trim_blocks`, which takes the newline after a block tag:
+/// a line of code that ends in one loses its newline, and the next statement
+/// runs onto it after its indentation, which Go, Kotlin, Python and Swift
+/// refuse. So no line a lane writes for a graph of the numerical harness holds
+/// two blanks or a tab after its indentation, a comment aside. Red if a lane
+/// writes RESIZE's quotient, or CONCAT's pieces, with a block tag at the end
+/// of the line.
+#[test]
+fn each_statement_of_a_graph_ends_its_own_line() {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let mut runs = Vec::new();
+    for graph in [
+        MLP,
+        ELEMENTWISE,
+        REDUCE_CAST,
+        TABLE,
+        LAYOUT,
+        SHAPE,
+        GATHER,
+        POOL,
+        CONV,
+        RESIZE,
+    ] {
+        let path = resource_dir().join(format!("{graph}.scxml"));
+        for language in codegen_matrix::TENSOR_GRAPH_BACKENDS.iter().copied() {
+            let output = sce_build::compile_forge_file(&path, language, &[], &options)
+                .unwrap_or_else(|e| panic!("{language:?} does not write {graph}: {e}"));
+            for (name, code) in &output.files {
+                for (at, line) in code.lines().enumerate() {
+                    if runs_on(line) {
+                        runs.push(format!(
+                            "{language:?} {graph} ({name:?}) {}: {line}",
+                            at + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        runs.is_empty(),
+        "{} lines run a statement onto the one before:\n{}",
+        runs.len(),
+        runs.join("\n")
+    );
+}
+
+/// Whether `line` holds code, two blanks or a tab, and more code: the shape of
+/// a statement run onto the one before it. Its indentation, the blanks that end
+/// it, a line that is a comment and the blanks before a comment that ends a
+/// line, as `}  // namespace` ends a C++ header, are no such run.
+fn runs_on(line: &str) -> bool {
+    let code = line.trim();
+    let opens = |text: &str, openers: &[&str]| openers.iter().any(|o| text.starts_with(o));
+    if opens(code, &["//", "/*", "*", "#"]) {
+        return false;
+    }
+    let mut rest = code;
+    while let Some(at) = rest.find([' ', '\t']) {
+        let blanks = &rest[at..];
+        let next = blanks.trim_start();
+        let run = blanks.len() - next.len() > 1 || blanks.starts_with('\t');
+        if run && !opens(next, &["//", "/*", "#"]) {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
 /// A graph whose inputs take every value of their types is one function of
 /// arrays that cannot fail, and needs no runtime.
 #[test]
