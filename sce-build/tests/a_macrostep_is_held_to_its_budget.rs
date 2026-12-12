@@ -531,7 +531,8 @@ fn a_variable_is_read_at_the_type_it_declares() {
 }
 
 /// The machine `text`, written beside the algorithm `pairs_budgeted`, which it
-/// imports as `Pairs`: its model and the cost of a macrostep of it.
+/// imports as `Pairs` where it calls it: its model and the cost of a macrostep
+/// of it.
 fn beside_pairs(text: &str) -> (sce_build::model::SCXMLModel, MacrostepCost) {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::copy(
@@ -551,13 +552,20 @@ fn beside_pairs(text: &str) -> (sce_build::model::SCXMLModel, MacrostepCost) {
 /// A machine `name` under the budget `budget` declares (none where empty),
 /// which keeps `frame`, `bytes` bytes long, and `repeated`, whose transition
 /// on the external event `go` runs `go` and whose transition on the internal
-/// event `tick` runs `tick`.
+/// event `tick` runs `tick`. It imports `pairs_budgeted` as `Pairs` where
+/// `go` or `tick` calls it, and not otherwise: a document that imports an
+/// algorithm it never calls is refused where it is read.
 fn ticking(name: &str, budget: &str, bytes: u32, go: &str, tick: &str) -> String {
+    let import = if go.contains("Pairs(") || tick.contains("Pairs(") {
+        r#"  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>"#
+    } else {
+        ""
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="a" datamodel="sce-static" name="{name}">
-  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+{import}
 {budget}
   <datamodel>
     <data id="frame" sce:type="bytes[{bytes}]" expr="''"/>
