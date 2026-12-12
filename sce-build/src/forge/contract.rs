@@ -163,7 +163,6 @@ pub(crate) fn fields_in(
 
 /// Whether the world field at `path` is one of the paths `named` holds, or
 /// below one: whether a frame lists it (`SeamFrame::world`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn path_named(named: &BTreeSet<String>, path: &str) -> bool {
     let mut prefix = path;
     loop {

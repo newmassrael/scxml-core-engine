@@ -33,9 +33,11 @@
 //! - [`cbmc`]: the one runner of CBMC on a C11 body and its harness, and the
 //!   reading of what it prints into Kani's reading of a harness
 //!   (docs/adr/0170, the amendment of order step 4).
-//! - [`seams`]: the judge of a seams manifest, every implementation of a seam
-//!   read against the completeness condition and proved by its generated
-//!   harness: `sce-codegen formal seams` (docs/adr/0170, D5 and D6).
+//! - `seams` (a native build's, as are `seam_rule`, `seam_verus` and
+//!   `seam_rule_c11`): the judge of a seams manifest, every implementation
+//!   of a seam read against the completeness condition and proved by its
+//!   generated harness: `sce-codegen formal seams` (docs/adr/0170, D5 and
+//!   D6).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
 //! - [`document_model`]: the model of one document over Appendix D, which
@@ -43,12 +45,12 @@
 //! - [`seam_model`]: the contract module of a seam, its promise as a TLA+
 //!   module whose reachable states TLC writes as a harness's table
 //!   (docs/adr/0170, D4).
-//! - [`seam_rule`]: the completeness condition of a seam's Rust body, read
+//! - `seam_rule`: the completeness condition of a seam's Rust body, read
 //!   of the crate as the toolchain expands it (docs/adr/0170, D5).
-//! - [`seam_verus`]: the Verus half of that judge, the body of a pure seam
+//! - `seam_verus`: the Verus half of that judge, the body of a pure seam
 //!   verified against the specification written of its contracts
 //!   (docs/adr/0170, D4, and the amendment in order step 7).
-//! - [`seam_rule_c11`]: the completeness condition of a seam's C11 body, read
+//! - `seam_rule_c11`: the completeness condition of a seam's C11 body, read
 //!   of the goto program CBMC checks (docs/adr/0170, D5, and the amendment of
 //!   order step 4).
 //! - [`document_jani`]: the same document's second encoding, a JANI model
@@ -128,14 +130,20 @@
 //!   statechart of a set of documents costs at most, its term and its value
 //!   at the build's limits beside its budgets: `sce-codegen formal costs`
 //!   (ADR 0169, D2 item 5).
-//! - [`allowlist`]: what a downstream repository may hold beside its
-//!   documents, generated, a seam's body or exempted with its reason, judged
-//!   at the revision of SCE it pins: `sce-codegen formal allowlist`
-//!   (ADR 0169, D13 and D14).
+//! - `allowlist` (a native build's): what a downstream repository may hold
+//!   beside its documents, generated, a seam's body or exempted with its
+//!   reason, judged at the revision of SCE it pins: `sce-codegen formal
+//!   allowlist` (ADR 0169, D13 and D14).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
 mod algorithm_terms;
+// The judges of a seam's implementations and of a downstream allowlist read
+// what only a native build writes and holds: a seam's harnesses and its
+// readers (`crate::forge::generator`'s seam modules) and the action cache
+// (`crate::action`). Every other module compiles on every target, the
+// model of a document among them, which the generators of every lane ask.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod allowlist;
 pub mod apalache;
 #[cfg(feature = "cli")]
@@ -180,9 +188,13 @@ pub mod replay;
 pub mod requires;
 pub mod schedules;
 pub mod seam_model;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod seam_rule;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod seam_rule_c11;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod seam_verus;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod seams;
 pub mod self_composed;
 pub mod shards;

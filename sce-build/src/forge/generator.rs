@@ -54,7 +54,8 @@ mod rust_test_template;
 mod rust_view;
 // A seam's harnesses, Kani's and CBMC's, a pure seam's Verus specification and
 // the names their readers read a body by are written only for the native
-// `formal` reader (`sce_build::formal`), which no wasm build holds.
+// judges of a seam (`sce_build::formal::seams` and the readers it runs),
+// which no wasm build holds.
 mod seam_contract;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_harness;

@@ -666,13 +666,6 @@ pub(crate) struct Below {
     /// The seam below, and the seams below it.
     pub(crate) seam: ReadSeam,
     /// The enumerations the seam below imports, by its aliases.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "read by the seam harness and the formal model, which wasm32 does not build"
-        )
-    )]
     pub(crate) enums: BTreeMap<String, Enumeration>,
     /// Each enumeration a field of the seam below is of, by its alias there,
     /// and the alias the seam at the top of the tree imports the same

@@ -29,12 +29,12 @@
 //! Its first discharger is TLAPS ([`super::tlaps`]): a module of a theorem's
 //! proof, keyed by its text, the texts of every module it reads, the pinned
 //! release of tlapm, the options that change what it proves and the reader of
-//! its output. Its second is Kani ([`super::seams`]): an implementation of a
+//! its output. Its second is Kani (`super::seams`): an implementation of a
 //! seam whose every harness held, keyed by the seam and the documents it
 //! imports, the generated harness, every tracked file of the packages its
 //! crate is built from, the lock file, the pinned release and the versions of
 //! the rule and of the reader of Kani's output (docs/adr/0170, the amendment of
-//! order step 3, item 10). Its third is Verus ([`super::seam_verus`]): the
+//! order step 3, item 10). Its third is Verus (`super::seam_verus`): the
 //! specification of an implementation of a pure seam that verified, keyed by
 //! the seam and the documents it imports, the specification with the body's
 //! blocks written in, the pinned release and the version of the reader of
