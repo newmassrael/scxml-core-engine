@@ -12488,7 +12488,6 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
         ValidationError::ObligationCostOverBudget {
             subject,
             what,
-            value,
             by_deployment,
             ..
         } => DiagnosticPayload {
@@ -12503,8 +12502,11 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 Stage::Validation
             },
             expected: None,
-            // The term's value at the build's limits.
-            actual: Some(value.clone()),
+            // The term's value at the build's limits is one SCE computed, which
+            // the document does not hold, so no `actual` names it
+            // (SCE_ERROR_CONTRACT.md, 2.1): the message gives it, and
+            // `formal costs` lists it.
+            actual: None,
             // Two repairs are right — less work, or a declared budget — and
             // the record names neither.
             fix: None,
@@ -22982,7 +22984,7 @@ mod tests {
                     by_deployment: false,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:f5c9985a261347de","code":"obligation/cost-over-budget","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'pairs': the cost of a call is at most `7*|known|^2 + 3*|known| + 6` ticks, `|known|` = 4096 at this build's limits, 117452806 in all, past the default budget of an algorithm call, 2^24 = 16777216 — make the work it does smaller, or declare the budget it needs in its signature, <sce:budget ticks=\"N\"/> (docs/adr/0169, D2)","actual":"117452806"}"#,
+                r#"{"v":1,"id":"fnv1a:f5c9985a261347de","code":"obligation/cost-over-budget","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'pairs': the cost of a call is at most `7*|known|^2 + 3*|known| + 6` ticks, `|known|` = 4096 at this build's limits, 117452806 in all, past the default budget of an algorithm call, 2^24 = 16777216 — make the work it does smaller, or declare the budget it needs in its signature, <sce:budget ticks=\"N\"/> (docs/adr/0169, D2)"}"#,
             ),
             // A deployment's budget of a reaction is judged where the
             // deployment is read, at `generate` (docs/adr/0169, D2 item 5).
@@ -23002,7 +23004,7 @@ mod tests {
                     by_deployment: true,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `90` ticks, 90 in all (one microstep, at most 90), past the reaction budget its deployment declares, 10 — make the microstep that starts a macrostep, or each one after it, cost less, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)","actual":"90"}"#,
+                r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `90` ticks, 90 in all (one microstep, at most 90), past the reaction budget its deployment declares, 10 — make the microstep that starts a macrostep, or each one after it, cost less, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)"}"#,
             ),
             // ── An exemption, its reason and what it waives (docs/adr/0169, D4) ─
             (
