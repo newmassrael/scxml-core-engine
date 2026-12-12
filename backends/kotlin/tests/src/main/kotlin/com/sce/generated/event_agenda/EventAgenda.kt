@@ -133,7 +133,7 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                     var pcmp: Long = if (ptm > 2) ptm - 3 else ptm + 9
                     var pcdoy: Long = (153 * pcmp + 2) / 5
                     ps = com.sce.forge.runtime.SceChecked.sub(com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.sub(com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.mul(pcera, 146097), com.sce.forge.runtime.SceChecked.mul(pcyoe, 365)), pcyoe / 4), pcyoe / 100), pcdoy), 719468)
-                    plen = if (freq == 4L) if (pleap) 366 else 365 else if (ptm == 2L) if (pleap) 29 else 28 else if (ptm == 4L || ptm == 6L || ptm == 9L || ptm == 11L) 30 else 31
+                    plen = if (freq == 4L) if (pleap) 366L else 365L else if (ptm == 2L) if (pleap) 29L else 28L else if (ptm == 4L || ptm == 6L || ptm == 9L || ptm == 11L) 30L else 31L
                 }
                 if (ps >= endDay || until > 0 && com.sce.forge.runtime.SceChecked.mul(ps, day) > until) {
                     going = false
@@ -170,7 +170,7 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                                             var mark: UByte = com.sce.forge.runtime.SceChecked.narrowToUByte(s.flag)
                                             if (dd >= 0 && dd < 65472) {
                                                 var lo: Long = 0
-                                                var hi: Long = leftDays.size
+                                                var hi: Long = leftDays.size.toLong()
                                                 while (lo < hi) {
                                                     var mid: Long = com.sce.forge.runtime.SceChecked.add(lo, hi) / 2
                                                     if (leftDays.getLong(com.sce.forge.runtime.SceChecked.index(mid.toLong(), leftDays.size)) < dd) {
@@ -179,7 +179,7 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                                                         hi = mid
                                                     }
                                                 }
-                                                if (lo < leftDays.size) {
+                                                if (lo < leftDays.size.toLong()) {
                                                     if (leftDays.getLong(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftDays.size)) == dd) {
                                                         excluded = leftOut.getBoolean(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftOut.size))
                                                         if (leftTwice.getBoolean(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftTwice.size))) {

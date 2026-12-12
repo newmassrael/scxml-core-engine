@@ -841,7 +841,7 @@ func (p *StaticInvokeStringPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 				var seed StaticInvokeStringSceSynthInvokeFitsInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.Bounded(&sceFailure, "wxyz", 4)
+					var sceValue string = scealgorithm.Bounded(&sceFailure, "wxyz", 4)
 					if !sceFailure.Failed() {
 						seed.VTitle = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -938,7 +938,7 @@ func (p *StaticInvokeStringPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 				var seed StaticInvokeStringSceSynthInvokeOverInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.Bounded(&sceFailure, p.vLengthy, 4)
+					var sceValue string = scealgorithm.Bounded(&sceFailure, p.vLengthy, 4)
 					if !sceFailure.Failed() {
 						seed.VTitle = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1035,7 +1035,7 @@ func (p *StaticInvokeStringPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 				var seed StaticInvokeStringSceSynthInvokeWideInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.Bounded(&sceFailure, "é€", 4)
+					var sceValue string = scealgorithm.Bounded(&sceFailure, "é€", 4)
 					if !sceFailure.Failed() {
 						seed.VTitle = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the

@@ -268,7 +268,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "errors", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -277,7 +277,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "after", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'after' with expr
             try {
-                engine.setVariable(sid, "after", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "after", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='after'> expr failed to evaluate")
             }
@@ -286,7 +286,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "bad", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'bad' with expr
             try {
-                engine.setVariable(sid, "bad", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "bad", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='bad'> expr failed to evaluate")
             }
@@ -295,7 +295,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "bSeen", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'bSeen' with expr
             try {
-                engine.setVariable(sid, "bSeen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "bSeen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='bSeen'> expr failed to evaluate")
             }
@@ -304,7 +304,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "aAfterB", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'aAfterB' with expr
             try {
-                engine.setVariable(sid, "aAfterB", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(-1)", "-1")))
+                engine.setVariable(sid, "aAfterB", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("-1")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='aAfterB'> expr failed to evaluate")
             }
@@ -313,7 +313,7 @@ class ADelayIsACss2TimeStateMachine(
         if (!declareHandedValue(engine, sid, "bare", ADelayIsACss2TimeEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'bare' with expr
             try {
-                engine.setVariable(sid, "bare", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("5", "5")))
+                engine.setVariable(sid, "bare", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("5")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='bare'> expr failed to evaluate")
             }
@@ -570,7 +570,7 @@ class ADelayIsACss2TimeStateMachine(
             // that is not the CSS2 time the clause names (ARCHITECTURE.md,
             // "Durations"): the message is not scheduled under some default wait.
             val sendDelayText = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("bare", "bare")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("bare")))
             } catch (_: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_1")
                 return@send true
@@ -590,7 +590,7 @@ class ADelayIsACss2TimeStateMachine(
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("after", "after"), com.sce.runtime.ScriptSource.lua("_scxml_add(after, 1)", "after + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("after"), com.sce.runtime.ScriptSource.ecmascript("after + 1"))) {
                 return@run
             }
                 }
@@ -606,7 +606,7 @@ class ADelayIsACss2TimeStateMachine(
             // that is not the CSS2 time the clause names (ARCHITECTURE.md,
             // "Durations"): the message is not scheduled under some default wait.
             val sendDelayText = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("\"0.57s\"", "'0.57s'")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("'0.57s'")))
             } catch (_: Exception) {
                 raisePlatformError(ADelayIsACss2TimeEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_2")
                 return@send true
@@ -689,7 +689,7 @@ class ADelayIsACss2TimeStateMachine(
                 // SCE-MAP: a_delay_is_a_css2_time.scxml:53 :: s0 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -698,7 +698,7 @@ class ADelayIsACss2TimeStateMachine(
                 // SCE-MAP: a_delay_is_a_css2_time.scxml:56 :: s0 :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("bad", "bad"), com.sce.runtime.ScriptSource.lua("_scxml_add(bad, 1)", "bad + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("bad"), com.sce.runtime.ScriptSource.ecmascript("bad + 1"))) {
                 return
             }
     }
@@ -707,7 +707,7 @@ class ADelayIsACss2TimeStateMachine(
                 // SCE-MAP: a_delay_is_a_css2_time.scxml:59 :: s0 :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("bSeen", "bSeen"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("bSeen"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }
@@ -716,7 +716,7 @@ class ADelayIsACss2TimeStateMachine(
                 // SCE-MAP: a_delay_is_a_css2_time.scxml:62 :: s0 :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("aAfterB", "aAfterB"), com.sce.runtime.ScriptSource.lua("bSeen", "bSeen"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("aAfterB"), com.sce.runtime.ScriptSource.ecmascript("bSeen"))) {
                 return
             }
     }

@@ -192,7 +192,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistStateMachine(
         if (!declareHandedValue(engine, sid, "token", InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'token' with expr
             try {
-                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='token'> expr failed to evaluate")
             }
@@ -391,7 +391,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistStateMachine(
 
     // report's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfReport(state: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistState, event: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistEvent?): EnabledTransition<InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvNamelistState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(token == \"parent\")", "token === 'parent'")) -> TransitionsPart0.transitionReportAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("token === 'parent'")) -> TransitionsPart0.transitionReportAt0
         event == null -> TransitionsPart0.transitionReportAt1
         else -> null
     }

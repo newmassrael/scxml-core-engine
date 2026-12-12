@@ -38,7 +38,7 @@ fun dedupAdmit(window: List<EnvelopeIdPayload>, id: EnvelopeIdPayload, capacity:
             }
         }
         val out = ArrayList<EnvelopeIdPayload>(256)
-        var skip: UInt = (if (held || window.size.toUInt() < capacity) 0 else 1).toUInt()
+        var skip: UInt = if (held || window.size.toUInt() < capacity) 0u else 1u
         var i: UInt = 0.toUInt()
         for (kept in window) {
             if (i >= skip) {

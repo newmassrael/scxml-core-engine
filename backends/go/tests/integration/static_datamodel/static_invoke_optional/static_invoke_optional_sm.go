@@ -1171,11 +1171,11 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticInvokeOptionalSceSynthInvokeGivenInvokeParams
 				{
-					sceValue := p.vSize
+					var sceValue optional.Of[int32] = p.vSize
 					seed.VSize = sceValue				}
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := optional.Map(p.vLabel, func(scePresent string) string { return scealgorithm.Bounded(&sceFailure, scePresent, 8) })
+					var sceValue optional.Of[string] = optional.Map(p.vLabel, func(scePresent string) string { return scealgorithm.Bounded(&sceFailure, scePresent, 8) })
 					if !sceFailure.Failed() {
 						seed.VLabel = sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1271,11 +1271,11 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticInvokeOptionalSceSynthInvokeLiftedInvokeParams
 				{
-					sceValue := optional.Some[int32](5)
+					var sceValue optional.Of[int32] = optional.Some[int32](5)
 					seed.VSize = sceValue				}
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := optional.Some[string](scealgorithm.Bounded(&sceFailure, "xy", 8))
+					var sceValue optional.Of[string] = optional.Some[string](scealgorithm.Bounded(&sceFailure, "xy", 8))
 					if !sceFailure.Failed() {
 						seed.VLabel = sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1371,10 +1371,10 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticInvokeOptionalSceSynthInvokeAbsentInvokeParams
 				{
-					sceValue := p.vNosize
+					var sceValue optional.Of[int32] = p.vNosize
 					seed.VSize = sceValue				}
 				{
-					sceValue := optional.None[string]()
+					var sceValue optional.Of[string] = optional.None[string]()
 					seed.VLabel = sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1464,7 +1464,7 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticInvokeOptionalSceSynthInvokeReplacedInvokeParams
 				{
-					sceValue := optional.Some[int32](optional.Otherwise(p.vSize, func() int32 { return 0 }))
+					var sceValue optional.Of[int32] = optional.Some[int32](optional.Otherwise(p.vSize, func() int32 { return 0 }))
 					seed.VSize = sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1555,7 +1555,7 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 				var seed StaticInvokeOptionalSceSynthInvokeOverInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := optional.Some[string](scealgorithm.Bounded(&sceFailure, p.vLengthy, 4))
+					var sceValue optional.Of[string] = optional.Some[string](scealgorithm.Bounded(&sceFailure, p.vLengthy, 4))
 					if !sceFailure.Failed() {
 						seed.VLabel = sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1652,7 +1652,7 @@ func (p *StaticInvokeOptionalPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 				var seed StaticInvokeOptionalSceSynthInvokeFitsInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := optional.Some[string](scealgorithm.Bounded(&sceFailure, "wxyz", 4))
+					var sceValue optional.Of[string] = optional.Some[string](scealgorithm.Bounded(&sceFailure, "wxyz", 4))
 					if !sceFailure.Failed() {
 						seed.VLabel = sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the

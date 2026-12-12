@@ -216,7 +216,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowStateMachine(
         if (!declareHandedValue(engine, sid, "seen", InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'seen' with expr
             try {
-                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='seen'> expr failed to evaluate")
             }
@@ -225,7 +225,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowStateMachine(
         if (!declareHandedValue(engine, sid, "token", InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'token' with expr
             try {
-                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"child\"", "'child'")))
+                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'child'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='token'> expr failed to evaluate")
             }
@@ -424,8 +424,8 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowStateMachine(
 
     // report's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfReport(state: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowState, event: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowEvent?): EnabledTransition<InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvShadowState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(seen == \"parent\")", "seen === 'parent'")) -> TransitionsPart0.transitionReportAt0
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(seen == \"child\")", "seen === 'child'")) -> TransitionsPart0.transitionReportAt1
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("seen === 'parent'")) -> TransitionsPart0.transitionReportAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("seen === 'child'")) -> TransitionsPart0.transitionReportAt1
         event == null -> TransitionsPart0.transitionReportAt2
         else -> null
     }

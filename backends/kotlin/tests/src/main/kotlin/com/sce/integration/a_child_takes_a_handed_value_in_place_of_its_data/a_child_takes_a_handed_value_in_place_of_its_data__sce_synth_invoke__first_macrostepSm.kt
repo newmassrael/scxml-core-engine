@@ -185,7 +185,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepStateMa
         if (!declareHandedValue(engine, sid, "handed", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'handed' with expr
             try {
-                engine.setVariable(sid, "handed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own first\"", "'own first'")))
+                engine.setVariable(sid, "handed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own first'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='handed'> expr failed to evaluate")
             }
@@ -384,7 +384,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepStateMa
 
     // look's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfLook(state: AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepState, event: AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepEvent?): EnabledTransition<AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeFirstMacrostepState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(handed == \"handed first\")", "handed === 'handed first'")) -> TransitionsPart0.transitionLookAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("handed === 'handed first'")) -> TransitionsPart0.transitionLookAt0
         event == null -> TransitionsPart0.transitionLookAt1
         else -> null
     }

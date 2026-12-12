@@ -228,7 +228,7 @@ class LateDataBindsOnFirstEntryStateMachine(
         if (!declareHandedValue(engine, sid, "entries", LateDataBindsOnFirstEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entries' with expr
             try {
-                engine.setVariable(sid, "entries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(LateDataBindsOnFirstEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entries'> expr failed to evaluate")
             }
@@ -237,7 +237,7 @@ class LateDataBindsOnFirstEntryStateMachine(
         if (!declareHandedValue(engine, sid, "seen", LateDataBindsOnFirstEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'seen' with expr
             try {
-                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(LateDataBindsOnFirstEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='seen'> expr failed to evaluate")
             }
@@ -246,7 +246,7 @@ class LateDataBindsOnFirstEntryStateMachine(
         if (!declareHandedValue(engine, sid, "contentSeen", LateDataBindsOnFirstEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'contentSeen' with expr
             try {
-                engine.setVariable(sid, "contentSeen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "contentSeen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(LateDataBindsOnFirstEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='contentSeen'> expr failed to evaluate")
             }
@@ -486,7 +486,7 @@ class LateDataBindsOnFirstEntryStateMachine(
                     val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                     val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                     try {
-                        val v = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("1", "1"))
+                        val v = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("1"))
                         engine.setVariable(sid, "v", v)
                     } catch (e: Exception) {
                         raisePlatformError(LateDataBindsOnFirstEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='v'> expr failed to evaluate")
@@ -502,17 +502,17 @@ class LateDataBindsOnFirstEntryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entries", "entries"), com.sce.runtime.ScriptSource.lua("_scxml_add(entries, 1)", "entries + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entries"), com.sce.runtime.ScriptSource.ecmascript("entries + 1"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("seen", "seen"), com.sce.runtime.ScriptSource.lua("_scxml_add((seen * 10), v)", "seen * 10 + v"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("seen"), com.sce.runtime.ScriptSource.ecmascript("seen * 10 + v"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("contentSeen", "contentSeen"), com.sce.runtime.ScriptSource.lua("c", "c"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("contentSeen"), com.sce.runtime.ScriptSource.ecmascript("c"))) {
                 return@run
             }
                 }
@@ -565,7 +565,7 @@ class LateDataBindsOnFirstEntryStateMachine(
                 // SCE-MAP: late_data_binds_on_first_entry.scxml:50 :: s :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("v", "v"), com.sce.runtime.ScriptSource.lua("5", "5"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("v"), com.sce.runtime.ScriptSource.ecmascript("5"))) {
                 return
             }
     }

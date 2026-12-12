@@ -996,10 +996,12 @@ impl<'a> CodecChainHasTaggedView<'a> {
         cursor.read_frame(Self::read)
     }
 
-    /// [`Self::decode`] into a destination the caller owns. On `Err`, `_out`
-    /// holds what the reads made of the frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read(cursor))
+        cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
     /// Read the frame through `cursor`, the frame's reader, as a view built
@@ -1079,16 +1081,84 @@ impl<'a> CodecChainHasTaggedView<'a> {
 
     }
 
-    /// [`Self::decode_into`] with each chain entry shown to `hook`
-    /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
-    /// hook's among them.
-    pub fn decode_with<H: CodecChainHasTaggedHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
+    /// [`Self::read_into_with`] with `()` for the hook, which is shown
+    /// nothing.
+    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self) {
+        Self::read_into_with(cursor, _out, &mut ());
     }
 
-    /// [`Self::read`] into a destination the caller owns.
-    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self) {
-        *_out = Self::read(cursor);
+    /// [`Self::read_with`] into `_out`, the place the caller names
+    /// (docs/adr/0227): each field is written there once and each body the
+    /// view holds, an arm of its variant or an embedded body, is read where it
+    /// stands in `_out`, in place where `_out` holds that arm or a present
+    /// body already, as a destination read into frame after frame does, and
+    /// otherwise read as a value and moved in once. No default is written
+    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+    pub fn read_into_with<H: CodecChainHasTaggedHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, _hook: &mut H) {
+        // Streaming decode (SSOT selection: `needs_streaming`).
+        // The positional `raw[byte_off]` path is valid only when every
+        // field's absolute offset is fixed at codegen time; this branch
+        // handles every codec where it is not — present-if-gated fields
+        // (runtime presence), VLE / repeat / TLV-chain / embed fields
+        // (runtime width), string fields (UTF-8 decode), and a fixed field
+        // after a variable-length payload (offset depends on the payload
+        // length). Each field reads its own bytes from the reader and
+        // consumes exactly what it read. Per-field `is_repeat` /
+        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
+        // every other field flows through `present_if_decode_stmt`, whose
+        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
+        let header = {
+            let raw = cursor.take_array::<1>();
+            raw[0]
+        };
+        #[allow(clippy::needless_late_init)]
+        let entries: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, 0>, 3, 1>;
+        let mut _notes_entries = ::sce_forge_runtime::codec::ChainNotes::<2>::new();
+        {
+            struct Noted<'n> {
+                notes: &'n mut ::sce_forge_runtime::codec::ChainNotes<2>,
+                first: ::sce_forge_runtime::codec::KeepFirst<'n, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView>,
+            }
+            impl<'n> ::sce_forge_runtime::codec::Judge<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> for Noted<'n> {
+                fn judge(&mut self, _e: &super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView) {
+                    self.notes.note([u64::from(_e.entry_type) == 7u64, u64::from(_e.entry_type) == 9u64]);
+                    ::sce_forge_runtime::codec::Judge::judge(&mut self.first, _e);
+                }
+            }
+            let _rest = cursor.rest();
+            let mut _first = None;
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, Some(&mut Noted { notes: &mut _notes_entries, first: ::sce_forge_runtime::codec::KeepFirst::new(&mut _first) }));
+            entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
+        }
+        let _has_entries_7 = _notes_entries.has(0);
+        let _has_entries_9 = _notes_entries.has(1);
+        let priority = if _has_entries_7 || (header & 0x01u8) != 0 {
+            let raw = cursor.take_array::<1>();
+            Some(raw[0])
+        } else {
+            None
+        };
+        let checksum = if !_has_entries_9 {
+            let raw = cursor.take_array::<2>();
+            Some(((raw[0] as u16) << 8) | raw[1] as u16)
+        } else {
+            None
+        };
+        if cursor.failed() {
+            return;
+        }
+        _out.header = header;
+        _out.entries_has_0x7_has_0x9_header_wide = cursor.settle(match (_has_entries_7, _has_entries_9, (header & 0x01u8) != 0) { (true, true, true) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: _m0, priority: priority.unwrap_or_default() }), (true, true, false) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: _m0, priority: priority.unwrap_or_default() }), (true, false, true) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Wide { entries: _m0, priority: priority.unwrap_or_default(), checksum: checksum.unwrap_or_default() }), (false, true, true) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x9Wide { entries: _m0, priority: priority.unwrap_or_default() }), (true, false, false) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7 { entries: _m0, priority: priority.unwrap_or_default(), checksum: checksum.unwrap_or_default() }), (false, true, false) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x9 { entries: _m0 }), (false, false, true) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Wide { entries: _m0, priority: priority.unwrap_or_default(), checksum: checksum.unwrap_or_default() }), (false, false, false) => ::sce_forge_runtime::codec::Chain::from_scan(entries.into_inner(), &_notes_entries).ok_or(CodecError::PresentIfMismatch).map(|_m0| CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Neither { entries: _m0, checksum: checksum.unwrap_or_default() }), });
+
+    }
+
+    /// [`Self::decode_into`] with each chain entry shown to `hook`
+    /// ([`Self::read_into_with`]), read where `_out` stands
+    /// (docs/adr/0227); the frame's verdict is the first refusal, the hook's
+    /// among them.
+    pub fn decode_with<H: CodecChainHasTaggedHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+        cursor.read_frame(|cursor| Self::read_into_with(cursor, _out, hook))
     }
 
     /// Fill `_out`, the builder form [`CodecChainHasTaggedIn`] a sender fills and

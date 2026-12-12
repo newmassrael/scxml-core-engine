@@ -444,7 +444,7 @@ class EmptyFinalizeUpdatesTheLocationSceSynthInvokeInvAbsentStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "guard", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("9", "9")))
+                putParam(sendPayload, "guard", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("9")))
             } catch (_: Exception) {
                 raisePlatformError(EmptyFinalizeUpdatesTheLocationSceSynthInvokeInvAbsentEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='guard'> could not be read")
                 paramFailed = true

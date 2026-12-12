@@ -348,7 +348,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "v", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'v' with expr
             try {
-                engine.setVariable(sid, "v", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("7", "7")))
+                engine.setVariable(sid, "v", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("7")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='v'> expr failed to evaluate")
             }
@@ -357,7 +357,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "obj", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'obj' with expr
             try {
-                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='obj'> expr failed to evaluate")
             }
@@ -366,7 +366,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "errors", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -375,7 +375,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "started", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'started' with expr
             try {
-                engine.setVariable(sid, "started", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "started", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='started'> expr failed to evaluate")
             }
@@ -384,7 +384,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "fromLocOk", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'fromLocOk' with expr
             try {
-                engine.setVariable(sid, "fromLocOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "fromLocOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='fromLocOk'> expr failed to evaluate")
             }
@@ -393,7 +393,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "emptyLocLeftOut", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'emptyLocLeftOut' with expr
             try {
-                engine.setVariable(sid, "emptyLocLeftOut", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "emptyLocLeftOut", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='emptyLocLeftOut'> expr failed to evaluate")
             }
@@ -402,7 +402,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
         if (!declareHandedValue(engine, sid, "brokenLeftOut", ABadInvokeArgumentIsReportedOnceEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'brokenLeftOut' with expr
             try {
-                engine.setVariable(sid, "brokenLeftOut", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "brokenLeftOut", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='brokenLeftOut'> expr failed to evaluate")
             }
@@ -611,7 +611,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
 
     // s0's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS0(state: ABadInvokeArgumentIsReportedOnceState, event: ABadInvokeArgumentIsReportedOnceEvent?): EnabledTransition<ABadInvokeArgumentIsReportedOnceState, HistoryId>? = when {
-        event is ABadInvokeArgumentIsReportedOnceEvent.ChildUp && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.data.fromLoc == 7)", "_event.data.fromLoc === 7")) -> TransitionsPart0.transitionS0At0
+        event is ABadInvokeArgumentIsReportedOnceEvent.ChildUp && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data.fromLoc === 7")) -> TransitionsPart0.transitionS0At0
         event is ABadInvokeArgumentIsReportedOnceEvent.Go -> TransitionsPart0.transitionS0At1
         else -> null
     }
@@ -698,7 +698,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["fromLoc"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("v", "v"))
+                            invokeParams["fromLoc"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("v"))
                         } catch (_: Exception) {
                             raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='fromLoc'> could not be read")
                         }
@@ -708,7 +708,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["broken"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))
+                            invokeParams["broken"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))
                         } catch (_: Exception) {
                             raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='broken'> could not be read")
                         }
@@ -717,7 +717,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["notInChild"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))
+                            invokeParams["notInChild"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))
                         } catch (_: Exception) {
                             raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='notInChild'> could not be read")
                         }
@@ -781,7 +781,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["alsoBroken"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))
+                            invokeParams["alsoBroken"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))
                         } catch (_: Exception) {
                             raisePlatformError(ABadInvokeArgumentIsReportedOnceEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='alsoBroken'> could not be read")
                         }
@@ -863,7 +863,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                 // SCE-MAP: a_bad_invoke_argument_is_reported_once.scxml:57 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -872,7 +872,7 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                 // SCE-MAP: a_bad_invoke_argument_is_reported_once.scxml:60 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("started", "started"), com.sce.runtime.ScriptSource.lua("_scxml_add(started, 1)", "started + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("started"), com.sce.runtime.ScriptSource.ecmascript("started + 1"))) {
                 return
             }
     }
@@ -894,21 +894,21 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
                 // SCE-MAP: a_bad_invoke_argument_is_reported_once.scxml:92 :: s0 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("fromLocOk", "fromLocOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("fromLocOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("started", "started"), com.sce.runtime.ScriptSource.lua("_scxml_add(started, 1)", "started + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("started"), com.sce.runtime.ScriptSource.ecmascript("started + 1"))) {
                 return
             }
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.data.emptyLoc == \"unset\")", "_event.data.emptyLoc === 'unset'")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.data.emptyLoc === 'unset'")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("emptyLocLeftOut", "emptyLocLeftOut"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("emptyLocLeftOut"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -918,10 +918,10 @@ class ABadInvokeArgumentIsReportedOnceStateMachine(
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.data.broken == \"unset\")", "_event.data.broken === 'unset'")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.data.broken === 'unset'")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("brokenLeftOut", "brokenLeftOut"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("brokenLeftOut"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }

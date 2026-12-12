@@ -208,7 +208,7 @@ class AnEventNoProcessorDeliveredHasNoOriginStateMachine(
         if (!declareHandedValue(engine, sid, "postedBlank", AnEventNoProcessorDeliveredHasNoOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'postedBlank' with expr
             try {
-                engine.setVariable(sid, "postedBlank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "postedBlank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnEventNoProcessorDeliveredHasNoOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='postedBlank'> expr failed to evaluate")
             }
@@ -217,7 +217,7 @@ class AnEventNoProcessorDeliveredHasNoOriginStateMachine(
         if (!declareHandedValue(engine, sid, "replyBlank", AnEventNoProcessorDeliveredHasNoOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'replyBlank' with expr
             try {
-                engine.setVariable(sid, "replyBlank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "replyBlank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnEventNoProcessorDeliveredHasNoOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='replyBlank'> expr failed to evaluate")
             }
@@ -552,10 +552,10 @@ class AnEventNoProcessorDeliveredHasNoOriginStateMachine(
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("((_event.origin == nil) and (_event.origintype == nil))", "_event.origin === undefined && _event.origintype === undefined")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === undefined && _event.origintype === undefined")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("replyBlank", "replyBlank"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("replyBlank"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -582,10 +582,10 @@ class AnEventNoProcessorDeliveredHasNoOriginStateMachine(
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("((_event.origin == nil) and (_event.origintype == nil))", "_event.origin === undefined && _event.origintype === undefined")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === undefined && _event.origintype === undefined")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("postedBlank", "postedBlank"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("postedBlank"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }

@@ -190,7 +190,7 @@ class Test241SceSynthInvokeInvoke2StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test241SceSynthInvokeInvoke2Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test241SceSynthInvokeInvoke2Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -389,7 +389,7 @@ class Test241SceSynthInvokeInvoke2StateMachine(
 
     // sub03's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfSub03(state: Test241SceSynthInvokeInvoke2State, event: Test241SceSynthInvokeInvoke2Event?): EnabledTransition<Test241SceSynthInvokeInvoke2State, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var1, 1)", "Var1 == 1")) -> TransitionsPart0.transitionSub03At0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var1 == 1")) -> TransitionsPart0.transitionSub03At0
         event == null -> TransitionsPart0.transitionSub03At1
         else -> null
     }

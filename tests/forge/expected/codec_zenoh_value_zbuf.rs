@@ -799,10 +799,12 @@ impl<'a> CodecZenohValueZbufView<'a> {
         cursor.read_frame(|cursor| Self::read(cursor, after_shm))
     }
 
-    /// [`Self::decode`] into a destination the caller owns. On `Err`, `_out`
-    /// holds what the reads made of the frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read(cursor, after_shm))
+        cursor.read_frame(|cursor| Self::read_into(cursor, _out, after_shm))
     }
 
     /// Read the frame through `cursor`, the frame's reader, as a view built
@@ -902,16 +904,106 @@ impl<'a> CodecZenohValueZbufView<'a> {
         Self::read(cursor, after_shm)
     }
 
-    /// [`Self::decode_into`] with each chain entry shown to `hook`
-    /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
-    /// hook's among them.
-    pub fn decode_with<H: CodecZenohValueZbufHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8, hook: &mut H) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read_with(cursor, after_shm, hook))
+    /// [`Self::read`] into `_out`, the place the caller names
+    /// (docs/adr/0227): each field is written there once and each body the
+    /// view holds, an arm of its variant or an embedded body, is read where it
+    /// stands in `_out`, in place where `_out` holds that arm or a present
+    /// body already, as a destination read into frame after frame does, and
+    /// otherwise read as a value and moved in once. No default is written
+    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry: the
+    /// body is read here, one function whatever hook
+    /// [`Self::read_into_with`] is handed (docs/adr/0195).
+    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8) {
+        let _hook = &mut ();
+        // Declared-but-unconsumed flag inputs: defensive suppress per declared
+        // `<sce:flag-input>` so codecs that haven't (yet) consumed an
+        // input via `present-if` compile cleanly. The validator enforces
+        // declaration; consumption is a per-codec design choice.
+        let _ = after_shm;
+        // Streaming decode (SSOT selection: `needs_streaming`).
+        // The positional `raw[byte_off]` path is valid only when every
+        // field's absolute offset is fixed at codegen time; this branch
+        // handles every codec where it is not — present-if-gated fields
+        // (runtime presence), VLE / repeat / TLV-chain / embed fields
+        // (runtime width), string fields (UTF-8 decode), and a fixed field
+        // after a variable-length payload (offset depends on the payload
+        // length). Each field reads its own bytes from the reader and
+        // consumes exactly what it read. Per-field `is_repeat` /
+        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
+        // every other field flows through `present_if_decode_stmt`, whose
+        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
+        let value_len = cursor.read_vle_u64();
+        let value = if (after_shm & 0x01u8) == 0 {
+            let _len = value_len;
+            if _len > 4294967295 {
+                cursor.fail(CodecError::LengthOutOfRange);
+            }
+            let _n = cursor.settle(usize::try_from(_len).map_err(|_| CodecError::NeedMoreBytes));
+            Some(cursor.take_slice(_n))
+        } else {
+            None
+        };
+        let value = cursor.settle(value.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
+        let encoding = if (after_shm & 0x01u8) != 0 {
+            let _v = cursor.read_vle_u64();
+            Some(_v)
+        } else {
+            None
+        };
+        let slice_count = if (after_shm & 0x01u8) != 0 {
+            let _v = cursor.read_vle_u64();
+            Some(_v)
+        } else {
+            None
+        };
+        #[allow(clippy::needless_late_init)]
+        let slices: Option<Bounded<ListView<'a, super::codec_zenoh_value_slice::CodecZenohValueSliceWalk, 0>, { usize::MAX }>>;
+        if let Some(_n) = slice_count {
+            if _n > 4294967295 {
+                cursor.fail(CodecError::TooManyElements);
+            }
+            let _rest = cursor.rest();
+            let mut _count: u32 = 0;
+            for _ in 0.._n {
+                if cursor.failed() {
+                    break;
+                }
+                if _count == 4294967295 {
+                    cursor.fail(CodecError::TooManyElements);
+                }
+                CodecZenohValueSliceView::read_with(cursor, _hook);
+                _count += u32::from(!cursor.failed());
+            }
+            slices = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
+        } else {
+            slices = None;
+        }
+        if cursor.failed() {
+            return;
+        }
+        _out.after_shm = if (after_shm & 0x01u8) != 0 { CodecZenohValueZbufAfterShm::AfterShm { encoding: encoding.unwrap_or_default(), slices: slices.unwrap_or_default(), value_len } } else { CodecZenohValueZbufAfterShm::NotAfterShm { value: value.unwrap_or_default() } };
+        _out.slice_count = slice_count.into();
+
     }
 
-    /// [`Self::read`] into a destination the caller owns.
-    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8) {
-        *_out = Self::read(cursor, after_shm);
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook: no read of this view reaches a chain, so `_hook` is
+    /// shown nothing and the read is one body whatever the hook
+    /// (docs/adr/0195, docs/adr/0227).
+    #[inline(always)]
+    pub fn read_into_with<H: CodecZenohValueZbufHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8, _hook: &mut H) {
+        Self::read_into(cursor, _out, after_shm);
+    }
+
+    /// [`Self::decode_into`] with each chain entry shown to `hook`
+    /// ([`Self::read_into_with`]), read where `_out` stands
+    /// (docs/adr/0227); the frame's verdict is the first refusal, the hook's
+    /// among them.
+    pub fn decode_with<H: CodecZenohValueZbufHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8, hook: &mut H) -> Result<(), CodecError> {
+        cursor.read_frame(|cursor| Self::read_into_with(cursor, _out, after_shm, hook))
     }
 
     /// Fill `_out`, the builder form [`CodecZenohValueZbufIn`] a sender fills and

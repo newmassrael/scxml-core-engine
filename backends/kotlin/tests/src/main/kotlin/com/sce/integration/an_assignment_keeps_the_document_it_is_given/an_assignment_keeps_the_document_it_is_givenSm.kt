@@ -223,7 +223,7 @@ class AnAssignmentKeepsTheDocumentItIsGivenStateMachine(
         if (!declareHandedValue(engine, sid, "holder", AnAssignmentKeepsTheDocumentItIsGivenEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'holder' with expr
             try {
-                engine.setVariable(sid, "holder", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "holder", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(AnAssignmentKeepsTheDocumentItIsGivenEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='holder'> expr failed to evaluate")
             }
@@ -424,7 +424,7 @@ class AnAssignmentKeepsTheDocumentItIsGivenStateMachine(
 
     // readingMember's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfReadingMember(state: AnAssignmentKeepsTheDocumentItIsGivenState, event: AnAssignmentKeepsTheDocumentItIsGivenEvent?): EnabledTransition<AnAssignmentKeepsTheDocumentItIsGivenState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_scxml_truthy(holder.doc) and (holder.doc:getElementsByTagName(\"book\")[1]:getAttribute(\"title\") == \"x\"))", "holder.doc && holder.doc.getElementsByTagName('book')[0].getAttribute('title') === 'x'")) -> TransitionsPart0.transitionReadingMemberAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("holder.doc && holder.doc.getElementsByTagName('book')[0].getAttribute('title') === 'x'")) -> TransitionsPart0.transitionReadingMemberAt0
         event == null -> TransitionsPart0.transitionReadingMemberAt1
         else -> null
     }
@@ -432,7 +432,7 @@ class AnAssignmentKeepsTheDocumentItIsGivenStateMachine(
 
     // readingName's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfReadingName(state: AnAssignmentKeepsTheDocumentItIsGivenState, event: AnAssignmentKeepsTheDocumentItIsGivenEvent?): EnabledTransition<AnAssignmentKeepsTheDocumentItIsGivenState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_scxml_truthy(v) and (#v:getElementsByTagName(\"book\") == 1))", "v && v.getElementsByTagName('book').length === 1")) -> TransitionsPart0.transitionReadingNameAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("v && v.getElementsByTagName('book').length === 1")) -> TransitionsPart0.transitionReadingNameAt0
         event == null -> TransitionsPart0.transitionReadingNameAt1
         else -> null
     }
@@ -574,12 +574,12 @@ class AnAssignmentKeepsTheDocumentItIsGivenStateMachine(
                 // SCE-MAP: an_assignment_keeps_the_document_it_is_given.scxml:47 :: sending :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("v", "v"), com.sce.runtime.ScriptSource.lua("_event.data", "_event.data"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("v"), com.sce.runtime.ScriptSource.ecmascript("_event.data"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("holder.doc", "holder.doc"), com.sce.runtime.ScriptSource.lua("_event.data", "_event.data"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("holder.doc"), com.sce.runtime.ScriptSource.ecmascript("_event.data"))) {
                 return
             }
     }

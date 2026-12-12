@@ -50,10 +50,10 @@ fun eventSelects(s: EventSchedulePayload, d: Long, startDay: Long): com.sce.forg
             var mon: Long = if (dmp < 10) dmp + 3 else dmp - 9
             var yr: Long = if (mon <= 2) dyoe + dera * 400 + 1 else dyoe + dera * 400
             var leap: Boolean = yr % 4 == 0L && yr % 100 != 0L || yr % 400 == 0L
-            var last: Long = if (mon == 2L) if (leap) 29 else 28 else if (mon == 4L || mon == 6L || mon == 9L || mon == 11L) 30 else 31
-            var ylen: Long = if (leap) 366 else 365
+            var last: Long = if (mon == 2L) if (leap) 29L else 28L else if (mon == 4L || mon == 6L || mon == 9L || mon == 11L) 30L else 31L
+            var ylen: Long = if (leap) 366L else 365L
             var wd: Long = (d % 7 + 11) % 7
-            var yday: Long = com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.sub(com.sce.forge.runtime.SceChecked.mul(367, mon), 362) / 12 + (if (mon <= 2) 0 else if (leap) -1 else -2), dom)
+            var yday: Long = com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.sub(com.sce.forge.runtime.SceChecked.mul(367, mon), 362) / 12 + (if (mon <= 2) 0L else if (leap) -1L else -2L), dom)
             var hasMonth: Boolean = s.bymonth != 0L
             var hasMD: Boolean = s.mdPos or s.mdNeg != 0L
             var hasDay: Boolean = s.days or s.op0 or s.op1 or s.op2 or s.op3 or s.op4 or s.op5 or s.op6 or s.on0 or s.on1 or s.on2 or s.on3 or s.on4 or s.on5 or s.on6 != 0L

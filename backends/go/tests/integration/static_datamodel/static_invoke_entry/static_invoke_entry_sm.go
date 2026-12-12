@@ -830,7 +830,7 @@ func (p *StaticInvokeEntryPolicy) ExecutePendingInvokes(engine *sce.Engine[Stati
 				var seed StaticInvokeEntrySceSynthInvokeSecondInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.AddUint32(&sceFailure, p.vBig, 1)
+					var sceValue uint32 = scealgorithm.AddUint32(&sceFailure, p.vBig, 1)
 					if !sceFailure.Failed() {
 						seed.VStart = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -927,7 +927,7 @@ func (p *StaticInvokeEntryPolicy) ExecutePendingInvokes(engine *sce.Engine[Stati
 				var seed StaticInvokeEntrySceSynthInvokeFirstInvokeParams
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.AddUint32(&sceFailure, p.vBase, 1)
+					var sceValue uint32 = scealgorithm.AddUint32(&sceFailure, p.vBase, 1)
 					if !sceFailure.Failed() {
 						seed.VStart = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the

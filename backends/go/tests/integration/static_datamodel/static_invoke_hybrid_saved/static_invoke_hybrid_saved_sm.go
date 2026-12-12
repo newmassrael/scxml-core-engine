@@ -737,7 +737,7 @@ func (p *StaticInvokeHybridSavedPolicy) ExecutePendingInvokes(engine *sce.Engine
 			{
 				var seed StaticHybridWatcherInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -818,7 +818,7 @@ func (p *StaticInvokeHybridSavedPolicy) ExecutePendingInvokes(engine *sce.Engine
 			{
 				var seed StaticHybridHolderInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

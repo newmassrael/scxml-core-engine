@@ -390,7 +390,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "obj", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'obj' with expr
             try {
-                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='obj'> expr failed to evaluate")
             }
@@ -399,7 +399,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "execErrors", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'execErrors' with expr
             try {
-                engine.setVariable(sid, "execErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "execErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='execErrors'> expr failed to evaluate")
             }
@@ -408,7 +408,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "commErrors", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'commErrors' with expr
             try {
-                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='commErrors'> expr failed to evaluate")
             }
@@ -417,7 +417,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterRefused", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterRefused' with expr
             try {
-                engine.setVariable(sid, "afterRefused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterRefused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterRefused'> expr failed to evaluate")
             }
@@ -426,7 +426,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterNobody", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterNobody' with expr
             try {
-                engine.setVariable(sid, "afterNobody", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterNobody", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterNobody'> expr failed to evaluate")
             }
@@ -435,7 +435,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterStranger", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterStranger' with expr
             try {
-                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterStranger'> expr failed to evaluate")
             }
@@ -444,7 +444,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterOrphan", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOrphan' with expr
             try {
-                engine.setVariable(sid, "afterOrphan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOrphan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOrphan'> expr failed to evaluate")
             }
@@ -453,7 +453,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "tParent", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tParent' with expr
             try {
-                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_parent\"", "'#_parent'")))
+                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_parent'")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tParent'> expr failed to evaluate")
             }
@@ -462,7 +462,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterOrphanExpr", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOrphanExpr' with expr
             try {
-                engine.setVariable(sid, "afterOrphanExpr", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOrphanExpr", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOrphanExpr'> expr failed to evaluate")
             }
@@ -471,7 +471,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterOrphanExprLater", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOrphanExprLater' with expr
             try {
-                engine.setVariable(sid, "afterOrphanExprLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOrphanExprLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOrphanExprLater'> expr failed to evaluate")
             }
@@ -480,7 +480,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "bareArrived", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'bareArrived' with expr
             try {
-                engine.setVariable(sid, "bareArrived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "bareArrived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='bareArrived'> expr failed to evaluate")
             }
@@ -489,7 +489,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "pongOk", ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pongOk' with expr
             try {
-                engine.setVariable(sid, "pongOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pongOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pongOk'> expr failed to evaluate")
             }
@@ -756,15 +756,34 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
 
             if (run send@{
             val sendData = ""
-            // W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only
-            // one this processor reaches by that name is its own — the bare
-            // prefix names it too (test 190). Any other is not reachable:
-            // error.communication, nothing delivered, the block ended (4.9).
-            if (scriptSessionId != "stranger") {
-                raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send target='#_scxml_stranger'> names a session this processor cannot reach", "__send_4")
-                return@send true
+            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
+            // routed as the same value written in `target` is, at once or after
+            // the delay, by the table SendHelper.classifyTarget holds (C++
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
+            when (sendToTarget(
+"#_scxml_stranger",
+ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
+"lost",
+                sendData,
+0L,
+                "__send_4",
+                ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication,
+            )) {
+                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
+                    raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> target is not a target", "__send_4")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
+                    raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> target names a session this processor cannot reach", "__send_4")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.SENT -> {}
             }
-            send(ASendReachesOnlyWhatItsTargetNamesEvent.Lost, EventMetadata.sentBy(sessionId, sendId = "__send_4", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -773,7 +792,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterStranger", "afterStranger"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterStranger"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -800,7 +819,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOrphan", "afterOrphan"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOrphan"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -815,7 +834,7 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_6")
                 return@send true
@@ -866,9 +885,14 @@ class ASendReachesOnlyWhatItsTargetNamesStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 "lost",
                 sendData,
@@ -895,7 +919,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOrphanExpr", "afterOrphanExpr"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOrphanExpr"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -910,7 +934,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_7")
                 return@send true
@@ -959,9 +983,14 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 "lost",
                 sendData,
@@ -988,7 +1017,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOrphanExprLater", "afterOrphanExprLater"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOrphanExprLater"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -998,11 +1027,34 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 
             if (run send@{
             val sendData = ""
-            // W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only
-            // one this processor reaches by that name is its own — the bare
-            // prefix names it too (test 190). Any other is not reachable:
-            // error.communication, nothing delivered, the block ended (4.9).
-            send(ASendReachesOnlyWhatItsTargetNamesEvent.Bare, EventMetadata.sentBy(sessionId, sendId = "__send_8", data = sendData))
+            // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
+            // routed as the same value written in `target` is, at once or after
+            // the delay, by the table SendHelper.classifyTarget holds (C++
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
+            when (sendToTarget(
+"#_scxml_",
+ASendReachesOnlyWhatItsTargetNamesEvent.Bare,
+"bare",
+                sendData,
+0L,
+                "__send_8",
+                ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication,
+            )) {
+                com.sce.runtime.TargetSendOutcome.UNSUPPORTED -> {
+                    raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.SEND_TARGET_INVALID, "<send> target is not a target", "__send_8")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.UNREACHABLE -> {
+                    raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Communication, ErrorReason.TARGET_UNREACHABLE, "<send> target names a session this processor cannot reach", "__send_8")
+                    return@send true
+                }
+                com.sce.runtime.TargetSendOutcome.SENT -> {}
+            }
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -1106,7 +1158,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_send_reaches_only_what_its_target_names.scxml:121 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("execErrors", "execErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(execErrors, 1)", "execErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("execErrors"), com.sce.runtime.ScriptSource.ecmascript("execErrors + 1"))) {
                 return
             }
     }
@@ -1115,7 +1167,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_send_reaches_only_what_its_target_names.scxml:124 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("commErrors", "commErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(commErrors, 1)", "commErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("commErrors"), com.sce.runtime.ScriptSource.ecmascript("commErrors + 1"))) {
                 return
             }
     }
@@ -1124,7 +1176,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_send_reaches_only_what_its_target_names.scxml:127 :: run :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("bareArrived", "bareArrived"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("bareArrived"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }
@@ -1133,7 +1185,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_send_reaches_only_what_its_target_names.scxml:130 :: run :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterNobody", "afterNobody"), com.sce.runtime.ScriptSource.lua("100", "100"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterNobody"), com.sce.runtime.ScriptSource.ecmascript("100"))) {
                 return
             }
     }
@@ -1153,7 +1205,7 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
             assertScriptSession()
             val sendData = try {
                 val sendContentValue = (scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)"))
-                    .evaluateExpr(scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)"), com.sce.runtime.ScriptSource.lua("7", "7"))
+                    .evaluateExpr(scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)"), com.sce.runtime.ScriptSource.ecmascript("7"))
                 if (sendContentValue != null) valueToJson(sendContentValue) else ""
             } catch (_: Exception) {
                 raisePlatformError(ASendReachesOnlyWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_0")
@@ -1180,10 +1232,10 @@ ASendReachesOnlyWhatItsTargetNamesEvent.Lost,
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.data == 8)", "_event.data === 8")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.data === 8")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pongOk", "pongOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pongOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }

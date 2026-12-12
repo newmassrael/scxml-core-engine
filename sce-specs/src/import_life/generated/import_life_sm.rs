@@ -37,12 +37,13 @@
 // `<send delay=...>` and no engine-borrowing actions never reference
 // `Duration`/`Engine`, leaving the imports unused.
 #![allow(unused_imports)]
-// Method parameters such as `_engine: &mut ::sce_rust_runtime::EngineState<Self>` and per-state
-// fields (`pending_event_invokeid`, `script_engine_initialized`, ...) are
-// emitted on every fixture for the StatePolicy trait shape but read only
-// by fixtures that actually exercise the corresponding W3C feature.
+// Per-state fields (`pending_event_invokeid`, `script_engine_initialized`,
+// ...) and the helper methods that read them are emitted on every fixture
+// for the StatePolicy trait shape but read only by fixtures that actually
+// exercise the corresponding W3C feature. A parameter a body does not read
+// is named `_name` where the body is written (`named_if_read`), so no
+// allow covers unused variables.
 #![allow(dead_code)]
-#![allow(unused_variables)]
 // Bindings emitted `mut` for the documents that write them: `json_parts` in
 // `<donedata>` evaluation is pushed only by a param that evaluates (test298
 // pushes nothing), and a send's `err_meta` gets a `send_id` only when the
@@ -1501,10 +1502,10 @@ impl StatePolicy for ImportLifePolicy {
     // SCE-MAP: import_life.scxml:21 :: _machine
     fn execute_entry_actions(
         &mut self,
-        state: ::sce_rust_runtime::StateId,
-        sce_event_data: Self::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
-        is_default_entry: bool,
+        _state: ::sce_rust_runtime::StateId,
+        _sce_event_data: Self::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
+        _is_default_entry: bool,
     ) {
     }
 
@@ -1513,15 +1514,14 @@ impl StatePolicy for ImportLifePolicy {
     // history was taken with nothing recorded. The engine asks for it by the
     // entry set's defaultHistoryContent answer; a history that restored what it
     // recorded runs nothing.
-
     // W3C SCXML 3.8: Execute <onexit> actions for a state
     #[doc = "SCE-MAP: import_life.scxml:21 :: _machine"]
     // SCE-MAP: import_life.scxml:21 :: _machine
     fn execute_exit_actions(
         &mut self,
-        state: ::sce_rust_runtime::StateId,
-        sce_event_data: Self::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _state: ::sce_rust_runtime::StateId,
+        _sce_event_data: Self::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // §scxml-D-exitStates orders one state's exit as onexit, then
         // cancelInvoke, then configuration.delete(s), so `In(s)` inside s's
@@ -1543,7 +1543,7 @@ impl StatePolicy for ImportLifePolicy {
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
         sce_event_data: Self::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) -> bool {
         match transition.0 {
             // pending, transition 0
@@ -1644,8 +1644,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_10(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:72 :: accepted :: _transition_0
         // W3C SCXML 3.13: Transition 0 actions
@@ -1661,8 +1661,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_6(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:58 :: ended :: _transition_0
         // W3C SCXML 3.13: Transition 0 actions
@@ -1678,8 +1678,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_7(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:61 :: ended :: _transition_1
         // W3C SCXML 3.13: Transition 1 actions
@@ -1695,8 +1695,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_8(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:64 :: ended :: _transition_2
         // W3C SCXML 3.13: Transition 2 actions
@@ -1712,8 +1712,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_9(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:67 :: ended :: _transition_3
         // W3C SCXML 3.13: Transition 3 actions
@@ -1729,8 +1729,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_0(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:35 :: pending :: _transition_0
         // W3C SCXML 3.13: Transition 0 actions
@@ -1746,8 +1746,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_1(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:38 :: pending :: _transition_1
         // W3C SCXML 3.13: Transition 1 actions
@@ -1763,8 +1763,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_2(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:41 :: pending :: _transition_2
         // W3C SCXML 3.13: Transition 2 actions
@@ -1780,8 +1780,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_3(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:45 :: pending :: _transition_3
         // W3C SCXML 3.13: Transition 3 actions
@@ -1797,8 +1797,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_4(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:48 :: pending :: _transition_4
         // W3C SCXML 3.13: Transition 4 actions
@@ -1814,8 +1814,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_5(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:51 :: pending :: _transition_5
         // W3C SCXML 3.13: Transition 5 actions
@@ -1831,8 +1831,8 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_11(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
+        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:77 :: rejected :: _transition_0
         // W3C SCXML 3.13: Transition 0 actions

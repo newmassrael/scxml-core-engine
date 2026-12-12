@@ -315,7 +315,7 @@ class Test505StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test505Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test505Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -324,7 +324,7 @@ class Test505StateMachine(
         if (!declareHandedValue(engine, sid, "Var2", Test505Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var2' with expr
             try {
-                engine.setVariable(sid, "Var2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test505Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var2'> expr failed to evaluate")
             }
@@ -333,7 +333,7 @@ class Test505StateMachine(
         if (!declareHandedValue(engine, sid, "Var3", Test505Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var3' with expr
             try {
-                engine.setVariable(sid, "Var3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test505Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var3'> expr failed to evaluate")
             }
@@ -535,7 +535,7 @@ class Test505StateMachine(
     // s1's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS1(state: Test505State, event: Test505Event?): EnabledTransition<Test505State, HistoryId>? = when {
         event is Test505Event.Foo -> TransitionsPart0.transitionS1At0
-        event is Test505Event.Bar && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var3, 1)", "Var3 == 1")) -> TransitionsPart0.transitionS1At1
+        event is Test505Event.Bar && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var3 == 1")) -> TransitionsPart0.transitionS1At1
         event is Test505Event.Bar -> TransitionsPart0.transitionS1At2
         else -> null
     }
@@ -543,7 +543,7 @@ class Test505StateMachine(
 
     // s2's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS2(state: Test505State, event: Test505Event?): EnabledTransition<Test505State, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var1, 1)", "Var1 == 1")) -> TransitionsPart0.transitionS2At0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var1 == 1")) -> TransitionsPart0.transitionS2At0
         event == null -> TransitionsPart0.transitionS2At1
         else -> null
     }
@@ -551,7 +551,7 @@ class Test505StateMachine(
 
     // s3's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS3(state: Test505State, event: Test505Event?): EnabledTransition<Test505State, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var2, 2)", "Var2 == 2")) -> TransitionsPart0.transitionS3At0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var2 == 2")) -> TransitionsPart0.transitionS3At0
         event == null -> TransitionsPart0.transitionS3At1
         else -> null
     }
@@ -637,7 +637,7 @@ class Test505StateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var1", "Var1"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var1, 1)", "Var1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var1"), com.sce.runtime.ScriptSource.ecmascript("Var1 + 1"))) {
                 return@run
             }
                 }
@@ -649,7 +649,7 @@ class Test505StateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var2", "Var2"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var2, 1)", "Var2 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var2"), com.sce.runtime.ScriptSource.ecmascript("Var2 + 1"))) {
                 return@run
             }
                 }
@@ -692,7 +692,7 @@ class Test505StateMachine(
                 // SCE-MAP: test505.scxml:20 :: s1 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var3", "Var3"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var3, 1)", "Var3 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var3"), com.sce.runtime.ScriptSource.ecmascript("Var3 + 1"))) {
                 return
             }
     }

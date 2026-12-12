@@ -359,7 +359,7 @@ class SingleRegionDeepHistoryStateMachine(
         if (!declareHandedValue(engine, sid, "entered_p", SingleRegionDeepHistoryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_p' with expr
             try {
-                engine.setVariable(sid, "entered_p", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_p", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(SingleRegionDeepHistoryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_p'> expr failed to evaluate")
             }
@@ -368,7 +368,7 @@ class SingleRegionDeepHistoryStateMachine(
         if (!declareHandedValue(engine, sid, "entered_a", SingleRegionDeepHistoryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_a' with expr
             try {
-                engine.setVariable(sid, "entered_a", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_a", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(SingleRegionDeepHistoryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_a'> expr failed to evaluate")
             }
@@ -377,7 +377,7 @@ class SingleRegionDeepHistoryStateMachine(
         if (!declareHandedValue(engine, sid, "entered_a1", SingleRegionDeepHistoryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_a1' with expr
             try {
-                engine.setVariable(sid, "entered_a1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_a1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(SingleRegionDeepHistoryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_a1'> expr failed to evaluate")
             }
@@ -584,9 +584,9 @@ class SingleRegionDeepHistoryStateMachine(
 
     // p's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfP(state: SingleRegionDeepHistoryState, event: SingleRegionDeepHistoryEvent?): EnabledTransition<SingleRegionDeepHistoryState, HistoryId>? = when {
-        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_p, 2))", "entered_p != 2")) -> TransitionsPart0.transitionPAt0
-        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_a, 2))", "entered_a != 2")) -> TransitionsPart0.transitionPAt1
-        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_a1, 2))", "entered_a1 != 2")) -> TransitionsPart0.transitionPAt2
+        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_p != 2")) -> TransitionsPart0.transitionPAt0
+        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_a != 2")) -> TransitionsPart0.transitionPAt1
+        event is SingleRegionDeepHistoryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_a1 != 2")) -> TransitionsPart0.transitionPAt2
         event is SingleRegionDeepHistoryEvent.Check -> TransitionsPart0.transitionPAt3
         else -> null
     }
@@ -616,7 +616,7 @@ class SingleRegionDeepHistoryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_a", "entered_a"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_a, 1)", "entered_a + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_a"), com.sce.runtime.ScriptSource.ecmascript("entered_a + 1"))) {
                 return@run
             }
                 }
@@ -628,7 +628,7 @@ class SingleRegionDeepHistoryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_a1", "entered_a1"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_a1, 1)", "entered_a1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_a1"), com.sce.runtime.ScriptSource.ecmascript("entered_a1 + 1"))) {
                 return@run
             }
                 }
@@ -656,7 +656,7 @@ class SingleRegionDeepHistoryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_p", "entered_p"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_p, 1)", "entered_p + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_p"), com.sce.runtime.ScriptSource.ecmascript("entered_p + 1"))) {
                 return@run
             }
                 }

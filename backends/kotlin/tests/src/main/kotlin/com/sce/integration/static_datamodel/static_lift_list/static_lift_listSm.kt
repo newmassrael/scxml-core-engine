@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a1ea85b9e17eb9e32fcdcf65d38b8fcdb468c7f8a1b3a5e9d8bf92d0fae8aba1
+// source-hash: 4aae7c55e364b668f1b12da8fefe3415f172408e9731ffface536210106a34f3
 // source: static_lift_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/static_datamodel/static_lift_list.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: static_lift_list.scxml:27 :: _machine
+// SCE-MAP: static_lift_list.scxml:29 :: _machine
 
 package com.sce.integration.static_datamodel.static_lift_list
 
@@ -22,6 +22,7 @@ sealed interface StaticLiftListState : State {
 
 sealed interface StaticLiftListEvent : Event {
     sealed interface Answer : StaticLiftListEvent {
+        data object Ranked : Answer
         data object Read : Answer
     }
     sealed interface Error : StaticLiftListEvent {
@@ -576,6 +577,15 @@ class StaticLiftListStateMachine(
             hasActions = true,
             isInternal = true,
         )
+
+        // W3C SCXML 3.13: lifting's transition 4, as the microstep reads it.
+        val transitionLiftingAt4 = EnabledTransition<StaticLiftListState, HistoryId>(
+            StaticLiftListState.Lifting,
+            emptyList(),
+            4,
+            hasActions = true,
+            isInternal = true,
+        )
     }
 
 
@@ -600,6 +610,7 @@ class StaticLiftListStateMachine(
 
     // W3C SCXML 6.4: Resolve event name to Event object (cross-SM routing)
     override fun resolveEventByName(name: String): StaticLiftListEvent? = when (name) {
+        "answer.ranked" -> StaticLiftListEvent.Answer.Ranked
         "answer.read" -> StaticLiftListEvent.Answer.Read
         "error.execution" -> StaticLiftListEvent.Error.Execution
         "text.given" -> StaticLiftListEvent.Text.Given
@@ -609,6 +620,7 @@ class StaticLiftListStateMachine(
 
     // W3C SCXML 6.4: Resolve Event object to event name string
     override fun eventNameOf(event: StaticLiftListEvent): String? = when (event) {
+        is StaticLiftListEvent.Answer.Ranked -> "answer.ranked"
         is StaticLiftListEvent.Answer.Read -> "answer.read"
         is StaticLiftListEvent.Error.Execution -> "error.execution"
         is StaticLiftListEvent.Text.Given -> "text.given"
@@ -634,7 +646,8 @@ class StaticLiftListStateMachine(
         event is StaticLiftListEvent.Text.Given -> TransitionsPart0.transitionLiftingAt0
         event is StaticLiftListEvent.Answer.Read && vAnswer != null && com.sce.forge.runtime.SceOptional.proven(vAnswer).title == "Week" && com.sce.forge.runtime.SceOptional.proven(vAnswer).priority == 1.toUByte() -> TransitionsPart0.transitionLiftingAt1
         event is StaticLiftListEvent.Answer.Read -> TransitionsPart0.transitionLiftingAt2
-        event is StaticLiftListEvent.Error.Execution -> TransitionsPart0.transitionLiftingAt3
+        event is StaticLiftListEvent.Answer.Ranked -> TransitionsPart0.transitionLiftingAt3
+        event is StaticLiftListEvent.Error.Execution -> TransitionsPart0.transitionLiftingAt4
         else -> null
     }
 
@@ -643,7 +656,7 @@ class StaticLiftListStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: static_lift_list.scxml:27 :: _machine
+    // SCE-MAP: static_lift_list.scxml:29 :: _machine
     override fun onEntry(state: StaticLiftListState, isDefaultEntry: Boolean) {
         when (state) {
             is StaticLiftListState.Lifting -> onEntryOfLifting()
@@ -652,11 +665,11 @@ class StaticLiftListStateMachine(
 
 
     private fun onEntryOfLifting() {
-                // SCE-MAP: static_lift_list.scxml:43 :: lifting :: _state_body
+                // SCE-MAP: static_lift_list.scxml:45 :: lifting :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: static_lift_list.scxml:27 :: _machine
+    // SCE-MAP: static_lift_list.scxml:29 :: _machine
     override fun onExit(state: StaticLiftListState) {
         when (state) {
             is StaticLiftListState.Lifting -> onExitOfLifting()
@@ -665,13 +678,13 @@ class StaticLiftListStateMachine(
 
 
     private fun onExitOfLifting() {
-                // SCE-MAP: static_lift_list.scxml:43 :: lifting :: _state_body
+                // SCE-MAP: static_lift_list.scxml:45 :: lifting :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: static_lift_list.scxml:27 :: _machine
+    // SCE-MAP: static_lift_list.scxml:29 :: _machine
     override fun executeTransitionContent(source: StaticLiftListState, transitionIndex: Int) {
         when (source) {
             is StaticLiftListState.Lifting -> transitionContentOfLifting(transitionIndex)
@@ -690,13 +703,14 @@ class StaticLiftListStateMachine(
             1 -> transitionContentOfLiftingAt1()
             2 -> transitionContentOfLiftingAt2()
             3 -> transitionContentOfLiftingAt3()
+            4 -> transitionContentOfLiftingAt4()
             else -> {}
         }
     }
 
 
     private fun transitionContentOfLiftingAt0() {
-                // SCE-MAP: static_lift_list.scxml:44 :: lifting :: _transition_0
+                // SCE-MAP: static_lift_list.scxml:46 :: lifting :: _transition_0
                 if (pendingTextGivenPayload == null) {
                     return
                 }
@@ -717,7 +731,7 @@ class StaticLiftListStateMachine(
     }
 
     private fun transitionContentOfLiftingAt1() {
-                // SCE-MAP: static_lift_list.scxml:52 :: lifting :: _transition_1
+                // SCE-MAP: static_lift_list.scxml:54 :: lifting :: _transition_1
 
             if (try { vWeeks = com.sce.forge.runtime.SceChecked.add(vWeeks, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticLiftListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='weeks'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -725,7 +739,7 @@ class StaticLiftListStateMachine(
     }
 
     private fun transitionContentOfLiftingAt2() {
-                // SCE-MAP: static_lift_list.scxml:56 :: lifting :: _transition_2
+                // SCE-MAP: static_lift_list.scxml:58 :: lifting :: _transition_2
 
             if (try { vOtherReads = com.sce.forge.runtime.SceChecked.add(vOtherReads, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticLiftListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='other_reads'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -733,7 +747,19 @@ class StaticLiftListStateMachine(
     }
 
     private fun transitionContentOfLiftingAt3() {
-                // SCE-MAP: static_lift_list.scxml:59 :: lifting :: _transition_3
+                // SCE-MAP: static_lift_list.scxml:62 :: lifting :: _transition_3
+
+
+            if (vAnswer != null) {
+
+            vAnswer = com.sce.forge.runtime.SceOptional.proven(vAnswer).copy(title = "Ranked")
+
+            vAnswer = com.sce.forge.runtime.SceOptional.proven(vAnswer).copy(priority = 9.toUByte())
+            }
+    }
+
+    private fun transitionContentOfLiftingAt4() {
+                // SCE-MAP: static_lift_list.scxml:68 :: lifting :: _transition_4
 
             vErrors = com.sce.forge.runtime.SceSaturating.add(vErrors, 1.toUInt())
     }

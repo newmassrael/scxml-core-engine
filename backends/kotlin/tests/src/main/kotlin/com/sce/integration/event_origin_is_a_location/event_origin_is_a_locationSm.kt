@@ -442,7 +442,7 @@ class EventOriginIsALocationStateMachine(
 
     // waiting's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfWaiting(state: EventOriginIsALocationState, event: EventOriginIsALocationEvent?): EnabledTransition<EventOriginIsALocationState, HistoryId>? = when {
-        event is EventOriginIsALocationEvent.FromChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.origin, _event.data.myLocation)", "_event.origin == _event.data.myLocation")) -> TransitionsPart0.transitionWaitingAt0
+        event is EventOriginIsALocationEvent.FromChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.origin == _event.data.myLocation")) -> TransitionsPart0.transitionWaitingAt0
         event is EventOriginIsALocationEvent.FromChild -> TransitionsPart0.transitionWaitingAt1
         else -> null
     }
@@ -599,7 +599,7 @@ class EventOriginIsALocationStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origin")))
             } catch (_: Exception) {
                 raisePlatformError(EventOriginIsALocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -650,9 +650,14 @@ class EventOriginIsALocationStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 EventOriginIsALocationEvent.Reply,
 "reply",
                 sendData,

@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: b135a2c24e23627ca1c48a99351588678106e02e5dcb2e1bf380838b42abc4c9
+\* sce-semantics-sha256: 4eb07fbbf9e332955d00663ef4aa6ca6e909594e5a8f46fd3333bc0a54812a82
 EXTENDS W3CTest388Flat
 
 \* @type: $structure;
@@ -61,7 +61,9 @@ Ref == INSTANCE AppendixD WITH
 ASSUME Ref!TablesHold
 
 \* Appendix D with every part in, over the same tables: what each part taken
-\* out must break, beside the invariant it names.
+\* out must break, beside the invariant it names. The parts of the value
+\* modules are the run's, as in the reference: Appendix D reads none of
+\* them, and the document's operators it is given read them.
 Promise == INSTANCE AppendixD WITH
     States <- DocStates,
     Kind <- DocKind,
@@ -98,13 +100,7 @@ Promise == INSTANCE AppendixD WITH
     RunToCompletion <- TRUE,
     ExitOneByOne <- TRUE,
     EntryUpToActive <- TRUE,
-    HistoryEntryInactive <- TRUE,
-    BoundInBytes <- TRUE,
-    AdditionChecked <- TRUE,
-    TruncatedQuotient <- TRUE,
-    PutInPlace <- TRUE,
-    WalkInPutOrder <- TRUE,
-    FailureEndsBlock <- TRUE
+    HistoryEntryInactive <- TRUE
 
 \* A machine and a step's result of the flat module as AppendixD.tla holds
 \* them: the configuration and the history values as the sets their records

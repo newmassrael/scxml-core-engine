@@ -202,7 +202,7 @@ class KeeperStateMachine(
         if (!declareHandedValue(engine, sid, "seed", KeeperEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'seed' with expr
             try {
-                engine.setVariable(sid, "seed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "seed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='seed'> expr failed to evaluate")
             }
@@ -211,7 +211,7 @@ class KeeperStateMachine(
         if (!declareHandedValue(engine, sid, "fromLoc", KeeperEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'fromLoc' with expr
             try {
-                engine.setVariable(sid, "fromLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "fromLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='fromLoc'> expr failed to evaluate")
             }
@@ -220,7 +220,7 @@ class KeeperStateMachine(
         if (!declareHandedValue(engine, sid, "emptyLoc", KeeperEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'emptyLoc' with expr
             try {
-                engine.setVariable(sid, "emptyLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "emptyLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='emptyLoc'> expr failed to evaluate")
             }
@@ -501,28 +501,28 @@ class KeeperStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "seed", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("seed", "seed")))
+                putParam(sendPayload, "seed", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("seed")))
             } catch (_: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='seed'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "fromLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("fromLoc", "fromLoc")))
+                putParam(sendPayload, "fromLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("fromLoc")))
             } catch (_: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='fromLoc'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "emptyLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("emptyLoc", "emptyLoc")))
+                putParam(sendPayload, "emptyLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("emptyLoc")))
             } catch (_: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='emptyLoc'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "leak", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_typeof(nowhere)", "typeof nowhere")))
+                putParam(sendPayload, "leak", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof nowhere")))
             } catch (_: Exception) {
                 raisePlatformError(KeeperEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='leak'> could not be read")
                 paramFailed = true

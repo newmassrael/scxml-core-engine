@@ -528,7 +528,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "tInternal", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tInternal' with expr
             try {
-                engine.setVariable(sid, "tInternal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_internal\"", "'#_internal'")))
+                engine.setVariable(sid, "tInternal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_internal'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tInternal'> expr failed to evaluate")
             }
@@ -537,7 +537,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "tKid", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tKid' with expr
             try {
-                engine.setVariable(sid, "tKid", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_kid\"", "'#_kid'")))
+                engine.setVariable(sid, "tKid", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_kid'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tKid'> expr failed to evaluate")
             }
@@ -546,7 +546,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "tStranger", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tStranger' with expr
             try {
-                engine.setVariable(sid, "tStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_scxml_nosuch\"", "'#_scxml_nosuch'")))
+                engine.setVariable(sid, "tStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_scxml_nosuch'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tStranger'> expr failed to evaluate")
             }
@@ -555,7 +555,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "tParent", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tParent' with expr
             try {
-                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_parent\"", "'#_parent'")))
+                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_parent'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tParent'> expr failed to evaluate")
             }
@@ -564,7 +564,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "tBogus", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tBogus' with expr
             try {
-                engine.setVariable(sid, "tBogus", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"bogus\"", "'bogus'")))
+                engine.setVariable(sid, "tBogus", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'bogus'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tBogus'> expr failed to evaluate")
             }
@@ -573,7 +573,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "kidLoc", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'kidLoc' with expr
             try {
-                engine.setVariable(sid, "kidLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "kidLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kidLoc'> expr failed to evaluate")
             }
@@ -582,7 +582,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "internalNow", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'internalNow' with expr
             try {
-                engine.setVariable(sid, "internalNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "internalNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='internalNow'> expr failed to evaluate")
             }
@@ -591,7 +591,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "internalLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'internalLater' with expr
             try {
-                engine.setVariable(sid, "internalLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "internalLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='internalLater'> expr failed to evaluate")
             }
@@ -600,7 +600,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "kidNow", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'kidNow' with expr
             try {
-                engine.setVariable(sid, "kidNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "kidNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kidNow'> expr failed to evaluate")
             }
@@ -609,7 +609,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "kidLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'kidLater' with expr
             try {
-                engine.setVariable(sid, "kidLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "kidLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kidLater'> expr failed to evaluate")
             }
@@ -618,7 +618,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "sessNow", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sessNow' with expr
             try {
-                engine.setVariable(sid, "sessNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sessNow", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sessNow'> expr failed to evaluate")
             }
@@ -627,7 +627,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "sessLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sessLater' with expr
             try {
-                engine.setVariable(sid, "sessLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sessLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sessLater'> expr failed to evaluate")
             }
@@ -636,7 +636,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "commErrors", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'commErrors' with expr
             try {
-                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='commErrors'> expr failed to evaluate")
             }
@@ -645,7 +645,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "execErrors", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'execErrors' with expr
             try {
-                engine.setVariable(sid, "execErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "execErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='execErrors'> expr failed to evaluate")
             }
@@ -654,7 +654,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterStranger", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterStranger' with expr
             try {
-                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterStranger'> expr failed to evaluate")
             }
@@ -663,7 +663,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterStrangerLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterStrangerLater' with expr
             try {
-                engine.setVariable(sid, "afterStrangerLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterStrangerLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterStrangerLater'> expr failed to evaluate")
             }
@@ -672,7 +672,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterOrphan", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOrphan' with expr
             try {
-                engine.setVariable(sid, "afterOrphan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOrphan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOrphan'> expr failed to evaluate")
             }
@@ -681,7 +681,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterOrphanLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOrphanLater' with expr
             try {
-                engine.setVariable(sid, "afterOrphanLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOrphanLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOrphanLater'> expr failed to evaluate")
             }
@@ -690,7 +690,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterBogus", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterBogus' with expr
             try {
-                engine.setVariable(sid, "afterBogus", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterBogus", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterBogus'> expr failed to evaluate")
             }
@@ -699,7 +699,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         if (!declareHandedValue(engine, sid, "afterBogusLater", ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterBogusLater' with expr
             try {
-                engine.setVariable(sid, "afterBogusLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterBogusLater", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterBogusLater'> expr failed to evaluate")
             }
@@ -901,8 +901,8 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Communication -> TransitionsPart0.transitionRunAt0
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution -> TransitionsPart0.transitionRunAt1
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.Hello -> TransitionsPart0.transitionRunAt2
-        event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.type == \"internal\")", "_event.type === 'internal'")) -> TransitionsPart0.transitionRunAt3
-        event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.type == \"internal\")", "_event.type === 'internal'")) -> TransitionsPart0.transitionRunAt4
+        event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.type === 'internal'")) -> TransitionsPart0.transitionRunAt3
+        event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.type === 'internal'")) -> TransitionsPart0.transitionRunAt4
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.KAckNow -> TransitionsPart0.transitionRunAt5
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.KAckLater -> TransitionsPart0.transitionRunAt6
         event is ATargetExpressionIsRoutedAsItsLiteralIsEvent.SAckNow -> TransitionsPart0.transitionRunAt7
@@ -944,7 +944,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tStranger", "tStranger")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tStranger")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_7")
                 return@send true
@@ -995,9 +995,14 @@ class ATargetExpressionIsRoutedAsItsLiteralIsStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1024,7 +1029,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterStranger", "afterStranger"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterStranger"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1039,7 +1044,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tStranger", "tStranger")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tStranger")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_8")
                 return@send true
@@ -1088,9 +1093,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1117,7 +1127,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterStrangerLater", "afterStrangerLater"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterStrangerLater"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1132,7 +1142,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_9")
                 return@send true
@@ -1183,9 +1193,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1212,7 +1227,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOrphan", "afterOrphan"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOrphan"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1227,7 +1242,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_10")
                 return@send true
@@ -1276,9 +1291,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1305,7 +1325,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOrphanLater", "afterOrphanLater"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOrphanLater"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1320,7 +1340,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tBogus", "tBogus")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tBogus")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_11")
                 return@send true
@@ -1371,9 +1391,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1400,7 +1425,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterBogus", "afterBogus"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterBogus"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1415,7 +1440,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tBogus", "tBogus")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tBogus")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_12")
                 return@send true
@@ -1464,9 +1489,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
 "lost",
                 sendData,
@@ -1493,7 +1523,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterBogusLater", "afterBogusLater"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterBogusLater"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1596,7 +1626,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:127 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("commErrors", "commErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(commErrors, 1)", "commErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("commErrors"), com.sce.runtime.ScriptSource.ecmascript("commErrors + 1"))) {
                 return
             }
     }
@@ -1605,7 +1635,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:130 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("execErrors", "execErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(execErrors, 1)", "execErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("execErrors"), com.sce.runtime.ScriptSource.ecmascript("execErrors + 1"))) {
                 return
             }
     }
@@ -1614,7 +1644,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:133 :: run :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("kidLoc", "kidLoc"), com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("kidLoc"), com.sce.runtime.ScriptSource.ecmascript("_event.origin"))) {
                 return
             }
 
@@ -1626,7 +1656,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tInternal", "tInternal")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tInternal")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -1677,9 +1707,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.Lost,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow,
 "inNow",
                 sendData,
@@ -1713,7 +1748,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tInternal", "tInternal")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tInternal")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_1")
                 return@send true
@@ -1762,9 +1797,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InNow,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater,
 "inLater",
                 sendData,
@@ -1798,7 +1838,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tKid", "tKid")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tKid")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_2")
                 return@send true
@@ -1849,9 +1889,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.InLater,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.KNow,
 "kNow",
                 sendData,
@@ -1885,7 +1930,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KNow,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tKid", "tKid")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tKid")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_3")
                 return@send true
@@ -1934,9 +1979,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KNow,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.KLater,
 "kLater",
                 sendData,
@@ -1970,7 +2020,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KLater,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("kidLoc", "kidLoc")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("kidLoc")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_4")
                 return@send true
@@ -2021,9 +2071,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.KLater,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.SNow,
 "sNow",
                 sendData,
@@ -2057,7 +2112,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SNow,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("kidLoc", "kidLoc")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("kidLoc")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_5")
                 return@send true
@@ -2106,9 +2161,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SNow,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
 "sLater",
                 sendData,
@@ -2151,7 +2211,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:143 :: run :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("internalNow", "internalNow"), com.sce.runtime.ScriptSource.lua("_scxml_add(internalNow, 1)", "internalNow + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("internalNow"), com.sce.runtime.ScriptSource.ecmascript("internalNow + 1"))) {
                 return
             }
     }
@@ -2160,7 +2220,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:146 :: run :: _transition_4
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("internalLater", "internalLater"), com.sce.runtime.ScriptSource.lua("_scxml_add(internalLater, 1)", "internalLater + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("internalLater"), com.sce.runtime.ScriptSource.ecmascript("internalLater + 1"))) {
                 return
             }
     }
@@ -2169,7 +2229,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:149 :: run :: _transition_5
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("kidNow", "kidNow"), com.sce.runtime.ScriptSource.lua("_scxml_add(kidNow, 1)", "kidNow + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("kidNow"), com.sce.runtime.ScriptSource.ecmascript("kidNow + 1"))) {
                 return
             }
     }
@@ -2178,7 +2238,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:152 :: run :: _transition_6
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("kidLater", "kidLater"), com.sce.runtime.ScriptSource.lua("_scxml_add(kidLater, 1)", "kidLater + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("kidLater"), com.sce.runtime.ScriptSource.ecmascript("kidLater + 1"))) {
                 return
             }
     }
@@ -2187,7 +2247,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:155 :: run :: _transition_7
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sessNow", "sessNow"), com.sce.runtime.ScriptSource.lua("_scxml_add(sessNow, 1)", "sessNow + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sessNow"), com.sce.runtime.ScriptSource.ecmascript("sessNow + 1"))) {
                 return
             }
     }
@@ -2196,7 +2256,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsEvent.SLater,
                 // SCE-MAP: a_target_expression_is_routed_as_its_literal_is.scxml:158 :: run :: _transition_8
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sessLater", "sessLater"), com.sce.runtime.ScriptSource.lua("_scxml_add(sessLater, 1)", "sessLater + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sessLater"), com.sce.runtime.ScriptSource.ecmascript("sessLater + 1"))) {
                 return
             }
     }

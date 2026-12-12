@@ -281,7 +281,7 @@ class Test422StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test422Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test422Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -483,7 +483,7 @@ class Test422StateMachine(
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS1(state: Test422State, event: Test422Event?): EnabledTransition<Test422State, HistoryId>? = when {
         (event is Test422Event.InvokeS1 || event is Test422Event.InvokeS12) -> TransitionsPart0.transitionS1At0
         event is Test422Event.InvokeS11 -> TransitionsPart0.transitionS1At1
-        event is Test422Event.Timeout && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var1, 2)", "Var1 == 2")) -> TransitionsPart0.transitionS1At2
+        event is Test422Event.Timeout && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var1 == 2")) -> TransitionsPart0.transitionS1At2
         event is Test422Event.Timeout -> TransitionsPart0.transitionS1At3
         else -> null
     }
@@ -697,7 +697,7 @@ class Test422StateMachine(
                 // SCE-MAP: test422.scxml:18 :: s1 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var1", "Var1"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var1, 1)", "Var1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var1"), com.sce.runtime.ScriptSource.ecmascript("Var1 + 1"))) {
                 return
             }
     }

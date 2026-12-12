@@ -208,7 +208,7 @@ class InvokeCandidateSelectsTheChildStateMachine(
         if (!declareHandedValue(engine, sid, "pick", InvokeCandidateSelectsTheChildEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pick' with expr
             try {
-                engine.setVariable(sid, "pick", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"file:chosen.scxml\"", "'file:chosen.scxml'")))
+                engine.setVariable(sid, "pick", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'file:chosen.scxml'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeCandidateSelectsTheChildEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pick'> expr failed to evaluate")
             }
@@ -496,7 +496,7 @@ class InvokeCandidateSelectsTheChildStateMachine(
                             // "the child could not be started". A `null` result took
                             // neither path and returned silently.
                             val filePath = try {
-                                eng.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("pick", "pick"))?.toString()
+                                eng.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("pick"))?.toString()
                             } catch (_: Exception) {
                                 null
                             }

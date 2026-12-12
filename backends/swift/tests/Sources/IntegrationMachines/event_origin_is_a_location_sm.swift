@@ -1148,7 +1148,8 @@ public final class EventOriginIsALocationPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("reply"),
                         eventName: "reply",

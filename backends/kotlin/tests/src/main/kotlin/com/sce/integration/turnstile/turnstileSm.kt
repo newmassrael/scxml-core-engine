@@ -201,7 +201,7 @@ class TurnstileStateMachine(
         if (!declareHandedValue(engine, sid, "coins", TurnstileEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'coins' with expr
             try {
-                engine.setVariable(sid, "coins", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "coins", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(TurnstileEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='coins'> expr failed to evaluate")
             }
@@ -497,7 +497,7 @@ class TurnstileStateMachine(
                 // SCE-MAP: turnstile.scxml:11 :: locked :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("coins", "coins"), com.sce.runtime.ScriptSource.lua("_scxml_add(coins, 1)", "coins + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("coins"), com.sce.runtime.ScriptSource.ecmascript("coins + 1"))) {
                 return
             }
     }
@@ -519,7 +519,7 @@ class TurnstileStateMachine(
                 // SCE-MAP: turnstile.scxml:19 :: unlocked :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("coins", "coins"), com.sce.runtime.ScriptSource.lua("_scxml_add(coins, 1)", "coins + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("coins"), com.sce.runtime.ScriptSource.ecmascript("coins + 1"))) {
                 return
             }
     }

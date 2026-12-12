@@ -354,7 +354,7 @@ class Test234SceSynthInvokeInvoke0StateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "aParam", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("2", "2")))
+                putParam(sendPayload, "aParam", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("2")))
             } catch (_: Exception) {
                 raisePlatformError(Test234SceSynthInvokeInvoke0Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='aParam'> could not be read")
                 paramFailed = true

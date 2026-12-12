@@ -239,6 +239,14 @@ impl<S: CodecZenohTimestampStorage> CodecZenohTimestampIn<S> {
         Self::read(cursor)
     }
 
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook (docs/adr/0227): `CodecZenohTimestamp` is its own view
+    /// and holds no chain, so `_hook` is shown nothing and may be any hook.
+    #[inline(always)]
+    pub fn read_into_with<'f, H>(cursor: &mut SceReader<'f>, _out: &mut Self, _hook: &mut H) where S: CodecZenohTimestampFrom<'f> {
+        Self::read_into(cursor, _out);
+    }
+
     /// The largest frame of this codec: no value encodes to more bytes.
     /// What `encode_to_vec` reserves, and the size of a caller-owned
     /// `SliceSink` that holds every frame.

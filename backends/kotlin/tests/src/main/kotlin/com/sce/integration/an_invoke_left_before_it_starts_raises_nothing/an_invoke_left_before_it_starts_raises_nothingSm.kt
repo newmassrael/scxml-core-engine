@@ -197,7 +197,7 @@ class AnInvokeLeftBeforeItStartsRaisesNothingStateMachine(
         if (!declareHandedValue(engine, sid, "errors", AnInvokeLeftBeforeItStartsRaisesNothingEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnInvokeLeftBeforeItStartsRaisesNothingEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -503,7 +503,7 @@ class AnInvokeLeftBeforeItStartsRaisesNothingStateMachine(
                 // SCE-MAP: an_invoke_left_before_it_starts_raises_nothing.scxml:29 :: s1 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }

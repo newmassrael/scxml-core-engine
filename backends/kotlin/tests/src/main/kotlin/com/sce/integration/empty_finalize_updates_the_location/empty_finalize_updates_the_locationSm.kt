@@ -329,7 +329,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
         if (!declareHandedValue(engine, sid, "tally", EmptyFinalizeUpdatesTheLocationEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tally' with expr
             try {
-                engine.setVariable(sid, "tally", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("1", "1")))
+                engine.setVariable(sid, "tally", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("1")))
             } catch (e: Exception) {
                 raisePlatformError(EmptyFinalizeUpdatesTheLocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tally'> expr failed to evaluate")
             }
@@ -338,7 +338,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
         if (!declareHandedValue(engine, sid, "guard", EmptyFinalizeUpdatesTheLocationEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'guard' with expr
             try {
-                engine.setVariable(sid, "guard", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("1", "1")))
+                engine.setVariable(sid, "guard", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("1")))
             } catch (e: Exception) {
                 raisePlatformError(EmptyFinalizeUpdatesTheLocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='guard'> expr failed to evaluate")
             }
@@ -347,7 +347,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
         if (!declareHandedValue(engine, sid, "keeper", EmptyFinalizeUpdatesTheLocationEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'keeper' with expr
             try {
-                engine.setVariable(sid, "keeper", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("3", "3")))
+                engine.setVariable(sid, "keeper", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("3")))
             } catch (e: Exception) {
                 raisePlatformError(EmptyFinalizeUpdatesTheLocationEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='keeper'> expr failed to evaluate")
             }
@@ -548,7 +548,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
 
     // absentPhase's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfAbsentPhase(state: EmptyFinalizeUpdatesTheLocationState, event: EmptyFinalizeUpdatesTheLocationEvent?): EnabledTransition<EmptyFinalizeUpdatesTheLocationState, HistoryId>? = when {
-        event is EmptyFinalizeUpdatesTheLocationEvent.FromAbsentChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(guard ~= 1)", "guard !== 1")) -> TransitionsPart0.transitionAbsentPhaseAt0
+        event is EmptyFinalizeUpdatesTheLocationEvent.FromAbsentChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("guard !== 1")) -> TransitionsPart0.transitionAbsentPhaseAt0
         event is EmptyFinalizeUpdatesTheLocationEvent.FromAbsentChild -> TransitionsPart0.transitionAbsentPhaseAt1
         event is EmptyFinalizeUpdatesTheLocationEvent.TimeoutAbsent -> TransitionsPart0.transitionAbsentPhaseAt2
         else -> null
@@ -557,7 +557,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
 
     // emptyPhase's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfEmptyPhase(state: EmptyFinalizeUpdatesTheLocationState, event: EmptyFinalizeUpdatesTheLocationEvent?): EnabledTransition<EmptyFinalizeUpdatesTheLocationState, HistoryId>? = when {
-        event is EmptyFinalizeUpdatesTheLocationEvent.FromEmptyChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(tally == 7)", "tally === 7")) -> TransitionsPart0.transitionEmptyPhaseAt0
+        event is EmptyFinalizeUpdatesTheLocationEvent.FromEmptyChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("tally === 7")) -> TransitionsPart0.transitionEmptyPhaseAt0
         event is EmptyFinalizeUpdatesTheLocationEvent.FromEmptyChild -> TransitionsPart0.transitionEmptyPhaseAt1
         event is EmptyFinalizeUpdatesTheLocationEvent.TimeoutEmpty -> TransitionsPart0.transitionEmptyPhaseAt2
         else -> null
@@ -566,7 +566,7 @@ class EmptyFinalizeUpdatesTheLocationStateMachine(
 
     // unmatchedPhase's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfUnmatchedPhase(state: EmptyFinalizeUpdatesTheLocationState, event: EmptyFinalizeUpdatesTheLocationEvent?): EnabledTransition<EmptyFinalizeUpdatesTheLocationState, HistoryId>? = when {
-        event is EmptyFinalizeUpdatesTheLocationEvent.FromUnmatchedChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(keeper ~= 3)", "keeper !== 3")) -> TransitionsPart0.transitionUnmatchedPhaseAt0
+        event is EmptyFinalizeUpdatesTheLocationEvent.FromUnmatchedChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("keeper !== 3")) -> TransitionsPart0.transitionUnmatchedPhaseAt0
         event is EmptyFinalizeUpdatesTheLocationEvent.FromUnmatchedChild -> TransitionsPart0.transitionUnmatchedPhaseAt1
         event is EmptyFinalizeUpdatesTheLocationEvent.TimeoutUnmatched -> TransitionsPart0.transitionUnmatchedPhaseAt2
         else -> null

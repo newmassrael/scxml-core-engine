@@ -426,7 +426,7 @@ class Test529StateMachine(
 
     // s0's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS0(state: Test529State, event: Test529Event?): EnabledTransition<Test529State, HistoryId>? = when {
-        event is Test529Event.Done.State.S0 && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.data, 21)", "_event.data == 21")) -> TransitionsPart0.transitionS0At0
+        event is Test529Event.Done.State.S0 && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data == 21")) -> TransitionsPart0.transitionS0At0
         event is Test529Event.Done.State.S0 -> TransitionsPart0.transitionS0At1
         else -> null
     }

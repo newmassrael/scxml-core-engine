@@ -356,7 +356,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "blank", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'blank' with expr
             try {
-                engine.setVariable(sid, "blank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "blank", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='blank'> expr failed to evaluate")
             }
@@ -365,7 +365,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "immediateOk", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'immediateOk' with expr
             try {
-                engine.setVariable(sid, "immediateOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "immediateOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='immediateOk'> expr failed to evaluate")
             }
@@ -374,7 +374,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "replied", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'replied' with expr
             try {
-                engine.setVariable(sid, "replied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "replied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='replied'> expr failed to evaluate")
             }
@@ -383,7 +383,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "delayedOk", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'delayedOk' with expr
             try {
-                engine.setVariable(sid, "delayedOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "delayedOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='delayedOk'> expr failed to evaluate")
             }
@@ -392,7 +392,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "unreachable", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'unreachable' with expr
             try {
-                engine.setVariable(sid, "unreachable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "unreachable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='unreachable'> expr failed to evaluate")
             }
@@ -401,7 +401,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
         if (!declareHandedValue(engine, sid, "strayed", ASelfSentEventNamesItsOriginEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'strayed' with expr
             try {
-                engine.setVariable(sid, "strayed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "strayed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='strayed'> expr failed to evaluate")
             }
@@ -668,7 +668,7 @@ class ASelfSentEventNamesItsOriginStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("blank", "blank")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("blank")))
             } catch (_: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_3")
                 return@send true
@@ -719,9 +719,14 @@ class ASelfSentEventNamesItsOriginStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ASelfSentEventNamesItsOriginEvent.Nowhere,
 "nowhere",
                 sendData,
@@ -887,7 +892,7 @@ ASelfSentEventNamesItsOriginEvent.Nowhere,
                 // SCE-MAP: a_self_sent_event_names_its_origin.scxml:85 :: blankTarget :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("unreachable", "unreachable"), com.sce.runtime.ScriptSource.lua("_scxml_add(unreachable, 1)", "unreachable + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("unreachable"), com.sce.runtime.ScriptSource.ecmascript("unreachable + 1"))) {
                 return
             }
     }
@@ -910,10 +915,10 @@ ASelfSentEventNamesItsOriginEvent.Nowhere,
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.origin == _ioprocessors.scxml.location)", "_event.origin === _ioprocessors['scxml'].location")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === _ioprocessors['scxml'].location")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("delayedOk", "delayedOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("delayedOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -940,10 +945,10 @@ ASelfSentEventNamesItsOriginEvent.Nowhere,
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.origin == _ioprocessors.scxml.location)", "_event.origin === _ioprocessors['scxml'].location")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === _ioprocessors['scxml'].location")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("immediateOk", "immediateOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("immediateOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -959,7 +964,7 @@ ASelfSentEventNamesItsOriginEvent.Nowhere,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origin")))
             } catch (_: Exception) {
                 raisePlatformError(ASelfSentEventNamesItsOriginEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -1010,9 +1015,14 @@ ASelfSentEventNamesItsOriginEvent.Nowhere,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ASelfSentEventNamesItsOriginEvent.Pong,
 "pong",
                 sendData,
@@ -1056,7 +1066,7 @@ ASelfSentEventNamesItsOriginEvent.Pong,
                 // SCE-MAP: a_self_sent_event_names_its_origin.scxml:62 :: replying :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("replied", "replied"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("replied"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }
@@ -1078,7 +1088,7 @@ ASelfSentEventNamesItsOriginEvent.Pong,
                 // SCE-MAP: a_self_sent_event_names_its_origin.scxml:45 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("strayed", "strayed"), com.sce.runtime.ScriptSource.lua("_scxml_add(strayed, 1)", "strayed + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("strayed"), com.sce.runtime.ScriptSource.ecmascript("strayed + 1"))) {
                 return
             }
     }

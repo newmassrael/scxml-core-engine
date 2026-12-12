@@ -415,7 +415,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
         if (!declareHandedValue(engine, sid, "token", InvokeParamSeedsDeclaredChildDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'token' with expr
             try {
-                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"parent\"", "'parent'")))
+                engine.setVariable(sid, "token", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'parent'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='token'> expr failed to evaluate")
             }
@@ -424,7 +424,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
         if (!declareHandedValue(engine, sid, "only_here", InvokeParamSeedsDeclaredChildDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'only_here' with expr
             try {
-                engine.setVariable(sid, "only_here", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"sole\"", "'sole'")))
+                engine.setVariable(sid, "only_here", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'sole'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='only_here'> expr failed to evaluate")
             }
@@ -826,7 +826,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("(1 / 0)", "1/0"))
+                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("1/0"))
                         } catch (_: Exception) {
                             raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='seen'> could not be read")
                         }
@@ -884,7 +884,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("token", "token"))
+                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("token"))
                         } catch (_: Exception) {
                             raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='seen'> could not be read")
                         }
@@ -915,7 +915,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("only_here", "only_here"))
+                            invokeParams["seen"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("only_here"))
                         } catch (_: Exception) {
                             raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='seen'> could not be read")
                         }
@@ -946,7 +946,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["declared"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"carried\"", "'carried'"))
+                            invokeParams["declared"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'carried'"))
                         } catch (_: Exception) {
                             raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='declared'> could not be read")
                         }
@@ -955,7 +955,7 @@ class InvokeParamSeedsDeclaredChildDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["nowhere"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"leaked\"", "'leaked'"))
+                            invokeParams["nowhere"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'leaked'"))
                         } catch (_: Exception) {
                             raisePlatformError(InvokeParamSeedsDeclaredChildDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='nowhere'> could not be read")
                         }

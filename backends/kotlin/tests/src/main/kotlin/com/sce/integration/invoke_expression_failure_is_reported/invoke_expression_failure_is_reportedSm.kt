@@ -177,7 +177,7 @@ class InvokeExpressionFailureIsReportedStateMachine(
         if (!declareHandedValue(engine, sid, "target", InvokeExpressionFailureIsReportedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'target' with expr
             try {
-                engine.setVariable(sid, "target", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("nil", "null")))
+                engine.setVariable(sid, "target", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("null")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeExpressionFailureIsReportedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='target'> expr failed to evaluate")
             }
@@ -457,7 +457,7 @@ class InvokeExpressionFailureIsReportedStateMachine(
                             // "the child could not be started". A `null` result took
                             // neither path and returned silently.
                             val filePath = try {
-                                eng.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("target.path", "target.path"))?.toString()
+                                eng.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("target.path"))?.toString()
                             } catch (_: Exception) {
                                 null
                             }

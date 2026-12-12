@@ -83,10 +83,10 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
             var w1: ULong = 0.toULong()
             var w2: ULong = 0.toULong()
             var w3: ULong = 0.toULong()
-            var sides: Long = if (c.op >= 1.toUByte() && c.op <= 5.toUByte()) if (c.op == 1.toUByte()) 1 else 2 else 0
-            var holdA: Long = if (sides >= 1 && c.aRef) -1 else -2
-            var holdB: Long = if (sides >= 2 && c.bRef) -1 else -2
-            var fault: UByte = (if (c.op > 6.toUByte()) 5 else 0).toUByte()
+            var sides: Long = if (c.op >= 1.toUByte() && c.op <= 5.toUByte()) if (c.op == 1.toUByte()) 1L else 2L else 0L
+            var holdA: Long = if (sides >= 1 && c.aRef) -1L else -2L
+            var holdB: Long = if (sides >= 2 && c.bRef) -1L else -2L
+            var fault: UByte = if (c.op > 6.toUByte()) 5.toUByte() else 0.toUByte()
             if (sides > 0) {
                 if (holdA == (-1).toLong() || holdB == (-1).toLong()) {
                     var j: Long = 0
@@ -196,7 +196,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
         val order = SceListBuf(256)
         var moving: Boolean = true
         var passes: Long = 0
-        while (moving && passes <= cells.size) {
+        while (moving && passes <= cells.size.toLong()) {
             moving = false
             passes = passes + 1
             var at: Long = 0
@@ -249,7 +249,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
             var worst: Long = 0
             if (summing) {
                 var w: Long = 0
-                while (w < trail.size) {
+                while (w < trail.size.toLong()) {
                     var held: Long = trail.getLong(w.toInt())
                     var hv: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index((w + 1).toLong(), trail.size))
                     var hf: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index((w + 2).toLong(), trail.size))
@@ -279,7 +279,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                 }
             } else {
                 var u: Long = 0
-                while (u < trail.size) {
+                while (u < trail.size.toLong()) {
                     var took: Long = trail.getLong(u.toInt())
                     if (took == ka) {
                         va = trail.getLong(com.sce.forge.runtime.SceChecked.index((u + 1).toLong(), trail.size))

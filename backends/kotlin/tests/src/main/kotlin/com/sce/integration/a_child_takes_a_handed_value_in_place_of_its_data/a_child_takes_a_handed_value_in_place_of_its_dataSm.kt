@@ -713,7 +713,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "record", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'record' with expr
             try {
-                engine.setVariable(sid, "record", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{[\"name\"] = \"whole\", [\"inner\"] = {[\"label\"] = \"inner\", [\"depth\"] = 2}, [\"list\"] = {1, 2, 3}}", "({name: 'whole', inner: {label: 'inner', depth: 2}, list: [1, 2, 3]})")))
+                engine.setVariable(sid, "record", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({name: 'whole', inner: {label: 'inner', depth: 2}, list: [1, 2, 3]})")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='record'> expr failed to evaluate")
             }
@@ -722,7 +722,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "listed", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'listed' with expr
             try {
-                engine.setVariable(sid, "listed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"handed listed\"", "'handed listed'")))
+                engine.setVariable(sid, "listed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'handed listed'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='listed'> expr failed to evaluate")
             }
@@ -731,7 +731,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "stray", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'stray' with expr
             try {
-                engine.setVariable(sid, "stray", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"handed stray\"", "'handed stray'")))
+                engine.setVariable(sid, "stray", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'handed stray'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='stray'> expr failed to evaluate")
             }
@@ -740,7 +740,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "raising_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'raising_seen' with expr
             try {
-                engine.setVariable(sid, "raising_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "raising_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='raising_seen'> expr failed to evaluate")
             }
@@ -749,7 +749,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "effectful_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'effectful_seen' with expr
             try {
-                engine.setVariable(sid, "effectful_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "effectful_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='effectful_seen'> expr failed to evaluate")
             }
@@ -758,7 +758,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "effects_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'effects_seen' with expr
             try {
-                engine.setVariable(sid, "effects_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(-1)", "-1")))
+                engine.setVariable(sid, "effects_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("-1")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='effects_seen'> expr failed to evaluate")
             }
@@ -767,7 +767,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "refusable_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'refusable_seen' with expr
             try {
-                engine.setVariable(sid, "refusable_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "refusable_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='refusable_seen'> expr failed to evaluate")
             }
@@ -776,7 +776,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "kept_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'kept_seen' with expr
             try {
-                engine.setVariable(sid, "kept_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "kept_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kept_seen'> expr failed to evaluate")
             }
@@ -785,7 +785,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "stranger_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'stranger_seen' with expr
             try {
-                engine.setVariable(sid, "stranger_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "stranger_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='stranger_seen'> expr failed to evaluate")
             }
@@ -794,7 +794,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "payload_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'payload_seen' with expr
             try {
-                engine.setVariable(sid, "payload_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "payload_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='payload_seen'> expr failed to evaluate")
             }
@@ -803,7 +803,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "script_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'script_seen' with expr
             try {
-                engine.setVariable(sid, "script_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "script_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='script_seen'> expr failed to evaluate")
             }
@@ -812,7 +812,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "entry_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entry_seen' with expr
             try {
-                engine.setVariable(sid, "entry_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "entry_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entry_seen'> expr failed to evaluate")
             }
@@ -821,7 +821,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "errors_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors_seen' with expr
             try {
-                engine.setVariable(sid, "errors_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(-1)", "-1")))
+                engine.setVariable(sid, "errors_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("-1")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors_seen'> expr failed to evaluate")
             }
@@ -830,7 +830,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "listed_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'listed_seen' with expr
             try {
-                engine.setVariable(sid, "listed_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "listed_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='listed_seen'> expr failed to evaluate")
             }
@@ -839,7 +839,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "stray_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'stray_seen' with expr
             try {
-                engine.setVariable(sid, "stray_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "stray_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='stray_seen'> expr failed to evaluate")
             }
@@ -848,7 +848,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "record_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'record_seen' with expr
             try {
-                engine.setVariable(sid, "record_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "record_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='record_seen'> expr failed to evaluate")
             }
@@ -857,7 +857,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
         if (!declareHandedValue(engine, sid, "list_errors_seen", AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'list_errors_seen' with expr
             try {
-                engine.setVariable(sid, "list_errors_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(-1)", "-1")))
+                engine.setVariable(sid, "list_errors_seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("-1")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='list_errors_seen'> expr failed to evaluate")
             }
@@ -1085,10 +1085,10 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
 
     // judgeNames's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfJudgeNames(state: AChildTakesAHandedValueInPlaceOfItsDataState, event: AChildTakesAHandedValueInPlaceOfItsDataEvent?): EnabledTransition<AChildTakesAHandedValueInPlaceOfItsDataState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(list_errors_seen ~= 0)", "list_errors_seen !== 0")) -> TransitionsPart0.transitionJudgeNamesAt0
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(listed_seen ~= \"handed listed\")", "listed_seen !== 'handed listed'")) -> TransitionsPart0.transitionJudgeNamesAt1
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(stray_seen ~= \"undefined\")", "stray_seen !== 'undefined'")) -> TransitionsPart0.transitionJudgeNamesAt2
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(record_seen ~= \"whole\")", "record_seen !== 'whole'")) -> TransitionsPart0.transitionJudgeNamesAt3
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("list_errors_seen !== 0")) -> TransitionsPart0.transitionJudgeNamesAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("listed_seen !== 'handed listed'")) -> TransitionsPart0.transitionJudgeNamesAt1
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("stray_seen !== 'undefined'")) -> TransitionsPart0.transitionJudgeNamesAt2
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("record_seen !== 'whole'")) -> TransitionsPart0.transitionJudgeNamesAt3
         event == null -> TransitionsPart0.transitionJudgeNamesAt4
         else -> null
     }
@@ -1096,16 +1096,16 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
 
     // judgeParams's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfJudgeParams(state: AChildTakesAHandedValueInPlaceOfItsDataState, event: AChildTakesAHandedValueInPlaceOfItsDataEvent?): EnabledTransition<AChildTakesAHandedValueInPlaceOfItsDataState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(effects_seen ~= 0)", "effects_seen !== 0")) -> TransitionsPart0.transitionJudgeParamsAt0
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("((raising_seen ~= \"handed raising\") or (effectful_seen ~= \"handed effectful\"))", "raising_seen !== 'handed raising' || effectful_seen !== 'handed effectful'")) -> TransitionsPart0.transitionJudgeParamsAt1
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(kept_seen ~= \"own kept\")", "kept_seen !== 'own kept'")) -> TransitionsPart0.transitionJudgeParamsAt2
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(stranger_seen ~= \"undefined\")", "stranger_seen !== 'undefined'")) -> TransitionsPart0.transitionJudgeParamsAt3
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(payload_seen ~= \"whole\")", "payload_seen !== 'whole'")) -> TransitionsPart0.transitionJudgeParamsAt4
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(record.name ~= \"whole\")", "record.name !== 'whole'")) -> TransitionsPart0.transitionJudgeParamsAt5
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(script_seen ~= \"handed raising|handed effectful|whole\")", "script_seen !== 'handed raising|handed effectful|whole'")) -> TransitionsPart0.transitionJudgeParamsAt6
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(entry_seen ~= \"handed raising|handed effectful|inner\")", "entry_seen !== 'handed raising|handed effectful|inner'")) -> TransitionsPart0.transitionJudgeParamsAt7
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(errors_seen ~= 0)", "errors_seen !== 0")) -> TransitionsPart0.transitionJudgeParamsAt8
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(refusable_seen ~= \"handed refusable\")", "refusable_seen !== 'handed refusable'")) -> TransitionsPart0.transitionJudgeParamsAt9
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("effects_seen !== 0")) -> TransitionsPart0.transitionJudgeParamsAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("raising_seen !== 'handed raising' || effectful_seen !== 'handed effectful'")) -> TransitionsPart0.transitionJudgeParamsAt1
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("kept_seen !== 'own kept'")) -> TransitionsPart0.transitionJudgeParamsAt2
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("stranger_seen !== 'undefined'")) -> TransitionsPart0.transitionJudgeParamsAt3
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("payload_seen !== 'whole'")) -> TransitionsPart0.transitionJudgeParamsAt4
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("record.name !== 'whole'")) -> TransitionsPart0.transitionJudgeParamsAt5
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("script_seen !== 'handed raising|handed effectful|whole'")) -> TransitionsPart0.transitionJudgeParamsAt6
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entry_seen !== 'handed raising|handed effectful|inner'")) -> TransitionsPart0.transitionJudgeParamsAt7
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("errors_seen !== 0")) -> TransitionsPart0.transitionJudgeParamsAt8
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("refusable_seen !== 'handed refusable'")) -> TransitionsPart0.transitionJudgeParamsAt9
         event == null -> TransitionsPart0.transitionJudgeParamsAt10
         else -> null
     }
@@ -1347,7 +1347,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["raising"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed raising\"", "'handed raising'"))
+                            invokeParams["raising"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed raising'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='raising'> could not be read")
                         }
@@ -1356,7 +1356,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["effectful"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed effectful\"", "'handed effectful'"))
+                            invokeParams["effectful"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed effectful'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='effectful'> could not be read")
                         }
@@ -1365,7 +1365,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["refusable"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed refusable\"", "'handed refusable'"))
+                            invokeParams["refusable"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed refusable'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='refusable'> could not be read")
                         }
@@ -1374,7 +1374,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["kept"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed kept\"", "'handed kept'"))
+                            invokeParams["kept"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed kept'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='kept'> could not be read")
                         }
@@ -1383,7 +1383,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["stranger"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed stranger\"", "'handed stranger'"))
+                            invokeParams["stranger"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed stranger'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='stranger'> could not be read")
                         }
@@ -1392,7 +1392,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["payload"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("record", "record"))
+                            invokeParams["payload"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("record"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='payload'> could not be read")
                         }
@@ -1423,7 +1423,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["handed"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed first\"", "'handed first'"))
+                            invokeParams["handed"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed first'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='handed'> could not be read")
                         }
@@ -1454,7 +1454,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["handed"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed late\"", "'handed late'"))
+                            invokeParams["handed"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed late'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='handed'> could not be read")
                         }
@@ -1463,7 +1463,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["kept"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("\"handed kept\"", "'handed kept'"))
+                            invokeParams["kept"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("'handed kept'"))
                         } catch (_: Exception) {
                             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='kept'> could not be read")
                         }
@@ -1635,22 +1635,22 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                 // SCE-MAP: a_child_takes_a_handed_value_in_place_of_its_data.scxml:211 :: byNamelist :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("listed_seen", "listed_seen"), com.sce.runtime.ScriptSource.lua("_event.data.listed", "_event.data.listed"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("listed_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.listed"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("stray_seen", "stray_seen"), com.sce.runtime.ScriptSource.lua("_event.data.stray", "_event.data.stray"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("stray_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.stray"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("record_seen", "record_seen"), com.sce.runtime.ScriptSource.lua("_event.data.record", "_event.data.record"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("record_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.record"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("list_errors_seen", "list_errors_seen"), com.sce.runtime.ScriptSource.lua("_event.data.errors", "_event.data.errors"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("list_errors_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.errors"))) {
                 return
             }
     }
@@ -1672,52 +1672,52 @@ class AChildTakesAHandedValueInPlaceOfItsDataStateMachine(
                 // SCE-MAP: a_child_takes_a_handed_value_in_place_of_its_data.scxml:145 :: byParam :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("raising_seen", "raising_seen"), com.sce.runtime.ScriptSource.lua("_event.data.raising", "_event.data.raising"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("raising_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.raising"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("effectful_seen", "effectful_seen"), com.sce.runtime.ScriptSource.lua("_event.data.effectful", "_event.data.effectful"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("effectful_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.effectful"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("effects_seen", "effects_seen"), com.sce.runtime.ScriptSource.lua("_event.data.effects", "_event.data.effects"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("effects_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.effects"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("refusable_seen", "refusable_seen"), com.sce.runtime.ScriptSource.lua("_event.data.refusable", "_event.data.refusable"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("refusable_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.refusable"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("kept_seen", "kept_seen"), com.sce.runtime.ScriptSource.lua("_event.data.kept", "_event.data.kept"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("kept_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.kept"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("stranger_seen", "stranger_seen"), com.sce.runtime.ScriptSource.lua("_event.data.stranger", "_event.data.stranger"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("stranger_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.stranger"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("payload_seen", "payload_seen"), com.sce.runtime.ScriptSource.lua("_event.data.payload", "_event.data.payload"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("payload_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.payload"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("script_seen", "script_seen"), com.sce.runtime.ScriptSource.lua("_event.data.script", "_event.data.script"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("script_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.script"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entry_seen", "entry_seen"), com.sce.runtime.ScriptSource.lua("_event.data.entry", "_event.data.entry"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entry_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.entry"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors_seen", "errors_seen"), com.sce.runtime.ScriptSource.lua("_event.data.errors", "_event.data.errors"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors_seen"), com.sce.runtime.ScriptSource.ecmascript("_event.data.errors"))) {
                 return
             }
     }

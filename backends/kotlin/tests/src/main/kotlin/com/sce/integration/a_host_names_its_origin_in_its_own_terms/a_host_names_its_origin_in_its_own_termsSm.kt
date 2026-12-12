@@ -188,7 +188,7 @@ class AHostNamesItsOriginInItsOwnTermsStateMachine(
         if (!declareHandedValue(engine, sid, "hostNamed", AHostNamesItsOriginInItsOwnTermsEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'hostNamed' with expr
             try {
-                engine.setVariable(sid, "hostNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "hostNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AHostNamesItsOriginInItsOwnTermsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='hostNamed'> expr failed to evaluate")
             }
@@ -507,10 +507,10 @@ class AHostNamesItsOriginInItsOwnTermsStateMachine(
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("((_event.origin == \"motor\") and (_event.origintype == \"x-sce-host\"))", "_event.origin === 'motor' && _event.origintype === 'x-sce-host'")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === 'motor' && _event.origintype === 'x-sce-host'")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("hostNamed", "hostNamed"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("hostNamed"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }

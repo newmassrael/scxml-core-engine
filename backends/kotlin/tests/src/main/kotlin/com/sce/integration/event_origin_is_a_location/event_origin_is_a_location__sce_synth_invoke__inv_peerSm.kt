@@ -392,7 +392,7 @@ class EventOriginIsALocationSceSynthInvokeInvPeerStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "myLocation", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml'].location")))
+                putParam(sendPayload, "myLocation", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml'].location")))
             } catch (_: Exception) {
                 raisePlatformError(EventOriginIsALocationSceSynthInvokeInvPeerEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='myLocation'> could not be read")
                 paramFailed = true

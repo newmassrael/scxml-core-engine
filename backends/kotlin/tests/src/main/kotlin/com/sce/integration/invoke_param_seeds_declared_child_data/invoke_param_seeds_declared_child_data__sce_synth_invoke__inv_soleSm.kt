@@ -192,7 +192,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleStateMachine(
         if (!declareHandedValue(engine, sid, "seen", InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'seen' with expr
             try {
-                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "seen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='seen'> expr failed to evaluate")
             }
@@ -391,7 +391,7 @@ class InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleStateMachine(
 
     // report's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfReport(state: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleState, event: InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleEvent?): EnabledTransition<InvokeParamSeedsDeclaredChildDataSceSynthInvokeInvSoleState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(seen == \"sole\")", "seen === 'sole'")) -> TransitionsPart0.transitionReportAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("seen === 'sole'")) -> TransitionsPart0.transitionReportAt0
         event == null -> TransitionsPart0.transitionReportAt1
         else -> null
     }

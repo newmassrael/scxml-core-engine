@@ -407,7 +407,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "processor", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'processor' with expr
             try {
-                engine.setVariable(sid, "processor", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"http://www.w3.org/TR/scxml/#SCXMLEventProcessor\"", "'http://www.w3.org/TR/scxml/#SCXMLEventProcessor'")))
+                engine.setVariable(sid, "processor", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'http://www.w3.org/TR/scxml/#SCXMLEventProcessor'")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='processor'> expr failed to evaluate")
             }
@@ -416,7 +416,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "childLocation", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'childLocation' with expr
             try {
-                engine.setVariable(sid, "childLocation", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "childLocation", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='childLocation'> expr failed to evaluate")
             }
@@ -425,7 +425,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "selfOk", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfOk' with expr
             try {
-                engine.setVariable(sid, "selfOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "selfOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfOk'> expr failed to evaluate")
             }
@@ -434,7 +434,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "selfReplied", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfReplied' with expr
             try {
-                engine.setVariable(sid, "selfReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "selfReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfReplied'> expr failed to evaluate")
             }
@@ -443,7 +443,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "childOk", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'childOk' with expr
             try {
-                engine.setVariable(sid, "childOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "childOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='childOk'> expr failed to evaluate")
             }
@@ -452,7 +452,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "childReplied", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'childReplied' with expr
             try {
-                engine.setVariable(sid, "childReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "childReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='childReplied'> expr failed to evaluate")
             }
@@ -461,7 +461,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "parentOk", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentOk' with expr
             try {
-                engine.setVariable(sid, "parentOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "parentOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentOk'> expr failed to evaluate")
             }
@@ -470,7 +470,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
         if (!declareHandedValue(engine, sid, "parentReplied", AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentReplied' with expr
             try {
-                engine.setVariable(sid, "parentReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "parentReplied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentReplied'> expr failed to evaluate")
             }
@@ -899,10 +899,10 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("((_event.origin == _event.data.location) and (_event.origintype == processor))", "_event.origin === _event.data.location && _event.origintype === processor")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === _event.data.location && _event.origintype === processor")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("childOk", "childOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("childOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -911,7 +911,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("childLocation", "childLocation"), com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("childLocation"), com.sce.runtime.ScriptSource.ecmascript("_event.origin"))) {
                 return
             }
 
@@ -923,7 +923,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origin")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_2")
                 return@send true
@@ -936,7 +936,7 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
             // W3C SCXML 6.2: a type the platform does not support is the same
             // error as one that cannot be evaluated.
             val sendTypeValue = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origintype", "_event.origintype")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origintype")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> typeexpr could not be evaluated", "__send_2")
                 return@send true
@@ -956,9 +956,14 @@ class AnOriginIsTheAddressItsSenderPublishedStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
 "welcome",
                 sendData,
@@ -1001,16 +1006,16 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
                 // SCE-MAP: an_origin_is_the_address_its_sender_published.scxml:123 :: awaitHiBack :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("parentOk", "parentOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("parentOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
 
 
             var ifCondFailed3 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.origin == childLocation)", "_event.origin === childLocation")) { ifCondFailed3 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === childLocation")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("parentReplied", "parentReplied"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("parentReplied"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -1036,7 +1041,7 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
                 // SCE-MAP: an_origin_is_the_address_its_sender_published.scxml:114 :: awaitWelcomed :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("childReplied", "childReplied"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("childReplied"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
 
@@ -1048,7 +1053,7 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "location", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml'].location")))
+                putParam(sendPayload, "location", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml'].location")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='location'> could not be read")
                 paramFailed = true
@@ -1088,10 +1093,10 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("((_event.origin == _ioprocessors.scxml.location) and (_event.origintype == processor))", "_event.origin === _ioprocessors['scxml'].location && _event.origintype === processor")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.origin === _ioprocessors['scxml'].location && _event.origintype === processor")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfOk", "selfOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
             }
@@ -1107,7 +1112,7 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origin")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -1120,7 +1125,7 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
             // W3C SCXML 6.2: a type the platform does not support is the same
             // error as one that cannot be evaluated.
             val sendTypeValue = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origintype", "_event.origintype")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origintype")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> typeexpr could not be evaluated", "__send_0")
                 return@send true
@@ -1140,9 +1145,14 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Welcome,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 AnOriginIsTheAddressItsSenderPublishedEvent.Pong,
 "pong",
                 sendData,
@@ -1185,7 +1195,7 @@ AnOriginIsTheAddressItsSenderPublishedEvent.Pong,
                 // SCE-MAP: an_origin_is_the_address_its_sender_published.scxml:62 :: selfReply :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfReplied", "selfReplied"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfReplied"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }

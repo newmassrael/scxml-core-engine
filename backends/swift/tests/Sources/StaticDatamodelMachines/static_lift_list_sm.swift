@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a1ea85b9e17eb9e32fcdcf65d38b8fcdb468c7f8a1b3a5e9d8bf92d0fae8aba1
+// source-hash: 4aae7c55e364b668f1b12da8fefe3415f172408e9731ffface536210106a34f3
 // source: static_lift_list.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: static_lift_list.scxml:27 :: _machine
+// SCE-MAP: static_lift_list.scxml:29 :: _machine
 
 import SceRuntime
 import SceForgeRuntime
@@ -79,11 +79,12 @@ private let documentInitialTargetsOfStaticLiftList: [StaticLiftListTarget] = [.s
 /// The events of `static_lift_list`, and the null event eventless transitions
 /// are selected under (§scxml-3.13).
 public enum StaticLiftListEvent: Int, Hashable, Sendable {
-    case answerRead = 0
-    case errorExecution = 1
-    case textGiven = 2
+    case answerRanked = 0
+    case answerRead = 1
+    case errorExecution = 2
+    case textGiven = 3
     /// W3C SCXML 3.13: the sentinel for eventless transition dispatch.
-    case null = 3
+    case null = 4
 }
 
 // ======================================================================
@@ -567,6 +568,8 @@ public final class StaticLiftListPolicy: InvocablePolicy {
     /// The string name of an event (W3C SCXML 3.12).
     public func getEventName(_ event: StaticLiftListEvent) -> String {
         switch event {
+        case .answerRanked:
+            return "answer.ranked"
         case .answerRead:
             return "answer.read"
         case .errorExecution:
@@ -581,6 +584,8 @@ public final class StaticLiftListPolicy: InvocablePolicy {
     /// The event whose name is `name` (W3C SCXML 3.12).
     public func getEventFromName(_ name: String) -> StaticLiftListEvent? {
         switch name {
+        case "answer.ranked":
+            return .answerRanked
         case "answer.read":
             return .answerRead
         case "error.execution":
@@ -770,12 +775,23 @@ public final class StaticLiftListPolicy: InvocablePolicy {
                     )
                 }
             }
-            if event == .errorExecution {
+            if event == .answerRanked {
                 do {
                     return EnabledTransition(
                         source: state,
                         targets: [],
                         transitionIndex: 3,
+                        hasActions: true,
+                        isInternal: true
+                    )
+                }
+            }
+            if event == .errorExecution {
+                do {
+                    return EnabledTransition(
+                        source: state,
+                        targets: [],
+                        transitionIndex: 4,
                         hasActions: true,
                         isInternal: true
                     )
@@ -844,6 +860,22 @@ public final class StaticLiftListPolicy: InvocablePolicy {
 
                 }
             case 3:
+                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+                sceBlock: do {
+
+                if (self.vAnswer != nil) {
+
+
+                do { var sceRecord = SceOptional.proven(self.vAnswer); sceRecord.title = "Ranked"; self.vAnswer = sceRecord }
+
+
+
+                do { var sceRecord = SceOptional.proven(self.vAnswer); sceRecord.priority = 9; self.vAnswer = sceRecord }
+
+                }
+
+                }
+            case 4:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 sceBlock: do {
 

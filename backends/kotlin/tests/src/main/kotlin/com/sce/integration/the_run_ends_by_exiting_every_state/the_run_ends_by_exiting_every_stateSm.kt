@@ -250,7 +250,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
         if (!declareHandedValue(engine, sid, "order", TheRunEndsByExitingEveryStateEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'order' with expr
             try {
-                engine.setVariable(sid, "order", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "order", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(TheRunEndsByExitingEveryStateEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='order'> expr failed to evaluate")
             }
@@ -259,7 +259,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
         if (!declareHandedValue(engine, sid, "finalExits", TheRunEndsByExitingEveryStateEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'finalExits' with expr
             try {
-                engine.setVariable(sid, "finalExits", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "finalExits", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(TheRunEndsByExitingEveryStateEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='finalExits'> expr failed to evaluate")
             }
@@ -268,7 +268,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
         if (!declareHandedValue(engine, sid, "selfInFinal", TheRunEndsByExitingEveryStateEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfInFinal' with expr
             try {
-                engine.setVariable(sid, "selfInFinal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "selfInFinal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(TheRunEndsByExitingEveryStateEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfInFinal'> expr failed to evaluate")
             }
@@ -517,7 +517,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("finalExits", "finalExits"), com.sce.runtime.ScriptSource.lua("_scxml_add(finalExits, 1)", "finalExits + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("finalExits"), com.sce.runtime.ScriptSource.ecmascript("finalExits + 1"))) {
                 return@run
             }
 
@@ -525,7 +525,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
             if (isStateActive("done")) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfInFinal", "selfInFinal"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfInFinal"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             }
@@ -538,7 +538,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("order", "order"), com.sce.runtime.ScriptSource.lua("_scxml_add((order * 10), 1)", "order * 10 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("order"), com.sce.runtime.ScriptSource.ecmascript("order * 10 + 1"))) {
                 return@run
             }
                 }
@@ -550,7 +550,7 @@ class TheRunEndsByExitingEveryStateStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("order", "order"), com.sce.runtime.ScriptSource.lua("_scxml_add((order * 10), 2)", "order * 10 + 2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("order"), com.sce.runtime.ScriptSource.ecmascript("order * 10 + 2"))) {
                 return@run
             }
                 }

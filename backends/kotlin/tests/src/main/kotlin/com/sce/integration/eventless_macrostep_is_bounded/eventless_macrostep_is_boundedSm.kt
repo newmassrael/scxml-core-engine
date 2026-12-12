@@ -303,7 +303,7 @@ class EventlessMacrostepIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "pokes", EventlessMacrostepIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pokes' with expr
             try {
-                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventlessMacrostepIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pokes'> expr failed to evaluate")
             }
@@ -312,7 +312,7 @@ class EventlessMacrostepIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "laps", EventlessMacrostepIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'laps' with expr
             try {
-                engine.setVariable(sid, "laps", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "laps", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventlessMacrostepIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='laps'> expr failed to evaluate")
             }
@@ -321,7 +321,7 @@ class EventlessMacrostepIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "spins", EventlessMacrostepIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'spins' with expr
             try {
-                engine.setVariable(sid, "spins", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "spins", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventlessMacrostepIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='spins'> expr failed to evaluate")
             }
@@ -523,7 +523,7 @@ class EventlessMacrostepIsBoundedStateMachine(
 
     // bounded_a's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfBoundedA(state: EventlessMacrostepIsBoundedState, event: EventlessMacrostepIsBoundedEvent?): EnabledTransition<EventlessMacrostepIsBoundedState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(laps < 500)", "laps < 500")) -> TransitionsPart0.transitionBoundedAAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("laps < 500")) -> TransitionsPart0.transitionBoundedAAt0
         event is EventlessMacrostepIsBoundedEvent.Poke -> TransitionsPart0.transitionBoundedAAt1
         else -> null
     }
@@ -663,7 +663,7 @@ class EventlessMacrostepIsBoundedStateMachine(
                 // SCE-MAP: eventless_macrostep_is_bounded.scxml:85 :: bounded_a :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("laps", "laps"), com.sce.runtime.ScriptSource.lua("_scxml_add(laps, 1)", "laps + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("laps"), com.sce.runtime.ScriptSource.ecmascript("laps + 1"))) {
                 return
             }
     }
@@ -672,7 +672,7 @@ class EventlessMacrostepIsBoundedStateMachine(
                 // SCE-MAP: eventless_macrostep_is_bounded.scxml:90 :: bounded_a :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -694,7 +694,7 @@ class EventlessMacrostepIsBoundedStateMachine(
                 // SCE-MAP: eventless_macrostep_is_bounded.scxml:72 :: idle :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -717,7 +717,7 @@ class EventlessMacrostepIsBoundedStateMachine(
                 // SCE-MAP: eventless_macrostep_is_bounded.scxml:105 :: spin_a :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("spins", "spins"), com.sce.runtime.ScriptSource.lua("_scxml_add(spins, 1)", "spins + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("spins"), com.sce.runtime.ScriptSource.ecmascript("spins + 1"))) {
                 return
             }
     }
@@ -726,7 +726,7 @@ class EventlessMacrostepIsBoundedStateMachine(
                 // SCE-MAP: eventless_macrostep_is_bounded.scxml:108 :: spin_a :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
