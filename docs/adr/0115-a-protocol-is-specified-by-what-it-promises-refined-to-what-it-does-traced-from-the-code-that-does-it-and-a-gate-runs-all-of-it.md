@@ -1053,6 +1053,40 @@ its key leaves out, and whether it was judged can be asked of the manifest. A pr
 refused by name. The alterations of the machine (D15, coverage) are judged against its invariants as against its
 guarantees: an invariant that no alteration breaks holds for nothing, and cannot catch the fault it was written for.
 
+**Amended 2026-12-12 (D15 and D16): a value the deployment supplies is read as the constant it is.** A consumer's
+`<sce:possible from>` read two fields of a record its deployment supplies (`sce:from="deployment"`), a threshold
+compared with 0 and an enum field compared with a variant, and was refused as reading a `<data>` the machine does not
+publish. The refusal was wrong. A value the deployment supplies is fixed by the deployer and handed to the machine before
+it starts (ADR 0109, D12): it is a constant of the run, a rigid variable (the `CONSTANT` of a TLA+ specification,
+Lamport 2002), and the machine's user is who gave it, so it is part of what that user sees. Making the machine publish
+it (`sce:direction="out"`, which ADR 0109 refuses on such a value besides) would add an output to the machine's
+interface for a property's sake and hand the host back what it gave.
+
+- **One rule.** A property reads of an observation the `<data>` the machine publishes and each value its deployment
+  supplies, by one function (`readable_data`, `sce-build/src/formal/properties.rs`) that every form reading an
+  observation is held to: `<sce:always>`, `<sce:step>` and `previous()` in it, `<sce:recurs>` and its `unless`,
+  `<sce:leads-to>`, `<sce:possible>` and its `from`, and a member read by the properties of its deployment (ADR 0214,
+  D8). An invariant (D16) and a map of a refinement (ADR 0156, D6) read every `<data>` already. Any other `<data>` the
+  machine keeps to itself stays refused by name.
+- **Rigid because nothing writes it.** The model holds the value as a field of the machine's datamodel, chosen once at
+  the start from the values the exploration names and kept by every later step (`Sample(start, d)` chooses it only
+  where `start` holds): a variable fixed at Init, not a `CONSTANT` of the module. Reading it as a constant is sound
+  only while no step changes it, and none does: every route that reads a document refuses a statement that writes such
+  a value or a place inside it, naming the statement (`validation/deployment-value-assigned`: an `<assign>`, each other
+  statement that writes a place, an `<invoke>`'s `idlocation`), and a `sce-static` machine runs no script and no
+  `<finalize>`, so a child's answer reaches it only as an event a statement of its own takes. The judge of properties
+  reads the machine by that route, so a machine that writes one is refused where its document is read, before any
+  property, and no second check is written here. A scenario of a violation names the value chosen (`given.deployed`),
+  so each lane replays it under the same deployment.
+- **An assumption is not widened.** It is a condition of the event that comes (D15), and what an `<sce:always>`
+  assumes is carried into a judgement by composition, where a peer's guarantee over the events it sends discharges it
+  (ADR 0214, D9) and the receiver's observation is no term. One that reads a value the deployment supplies is refused
+  as one about the machine, as before, until that composition names the receiver's deployment.
+
+The fixture `deployed_reads_properties.scxml` reads a record of a threshold and an enum field, by a possibility asked
+from where it arms the machine and by an `<sce:always>`; `deployed_reads_written.scxml`, which writes the threshold, is
+refused by its `<assign>`.
+
 ## Sources
 
 The passages these claims rest on were checked against the papers' own text on 2026-11-22; the papers were not read

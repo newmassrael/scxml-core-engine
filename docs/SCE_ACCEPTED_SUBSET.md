@@ -810,7 +810,7 @@ from two members are refused by name (`formal/no-translation`). A guarantee of t
 deployment that reads several machines (docs/adr/0214, D13) holds where what their
 `<sce:always>` guarantees admit, at every count the wires allow, meets it; it reads
 `<machine>.In()`, `<machine>.sent()` of a destination and an event, and a boolean
-`<data>` each machine publishes, and an integer `<data>` and the data a send carries
+`<data>` each machine publishes or its deployment supplies, and an integer `<data>` and the data a send carries
 are refused by name (`formal/no-translation`). An `<sce:recurs>` or an
 `<sce:leads-to>` of the deployment that reads several machines holds where a guarantee
 of progress of one of them, with what their `<sce:always>` guarantees admit, implies it

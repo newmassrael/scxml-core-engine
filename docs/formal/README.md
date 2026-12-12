@@ -144,7 +144,9 @@ observer calls no host: an `<sce:action>` of one is refused.
   `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`, and with `from` `AG (from => EF cond)`: only
   the states where `from` holds are asked to reach one where `cond` does (docs/adr/0115, D9, the amendment of
   2026-12-11; `beacon_properties.scxml`).
-- A condition reads a value a `sce-static` machine publishes as the machine's model holds it, through the
+- A condition reads a value a `sce-static` machine publishes, and a value its deployment supplies
+  (`sce:from="deployment"`), a constant of the run the machine never writes (docs/adr/0115, D15, the amendment of
+  2026-12-12; `deployed_reads_properties.scxml`), as the machine's model holds it, through the
   comparison the model compares its own values by (`static_terms::compare_read`), never a second encoding
   (docs/adr/0156, D17): a text is its code points (`holder === 'ann'` is `obs.data.holder = <<97, 110, 110>>`),
   compared by equality alone, and `len(holder)` is the length the model computes of it; a value of an enumeration
