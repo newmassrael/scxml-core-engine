@@ -55,9 +55,18 @@ fn read(rel: &str) -> String {
 /// is a landing (`--landing` for an update to main) is decided there; that file
 /// is part of the surface for the same reason the gate scripts are.
 fn hook_surface() -> String {
-    let mut out = read("tools/git-hooks/pre-push");
-    out.push('\n');
-    out.push_str(&read("tools/git-hooks/prepush-gates.sh"));
+    hook_scripts().join("\n")
+}
+
+/// The files [`hook_surface`] reads, each whole and in its order: the hook,
+/// the file it sources, and every gate script by name. A gate's own names are
+/// its own, so what a command of one means by `$name` is read in that file
+/// alone ([`assignments`]).
+fn hook_scripts() -> Vec<String> {
+    let mut out = vec![
+        read("tools/git-hooks/pre-push"),
+        read("tools/git-hooks/prepush-gates.sh"),
+    ];
     let dir = repo_root().join("scripts/gates");
     let mut scripts: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
@@ -73,12 +82,104 @@ fn hook_surface() -> String {
     );
     scripts.sort();
     for path in scripts {
-        out.push('\n');
-        out.push_str(
-            &fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e)),
+        out.push(
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e)),
         );
     }
     out
+}
+
+/// The names a shell script gives one plain value, each on a line of its own,
+/// `name=value`: the value bare, or in one pair of quotes, with no space, no
+/// expansion and no quote of its own in it. A name given two values is left
+/// out, since which one a command reads depends on where in the script it
+/// stands.
+fn assignments(script: &str) -> BTreeMap<String, String> {
+    let mut given: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for line in script.lines() {
+        let Some((name, value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let value = ['"', '\'']
+            .iter()
+            .find_map(|quote| {
+                value
+                    .strip_prefix(*quote)
+                    .and_then(|inner| inner.strip_suffix(*quote))
+            })
+            .unwrap_or(value);
+        let plain = !value
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '$' | '`' | '"' | '\'' | '(' | ')' | ';'));
+        if !named || !plain {
+            continue;
+        }
+        given
+            .entry(name.to_string())
+            .and_modify(|held| {
+                if held.as_deref() != Some(value) {
+                    *held = None;
+                }
+            })
+            .or_insert_with(|| Some(value.to_string()));
+    }
+    given
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect()
+}
+
+/// `command` with each `$name` and `${name}` that `assigned` gives a value
+/// written as that value; any other expansion is left as it stands.
+fn expand_assigned(command: &str, assigned: &BTreeMap<String, String>) -> String {
+    let expansion =
+        regex::Regex::new(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+            .expect("pattern");
+    expansion
+        .replace_all(command, |found: &regex::Captures<'_>| {
+            let name = found
+                .get(1)
+                .or_else(|| found.get(2))
+                .expect("one of the two names")
+                .as_str();
+            assigned
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| found[0].to_string())
+        })
+        .into_owned()
+}
+
+/// A feature list a gate script names through a variable it sets once is
+/// read through it, and a name the script gives no plain value, or two, is
+/// left for the parity test to refuse. Turns red if `expand_assigned` leaves
+/// `$features` unread, or if `assignments` reads a name given twice or a
+/// value that is itself an expansion.
+#[test]
+fn a_feature_list_named_through_a_variable_is_read_through_it() {
+    let script = "features=cli,sce-rust-mesh/wss\n\
+                  twice=a\n\
+                  twice=b\n\
+                  made=\"$(mktemp)\"\n\
+                  quoted='x'\n\
+                  cargo test --workspace --features \"$features\" --target-dir ${twice} $made $quoted\n";
+    let assigned = assignments(script);
+    assert_eq!(
+        assigned.into_iter().collect::<Vec<_>>(),
+        [
+            ("features".to_string(), "cli,sce-rust-mesh/wss".to_string()),
+            ("quoted".to_string(), "x".to_string()),
+        ]
+    );
+    let command = workspace_suite_invocations(script)
+        .pop()
+        .expect("the sample runs the suite");
+    assert_eq!(
+        expand_assigned(&command, &assignments(script)),
+        "cargo test --workspace --features \"cli,sce-rust-mesh/wss\" --target-dir ${twice} $made x"
+    );
 }
 
 /// Command lines invoking the workspace test suite, whitespace-normalised.
@@ -174,10 +275,19 @@ fn the_workspace_suite_runs_with_the_same_features_in_hook_and_ci() {
         out
     }
 
-    let hook = hook_surface();
     let ci = read(".github/workflows/rust-workspace-tests.yml");
 
-    let hook_cmds = workspace_suite_invocations(&hook);
+    // Each script's commands with the names it sets read: a gate may name the
+    // suite's features once and pass them to each command it runs.
+    let mut hook_cmds: Vec<String> = Vec::new();
+    for script in hook_scripts() {
+        let assigned = assignments(&script);
+        hook_cmds.extend(
+            workspace_suite_invocations(&script)
+                .iter()
+                .map(|command| expand_assigned(command, &assigned)),
+        );
+    }
     let ci_cmds = workspace_suite_invocations(&ci);
     assert!(
         !hook_cmds.is_empty() && !ci_cmds.is_empty(),
@@ -187,6 +297,19 @@ fn the_workspace_suite_runs_with_the_same_features_in_hook_and_ci() {
 
     let hook_features: Vec<Vec<String>> = hook_cmds.iter().map(|c| features(c)).collect();
     let ci_features: Vec<Vec<String>> = ci_cmds.iter().map(|c| features(c)).collect();
+
+    let unread: Vec<&String> = hook_cmds
+        .iter()
+        .zip(&hook_features)
+        .filter(|(_, set)| set.iter().any(|feature| feature.contains('$')))
+        .map(|(command, _)| command)
+        .collect();
+    assert!(
+        unread.is_empty(),
+        "pre-push names the features of {unread:?} through a variable its script \
+         gives no one plain value (`assignments`), so which suite it runs cannot \
+         be read here"
+    );
 
     for (label, sets) in [("pre-push", &hook_features), ("CI", &ci_features)] {
         if let Some(first) = sets.first() {
