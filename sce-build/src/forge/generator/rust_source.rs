@@ -8511,28 +8511,24 @@ impl<'a> Plan<'a> {
 
     /// The statement that writes `value`, a `quic-varint` field of
     /// `width_bits`, into the sink `w` (docs/adr/0198): through the runtime's
-    /// write out of line in a cold body, and by the sink's own write of that
-    /// width at every other. A 64-bit value is held to the sixty-two bits the
-    /// encoding carries before the first byte ([`Self::varint_checks`]).
+    /// write out of line in a cold body, and by the sink's own write at every
+    /// other, `SceSink::write_quic_varint_inner` of the value widened. The
+    /// write of each width is `SceSinkExt`'s, the same call, which a codec does
+    /// not name, so no codec brings that trait into scope. A 64-bit value is held
+    /// to the sixty-two bits the encoding carries before the first byte
+    /// ([`Self::varint_checks`]).
     fn put_quic_varint(&self, value: &str, width_bits: u32) -> String {
+        let wide = if width_bits == 64 {
+            value.to_string()
+        } else {
+            format!("u64::from({value})")
+        };
         if self.sizing.get() {
-            let wide = if width_bits == 64 {
-                value.to_string()
-            } else {
-                format!("u64::from({value})")
-            };
             return format!("_n += {RUNTIME_CODEC}::quic_varint_len({wide});");
         }
         match self.input.site {
-            ReadSite::Cold if width_bits == 64 => {
-                format!("{RUNTIME_COLD}::put_quic_varint(w, {value})?;")
-            }
-            ReadSite::Cold => {
-                format!("{RUNTIME_COLD}::put_quic_varint(w, u64::from({value}))?;")
-            }
-            ReadSite::Entry | ReadSite::Hot => {
-                format!("w.write_quic_varint_u{width_bits}({value})?;")
-            }
+            ReadSite::Cold => format!("{RUNTIME_COLD}::put_quic_varint(w, {wide})?;"),
+            ReadSite::Entry | ReadSite::Hot => format!("w.write_quic_varint_inner({wide})?;"),
         }
     }
 }

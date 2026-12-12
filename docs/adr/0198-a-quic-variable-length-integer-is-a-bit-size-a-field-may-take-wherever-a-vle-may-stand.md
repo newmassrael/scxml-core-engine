@@ -88,3 +88,14 @@ bit size. A separate record decides it.
   `validation/attribute-rule-violated`; a second code would split one fact in two. Refused.
 - **Refusing a padded encoding on decode.** RFC 9000 §16 does not ask it of an integer, and a peer that pads its
   lengths to a fixed size is a conforming one. Refused.
+
+## Amendment of 2026-12-12: a Rust codec writes through the sink's one write
+
+D7 stands for every runtime but the Rust codec's call. The Rust sink's one write of a QUIC variable-length integer is
+`SceSink::write_quic_varint_inner`, the method a sink may write for itself (`CountSink` and the table walker's
+count write its length with no encoding made). The writes of each width are one call of it, which no sink writes for
+itself, and they leave `SceSink` for `SceSinkExt`, the trait of the writes made of a sink's own methods (ADR 0061,
+amendment of 2026-12-12). A printed Rust encode therefore calls `write_quic_varint_inner` with the value widened to
+`u64`, in a hot body as the cold form `cold::put_quic_varint` already did, and names no method of `SceSinkExt`, so
+no generated module brings that trait into scope. The bytes written are the same; the bounded writes
+(`QuicVarint<T>`) and a hand-written caller still write by width.
