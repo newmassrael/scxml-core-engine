@@ -86,11 +86,14 @@ const PROBES: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// Each language a document is refused in, with the code it is refused by.
+type Refusals = &'static [(&'static str, &'static str)];
+
 /// Authored machines no backend generates as this sweep checks them: the
 /// document, each language with the code it refuses it by, and why. A
 /// document listed here that a backend accepts, or that one refuses by
 /// another code, fails the sweep, so an entry cannot outlive its reason.
-const REFUSED_BY_EVERY_BACKEND: &[(&str, &[(&str, &str)], &str)] = &[
+const REFUSED_BY_EVERY_BACKEND: &[(&str, Refusals, &str)] = &[
     (
         "sce-build/tests/fixtures/append_policy/append_policy.scxml",
         UNSUPPORTED_EVERYWHERE,
@@ -121,7 +124,7 @@ const REFUSED_BY_EVERY_BACKEND: &[(&str, &[(&str, &str)], &str)] = &[
 ];
 
 /// What every backend answers an append whose list is full under a policy.
-const UNSUPPORTED_EVERYWHERE: &[(&str, &str)] = &[
+const UNSUPPORTED_EVERYWHERE: Refusals = &[
     ("rust", "generate/unsupported-feature"),
     ("cpp", "generate/unsupported-feature"),
     ("kotlin", "generate/unsupported-feature"),
@@ -131,7 +134,7 @@ const UNSUPPORTED_EVERYWHERE: &[(&str, &str)] = &[
 ];
 
 /// What every backend answers a held view with a viewer given no max_viewers.
-const HELD_VIEW_WITH_A_VIEWER: &[(&str, &str)] = &[
+const HELD_VIEW_WITH_A_VIEWER: Refusals = &[
     ("rust", "generate/unsupported-feature"),
     ("cpp", "view/backend-unsupported"),
     ("kotlin", "view/backend-unsupported"),
