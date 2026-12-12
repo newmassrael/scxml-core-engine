@@ -21,6 +21,9 @@
 //!   that a context class named by no name is, which read only the
 //!   parameters and the record, and leaves every clause over the world state
 //!   to the body's proof.
+//! - A clause that is a conditional is checked by an `if` whose condition
+//!   and branch values stand bare, as the warnings of a checked caller's unit
+//!   ask.
 //! - Both enumerations lead with a refusal and end with their success, so a
 //!   holder nothing was written into reads as no sign-in (docs/adr/0212, D5).
 //! - The Kani harness, the simulated world and the C11 harness are written
@@ -261,6 +264,35 @@ fn the_checked_caller_holds_an_answer_whole_or_empty() {
         rust.matches("clause: \"ensures ").count(),
         4,
         "the clauses over the parameters and the record are two of each operation:\n{rust}"
+    );
+}
+
+/// A clause that is a conditional is checked by an `if` whose condition and
+/// branch values stand bare, since the unit of a checked caller allows no
+/// warning and Rust warns of parentheses around either (`unused_parens`);
+/// each operand inside keeps its own. Red if the Rust conditional of
+/// `seam_contract` writes its condition or a branch inside parentheses of
+/// its own again, or drops the pair around the whole conditional that `!`
+/// reads.
+#[test]
+fn a_conditional_clause_is_checked_with_its_condition_and_branches_bare() {
+    let rust = generate(SEAM, "identity", Language::Rust).expect("the Rust unit");
+    holds(
+        &rust,
+        &[
+            "if !(if result.outcome == identity_begin_outcome::IdentityBeginOutcome::Begun { \
+             ((result.flow_id.as_bytes().len() as i128) != 0i128) && \
+             ((result.address.as_bytes().len() as i128) != 0i128) } else { \
+             ((result.flow_id.as_bytes().len() as i128) == 0i128) && \
+             ((result.address.as_bytes().len() as i128) == 0i128) }) {",
+            "if !(if result.outcome == identity_finish_outcome::IdentityFinishOutcome::Verified { \
+             ((result.issuer.as_bytes().len() as i128) != 0i128) && \
+             ((result.subject.as_bytes().len() as i128) != 0i128) } else { ",
+        ],
+    );
+    assert!(
+        !rust.contains("if (result."),
+        "a conditional's condition stands inside parentheses of its own:\n{rust}"
     );
 }
 

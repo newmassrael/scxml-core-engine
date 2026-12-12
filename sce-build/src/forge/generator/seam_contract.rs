@@ -1260,11 +1260,18 @@ impl<'t> Translator<'t> {
                         "a conditional one of whose branches alone may be absent",
                     ));
                 }
+                // An `if` delimits its condition and the blocks its branches'
+                // values end, so Rust writes each bare (`unused_parens`, which
+                // a checked caller's unit allows none of); each term inside
+                // keeps its own parentheses, so no branch begins with a block
+                // that the rest of its value would follow.
                 Ok(Term {
                     code: match dialect {
                         Dialect::Rust | Dialect::Verus => format!(
                             "(if {} {{ {} }} else {{ {} }})",
-                            condition.code, consequent.code, alternate.code
+                            bare(&condition.code),
+                            bare(&consequent.code),
+                            bare(&alternate.code)
                         ),
                         Dialect::C11 | Dialect::C11Call => format!(
                             "(({}) ? ({}) : ({}))",
