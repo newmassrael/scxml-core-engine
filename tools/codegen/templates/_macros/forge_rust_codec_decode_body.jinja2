@@ -22,7 +22,14 @@
     the read that includes this sets: empty in an entry point, which calls the
     entry points of what it holds, and the suffix of the forms held in place in
     the form held in place of a body on the build's hot path, which calls
-    theirs (docs/adr/0140). `fields` and `wire_fields` are that read's too. -#}
+    theirs (docs/adr/0140). `fields` and `wire_fields` are that read's too.
+
+    `view_in_place` is set by the view's read into the place its caller names
+    (`read_into`, `read_into_with`, docs/adr/0227): its fields are stored
+    into `_out` where the value form builds a struct literal of them, and each
+    body the view holds, an arm of its variant and an embedded body, is read
+    where it stands in `_out`. It is an entry point, so `site_suffix` is
+    empty wherever it is set. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -112,6 +119,38 @@
 {% endif %}
         }
 {% endmacro %}
+{#- The view read into the place its caller names (docs/adr/0227): each field
+    stored into `_out` as `view_literal` builds it, and each entry kept of a
+    chain. A body read where it stands, an embedded body whose statement reads
+    it in place (`view_embed_in_place_stmt`) and the arm of the variant, is in
+    its place already and is stored by no statement here. A group is built
+    from its elements only on a frame the reader did not refuse, as
+    `view_literal` builds it; a refused frame leaves `_out` holding what the
+    reads made of it, which the caller's verdict says is not to be read. #}
+{% macro view_store(fields) %}
+{% set grouped = namespace(any=false) %}
+{% for field in fields %}{% if field.view_assign_expr is defined or field.assign_expr is defined %}{% set grouped.any = true %}{% endif %}{% endfor %}
+{% if grouped.any %}
+        if cursor.failed() {
+            return;
+        }
+{% endif %}
+{% for field in fields %}
+{% if field.view_embed_in_place_stmt is defined %}
+{% elif field.view_assign_expr is defined %}
+        _out.{{ field.id }} = {{ field.view_assign_expr }};
+{% elif field.assign_expr is defined %}
+        _out.{{ field.id }} = {{ field.assign_expr }};
+{% elif field.view_maybe_type is defined %}
+        _out.{{ field.id }} = {{ field.id }}.into();
+{% else %}
+        _out.{{ field.id }} = {{ field.id }};
+{% endif %}
+{% endfor %}
+{% for kept in view_kept %}
+        _out.{{ kept.id }} = _kept_{{ kept.id }};
+{% endfor %}
+{% endmacro %}
 {#- The eager form's store of what its statements read into locals: a group
     built in place has its arm installed already and stores in it what it did
     not build (`assign_stmt`, empty when that is nothing); any other group is
@@ -181,7 +220,11 @@
 {% elif field.is_tlv_chain %}
         {{ field.view_tlv_chain_decode_stmt if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
+{% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
+        {{ field.view_embed_in_place_stmt }}
+{% else %}
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}
+{% endif %}
 {% else %}
         {{ field.present_if_decode_stmt }}
 {% if field.fixed_check is defined %}
@@ -215,7 +258,60 @@
    a gated arm. #}
 {% set gated_ns = namespace(gated=false) %}
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}{% endfor %}
-{% if view_decode %}
+{% if view_decode and view_in_place %}
+        // Dispatch on the tag field; each arm reads its body's view where
+        // `_out.body` holds it (docs/adr/0227): in place where it holds that
+        // arm, as a destination read into frame after frame does, and as a
+        // value moved in once where it holds another, so no arm is installed
+        // holding a default body (docs/adr/0128). The default arm (when
+        // declared) carries the runtime tag value so encode can round-trip it
+        // back onto the wire.
+        match {{ variant.tag_match_expr }} {
+{% for arm in variant.arms %}
+{% if arm.rust_cfg %}
+            {{ arm.rust_cfg }}
+{% endif %}
+            {{ arm.value_literal }} => {
+{% if gated_ns.gated %}
+                #[allow(irrefutable_let_patterns)]
+{% endif %}
+                if let {{ decode_variant_enum }}::{{ arm.variant_name }}(_b) = &mut _out.body {
+                    {{ arm.view_body_type }}::read_into_with(cursor, _b{{ arm.body_decode_args_after_cursor }}, _hook);
+                } else {
+                    _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with(cursor{{ arm.body_decode_args_after_cursor }}, _hook));
+                }
+            }
+{% if arm.rust_cfg_off %}
+            {{ arm.rust_cfg_off }}
+            {{ arm.value_literal }} => cursor.fail(CodecError::VariantArmNotBuilt),
+{% endif %}
+{% endfor %}
+{% if variant.default_arm %}
+            other => {
+{% if gated_ns.gated %}
+                #[allow(irrefutable_let_patterns)]
+{% endif %}
+                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag: _t, body: _b {{ variant.dclose }} = &mut _out.body {
+                    *_t = {{ variant.unknown_tag.type_name }}(other);
+                    {{ variant.default_arm.view_body_type }}::read_into_with(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
+                } else {
+                    _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
+                        tag: {{ variant.unknown_tag.type_name }}(other),
+                        body: {{ variant.default_arm.view_body_type }}::read_with(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
+                    {{ variant.dclose }};
+                }
+            }
+{% else %}
+            // Build-time `codec/variant-arm-unreachable` proves the
+            // arm set covers the tag domain without a default, so no tag
+            // read from its bits reaches here; a tag outside the arms is a
+            // value the tag's set does not hold, recorded as that refusal,
+            // and `_out` is not to be read.
+            _ => cursor.fail(CodecError::UndeclaredEnumValue),
+{% endif %}
+        }
+{{ view_store(fields) }}
+{% elif view_decode %}
         // Dispatch on the tag field; each arm reads its body's view as a value
         // from the reader and is made of it once, so no arm is installed
         // holding a default body before its body is read (docs/adr/0128). The
@@ -346,7 +442,11 @@
 {% elif field.is_tlv_chain %}
         {{ field.view_tlv_chain_decode_stmt if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
+{% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
+        {{ field.view_embed_in_place_stmt }}
+{% else %}
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}
+{% endif %}
 {% else %}
         {{ field.present_if_decode_stmt }}
 {% if field.fixed_check is defined %}
@@ -360,7 +460,9 @@
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode %}
+{% if view_decode and view_in_place %}
+{{ view_store(fields) }}
+{% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}
 {{ view_literal(fields, false) }}
 {% else %}

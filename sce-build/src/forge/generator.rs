@@ -15448,6 +15448,12 @@ fn rust_view_locals(
     let roles = crate::forge::codec_roles::classify(m, imports);
     for (f, obj) in m.fields.iter().zip(wire.iter_mut()) {
         if roles.group_of(&f.id).is_some() {
+            // A group's elements are read into the locals its construction
+            // takes, so none of them is read where it stands in the view a
+            // caller names the place of (docs/adr/0227).
+            if let Some(obj) = obj.as_object_mut() {
+                obj.remove("view_embed_in_place_stmt");
+            }
             continue;
         }
         let local = codec_field_decode_local(&f.id, l.lang);
@@ -18453,6 +18459,27 @@ fn render_codec(
                                 })
                                 .into(),
                             );
+                            // docs/adr/0227: the view's read into the place its
+                            // caller names reads the body where it stands there.
+                            // It is an entry point, so a form held in place has
+                            // none.
+                            if site != ReadSite::Hot {
+                                obj.insert(
+                                    "view_embed_in_place_stmt".into(),
+                                    embed_streaming_decode_stmt(EmbedDecode {
+                                        field: f,
+                                        body_type: &format!("{body_type}View"),
+                                        body_decoder: &body_decoder,
+                                        thread_arg: &embed_thread.decode_arg,
+                                        fields: &m.fields,
+                                        into: EmbedDecodeInto::ViewInPlace,
+                                        derived: &c11_derived_numbers,
+                                        site,
+                                        lang,
+                                    })
+                                    .into(),
+                                );
+                            }
                         }
                         if field_encode_blocks {
                             obj.insert(
@@ -24615,6 +24642,11 @@ enum EmbedDecodeInto {
     Value { c11_over: bool },
     /// Where it sits, as a view: it stores nothing and cannot run out.
     View,
+    /// Where it stands in the view a caller names the place of (`_out`, the
+    /// view's read into place, docs/adr/0227): in place where the place holds
+    /// a body already, and otherwise read as a value and moved in once. A view
+    /// stores nothing and cannot run out.
+    ViewInPlace,
 }
 
 /// RFC §synth-5-B embed primitive — pre-rendered streaming decode statement for
@@ -24692,8 +24724,16 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             // Either reads through the frame's reader: a refusal, or a body past
             // a capacity, is the reader's to say once the frame is read whole.
             // A body at a hot site reads by the form held in place
-            // (docs/adr/0140).
-            let form = site.suffix();
+            // (docs/adr/0140). A view read into the place its caller names
+            // reads the body where it stands there (docs/adr/0227): in place
+            // where the place holds a body already, as a destination read into
+            // frame after frame does, and as a value moved in once where it
+            // holds none, so no default is written first; that read is an entry
+            // point, which reads by entry points.
+            let in_place = matches!(into, EmbedDecodeInto::ViewInPlace);
+            let form = if in_place { "" } else { site.suffix() };
+            let read_in_place =
+                |from: &str, into: &str| format!("{body_type}::read_into_with({from}, {into}{thread_arg}, _hook)");
             let read = |from: &str, into: &str| {
                 if stores {
                     format!("{body_type}::read_into{form}({from}, {into}{thread_arg})")
@@ -24708,11 +24748,21 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             let inserted = format!("{place}.get_or_insert_with({body_type}::default)");
             // The statement that reads the body from `from` into its field.
             let into_field = |from: &str, gated: bool| {
-                match (stores, gated) {
-                    (true, false) => format!("{};", read(from, &held)),
-                    (true, true) => format!("{};", read(from, &inserted)),
-                    (false, false) => format!("{place} = {};", read(from, "")),
-                    (false, true) => format!("{place} = Some({});", read(from, "")),
+                match (in_place, stores, gated) {
+                    (true, _, false) => format!("{};", read_in_place(from, &held)),
+                    (true, _, true) => format!(
+                        "if let Some(_b) = {place}.as_option_mut() {{\n                \
+                             {};\n            \
+                         }} else {{\n                \
+                             {place}.set({});\n            \
+                         }}",
+                        read_in_place(from, "_b"),
+                        read(from, "")
+                    ),
+                    (false, true, false) => format!("{};", read(from, &held)),
+                    (false, true, true) => format!("{};", read(from, &inserted)),
+                    (false, false, false) => format!("{place} = {};", read(from, "")),
+                    (false, false, true) => format!("{place} = Some({});", read(from, "")),
                 }
             };
             // A body a length says the size of is read from those bytes alone,
@@ -24727,7 +24777,9 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                 let body = into_field("_inner", gated);
                 let body = body.strip_suffix(';').unwrap_or(&body);
                 let (assign, value) = match body.split_once(" = ") {
-                    Some((assign, value)) if !stores => (format!("{assign} = "), value.to_string()),
+                    Some((assign, value)) if !stores && !in_place => {
+                        (format!("{assign} = "), value.to_string())
+                    }
                     _ => (String::new(), body.to_string()),
                 };
                 // The length goes in as its field holds it (`WireLength`): the

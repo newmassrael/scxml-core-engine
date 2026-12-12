@@ -265,12 +265,13 @@ fn bodies<'c>(code: &'c str, name: &str) -> Vec<&'c str> {
         .collect()
 }
 
-/// The eager decode of `code`: the one `read_into` that reads the frame, not a
-/// view's, which forwards to its `read`.
+/// The eager decode of `code`: the one `read_into` that reads the frame, not
+/// one that forwards to its `read`, and not a view's, which is shown a hook
+/// and reads into the place its caller names (docs/adr/0227).
 fn eager_read<'c>(name: &str, code: &'c str) -> &'c str {
     bodies(code, "read_into")
         .into_iter()
-        .find(|body| !body.contains("*_out = Self::read("))
+        .find(|body| !body.contains("*_out = Self::read(") && !body.contains("_hook"))
         .unwrap_or_else(|| panic!("{name} has an eager read_into"))
 }
 

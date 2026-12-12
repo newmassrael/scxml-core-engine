@@ -53,7 +53,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode %}
+{% if view_decode and view_in_place %}
+{{ view_store(fields) }}
+{% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''',
      r'''        {{ field.present_if_decode_stmt }}
 {% if field.bounded_rebind is defined %}
@@ -64,7 +66,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endif %}
 {% endif %}
 {% endfor %}
-{% if view_decode %}
+{% if view_decode and view_in_place %}
+{{ view_store(fields) }}
+{% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''')
 PY
 
