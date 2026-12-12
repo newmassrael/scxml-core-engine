@@ -603,6 +603,23 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 }
                 Err(e) => panic!("{document} parsed as a string but not as a file: {e:?}"),
             };
+            // docs/adr/0151, D9 and D11: a view a machine holds is kept by the
+            // lane that prints its circuit, the Rust one, and the generator
+            // refuses a document that holds one on every other lane, by name,
+            // before it lowers it (`view::held::refuse_unkept`). Kotlin never
+            // renders such a document, so it emits no guard to judge. Held to
+            // that refusal and no other: a view the build did not resolve is a
+            // defect.
+            match sce_build::forge::view::held::refuse_unkept(
+                &model,
+                sce_build::forge::standard_host::HostLane::Generated(Language::Kotlin),
+            ) {
+                Ok(()) => {}
+                Err(sce_build::forge::error::GenerateError::ViewBackendUnsupported { .. }) => {
+                    continue
+                }
+                Err(e) => panic!("{document}: the view it holds is not resolved: {e:?}"),
+            }
             // Read before the lowering takes the model: whether the document
             // declares a migration of a saved state, and the refusal of one that
             // reads the person an instance acts for.
