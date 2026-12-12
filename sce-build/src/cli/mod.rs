@@ -3205,14 +3205,12 @@ struct CheckArgs {
     /// refused ends it too — the answer `check --lint` gives for one
     /// document, so the two routes agree under the flag.
     ///
-    /// ⚠ A set is linted whether or not the flag is given: the library entry
-    /// point every statechart of a set is compiled through refuses on the
-    /// FIRST design-time finding. What the flag adds on a set is the whole
-    /// list of findings for a statechart, where its absence reports one, and
-    /// the refused-expression check; `orchestrate` takes it for the same
-    /// reason `check` does, so the verdict this route predicts is one its
-    /// producer can be asked for. A set with no statechart in it has nothing
-    /// for the flag to judge and is refused rather than passed in silence.
+    /// Without the flag a set is not held to the lints, as one document is
+    /// not: the compile of a set is handed the flag's answer
+    /// (`DesignLints`). `orchestrate` takes it for the same reason `check`
+    /// does, so the verdict this route predicts is one its producer can be
+    /// asked for. A set with no statechart in it has nothing for the flag to
+    /// judge and is refused rather than passed in silence.
     #[arg(long, conflicts_with_all = ["forge"])]
     lint: bool,
     /// The language the manifest's `open` says what is left open in, for the
@@ -5271,11 +5269,10 @@ struct OrchestrateArgs {
     /// any, and end the run on a refused expression, mirroring
     /// `generate --lint` and taken by `check` on its document-set route.
     ///
-    /// A set is refused at the first design-time finding without it, since
-    /// every statechart is compiled through the library entry point that
-    /// lints; the flag widens that to the whole list, as it does for one
-    /// document. A set with no statechart is refused it rather than passed
-    /// by a check that never ran.
+    /// Without it a set is not held to the design-time lints, as one
+    /// document is not: the compile of a set is handed the flag's answer
+    /// (`DesignLints`). A set with no statechart is refused it rather than
+    /// passed by a check that never ran.
     #[arg(long, conflicts_with = "forge")]
     lint: bool,
     /// The language the manifest's `open` says what is left open in, for the
