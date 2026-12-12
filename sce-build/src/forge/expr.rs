@@ -13583,6 +13583,17 @@ fn kotlin_expr(expr: &TypedExpr, expected: InferredType) -> Result<KotlinExpr, E
                 return Ok(kotlin_real_to_int(op, &args[0])?.method(ctor, Vec::new()));
             }
         }
+        // Push-down: `len(x)` lowers to Kotlin's `size`, a concrete `Int`,
+        // not a literal Kotlin adapts to the type it flows into: `kotlin_coerce`
+        // leaves an untyped integer bare in a signed context, and
+        // `var hi: Long = days.size` does not compile. In a sized-integer
+        // context it is converted to that type here, where the width is known,
+        // as Rust's, Go's and Swift's are.
+        if is_len_builtin(callee, args) {
+            if let InferredType::Int { signed, bits } = expected {
+                return Ok(kotlin_int_converted(kotlin_length(&args[0])?, signed, bits));
+            }
+        }
     }
     // Push-down: see emit_rust for rationale.
     if let ExprKind::Binary { op, left, right } = &expr.kind {
@@ -13663,6 +13674,35 @@ fn kotlin_real_to_int(op: RealToInt, value: &TypedExpr) -> Result<KotlinExpr, Ex
         RealToInt::Round => kotlin_round_half_away(inner),
         RealToInt::Floor => KotlinExpr::path_call("kotlin.math.floor", vec![inner]),
     })
+}
+
+/// `value`, a Kotlin `Int`, converted to the integer type `signed` and `bits`
+/// name; an `Int` stays as it is, since a conversion of an `Int` to `Int` is a
+/// redundant call kotlinc `-Werror` refuses.
+fn kotlin_int_converted(value: KotlinExpr, signed: bool, bits: u8) -> KotlinExpr {
+    let ctor = if signed {
+        kotlin_signed_ctor(bits)
+    } else {
+        kotlin_unsigned_ctor(bits)
+    };
+    if ctor == kotlin_signed_ctor(32) {
+        value
+    } else {
+        value.method(ctor, Vec::new())
+    }
+}
+
+/// Whether [`kotlin_expr`] writes `node` in the integer type it is asked for
+/// itself, rather than leaving an untyped integer to the place it flows into: a
+/// length (`len`), whose Kotlin `size` is an `Int`, and a real made whole
+/// (`round`, `floor`). Its text already has that type, so nothing converts it
+/// again.
+fn kotlin_writes_in_the_asked_integer(node: &TypedExpr) -> bool {
+    matches!(
+        &node.kind,
+        ExprKind::Call { callee, args, .. }
+            if is_len_builtin(callee, args) || real_to_int_builtin(callee, args).is_some()
+    )
 }
 
 /// `len(value)` in Kotlin, an `Int`. A string is measured in the UTF-8 bytes
@@ -14022,14 +14062,7 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                 // `Int` is Kotlin's length; one typed as an integer width
                 // (`TypeCtx::lengths_are_uint32`) is that width.
                 return Ok(match expr.ty {
-                    InferredType::Int { signed, bits } => size.method(
-                        if signed {
-                            kotlin_signed_ctor(bits)
-                        } else {
-                            kotlin_unsigned_ctor(bits)
-                        },
-                        Vec::new(),
-                    ),
+                    InferredType::Int { signed, bits } => kotlin_int_converted(size, signed, bits),
                     _ => size,
                 });
             }
@@ -14332,12 +14365,17 @@ fn kotlin_optional_form(
 /// An optional value supplies none either (docs/adr/0055): a `Long?` takes no
 /// `Int`, so the default of `x ?? d` and a present value lifted into an
 /// optional place are spelled the same way.
+///
+/// An untyped integer [`kotlin_expr`] already wrote in the operand type (a
+/// length, a real made whole: [`kotlin_writes_in_the_asked_integer`]) is left
+/// as it is: converted again, `days.size.toLong().toLong()`, it is a redundant
+/// call.
 fn kotlin_equality_operand(
     raw: KotlinExpr,
     node: &TypedExpr,
     operand_ty: InferredType,
 ) -> KotlinExpr {
-    if node.ty != InferredType::UntypedInt {
+    if node.ty != InferredType::UntypedInt || kotlin_writes_in_the_asked_integer(node) {
         return raw;
     }
     match operand_ty {
@@ -21323,6 +21361,59 @@ mod tests {
         assert_eq!(kt("b === 3"), "b == 3.toByte()");
         assert_eq!(kt("n === 3"), "n == 3");
         assert_eq!(kt("week < 3"), "week < 3");
+    }
+
+    /// `len(x)` is Kotlin's `size`, a concrete `Int` that no context adapts as
+    /// it adapts a literal: where a sized integer is wanted it is converted to
+    /// it, as Rust's, Go's and Swift's are, and an `Int` place takes it as it
+    /// is. Measured 2026-12-11: `var hi: Long = leftDays.size` (event_agenda)
+    /// did not compile. A length or a real made whole that is compared with
+    /// `==` is converted once, not again by the equality.
+    #[test]
+    fn kotlin_converts_a_length_to_the_integer_it_lands_in() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var(
+            "days",
+            InferredType::List(
+                crate::forge::types::ListElem::of(&crate::forge::model::SceType::Int64)
+                    .expect("a list holds an int64"),
+            ),
+        );
+        ctx.insert_var("frame", InferredType::Bytes);
+        ctx.insert_var("lo", int(true, 64));
+        ctx.insert_var("n", int(true, 32));
+        ctx.insert_var("s", int(true, 16));
+        ctx.insert_var("x", float(64));
+        let kt = |src: &str, expected: InferredType| {
+            transpile_typed(src, ExprTarget::Kotlin, &ctx, &empty_renames(), expected)
+                .expect("lowers")
+        };
+        assert_eq!(kt("len(days)", int(true, 64)), "days.size.toLong()");
+        assert_eq!(
+            kt("len(days) - 1", int(true, 64)),
+            "days.size.toLong() - 1L"
+        );
+        assert_eq!(kt("len(frame)", int(true, 16)), "frame.size.toShort()");
+        assert_eq!(kt("len(frame)", int(false, 32)), "frame.size.toUInt()");
+        assert_eq!(kt("len(frame)", int(true, 32)), "frame.size");
+        assert_eq!(kt("len(frame)", InferredType::Unknown), "frame.size");
+        assert_eq!(
+            kt("lo < len(days)", InferredType::Bool),
+            "lo < days.size.toLong()"
+        );
+        assert_eq!(kt("n < len(days)", InferredType::Bool), "n < days.size");
+        assert_eq!(
+            kt("lo === len(days)", InferredType::Bool),
+            "lo == days.size.toLong()"
+        );
+        assert_eq!(
+            kt("len(frame) !== s", InferredType::Bool),
+            "frame.size.toShort() != s"
+        );
+        assert_eq!(
+            kt("lo === floor(x)", InferredType::Bool),
+            "lo == kotlin.math.floor(x).toLong()"
+        );
     }
 
     /// The optional values the Kotlin cases below read (docs/adr/0055): `due`
