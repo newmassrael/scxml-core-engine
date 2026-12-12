@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S13 to S15: a door that
+     answers a knock from one sender. A `knock` from `mesh://phone/1`
+     opens it, a knock from anywhere else leaves it shut, and any knock
+     shuts it again. The document reads `_event.origin`, so every event of
+     its model carries its origin, and an event from outside comes with each
+     origin its exploration names. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="knock" initial="shut">
+  <state id="shut">
+    <transition event="knock" cond="_event.origin === 'mesh://phone/1'" target="open"/>
+  </state>
+  <state id="open">
+    <transition event="knock" target="shut"/>
+  </state>
+</scxml>

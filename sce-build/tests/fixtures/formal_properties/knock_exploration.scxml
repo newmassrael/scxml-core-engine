@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S14: the door searched with
+     at most two knocks from outside, each from the sender it answers or
+     from no sender at all, the empty origin. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="knock_exploration">
+  <sce:machine src="knock.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="knock">
+      <sce:origin>mesh://phone/1</sce:origin>
+      <sce:origin/>
+    </sce:event>
+  </sce:outside>
+</scxml>

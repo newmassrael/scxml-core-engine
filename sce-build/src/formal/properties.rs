@@ -6521,6 +6521,53 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-09, S14: an event from outside
+    /// of a document that reads `_event.origin` comes with each origin its
+    /// exploration names, `<sce:origin>` under its `<sce:event>`, and the
+    /// empty one where it writes `<sce:origin/>`: the events the environment
+    /// gives are the event once per origin, a bound the judgement names.
+    /// Turns red if the origins the exploration names are dropped on the way
+    /// from the document to the module, one is given that it does not name,
+    /// or the empty one is lost.
+    #[test]
+    fn an_event_from_outside_comes_with_each_origin_its_exploration_names() {
+        let written = write(
+            &read(
+                &fixture("knock_properties.scxml"),
+                &fixture("knock_exploration.scxml"),
+                document_model::Reading::default(),
+            )
+            .expect("the documents"),
+        )
+        .expect("a module");
+        let mut knocks: Vec<String> = ["mesh://phone/1", ""]
+            .into_iter()
+            .map(|origin| {
+                format!(
+                    "Variant(\"Ev_knock\", [data |-> UNIT, origin |-> {}])",
+                    static_terms::code_points(origin)
+                )
+            })
+            .collect();
+        knocks.sort();
+        assert!(knocks
+            .iter()
+            .any(|knock| knock.ends_with(&format!("{NO_ORIGIN}])"))));
+        let outside = written
+            .text
+            .lines()
+            .find(|line| line.starts_with("PropOutside == "))
+            .unwrap_or_else(|| panic!("no events from outside in\n{}", written.text));
+        assert_eq!(outside, format!("PropOutside == {{{}}}", knocks.join(", ")));
+        assert!(
+            written.machine.tables.bounds.contains(
+                &"the origins of the event `knock` the exploration names (2)".to_string()
+            ),
+            "{:?}",
+            written.machine.tables.bounds
+        );
+    }
+
     /// docs/adr/0156, D17: the shapes the properties judge holds within their
     /// bound, a record, a union and an optional value each built where it is
     /// declared, read and written in place, are written in their forms and
