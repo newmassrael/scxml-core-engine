@@ -13595,6 +13595,28 @@ fn kotlin_expr(expr: &TypedExpr, expected: InferredType) -> Result<KotlinExpr, E
             }
         }
     }
+    // Push-down: a conditional of untyped integers (`c ? len(a) : 0`) is typed
+    // by its place only where it is an operand of an operation
+    // ([`land_integers`]); anywhere else Kotlin types the `if` by its branches
+    // alone, and `kotlin_coerce` leaves an untyped integer bare in a signed
+    // place, so `var n: Long = if (c) a.size else 0` did not compile. Every
+    // branch is written in the integer type of the place instead
+    // ([`kotlin_integer_branch`]), and the `if` is then of that type wherever
+    // it stands, an operand of `==` included.
+    if let ExprKind::Conditional {
+        condition,
+        consequent,
+        alternate,
+    } = &expr.kind
+    {
+        if expr.ty == InferredType::UntypedInt && matches!(expected, InferredType::Int { .. }) {
+            return Ok(KotlinExpr::if_else(
+                kotlin_expr(condition, InferredType::Bool)?,
+                kotlin_integer_branch(consequent, expected)?,
+                kotlin_integer_branch(alternate, expected)?,
+            ));
+        }
+    }
     // Push-down: see emit_rust for rationale.
     if let ExprKind::Binary { op, left, right } = &expr.kind {
         if op.is_arith()
@@ -13694,15 +13716,41 @@ fn kotlin_int_converted(value: KotlinExpr, signed: bool, bits: u8) -> KotlinExpr
 
 /// Whether [`kotlin_expr`] writes `node` in the integer type it is asked for
 /// itself, rather than leaving an untyped integer to the place it flows into: a
-/// length (`len`), whose Kotlin `size` is an `Int`, and a real made whole
-/// (`round`, `floor`). Its text already has that type, so nothing converts it
-/// again.
+/// length (`len`), whose Kotlin `size` is an `Int`, a real made whole
+/// (`round`, `floor`), and a conditional of untyped integers, each branch of
+/// which is written in that type ([`kotlin_integer_branch`]). Its text already
+/// has that type, so nothing converts it again.
 fn kotlin_writes_in_the_asked_integer(node: &TypedExpr) -> bool {
-    matches!(
-        &node.kind,
-        ExprKind::Call { callee, args, .. }
-            if is_len_builtin(callee, args) || real_to_int_builtin(callee, args).is_some()
-    )
+    match &node.kind {
+        ExprKind::Call { callee, args, .. } => {
+            is_len_builtin(callee, args) || real_to_int_builtin(callee, args).is_some()
+        }
+        ExprKind::Conditional { .. } => node.ty == InferredType::UntypedInt,
+        _ => false,
+    }
+}
+
+/// `branch`, a branch of a conditional of untyped integers, written in `place`,
+/// the integer type the conditional lands in ([`kotlin_expr`]). A literal is
+/// spelled in that type (`0L`, `0u`, `0.toShort()`), as one an operation typed
+/// is ([`kotlin_typed_literal`]): left bare, `if (c) n.toLong() else 0` is an
+/// `if` Kotlin types by an `Int` branch where no place gives it a type. Any
+/// other value is written by [`kotlin_expr`], which writes a length, a real made
+/// whole and a nested conditional in the type it is asked for, and converts a
+/// typed value to it.
+fn kotlin_integer_branch(branch: &TypedExpr, place: InferredType) -> Result<KotlinExpr, ExprError> {
+    if branch.ty == InferredType::UntypedInt && integer_literal_parts(branch).is_some() {
+        let typed = TypedExpr {
+            ty: place,
+            ..branch.clone()
+        };
+        // A wide literal has no typed spelling of its own; its coercion
+        // writes it, in the 64-bit type it is of.
+        if let Some(literal) = kotlin_typed_literal(&typed) {
+            return Ok(literal);
+        }
+    }
+    kotlin_expr(branch, place)
 }
 
 /// `len(value)` in Kotlin, an `Int`. A string is measured in the UTF-8 bytes
@@ -14509,12 +14557,10 @@ fn kotlin_coerce(
                 bits,
             },
         ) => {
-            // Literal adopting unsigned concrete type. An untyped integer
-            // is not always a lone literal: `c ? 1 : 0` is one too, and a
-            // bare suffix bound to its last branch alone
-            // (`if (c) 1 else 0.toUByte()`), which Kotlin types as
-            // `Comparable<*>`. Converted like every other conversion here,
-            // which the printer groups.
+            // Literal adopting unsigned concrete type, converted like every
+            // other conversion here, which the printer groups. A conditional
+            // of untyped integers does not reach here: `kotlin_expr` writes
+            // each of its branches in the place's type.
             raw.method(kotlin_unsigned_ctor(bits), Vec::new())
         }
         (UntypedInt, Int { signed: true, .. }) => raw,
@@ -21384,6 +21430,8 @@ mod tests {
         ctx.insert_var("n", int(true, 32));
         ctx.insert_var("s", int(true, 16));
         ctx.insert_var("x", float(64));
+        ctx.insert_var("c", InferredType::Bool);
+        ctx.insert_var("d", InferredType::Bool);
         let kt = |src: &str, expected: InferredType| {
             transpile_typed(src, ExprTarget::Kotlin, &ctx, &empty_renames(), expected)
                 .expect("lowers")
@@ -21413,6 +21461,54 @@ mod tests {
         assert_eq!(
             kt("lo === floor(x)", InferredType::Bool),
             "lo == kotlin.math.floor(x).toLong()"
+        );
+        // A conditional of untyped integers writes each branch in the type
+        // of its place, a literal in that type's spelling: Kotlin types an
+        // `if` by its branches, and `if (c) days.size else 0` is an `Int`.
+        assert_eq!(
+            kt("c ? len(days) : 0", int(true, 64)),
+            "if (c) days.size.toLong() else 0L"
+        );
+        assert_eq!(
+            kt("c ? len(days) - 1 : -1", int(true, 64)),
+            "if (c) days.size.toLong() - 1L else -1L"
+        );
+        assert_eq!(
+            kt("c ? (d ? len(days) : 1) : 0", int(true, 64)),
+            "if (c) if (d) days.size.toLong() else 1L else 0L"
+        );
+        assert_eq!(
+            kt("c ? len(frame) : 0", int(false, 32)),
+            "if (c) frame.size.toUInt() else 0u"
+        );
+        assert_eq!(
+            kt("c ? len(frame) : 0", int(true, 32)),
+            "if (c) frame.size else 0"
+        );
+        assert_eq!(
+            kt("c ? floor(x) : 0", int(true, 32)),
+            "if (c) kotlin.math.floor(x).toInt() else 0"
+        );
+        // Beside `==` the `if` is already of the operand type, and is not
+        // converted again; beside `<` it is of the operand type too.
+        assert_eq!(
+            kt("lo === (c ? len(days) : 0)", InferredType::Bool),
+            "lo == (if (c) days.size.toLong() else 0L)"
+        );
+        assert_eq!(
+            kt("n < (c ? len(days) : 0)", InferredType::Bool),
+            "n < (if (c) days.size else 0)"
+        );
+        // An operation of a length, grouped or not, a negation of one and
+        // `max` take the place's type into the length as well.
+        assert_eq!(
+            kt("(len(days) + 1) * 2", int(true, 64)),
+            "(days.size.toLong() + 1L) * 2L"
+        );
+        assert_eq!(kt("-len(days)", int(true, 64)), "-days.size.toLong()");
+        assert_eq!(
+            kt("max(len(days), lo)", int(true, 64)),
+            "kotlin.comparisons.maxOf(days.size.toLong(), lo)"
         );
     }
 
@@ -23175,12 +23271,11 @@ mod tests {
     }
 
     /// A conditional of two integer literals is itself an untyped integer,
-    /// and its conversion to an unsigned output has to wrap the whole
-    /// `if` — a bare suffix binds to the last branch alone
-    /// (`if (c) 1 else 0.toUByte()`), which Kotlin types as
-    /// `Comparable<*>` and refuses as a `UByte` return.
+    /// and lands in an unsigned output with each branch in the output's type.
+    /// A conversion of one branch alone (`if (c) 1 else 0.toUByte()`) is an
+    /// `if` Kotlin types as `Comparable<*>` and refuses as a `UByte` return.
     #[test]
-    fn a_literal_conditional_narrows_whole_to_an_unsigned_output() {
+    fn a_literal_conditional_lands_each_branch_in_an_unsigned_output() {
         let mut ctx = TypeCtx::new();
         ctx.insert_var("a", int(true, 64));
         ctx.insert_var("b", int(true, 64));
@@ -23192,7 +23287,7 @@ mod tests {
             int(false, 8),
         )
         .unwrap();
-        assert_eq!(out, "(if (a > b) 1 else 0).toUByte()");
+        assert_eq!(out, "if (a > b) 1.toUByte() else 0.toUByte()");
     }
 
     // EventSchema MCU native lowering:
