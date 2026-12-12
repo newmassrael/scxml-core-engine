@@ -65,6 +65,22 @@ const SCXML_ROOTS: &[&str] = &[
     "sce-build/tests/fixtures",
 ];
 
+/// Fixture families under [`SCXML_ROOTS`] the index leaves out, as a path
+/// prefix and the reason.
+///
+/// Narrowed the way the roots are, and for the same reason: a family whose
+/// documents no tree is generated from can reuse a name a generated fixture
+/// has, and an index over it would be ambiguous for nothing. A sidecar that
+/// came to name one of them would not be resolved wrongly: its name would
+/// be in no indexed document, which `committed_sourcemaps_match_regeneration`
+/// refuses by name.
+const NOT_INDEXED: &[(&str, &str)] = &[(
+    "sce-build/tests/fixtures/formal_",
+    "the documents the formal tests check against their models, each named \
+     by its path; `door.scxml`, `keeper.scxml` and `static_counter.scxml` \
+     there share their names with fixtures a tree is generated from",
+)];
+
 /// Paths git tracks, as repo-relative strings.
 ///
 /// The index is built from tracked files only. `resources/` also holds
@@ -133,6 +149,12 @@ fn scxml_index() -> BTreeMap<String, Vec<PathBuf>> {
         {
             continue;
         }
+        if NOT_INDEXED
+            .iter()
+            .any(|(prefix, _)| rel.starts_with(prefix))
+        {
+            continue;
+        }
         let path = root.join(rel);
         let name = Path::new(rel)
             .file_name()
@@ -167,6 +189,19 @@ fn scxml_index_is_unambiguous() {
         "index found only {} documents; the roots it walks moved",
         idx.len(),
     );
+    let tracked = tracked_paths();
+    for (prefix, why) in NOT_INDEXED {
+        assert!(
+            !why.is_empty(),
+            "{prefix} is left out of the index with no reason"
+        );
+        assert!(
+            tracked
+                .iter()
+                .any(|rel| rel.starts_with(prefix) && rel.ends_with(".scxml")),
+            "{prefix} leaves no tracked document out of the index; drop it"
+        );
+    }
 }
 
 /// Every `scxml_file` a committed sidecar names is a document an author
