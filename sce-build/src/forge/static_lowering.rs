@@ -12831,8 +12831,9 @@ pub fn lower(
     {
         return Err(GenerateError::unsupported_at(
             format!(
-                "<data id=\"{}\" sce:from=\"open\">: {}",
+                "<data id=\"{}\" sce:from=\"open\"> has no {} lowering: {}",
                 value.id,
+                target.name(),
                 crate::forge::open_value_lanes::unserved(&format!(
                     "the {} lowering",
                     target.name()
