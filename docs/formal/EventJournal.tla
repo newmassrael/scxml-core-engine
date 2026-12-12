@@ -234,13 +234,16 @@ Stable == \A a \in asked : AsOf(a.r) = a.held
 Visible == {e \in log : e.pos <= Limit}
 
 \* The i-th entry by position is the one with i - 1 below it: a sequence, as JournalService reads
-\* it. MkSeq types it as one for Apalache, and TLC computes the function it was.
+\* it. Iteration's SeqOf types it as one for Apalache (Apalache's FunAsSeq in the text the checkers
+\* read), and TLC and tlapm read the function of its values at 1..n.
 \* @type: (Set({pos: Int, s: Int, n: Int, at: Int})) => Seq(<<Int, Int>>);
-ByPos(es) == MkSeq(Cardinality(es), LAMBDA i :
-    LET e == CHOOSE x \in es : Cardinality({y \in es : y.pos < x.pos}) = i - 1
-        \* @type: <<Int, Int>>;
-        item == <<e.s, e.n>>
-    IN item)
+ByPos(es) ==
+    SeqOf([i \in 1..Cardinality(es) |->
+              LET e == CHOOSE x \in es : Cardinality({y \in es : y.pos < x.pos}) = i - 1
+                  \* @type: <<Int, Int>>;
+                  item == <<e.s, e.n>>
+              IN item],
+          Cardinality(es))
 
 Service == INSTANCE JournalService WITH
     Streams <- Sess,
