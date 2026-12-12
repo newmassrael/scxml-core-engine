@@ -65,7 +65,9 @@ use std::sync::OnceLock;
 
 use common::wire_site::{self, apply_substitution, Misplaced};
 use sce_build::forge::codegen_matrix::language_wire_name;
+use sce_build::forge::stdlib;
 use sce_build::generator::Language;
+use sce_build::import_closure::{self, WalkOptions};
 
 fn sce_codegen_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
@@ -643,9 +645,10 @@ fn applying_a_substitution_clears_the_diagnostic_that_proposed_it() {
         if !before_ids.contains(rec.id.as_str()) {
             violations.push(format!(
                 "[{} / {}] {} (id {}) does not reproduce from a staged \
-                 copy of its own directory — the rejection depends on \
-                 state outside the document's directory, which is also \
-                 state the consumer holding this record does not have.",
+                 copy of its input closure — the rejection depends on \
+                 state outside the files its generation reads, which is \
+                 also state the consumer holding this record does not \
+                 have.",
                 rec.doc, rec.lang, rec.code, rec.id,
             ));
             continue;
@@ -693,31 +696,38 @@ fn language_of(wire: &str) -> Language {
         .expect("wire name came from language_wire_name")
 }
 
-/// Copy the document's directory (recursively) into `dest`,
-/// preserving the repo-relative path so relative `<sce:import>` /
-/// `<xi:include>` hrefs resolve exactly as they do in the tree.
+/// Copy into `dest` the files the generation of the document `rel` reads,
+/// its input closure as the product walks it (`import_closure::reads`): the
+/// document, each document it reaches by an import, a child it starts or an
+/// element type, transitively, and each fragment and shape file their loads
+/// read. Each lands at its repo-relative path, so every relative reference
+/// resolves in the copy as it does in the tree, wherever it points. A standard
+/// document is the library's, which the binary carries, and a file the walk
+/// names that the tree does not hold is absent from the copy as from the tree.
 ///
 /// Returns the repo-relative path of the staged document.
 fn stage_document_tree(root: &Path, rel: &str, dest: &Path) -> std::io::Result<String> {
-    let rel_path = Path::new(rel);
-    let dir = rel_path.parent().unwrap_or(Path::new(""));
-    copy_dir(&root.join(dir), &dest.join(dir))?;
-    Ok(rel.to_string())
-}
-
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let target = to.join(entry.file_name());
-        if file_type.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else if file_type.is_file() {
-            std::fs::copy(entry.path(), &target)?;
+    let canonical_root = root.canonicalize()?;
+    for read in import_closure::reads(&[root.join(rel)], WalkOptions::default()) {
+        if stdlib::names_standard(&read) || !read.is_file() {
+            continue;
         }
+        let inside = read
+            .strip_prefix(root)
+            .or_else(|_| read.strip_prefix(&canonical_root))
+            .map_err(|_| {
+                std::io::Error::other(format!(
+                    "{rel} reads {}, which is outside the repository",
+                    read.display()
+                ))
+            })?;
+        let target = dest.join(inside);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(read, target)?;
     }
-    Ok(())
+    Ok(rel.to_string())
 }
 
 /// Lower bound for the expansion half. The corpus carries template
