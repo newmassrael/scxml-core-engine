@@ -12741,6 +12741,13 @@ on ancestor-priority rules the parser-stage walker cannot
 disambiguate without running the full selection algorithm, so they
 are deliberately not flagged.
 
+In a document written against a feature model (§2.22) the earlier
+transition shadows the later one only where it is present in every
+variant the later one is present in. A transition placed first under
+`sce:requires="X"` is how other behaviour where `X` is on is written
+(ADR 0057 §1), and the ungated transition after it is taken in every
+variant without `X`, so it is not reported.
+
 Repair guidance:
 
 1. Remove the dead transition.

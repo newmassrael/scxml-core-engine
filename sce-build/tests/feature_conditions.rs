@@ -6,6 +6,7 @@
 //! the family check that no variant keeps a reference to a state it removed.
 
 use sce_build::feature_model::Configuration;
+use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::error::{ForgeError, Located, RelatedRole, ValidationError};
 use sce_build::model::SCXMLModel;
 use sce_build::parser::SCXMLParser;
@@ -449,4 +450,54 @@ fn each_element_of_the_model_carries_its_effective_and_its_own_condition() {
     let announce = &idle.on_entry_blocks[0][0];
     assert_eq!(terms(&announce.presence), one("session-auth"));
     assert_eq!(terms(&announce.requires), one("session-auth"));
+}
+
+/// The transitions on `kick` the shadowed-transition lint finds dead in
+/// `idle`, one entry per finding.
+fn shadowed_in_idle(transitions: &str) -> Vec<String> {
+    let document = machine(&format!("  <state id=\"idle\">\n{transitions}\n  </state>"));
+    let model = parse(&document).expect("the document parses");
+    sce_build::scxml_guard_analysis::findings(&model, "machine.scxml")
+        .iter()
+        .flat_map(|finding| finding.to_diagnostics())
+        .filter(|record| record.code.as_str() == "scxml/shadowed-transition")
+        .map(|record| record.actual.unwrap_or_default())
+        .collect()
+}
+
+/// ADR 0057 §1: "other behaviour where X is on" is a transition under
+/// `sce:requires="X"` placed before the ungated one, and the ungated one is
+/// taken in every variant without X. It is live in the product line, so the
+/// lint that reports a transition no event can ever take leaves it alone.
+#[test]
+fn a_transition_first_under_a_feature_leaves_the_ungated_one_after_it_live() {
+    let found = shadowed_in_idle(
+        r#"    <transition event="kick" target="idle" sce:requires="session-auth"/>
+    <transition event="kick" target="idle"/>"#,
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A transition stays dead where every variant that holds it holds the one
+/// before it: one with no condition, and one whose condition the later one's
+/// implies through the model's `requires`.
+#[test]
+fn a_transition_present_wherever_a_later_one_is_still_shadows_it() {
+    let ungated_first = shadowed_in_idle(
+        r#"    <transition event="kick" target="idle"/>
+    <transition event="kick" target="idle" sce:requires="session-auth"/>"#,
+    );
+    assert_eq!(ungated_first, ["kick"]);
+    let required_first = shadowed_in_idle(
+        r#"    <transition event="kick" target="idle" sce:requires="session-unicast"/>
+    <transition event="kick" target="idle" sce:requires="session-unicast-accept"/>"#,
+    );
+    assert_eq!(required_first, ["kick"]);
+    // Two features neither requires: each is the only transition on `kick`
+    // in the variant of its own feature.
+    let apart = shadowed_in_idle(
+        r#"    <transition event="kick" target="idle" sce:requires="session-auth"/>
+    <transition event="kick" target="idle" sce:requires="session-unicast"/>"#,
+    );
+    assert!(apart.is_empty(), "{apart:?}");
 }

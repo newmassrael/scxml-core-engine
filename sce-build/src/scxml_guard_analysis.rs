@@ -32,11 +32,20 @@
 //     walker cannot disambiguate without running the full selection
 //     algorithm, so they are deliberately not flagged.
 //
+//     In a document written against a feature model (ADR 0057) the
+//     earlier transition shadows the later one only where it is
+//     present wherever the later one is. A transition placed first
+//     under `sce:requires="X"` is how "other behaviour where X is on"
+//     is written (ADR 0057 §1, a condition never negates), and the
+//     ungated one after it is taken in every variant without X, so it
+//     is not dead.
+//
 // Runs after `scxml_exhaustiveness::validate` so the structural
 // guards (initial state resolved, reachability sound, exhaustiveness
 // satisfied) fire ahead of the guard-analysis heuristic.
 
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
+use crate::feature_model::Configuration;
 use crate::forge::error::{ForgeError, Located};
 use crate::model::{SCXMLModel, State, Transition};
 use crate::scxml_semantic::ScxmlSemanticError;
@@ -92,7 +101,10 @@ pub fn findings(model: &SCXMLModel, source: &str) -> Vec<Located<ForgeError>> {
                 continue;
             }
             for (j, later) in state.transitions.iter().enumerate().skip(i + 1) {
-                if !shadowed[j] && triggers_overlap(earlier, later) {
+                if !shadowed[j]
+                    && triggers_overlap(earlier, later)
+                    && present_wherever(model, later, earlier)
+                {
                     shadowed[j] = true;
                     // The shadowed transition, not the shadowing one:
                     // the dead element is what the author deletes or
@@ -117,6 +129,42 @@ pub fn findings(model: &SCXMLModel, source: &str) -> Vec<Located<ForgeError>> {
     }
 
     out
+}
+
+/// Whether `earlier` is present in every variant `later` is present in
+/// (ADR 0057 §1): only then does it hide `later` in each of them. A
+/// document that carries no condition has one variant, which holds both.
+///
+/// Each term of `later`'s condition in canonical form names the
+/// generators of a least configuration it holds in, and a condition is
+/// monotone, so `earlier` holds wherever `later` does exactly when it
+/// holds in the closure of each of those terms.
+fn present_wherever(model: &SCXMLModel, later: &Transition, earlier: &Transition) -> bool {
+    let Some(earlier_presence) = &earlier.presence else {
+        return true;
+    };
+    let Some(line) = &model.product_line else {
+        return true;
+    };
+    let Some(later_presence) = &later.presence else {
+        // `later` is in every variant and `earlier` is not: in the one
+        // with no feature on, `later` stands alone.
+        return false;
+    };
+    let features = line.model();
+    later_presence.terms().iter().all(|term| {
+        let least = term
+            .iter()
+            .filter_map(|name| features.lookup(name))
+            .fold(Configuration::empty(), |least, feature| {
+                least.union(features.closure_of(feature))
+            });
+        earlier_presence.terms().iter().any(|needed| {
+            needed
+                .iter()
+                .all(|name| features.lookup(name).is_some_and(|f| least.contains(f)))
+        })
+    })
 }
 
 /// Classify a guard expression. Returns the raw `cond` text the
