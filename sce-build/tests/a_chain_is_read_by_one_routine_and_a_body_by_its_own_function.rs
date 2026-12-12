@@ -561,9 +561,10 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     // The list is one entry or more, held as its first entry and the list
     // after it: the scan hands each entry to one value the read declares,
-    // which judges it by the law and keeps the first, and the list is made of
-    // it and of where the scan says it ended, so no entry is read again
-    // (docs/adr/0180, D6).
+    // which judges it by the law and hands it to the runtime's keep of the
+    // first entry, and the list is made of that entry and of where the scan
+    // says it ended, so no entry is read again (docs/adr/0180, D6;
+    // docs/adr/0225, D2).
     let said = format!(
         "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, Some(&mut Noted {{ law: &mut _law, "
     );
@@ -577,8 +578,12 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
              {RUNTIME}Judge<super::codec_chain_prev_entry::CodecChainPrevEntryView> for Noted<'n, L> {{"
         ),
         format!("{RUNTIME}Judge::judge(&mut *self.law, _e);"),
-        "*self.first = Some(_e.clone());".to_string(),
-        "first: &mut _first }".to_string(),
+        format!(
+            "struct Noted<'n, L> {{ law: &'n mut L, \
+             first: {RUNTIME}KeepFirst<'n, super::codec_chain_prev_entry::CodecChainPrevEntryView>, }}"
+        ),
+        format!("{RUNTIME}Judge::judge(&mut self.first, _e);"),
+        format!("first: {RUNTIME}KeepFirst::new(&mut _first) }}"),
         format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {
@@ -621,6 +626,17 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
 /// chain without the hook, is printed in the view's read.
 #[test]
 fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
+    // What the hooked scan of codec_chain_admit is handed to keep the entries
+    // its fields name and its chain's first entry, and of
+    // codec_chain_prev_carrier to keep its first entry beside its law's judge
+    // (docs/adr/0225, D2): the keep each fills is the scan's own.
+    let admit_scan = format!(
+        "{RUNTIME}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, _, 0>(\
+         cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook, {RUNTIME}ChainScan {{ args: [] }}, \
+         Some(&mut {RUNTIME}KeepByIdentity::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, 0, \
+         &[(0x1, 0), (0x2, 1)], &mut _slots_extensions).keeping_first(&mut _first)))"
+    );
+    let prev_first = format!("first: {RUNTIME}KeepFirst::new(&mut _first) }})");
     // Each codec, the chain the gates after it ask of, and what its read
     // builds of the scan's notes.
     let cases: [(&str, Option<&str>, &[&str]); 6] = [
@@ -644,15 +660,21 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
             "codec_chain_admit",
             None,
             &[
-                "if _id == 0x1 { self.kept_ext_one.set(_e.clone()); }",
-                "kept_ext_one: &mut _kept_ext_one",
+                admit_scan.as_str(),
+                "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;",
                 "ext_one: _kept_ext_one,",
+                "NonEmptyListView::scanned(",
+                "_first, _first_end)",
             ],
         ),
         (
             "codec_chain_prev_carrier",
             None,
-            &["NonEmptyListView::scanned(", "_first, _first_end)"],
+            &[
+                prev_first.as_str(),
+                "NonEmptyListView::scanned(",
+                "_first, _first_end)",
+            ],
         ),
     ];
     for (name, gated, built) in cases {
