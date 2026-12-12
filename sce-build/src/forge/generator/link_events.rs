@@ -281,6 +281,12 @@ pub(super) struct LinkEvents {
     /// Some `<sce:inbound>` row has no `when`, so it raises its event for every
     /// frame the framer decodes and no frame is one no row holds for.
     every_frame_holds: bool,
+    /// The path that hands a whole frame to the rows can refuse it: the
+    /// framer's decode of the frame can refuse it (it is not its header alone,
+    /// which the stream's reader judged before), a row decodes its value by a
+    /// codec, or a frame can be one no row holds for. A path that can refuse
+    /// none is not handed where its refusals go.
+    deliver_refuses: bool,
     /// How the link finds each frame's length in the stream, when it frames a
     /// stream by its framer's header.
     stream: Option<LinkStream>,
@@ -732,6 +738,11 @@ pub(super) fn resolve(
         field: length.field,
     });
     let loses_boundary = stream.as_ref().is_some_and(|stream| stream.loses);
+    let deliver_refuses = !stream
+        .as_ref()
+        .is_some_and(|stream| stream.framer_is_header)
+        || inbound_rows.iter().any(|row| row.decode.is_some())
+        || !every_frame_holds;
 
     let outbound_borrowed = outbound.iter().any(|row| row.codec_borrowed);
     let received_borrowed = inbound_events.iter().any(|e| e.value_borrowed);
@@ -753,6 +764,7 @@ pub(super) fn resolve(
         framer_path,
         row_paths,
         every_frame_holds,
+        deliver_refuses,
         stream,
         loses_boundary,
         blocks: m.backpressure == BackpressurePolicy::Block && !m.inbound.is_empty(),
