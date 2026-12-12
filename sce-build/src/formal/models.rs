@@ -1450,7 +1450,7 @@ pub fn declared(
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .collect();
-    problems.extend(theorems::declared(manifest, formal));
+    problems.extend(theorems::declared(manifest, formal, records));
     problems.extend(houdini::declared(manifest, formal, records));
     let declared_modules: BTreeSet<&str> = modules.iter().copied().collect();
     // The assumptions and the lemmas of a theorem are declared by the theorem

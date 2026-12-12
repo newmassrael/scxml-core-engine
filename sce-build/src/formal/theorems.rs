@@ -46,7 +46,9 @@ use serde_json::Value;
 use super::document_model::SEMANTICS_MODULES;
 use super::houdini::Houdini;
 use super::inductive::is_name;
-use super::models::{constants_config, files_with, listed, read, unknown_keys, Manifest, Model};
+use super::models::{
+    constants_config, files_with, listed, read, unknown_keys, Manifest, Model, Records,
+};
 use super::tla_lex::{self, Module, Token};
 use super::tlaps::{RLIMIT_MAX, RLIMIT_UNIT};
 
@@ -868,14 +870,16 @@ fn model_value(value: &str) -> Option<String> {
 
 /// What is wrong with the theorems of `manifest`, each as one line. The
 /// count of obligations is not read here: the judge of models reads no proof,
-/// and the judge of theorems asks for it ([`super::tlaps`]).
-pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
+/// and the judge of theorems asks for it ([`super::tlaps`]). The subset of a
+/// Houdini entry a theorem rests on is read where `records` reads it: a
+/// judgement that writes it holds nothing to the one it replaces.
+pub fn declared(manifest: &Manifest, formal: &Path, records: Records) -> Vec<String> {
     let library = Library::of(formal);
     let mut problems = Vec::new();
     let mut generated: BTreeMap<String, String> = BTreeMap::new();
     for model in &manifest.models {
         for theorem in &model.theorems {
-            problems.extend(declared_one(model, theorem, &library, formal));
+            problems.extend(declared_one(model, theorem, &library, formal, records));
             for module in theorem.generated_modules() {
                 if let Some(other) = generated.insert(module.clone(), theorem.module.clone()) {
                     problems.push(format!(
@@ -1037,7 +1041,13 @@ fn is_cited_name(text: &str) -> bool {
 
 /// What is wrong with one theorem of `model`, each as one line, the modules beside
 /// the manifest in `formal`.
-fn declared_one(model: &Model, theorem: &Theorem, library: &Library, formal: &Path) -> Vec<String> {
+fn declared_one(
+    model: &Model,
+    theorem: &Theorem,
+    library: &Library,
+    formal: &Path,
+    records: Records,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut say = |problem: String| problems.push(format!("{}: {problem}", theorem.module));
     let unknown = unknown_keys(&theorem.other, THEOREM_KEYS);
@@ -1063,7 +1073,9 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library, formal: &Pa
     let stated: &Theorem = match &resolved {
         Ok(resolved) => &resolved.theorem,
         Err(problem) => {
-            if entry.is_some() {
+            // A record absent is what a judgement that writes it writes.
+            let written = records == Records::Written && entry.is_some_and(|e| e.subset.is_none());
+            if entry.is_some() && !written {
                 say(problem.clone());
             }
             theorem
@@ -1124,7 +1136,7 @@ fn declared_one(model: &Model, theorem: &Theorem, library: &Library, formal: &Pa
                     theorem.without
                 ));
             }
-            if let Some(subset) = &entry.subset {
+            if let (Records::Read, Some(subset)) = (records, &entry.subset) {
                 for property in &theorem.implies {
                     if entry.candidates.contains(property) && !subset.contains(property) {
                         say(format!(
@@ -1643,7 +1655,7 @@ mod tests {
     }
 
     fn problems(dir: &WorkDir, theorem: Value) -> Vec<String> {
-        declared(&manifest(vec![theorem]), dir.path())
+        declared(&manifest(vec![theorem]), dir.path(), Records::Read)
     }
 
     #[test]
@@ -1710,7 +1722,11 @@ mod tests {
             "---- MODULE MutexProofBase ----\n====\n",
         )
         .expect("written");
-        let found = declared(&manifest(vec![theorem(), theorem()]), dir.path());
+        let found = declared(
+            &manifest(vec![theorem(), theorem()]),
+            dir.path(),
+            Records::Read,
+        );
         for expected in [
             "MutexProof: the skeleton names a theorem or a definition InitInv, which a module it \
              reads defines",
@@ -1830,7 +1846,7 @@ mod tests {
             {"module": "Links", "runs": [], "theorems": [theorem]}
         ]}))
         .expect("a manifest");
-        declared(&manifest, dir.path())
+        declared(&manifest, dir.path(), Records::Read)
     }
 
     /// Turns red if a theorem whose invariant has parts over a set, whose type
@@ -2080,7 +2096,10 @@ mod tests {
     fn a_theorem_on_a_recorded_subset_is_declared_and_proved_as_the_record_gives_it() {
         let dir = counter_formal();
         let manifest = counter_manifest(houdini_entry(Some(RECORDED)), counter_theorem());
-        assert_eq!(declared(&manifest, dir.path()), Vec::<String>::new());
+        assert_eq!(
+            declared(&manifest, dir.path(), Records::Read),
+            Vec::<String>::new()
+        );
         let model = &manifest.models[0];
         let resolved = resolve(model, &model.theorems[0], dir.path()).expect("resolved");
         assert_eq!(resolved.of, "Counter");
@@ -2111,9 +2130,13 @@ mod tests {
                           the manifest records none of: run formal models --record and read the \
                           diff";
         assert!(
-            declared(&manifest, dir.path()).contains(&unrecorded.to_string()),
+            declared(&manifest, dir.path(), Records::Read).contains(&unrecorded.to_string()),
             "{:#?}",
-            declared(&manifest, dir.path())
+            declared(&manifest, dir.path(), Records::Read)
+        );
+        assert!(
+            !declared(&manifest, dir.path(), Records::Written).contains(&unrecorded.to_string()),
+            "a judgement that writes the subset asks for none recorded"
         );
         let model = &manifest.models[0];
         assert_eq!(
@@ -2126,7 +2149,7 @@ mod tests {
         let mut elsewhere = counter_theorem();
         elsewhere["invariant"]["houdini"] = json!("Other.cfg");
         let manifest = counter_manifest(houdini_entry(Some(RECORDED)), elsewhere);
-        assert!(declared(&manifest, dir.path()).contains(
+        assert!(declared(&manifest, dir.path(), Records::Read).contains(
             &"CounterProof: rests on the Houdini entry at Other.cfg, which Counter declares none of"
                 .to_string()
         ));
@@ -2154,6 +2177,7 @@ mod tests {
         let found = declared(
             &counter_manifest(houdini_entry(Some(RECORDED)), lost),
             dir.path(),
+            Records::Read,
         );
         assert!(
             found.contains(
@@ -2206,7 +2230,11 @@ mod tests {
                  without it loses (docs/adr/0115, D5)",
             ),
         ] {
-            let found = declared(&counter_manifest(entry(), theorem), dir.path());
+            let found = declared(
+                &counter_manifest(entry(), theorem),
+                dir.path(),
+                Records::Read,
+            );
             assert!(
                 found.contains(&expected.to_string()),
                 "{expected}\n{found:#?}"
@@ -2238,6 +2266,7 @@ mod tests {
         let found = declared(
             &counter_manifest(houdini_entry(Some(RECORDED)), named),
             dir.path(),
+            Records::Read,
         );
         assert!(
             found.contains(
