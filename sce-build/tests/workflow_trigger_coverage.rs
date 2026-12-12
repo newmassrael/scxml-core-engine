@@ -600,7 +600,10 @@ struct FnItem {
     /// Takes `self`, so `value.name(..)` calls it.
     method: bool,
     /// Callable from outside its module: declared `pub` in any form, or a
-    /// trait's, which is as visible as the trait.
+    /// trait's, which is as visible as the trait. A method of a trait the
+    /// same source declares without `pub` is called by `.name(` only where
+    /// the trait is in scope, its module and the ones below it, as a private
+    /// method of the type's own is.
     public: bool,
 }
 
@@ -609,8 +612,13 @@ enum Block {
     /// `mod NAME { .. }`: its functions sit one module further down.
     Module(String),
     /// `impl [Trait for] Type { .. }` or `trait Name { .. }`: the names a
-    /// path qualifies its functions by, and whether it is a trait's.
-    Owner { names: Vec<String>, of_trait: bool },
+    /// path qualifies its functions by, and whether it is of a trait visible
+    /// outside its module: one declared `pub`, or one this source does not
+    /// declare, whose visibility it cannot see and so takes as public.
+    Owner {
+        names: Vec<String>,
+        of_public_trait: bool,
+    },
     /// Any other brace: a struct, an enum, a `const` block.
     Other,
 }
@@ -644,6 +652,7 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
         c.len()
     );
 
+    let private = private_traits(&m);
     let mut out: Vec<FnItem> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut i = 0usize;
@@ -685,11 +694,14 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
                 );
             };
 
-            let (owners, of_trait) = blocks
+            let (owners, of_public_trait) = blocks
                 .iter()
                 .rev()
                 .find_map(|block| match block {
-                    Block::Owner { names, of_trait } => Some((names.clone(), *of_trait)),
+                    Block::Owner {
+                        names,
+                        of_public_trait,
+                    } => Some((names.clone(), *of_public_trait)),
                     _ => None,
                 })
                 .unwrap_or_default();
@@ -703,7 +715,7 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
                     .collect(),
                 owners,
                 method: receives_self(&m[end..open]),
-                public: of_trait || declared_public(&m, i),
+                public: of_public_trait || declared_public(&m, i),
                 body: c[open + 1..close].iter().collect(),
                 body_mask: m[open + 1..close].iter().collect(),
                 name,
@@ -715,8 +727,12 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
             match block_opening(&m, after_kw) {
                 Some(open) => {
                     let names = impl_owners(&m[after_kw..open]);
-                    let of_trait = names.len() > 1;
-                    blocks.push(Block::Owner { names, of_trait });
+                    // `impl Trait for Type`: the trait is the second name.
+                    let of_public_trait = names.get(1).is_some_and(|name| !private.contains(name));
+                    blocks.push(Block::Owner {
+                        names,
+                        of_public_trait,
+                    });
                     i = open + 1;
                 }
                 None => i = after_kw,
@@ -730,7 +746,7 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
                 Some(open) if end > start => {
                     blocks.push(Block::Owner {
                         names: vec![m[start..end].iter().collect()],
-                        of_trait: true,
+                        of_public_trait: declared_public(&m, i),
                     });
                     i = open + 1;
                 }
@@ -769,6 +785,18 @@ fn fn_items(code: &str, mask: &str) -> Vec<FnItem> {
         blocks.len()
     );
     out
+}
+
+/// The traits the masked source `m` declares with no `pub` in any form.
+fn private_traits(m: &[char]) -> BTreeSet<String> {
+    (0..m.len())
+        .filter_map(|at| {
+            let after = keyword_at(m, at, "trait")?;
+            let start = skip_whitespace(m, after);
+            let end = ident_end(m, start);
+            (end > start && !declared_public(m, at)).then(|| m[start..end].iter().collect())
+        })
+        .collect()
 }
 
 /// Where the block an item opens at or after `from` starts: the first `{`,
@@ -2735,6 +2763,9 @@ fn every_tree_wide_read_in_a_linked_library_sits_inside_a_named_function() {
 /// declares a `list` of its own that reads nothing, and `every` calls it
 /// bare: the word is the reader's, the function is not. `parse` and
 /// `version` read nothing; `version` spells `seams::list` inside a literal.
+/// `Judge` reaches `built_from` through `read`, a method of the trait
+/// `Probe`, which the file declares without `pub`, and through `prove`, a
+/// method of the public trait `Prove`.
 ///
 /// The literal in `seam_documents` carries an unbalanced `{` and the word
 /// `fn`, as the shared module's fixture does.
@@ -2760,6 +2791,22 @@ fn library_fixture() -> Vec<LibrarySource> {
          \x20       0\n\
          \x20   }}\n\
          \x20   fn implementation(&self) -> usize {{\n\
+         \x20       self.built_from()\n\
+         \x20   }}\n\
+         }}\n\
+         trait Probe {{\n\
+         \x20   fn read(&self) -> usize;\n\
+         }}\n\
+         impl Probe for Judge {{\n\
+         \x20   fn read(&self) -> usize {{\n\
+         \x20       self.built_from()\n\
+         \x20   }}\n\
+         }}\n\
+         pub trait Prove {{\n\
+         \x20   fn prove(&self) -> usize;\n\
+         }}\n\
+         impl Prove for Judge {{\n\
+         \x20   fn prove(&self) -> usize {{\n\
          \x20       self.built_from()\n\
          \x20   }}\n\
          }}\n\
@@ -2813,7 +2860,8 @@ fn library_fixture() -> Vec<LibrarySource> {
 ///
 /// Red when the derived set differs from the one written here (a reader
 /// missed, a wrapper not followed, a same-named function taken for the
-/// reader), or when any row's verdict flips.
+/// reader), or when any row's verdict flips: among them a method of a trait
+/// declared without `pub` taken as one any file calls by `.name(`.
 #[test]
 fn a_librarys_reader_is_followed_by_the_names_its_module_gives_it() {
     let helpers = library_helpers(&library_fixture());
@@ -2823,6 +2871,8 @@ fn a_librarys_reader_is_followed_by_the_names_its_module_gives_it() {
         "lib::formal::seam_list",
         "lib::formal::seams::Judge::built_from",
         "lib::formal::seams::Judge::implementation",
+        "lib::formal::seams::Judge::prove",
+        "lib::formal::seams::Judge::read",
         "lib::formal::seams::list",
         "lib::formal::seams::nested::walk",
         "lib::formal::seams::seam_documents",
@@ -2887,6 +2937,11 @@ fn a_librarys_reader_is_followed_by_the_names_its_module_gives_it() {
             "a method through its imported type",
         ),
         (
+            "fn t(judge: &Judge) { judge.prove(); }\n",
+            true,
+            "a method of a public trait, called on a value",
+        ),
+        (
             "fn t() { lib::formal::seams::Judge::built_from(&j); }\n",
             true,
             "a method by its full path",
@@ -2910,6 +2965,11 @@ fn a_librarys_reader_is_followed_by_the_names_its_module_gives_it() {
             "fn t(judge: &Judge) { judge.implementation(); }\n",
             false,
             "a private method, from outside its module",
+        ),
+        (
+            "fn t(judge: &Judge) { judge.read(); }\n",
+            false,
+            "a method of a trait declared without `pub`, from outside its module",
         ),
         (
             "fn t() { other::Judge::built_from(&j); }\n",
