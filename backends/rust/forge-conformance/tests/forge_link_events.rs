@@ -211,7 +211,7 @@ mod link_modules {
 
 // The statecharts of Steps 12, 14 to 17, 22 and 23, each written as the
 // module `<name>_sm` so its inner attributes open a module body.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     // The links `link_events_sessions`, `link_events_notes`,
     // `link_events_relay`, `link_events_teller`, `link_events_auditor`,

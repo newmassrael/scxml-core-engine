@@ -31,13 +31,7 @@ mod large_row;
 // so its inner attributes open a module body, with the child it starts beside
 // it, the module the parent reaches it by (`super::<child>_sm`), whose name
 // holds the infix of a child written in-line.
-#[allow(
-    clippy::all,
-    non_snake_case,
-    unused_imports,
-    unused_variables,
-    dead_code
-)]
+#[allow(clippy::all, non_snake_case, unused_imports, dead_code)]
 mod machine_modules {
     // The link the machine imports, its framer and its codecs, which the
     // coupling it writes names as its siblings (`super::<document>`).

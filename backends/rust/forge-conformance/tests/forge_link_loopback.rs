@@ -74,7 +74,7 @@ mod link_modules {
 
 // The statechart of Step 20, written as the module `link_events_talker_sm`
 // so its inner attributes open a module body.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     // The link the machine imports, its framer, the codec of the turn a row
     // decodes and the codec of the frame a send encodes, which the coupling

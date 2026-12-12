@@ -38,7 +38,7 @@
 // The statecharts of Step 13 and Step 18, written as the modules
 // `link_events_dialer_sm` and `link_events_server_sm` so the inner attributes
 // of each open a module body.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     include!(concat!(env!("OUT_DIR"), "/link_events_dialer_machine.rs"));
     include!(concat!(env!("OUT_DIR"), "/link_events_server_machine.rs"));
