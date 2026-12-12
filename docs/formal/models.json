@@ -1859,7 +1859,7 @@
         {
           "config": "DurationLaws.cfg",
           "expect": "holds",
-          "states": 31
+          "states": 40
         },
         {
           "config": "DurationLaws_without_unit.cfg",
