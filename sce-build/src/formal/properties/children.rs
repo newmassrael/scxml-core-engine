@@ -245,16 +245,31 @@ pub(super) fn party_count(read: &[ReadChild]) -> usize {
     party(0, read.len())
 }
 
+/// The module of the copy of the child at `child` among those a machine's
+/// model composes, whose own module is `machine`: named after the machine's
+/// and the child's place, whatever its document is named.
+fn copy_module(machine: &str, child: usize) -> String {
+    format!("{machine}Child{}", child + 1)
+}
+
 /// The parties of a machine and of the children its model composes, as the
 /// tables of the normal forms read them (docs/adr/0156, D17, amended
-/// 2026-12-09): the machine's own, `machine`, at `at` among the parties
-/// it is judged with, then each child `read` holds, in pre-order ([`party`]).
-/// A child takes each event its parent sends `#_<id>`, and a parent each
-/// event a child it starts sends `#_parent` (S20). What the build gathers of
-/// a child's document is of its model written with nothing given, as it is
-/// given nothing from outside (S21); a child whose document has none, or
-/// that invokes itself, sends what no table reads.
-pub(super) fn parties(mut machine: Party, read: &[ReadChild], at: usize) -> Vec<Party> {
+/// 2026-12-09): the machine's own, `machine`, whose module is `module`, at
+/// `at` among the parties it is judged with, then each child `read` holds,
+/// in pre-order ([`party`]). A child takes each event its parent sends
+/// `#_<id>`, and a parent each event a child it starts sends `#_parent`
+/// (S20). What the build gathers of a child's document is of its model
+/// written with nothing given, as it is given nothing from outside (S21),
+/// and as the module of its copy ([`copy_module`]), so that a document whose
+/// own name no module may have is gathered as [`write()`] writes its copy; a
+/// child whose document has none, or that invokes itself, sends what no
+/// table reads.
+pub(super) fn parties(
+    mut machine: Party,
+    module: &str,
+    read: &[ReadChild],
+    at: usize,
+) -> Vec<Party> {
     let mut children: Vec<Party> = Vec::with_capacity(read.len());
     for (place, child) in read.iter().enumerate() {
         let parent = child.parent.map_or(at, |parent| party(at, parent));
@@ -263,11 +278,13 @@ pub(super) fn parties(mut machine: Party, read: &[ReadChild], at: usize) -> Vec<
             Some(parent) => children[parent].name.as_str(),
         };
         let name = format!("the child `{}` of {parent_name}", child.id);
+        let copy = copy_module(module, place);
         let gathered = child.document.as_ref().and_then(|document| {
             document_model::write_gathering(
                 &document.model,
                 &document.path.display().to_string(),
                 document_model::Options {
+                    module: Some(&copy),
                     children: true,
                     ..document_model::Options::default()
                 },
@@ -376,7 +393,7 @@ pub(super) fn write(
         let mut wired = handed.clone();
         wired.extend(sent_up(read, Some(at)));
         let wired: Vec<String> = wired.into_iter().collect();
-        let module = format!("{}Child{}", machine.module, at + 1);
+        let module = copy_module(&machine.module, at);
         let label = document.path.display().to_string();
         let model =
             match document_model::write_with_facts(
@@ -1579,10 +1596,13 @@ mod tests {
     /// then each child in pre-order from the machine's place among the
     /// parties it is judged with, each named after its parent; a child takes
     /// what its parent sends `#_<id>` and its parent what it sends
-    /// `#_parent`; and a child with no document is held as one whose sends
-    /// are not known. Turns red if a child is placed otherwise (`party`), a
-    /// send between a session and its child is not among the receiver's
-    /// senders, or a child with no document is held as one with a model.
+    /// `#_parent`; a child with no document is held as one whose sends are
+    /// not known; and a child whose document is named `kid.scxml`, which no
+    /// module may be, is gathered as its copy `mChild1` is written. Turns red
+    /// if a child is placed otherwise (`party`), a send between a session and
+    /// its child is not among the receiver's senders, a child with no document
+    /// is held as one with a model, or a child's document is gathered under
+    /// its own name (`copy_module`).
     #[test]
     fn the_parties_of_a_machine_hold_each_child_after_it_with_the_sends_between_them() {
         let read = [
@@ -1600,7 +1620,7 @@ mod tests {
             modelled: true,
             senders: BTreeSet::new(),
         };
-        let parties = parties(machine, &read, 3);
+        let parties = parties(machine, "m", &read, 3);
         let out = |party: usize, to: &str| Sender {
             party,
             to: SentTo::Out {

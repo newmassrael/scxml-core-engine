@@ -1960,6 +1960,14 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         first_party.push(count);
         count += super::children::party_count(&member.documents.children);
     }
+    // Each member's module, named after its document and its place, as two
+    // members may be of one document: its children's copies are named after
+    // it.
+    let modules: Vec<String> = members
+        .iter()
+        .enumerate()
+        .map(|(at, member)| format!("{}Member{}", member.documents.machine.model.name, at + 1))
+        .collect();
     let mut alones = Vec::with_capacity(members.len());
     let mut parties = Vec::with_capacity(count);
     for (at, member) in members.iter().enumerate() {
@@ -1989,6 +1997,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         };
         parties.extend(super::children::parties(
             machine,
+            &modules[at],
             &member.documents.children,
             first_party[at],
         ));
@@ -1997,13 +2006,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let parties = text_forms::Parties::new(parties);
     let mut written = Vec::with_capacity(members.len());
     for (at, (member, alone)) in members.iter().zip(alones).enumerate() {
-        let module = format!("{}Member{}", alone.machine.model.name, at + 1);
         let names: Vec<String> = wired[at].iter().cloned().collect();
         let module_written = write_as(
             &alone,
             &[],
             AsMember {
-                module: Some(&module),
+                module: Some(&modules[at]),
                 wired: &names,
                 originated,
                 product: Some(text_forms::Among {

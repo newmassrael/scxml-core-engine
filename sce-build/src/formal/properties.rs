@@ -1648,8 +1648,14 @@ fn write_as(
                 modelled: true,
                 senders: BTreeSet::new(),
             };
-            alone_parties =
-                text_forms::Parties::new(children::parties(machine, &documents.children, 0));
+            // The machine's module, as the one written below names it.
+            let module = member.module.unwrap_or(&documents.machine.model.name);
+            alone_parties = text_forms::Parties::new(children::parties(
+                machine,
+                module,
+                &documents.children,
+                0,
+            ));
             Some(text_forms::Among {
                 parties: &alone_parties,
                 at: 0,
