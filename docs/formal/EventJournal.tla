@@ -21,7 +21,7 @@
 (*   A clock may lag and does not run back for one process.                *)
 (*   LiveSpec: a transaction under way ends, and a follower goes on.       *)
 (***************************************************************************)
-EXTENDS Naturals, FiniteSets, Sequences, Apalache, Iteration
+EXTENDS Naturals, FiniteSets, Sequences, Iteration
 
 CONSTANTS
     \* processes, sessions, inputs of a session, transactions under way, crashes
