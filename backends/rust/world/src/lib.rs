@@ -836,7 +836,7 @@ pub struct Actor<P: StatePolicy> {
     host: Option<SharedHost>,
 }
 
-impl<P: StatePolicy> Actor<P> {
+impl<P: StatePolicy + 'static> Actor<P> {
     /// The machine's engine, to read it by.
     pub fn engine(&self) -> &Engine<P> {
         &self.engine

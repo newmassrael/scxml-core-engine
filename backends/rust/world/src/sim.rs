@@ -303,7 +303,7 @@ trait Hosted {
 }
 
 /// A machine whose policy is `P`, and its inbox.
-struct HostedEngine<P: StatePolicy, W: 'static, const N: usize> {
+struct HostedEngine<P: StatePolicy + 'static, W: 'static, const N: usize> {
     engine: Engine<P>,
     inbox: &'static BoundedInbox<P, N, W>,
     /// What the inbox port told since the drive began.
@@ -312,7 +312,7 @@ struct HostedEngine<P: StatePolicy, W: 'static, const N: usize> {
 
 impl<P, W, const N: usize> Hosted for HostedEngine<P, W, N>
 where
-    P: StatePolicy,
+    P: StatePolicy + 'static,
     W: Hal + 'static,
     InboxInputOf<P>: Send,
 {
@@ -408,12 +408,12 @@ trait Door {
 }
 
 /// The door of the inbox `inbox`, for the input `input`.
-struct InboxDoor<P: StatePolicy, W: 'static, const N: usize> {
+struct InboxDoor<P: StatePolicy + 'static, W: 'static, const N: usize> {
     inbox: &'static BoundedInbox<P, N, W>,
     input: InboxInputOf<P>,
 }
 
-impl<P: StatePolicy, W: Hal + 'static, const N: usize> Door for InboxDoor<P, W, N> {
+impl<P: StatePolicy + 'static, W: Hal + 'static, const N: usize> Door for InboxDoor<P, W, N> {
     fn post(&self) -> Outcome {
         match self.inbox.post(self.input.clone()) {
             Ok(()) => Outcome::Taken,
