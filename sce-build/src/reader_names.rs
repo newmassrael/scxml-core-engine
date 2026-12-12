@@ -2016,7 +2016,7 @@ mod tests {
         assert!(reserved(Language::Kotlin).covers("start", m));
         assert!(reserved(Language::Go).covers("ScriptEngine", m));
         assert!(reserved(Language::C11).covers("t", m));
-        assert!(reserved(Language::C11).covers("entry_set_t", m));
+        assert!(reserved(Language::C11).covers("engine_space_t", m));
         assert!(reserved(Language::Python).covers("initial_state", m));
         assert!(reserved(Language::Cpp).covers("initialize", m));
         assert!(reserved(Language::Cpp).covers("sessionId_", m));
