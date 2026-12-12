@@ -72,6 +72,11 @@ pub const SCXML_EVENT_PROCESSOR_ALIAS: &str = "scxml";
 /// under beside its type URI.
 pub const BASIC_HTTP_EVENT_PROCESSOR_ALIAS: &str = "basichttp";
 
+/// What the location a session publishes begins with, its id percent-encoded
+/// after it (docs/adr/0090): the address a written or computed target names a
+/// session by beside `#_scxml_<id>` (docs/adr/0214).
+pub const SESSION_LOCATION_PREFIX: &str = "sce://scxml/";
+
 /// The type URI a written `<send type="...">` names.
 ///
 /// A document may write a processor's short name as well as its URI, since
@@ -124,7 +129,6 @@ pub fn is_supported_send_type(send_type: &str) -> bool {
 /// target it cannot dispatch to (error.communication, §scxml-C-1), not as one
 /// it does not support (docs/adr/0214, the amendment of 2026-12-09).
 pub fn is_unsupported_scxml_target(target: &str) -> bool {
-    const LOCATION_PREFIX: &str = "sce://scxml/";
     if target.is_empty() {
         return false;
     }
@@ -136,7 +140,7 @@ pub fn is_unsupported_scxml_target(target: &str) -> bool {
     // and refused by name on every other backend when the document is generated.
     let addressed = target.starts_with("#_")
         || (target.len() >= 2 && target.starts_with('#'))
-        || target.starts_with(LOCATION_PREFIX)
+        || target.starts_with(SESSION_LOCATION_PREFIX)
         || instance_origin(target).is_some();
     !addressed
 }

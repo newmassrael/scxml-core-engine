@@ -8202,7 +8202,9 @@ pub fn generate_python_with_templates(
 /// one. `<parallel>`, `<history>`, the executable-content set, and
 /// `<invoke type="scxml">` are all accepted; the rejects below cover
 /// action elements outside the supported set, and `<send>` forms with no
-/// supported transport or event identifier.
+/// supported transport or event identifier. A written target that names a
+/// session, by its id or by the location it publishes, is a supported
+/// transport: the template routes it as the value a `targetexpr` computes.
 ///
 /// `<invoke type="sce:mesh-rpc">` is not refused here. §scxml-6.4:
 /// `<invoke type="scxml">` (static src=/inline) and `<invoke
@@ -8232,8 +8234,9 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
     // evaluate against the datamodel at action time, payload
     // marshalling runs through `_eval_send_payload`, and `idlocation`
     // is written back by `_resolve_send_id`. Only `<send target>`
-    // values outside the supported transport set (`#_…`, the `!`
-    // sentinel, `http(s)://…`) are reject-walled below.
+    // values outside the supported transport set (`#_…`, a session's
+    // location `sce://scxml/…`, the `!` sentinel, `http(s)://…`) are
+    // reject-walled below.
     fn check_actions(
         actions: &[crate::model::Action],
         context: &str,
@@ -8291,7 +8294,16 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
                 // form (empty target) with dynamic exprs + payload +
                 // idlocation; `target="#_parent"` (child-to-parent) and
                 // `target="#_<invoke_id>"` (parent-to-child via
-                // `Invoke.forward_event`); `target="!…"` (the SCXML
+                // `Invoke.forward_event`); a session named by its id,
+                // `target="#_scxml_<id>"`, or by the location it publishes,
+                // `target="sce://scxml/<id>"` (docs/adr/0214, the amendment
+                // of 2026-12-09), which the template reads as the same value
+                // a `targetexpr` computes and hands to
+                // `engine.send_to_target`: it reaches this session, its
+                // parent or a running child, and any other id, an empty one
+                // or one that decodes to no text included, raises
+                // error.communication at the send (§scxml-6.2.4);
+                // `target="!…"` (the SCXML
                 // test-suite's deliberate-invalid sentinel — W3C 6.2:
                 // dispatch failure raises `error.execution`); and
                 // absolute http:// / https:// targets +
@@ -8307,20 +8319,25 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
                 if !action.send_type_host_served
                     && !action.target.is_empty()
                     && !action.target.starts_with("#_")
+                    && !action
+                        .target
+                        .starts_with(crate::host_processor_analyzer::SESSION_LOCATION_PREFIX)
                     && !action.target.starts_with('!')
                     && !action.target.starts_with("http://")
                     && !action.target.starts_with("https://")
                 {
                     return Err(GenerateError::InvalidConfig(format!(
                         "Python codegen `<send target=\"{}\">` in {} is not a supported \
-                         transport (expected `#_internal`, `#_parent`, `#_<invoke>`, \
-                         `!sentinel`, or `http(s)://...`)",
+                         transport (expected `#_internal`, `#_parent`, `#_scxml_<session>`, \
+                         `#_<invoke>`, `sce://scxml/<session>`, `!sentinel`, or \
+                         `http(s)://...`)",
                         action.target, context
                     )));
                 }
                 // `targetexpr` resolves at action time to one of the
                 // supported transport schemas; the codegen emits a runtime
                 // dispatch table covering `#_internal` / `#_parent` /
+                // `#_scxml_<session>` / `sce://scxml/<session>` /
                 // `#_<invoke>` / `!sentinel` / `http(s)://...` (W3C C.1).
                 // Empty / undefined resolutions raise `error.communication`.
                 // The codegen accepts `<send eventexpr>`,
@@ -10445,6 +10462,65 @@ mod tests {
         };
         assert_eq!(flags("_if_cond_failed_"), 2, "{python}");
         assert_eq!(flags("if _if_cond_failed_"), 1, "{python}");
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a written target that names
+    /// a session, by its id or by the location it publishes, is generated for
+    /// Python as the value a `targetexpr` computes would be, handed to
+    /// `engine.send_to_target` once, with the failure that ends the block when
+    /// it reaches nothing. A location whose id is empty or decodes to no text is
+    /// generated too: the runtime reads it as a session it cannot reach,
+    /// error.communication. Red if the Python build refuses a session's location
+    /// again, or routes a written session target by any other arm.
+    #[test]
+    fn python_routes_a_written_session_target_as_a_computed_one() {
+        const TARGETS: [&str; 6] = [
+            "#_scxml_",
+            "#_scxml_nosuch",
+            "sce://scxml/nosuch",
+            "sce://scxml/%C3%A9t%C3%A9",
+            "sce://scxml/%FF",
+            "sce://scxml/",
+        ];
+        let blocks: String = TARGETS
+            .iter()
+            .map(|target| format!(r#"<onentry><send target="{target}" event="lost"/></onentry>"#))
+            .collect();
+        let mut model = parse(&format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                      datamodel="ecmascript" name="session_targets" initial="s">
+                 <datamodel><data id="misses" expr="0"/></datamodel>
+                 <state id="s">
+                   {blocks}
+                   <transition event="error.communication">
+                     <assign location="misses" expr="misses + 1"/>
+                   </transition>
+                   <transition event="lost" target="done"/>
+                 </state>
+                 <final id="done"/>
+               </scxml>"#
+        ));
+        crate::analyzer::analyze(&mut model, "");
+        let python = generate_python(&model, &crate::find_template_base().join("python"))
+            .expect("a written session target is a supported Python transport");
+        for target in TARGETS {
+            let routed = format!(
+                "_routed = engine.send_to_target(self.resolve_event_by_name(_evt_name), \
+                 _evt_name, \"{target}\", 0, _sid, _data)"
+            );
+            assert_eq!(
+                python.matches(&routed).count(),
+                1,
+                "{target} is routed as a computed target\n{python}"
+            );
+        }
+        assert_eq!(
+            python
+                .matches("\"<send> target names a session this processor cannot reach\"")
+                .count(),
+            TARGETS.len(),
+            "each written session target reports error.communication\n{python}"
+        );
     }
 
     /// The statements after a terminating statement in each file of a
