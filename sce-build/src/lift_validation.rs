@@ -259,8 +259,25 @@ fn stmt_attrs(stmt: &mut Stmt) -> Option<&mut Vec<Attribute>> {
     match stmt {
         Stmt::Local(local) => Some(&mut local.attrs),
         Stmt::Item(item) => item_attrs(item),
-        Stmt::Expr(expr, _) => expr_attrs(expr),
+        Stmt::Expr(expr, _) => expression_statement_attrs(expr),
         Stmt::Macro(m) => Some(&mut m.attrs),
+    }
+}
+
+/// The attributes written before an expression statement, where `syn` reads
+/// them: on the statement's leftmost operand, through each assignment, binary
+/// operation and cast (`syn::stmt`'s `stmt_expr`), so `#[cfg(P)] a.b = c;`
+/// carries its `cfg` on `a.b`. rustc applies such an attribute to the whole
+/// statement, so it is read where `syn` put it and decides the statement.
+fn expression_statement_attrs(expr: &mut Expr) -> Option<&mut Vec<Attribute>> {
+    let mut target = expr;
+    loop {
+        target = match target {
+            Expr::Assign(e) => &mut *e.left,
+            Expr::Binary(e) => &mut *e.left,
+            Expr::Cast(e) => &mut *e.expr,
+            other => return expr_attrs(other),
+        };
     }
 }
 
@@ -659,6 +676,16 @@ mod tests {
                 #[cfg(feature = "accept")]
                 h.b();
             }
+            fn write(h: &mut H) {
+                #[cfg(feature = "accept")]
+                h.count = 1;
+                #[cfg(not(feature = "accept"))]
+                h.count = 0;
+                #[cfg(feature = "accept")]
+                h.total += 1;
+                #[cfg(feature = "accept")]
+                h.width as u8;
+            }
         "#;
         let variant = r#"
             pub enum State { Idle, Open }
@@ -668,6 +695,7 @@ mod tests {
             }
             const ALL: &[State] = &[State::Idle];
             fn act(h: &mut H) { h.a(); }
+            fn write(h: &mut H) { h.count = 0; }
         "#;
         assert_eq!(
             first_difference(&resolved(lifted), &reference(variant)),
