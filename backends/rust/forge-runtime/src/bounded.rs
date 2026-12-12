@@ -1193,17 +1193,35 @@ impl ByteRun for crate::table::FrameRun<'_> {
     /// walked run the slices its walk hands, held to the length the run
     /// keeps, by the one function that calls through a walker
     /// (docs/adr/0204). The one writer of a run, whichever form it is in.
+    ///
+    /// What is held where it is called is the match on the form, no larger
+    /// than a call: each form is written by one function out of line, one
+    /// copy for each sink, a run laid out by `write_laid` and a walked run by
+    /// `write_walked` (docs/adr/0219, D4, amendment of 2026-12-12).
+    #[inline]
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         match self.form() {
-            RunForm::Laid(slices) => {
-                for slice in slices.as_slice() {
-                    w.write_bytes(slice.as_slice())?;
-                }
-                Ok(())
-            }
+            RunForm::Laid(slices) => write_laid(slices, w),
             RunForm::Walked { walk, len } => write_walked(walk, len, w),
         }
     }
+}
+
+/// Write the slices of a run laid out into `w`, each by one write, in order.
+///
+/// Out of line, one copy for each sink, as [`write_walked`] is: a loop of
+/// writes is several times the size of its call, and the inliner, which
+/// judges each call site alone and counts no other copy, held it in every
+/// write of a run (docs/adr/0219, D4, amendment of 2026-12-12).
+#[inline(never)]
+fn write_laid<K: crate::codec::SceSink + ?Sized>(
+    slices: crate::table::FrameSlice<'_, crate::table::FrameBytes<'_>>,
+    w: &mut K,
+) -> Result<(), K::Error> {
+    for slice in slices.as_slice() {
+        w.write_bytes(slice.as_slice())?;
+    }
+    Ok(())
 }
 
 /// Two runs are equal when they hold the same bytes, however each is cut and

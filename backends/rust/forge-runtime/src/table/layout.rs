@@ -564,15 +564,16 @@ impl<'a> FrameRun<'a> {
     /// The bytes of every slice together, in either form: the one length a
     /// length prefix, a bound and a size are read from. A walked run's is the
     /// answer its walker gave where the run was made, read with no call; a
-    /// run laid out counts its slices, and a count past `usize::MAX`, which
-    /// only slices of one memory named again and again can make, is
-    /// `usize::MAX`.
+    /// run laid out counts its slices by one call (`laid_len`).
+    ///
+    /// What is held where it is called is the match on the form and the
+    /// walked run's field, no larger than a call: the count of a run laid out
+    /// is a loop several times that size, and is one function for every
+    /// caller (docs/adr/0219, D4, amendment of 2026-12-12).
+    #[inline]
     pub fn len(&self) -> usize {
         match self.form {
-            RunForm::Laid(slices) => slices
-                .as_slice()
-                .iter()
-                .fold(0usize, |count, slice| count.saturating_add(slice.len())),
+            RunForm::Laid(slices) => laid_len(slices),
             RunForm::Walked { len, .. } => len,
         }
     }
@@ -593,6 +594,22 @@ impl<'a> FrameRun<'a> {
             RunForm::Walked { walk, .. } => walk.each(f),
         }
     }
+}
+
+/// The bytes of the slices of a run laid out, together: a count past
+/// `usize::MAX`, which only slices of one memory named again and again can
+/// make, is `usize::MAX`.
+///
+/// Out of line and generic over nothing. A fold over the slices is several
+/// times the size of its call, and the inliner, which judges each call site
+/// alone and counts no other copy, held it in every reader of a run's length
+/// (docs/adr/0219, D4, amendment of 2026-12-12).
+#[inline(never)]
+fn laid_len(slices: FrameSlice<'_, FrameBytes<'_>>) -> usize {
+    slices
+        .as_slice()
+        .iter()
+        .fold(0usize, |count, slice| count.saturating_add(slice.len()))
 }
 
 /// A run is a walk of its own slices, so a run lends itself where a walker is
