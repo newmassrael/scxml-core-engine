@@ -868,12 +868,16 @@ const DECLARING: &[Declaring] = &[
     ("SCE_FORGE_BOUNDED_LIST_DECLARE", BOUNDED_LIST),
     ("SCE_MAP_DECLARE", MAP),
     ("SCE_MAP_ORDERED_DECLARE", MAP),
+    ("SCE_MAP_WIDE_KEY_DECLARE", MAP),
     ("SCE_MAP_NESTED_DECLARE", MAP_OF_STARTED),
     ("SCE_MAP_NESTED_ORDERED_DECLARE", MAP_OF_STARTED),
+    ("SCE_MAP_NESTED_WIDE_KEY_DECLARE", MAP_OF_STARTED),
     ("SCE_MAP_HOLDING_DECLARE", MAP_OF_STARTED),
     ("SCE_MAP_HOLDING_ORDERED_DECLARE", MAP_OF_STARTED),
+    ("SCE_MAP_HOLDING_WIDE_KEY_DECLARE", MAP_OF_STARTED),
     ("SCE_SET_DECLARE", SET),
     ("SCE_SET_ORDERED_DECLARE", SET),
+    ("SCE_SET_WIDE_KEY_DECLARE", SET),
 ];
 
 fn is_tag_keyword(word: &str) -> bool {
@@ -1721,6 +1725,33 @@ mod tests {
         .expect("the macro defines the type the other document writes");
         assert_eq!(collision.identifier, "sm_reading_optional_t");
         assert_eq!(collision.first.what, "a type");
+    }
+
+    /// Turns red if a map or a set that takes its key by a pointer
+    /// (`SCE_MAP_WIDE_KEY_DECLARE` and its nested, holding and set forms,
+    /// docs/adr/0175, D11) is read as defining nothing: each defines the
+    /// names its key-by-value form defines, so another document's type of
+    /// one of those names collides with it.
+    #[test]
+    fn a_map_that_takes_its_key_by_a_pointer_defines_what_its_value_form_does() {
+        let other = "#ifndef VIEW_H\n#define VIEW_H\n\
+            typedef struct { int n; } sm_index_view_t;\n#endif\n";
+        for invocation in [
+            "SCE_MAP_WIDE_KEY_DECLARE(sm_index, sm_key_t, int32_t, 4u, sm_key_feed, NULL)",
+            "SCE_MAP_NESTED_WIDE_KEY_DECLARE(sm_index, sm_key_t, sm_inner, 4u, sm_key_feed, NULL)",
+            "SCE_MAP_HOLDING_WIDE_KEY_DECLARE(sm_index, sm_key_t, sm_row_t, 4u, sm_key_feed, \
+             sm_row_start, NULL)",
+            "SCE_SET_WIDE_KEY_DECLARE(sm_index, sm_key_t, 4u, sm_key_feed, NULL)",
+        ] {
+            let machine = format!("#ifndef SM_H\n#define SM_H\n{invocation}\n#endif\n");
+            let collision = first_collision(&[
+                file("sm.scxml", "sm_sm.h", &machine),
+                file("sm_view.scxml", "sm_view.h", other),
+            ])
+            .unwrap_or_else(|| panic!("{invocation} defines the view type"));
+            assert_eq!(collision.identifier, "sm_index_view_t", "{invocation}");
+            assert_eq!(collision.first.what, "a type", "{invocation}");
+        }
     }
 
     /// The runtime headers that define the macros of `DECLARING`.
