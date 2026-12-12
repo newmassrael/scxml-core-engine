@@ -993,15 +993,21 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         ),
         "the view is aimed at the slot of the machine's current external event:\n{aim}"
     );
-    let aimed = c11
-        .find("        link_events_notes_link_aim_kept(sm);\n")
+    // The machine takes an external event in the hook the engine's main event
+    // loop calls for one.
+    let take = c11_function(
+        &c11,
+        "SCE_SM_FN static sce_loop_take_t engine_take_external(void *machine, uint32_t *event) {",
+    );
+    let aimed = take
+        .find("    link_events_notes_link_aim_kept(sm);\n")
         .expect("the take aims the views");
-    let taken = c11[..aimed]
+    let taken = take[..aimed]
         .rfind("event_queue_pop(sm, &sm->external_queue, &sm->current_external)")
         .expect("the views are aimed where an external event is taken");
-    let between = &c11[taken..aimed];
+    let between = &take[taken..aimed];
     assert!(
-        between.contains("        link_events_notes_payload_keep(&sm->pending_payload, &evt.payload);\n")
+        between.contains("    link_events_notes_payload_keep(&sm->pending_payload, &evt.payload);\n")
             && !between.contains("_event_data_of(")
             && !between.contains("_lift_payload("),
         "the views are aimed once the machine holds the record, before a reader is bound:\n{between}"
