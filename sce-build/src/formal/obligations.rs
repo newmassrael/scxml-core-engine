@@ -2794,6 +2794,7 @@ mod tests {
                 [
                     "AtMostOnceService",
                     "EventJournal",
+                    "Iteration",
                     "JournalService",
                     "OpenInstances"
                 ]
@@ -2849,10 +2850,10 @@ mod tests {
     }
 
     /// docs/adr/0169, D3: the runs of the pool's write read EventJournal.tla,
-    /// which extends Apalache's standard module, given to TLC from the pinned
-    /// Apalache, so the key of each of its obligations moves with that pin;
-    /// the durable receipt's runs read no module of Apalache's, so its keys
-    /// do not. Turns red if a property's key leaves out the pinned Apalache
+    /// which reads Apalache's standard module through `Iteration`, given to
+    /// TLC from the pinned Apalache, so the key of each of its obligations
+    /// moves with that pin; the durable receipt's runs read no module of
+    /// Apalache's, so its keys do not. Turns red if a property's key leaves out the pinned Apalache
     /// where its runs read its modules, or takes it in where they do not.
     #[test]
     fn a_property_whose_runs_read_apalaches_modules_is_keyed_by_its_pin() {

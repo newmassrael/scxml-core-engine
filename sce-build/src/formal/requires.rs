@@ -45,7 +45,7 @@
 //! [`Derived::Waits`] names: it derives nothing and refuses nothing until
 //! then, so the manifest lists its kind as not wholly derived.
 
-use super::{models, toolchain};
+use super::{iteration, models, toolchain};
 
 /// One row of the table.
 #[derive(Debug, Clone, Copy)]
@@ -308,6 +308,12 @@ pub const CHECKPOINT_WRITE: Connector = Connector {
         Module {
             name: "EventJournal",
             text: checkout_file!("docs/formal/EventJournal.tla"),
+        },
+        // EventJournal builds its journal's sequence by `SeqOf`, which TLC
+        // reads in the text of `Iteration` the checkers read.
+        Module {
+            name: iteration::MODULE,
+            text: iteration::CHECKED,
         },
         Module {
             name: "AtMostOnceService",
