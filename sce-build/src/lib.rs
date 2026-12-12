@@ -22096,29 +22096,106 @@ int main(void) { (void)0; return 0; }
         }
     }
 
+    /// A `MAX_ENCODED_BYTES` a generated Rust codec states: a number, or, for
+    /// a codec some of whose byte strings and texts the build that compiles
+    /// the tree bounds (docs/adr/0222, D4), its bytes plus the constant of
+    /// each such limit as many times as the frame counts it.
+    #[derive(Debug, PartialEq, Eq)]
+    struct StatedFrame {
+        /// The bytes no build limit moves.
+        bytes: u64,
+        /// Each limit's constant, `SCHEMA_MAX`, and how many times it is added.
+        limits: std::collections::BTreeMap<String, u64>,
+    }
+
+    impl StatedFrame {
+        /// The frame the constant states where each limit is `value`.
+        fn at(&self, value: u64) -> u64 {
+            self.limits.values().fold(self.bytes, |frame, count| {
+                frame.saturating_add(value.saturating_mul(*count))
+            })
+        }
+    }
+
     /// The `MAX_ENCODED_BYTES` a generated Rust codec states, each time it
-    /// states one.
-    fn stated_largest_frames(text: &str) -> Vec<u64> {
+    /// states one, read as the generator writes it: `137`, or
+    /// `14usize.saturating_add(super::limits::SCHEMA_MAX)`, a limit counted
+    /// more than once as `.saturating_add(super::limits::N.saturating_mul(2))`.
+    fn stated_largest_frames(text: &str) -> Vec<StatedFrame> {
         const STATED: &str = "pub const MAX_ENCODED_BYTES: usize = ";
+        const LIMIT: &str = ".saturating_add(super::limits::";
         text.lines()
             .filter_map(|line| line.trim_start().strip_prefix(STATED))
             .map(|rest| {
-                rest.trim_end_matches(';')
+                let stated = rest.trim_end_matches(';');
+                let (bytes, mut terms) = stated.split_once("usize").unwrap_or((stated, ""));
+                let bytes = bytes
                     .parse()
-                    .unwrap_or_else(|e| panic!("`{rest}` states no number: {e}"))
+                    .unwrap_or_else(|e| panic!("`{rest}` states no number: {e}"));
+                let mut limits = std::collections::BTreeMap::new();
+                while !terms.is_empty() {
+                    let term = terms
+                        .strip_prefix(LIMIT)
+                        .unwrap_or_else(|| panic!("`{rest}` adds no limit at `{terms}`"));
+                    let end = term
+                        .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+                        .unwrap_or(term.len());
+                    let (constant, after) = term.split_at(end);
+                    let (count, after) = match after.strip_prefix(".saturating_mul(") {
+                        Some(times) => {
+                            let (count, after) = times
+                                .split_once("))")
+                                .unwrap_or_else(|| panic!("`{rest}` closes no product"));
+                            let count: u64 = count
+                                .parse()
+                                .unwrap_or_else(|e| panic!("`{rest}` counts no number: {e}"));
+                            (count, after)
+                        }
+                        None => (
+                            1,
+                            after
+                                .strip_prefix(')')
+                                .unwrap_or_else(|| panic!("`{rest}` closes no sum")),
+                        ),
+                    };
+                    *limits.entry(constant.to_string()).or_insert(0) += count;
+                    terms = after;
+                }
+                StatedFrame { bytes, limits }
             })
             .collect()
+    }
+
+    /// `model` with each byte string and text the build that compiles the
+    /// tree bounds (docs/adr/0222) bounded at `value` at generation instead,
+    /// as `--limit` resolves a named bound (docs/adr/0077 §8).
+    fn bounded_at_generation(
+        model: &forge::model::CodecModel,
+        value: u32,
+    ) -> forge::model::CodecModel {
+        let mut resolved = model.clone();
+        for field in &mut resolved.fields {
+            if field.bound_at_build().is_some() {
+                field.max_size_at_build = false;
+                field.max_size = Some(value);
+            }
+        }
+        resolved
     }
 
     /// One size answers how long a codec's frame is (`forge::codec_size`), and
     /// the constant a generated codec states of it is that size: for every
     /// codec document of the fixtures that generates, the Rust tree states
     /// `MAX_ENCODED_BYTES` exactly where the codec has a largest frame a
-    /// target's size type holds, and states that number. A constant below it
-    /// sizes a buffer that refuses a frame the encode writes; one where there
-    /// is no largest frame is a number no document states. Turns red where the
-    /// generator sizes a codec by a count of its own, or counts a codec it
-    /// holds for nothing.
+    /// target's size type holds, and states that number. A codec some of whose
+    /// fields the build that compiles the tree bounds (docs/adr/0222, D4)
+    /// states the sum of its bytes and those limits' constants, and at each
+    /// value of them the sum is the largest frame of the codec bounded at that
+    /// value at generation. A constant below it sizes a buffer that refuses a
+    /// frame the encode writes; one where there is no largest frame is a number
+    /// no document states. Turns red where the generator sizes a codec by a
+    /// count of its own, counts a codec it holds for nothing, or counts a limit
+    /// the build fixes otherwise than a bound of the same value.
     #[test]
     fn every_fixture_codec_states_the_largest_frame_its_one_size_answers() {
         // A unit test runs from the directory of its crate.
@@ -22130,8 +22207,9 @@ int main(void) { (void)0; return 0; }
             .collect();
         documents.sort();
         // The codecs that state their largest frame, those of them that hold
-        // another codec, and the codecs that have none to state.
-        let (mut stated, mut holding, mut silent) = (0usize, 0usize, 0usize);
+        // another codec, those that state it as a sum of the build's limits,
+        // and the codecs that have none to state.
+        let (mut stated, mut holding, mut at_build, mut silent) = (0usize, 0usize, 0usize, 0usize);
         for path in &documents {
             let content = std::fs::read_to_string(path).expect("read the fixture");
             let name = path
@@ -22173,7 +22251,10 @@ int main(void) { (void)0; return 0; }
                 Ok(bytes) if forge::model::frame_bytes_fit_every_target(bytes) => {
                     assert!(
                         !constants.is_empty()
-                            && constants.iter().all(|constant| *constant == bytes),
+                            && constants
+                                .iter()
+                                .all(|constant| constant.limits.is_empty()
+                                    && constant.bytes == bytes),
                         "{name}: the codec's largest frame is {bytes} bytes, and its Rust tree \
                          states {constants:?}"
                     );
@@ -22185,6 +22266,53 @@ int main(void) { (void)0; return 0; }
                     {
                         holding += 1;
                     }
+                }
+                // docs/adr/0222, D4: no number states the frame at generation,
+                // and the tree states it as the build does. A codec that
+                // zero-fills to a payload's offset writes no such sum, and
+                // states none.
+                Err(forge::codec_size::Unbounded::AtBuild { .. })
+                    if !model.has_dma_aligned_fields() =>
+                {
+                    let named: std::collections::BTreeSet<String> = model
+                        .fields
+                        .iter()
+                        .filter_map(|field| field.bound_at_build())
+                        .map(|limit| limit.constant())
+                        .collect();
+                    assert!(
+                        !constants.is_empty()
+                            && constants.iter().all(|constant| {
+                                constant
+                                    .limits
+                                    .keys()
+                                    .cloned()
+                                    .collect::<std::collections::BTreeSet<_>>()
+                                    == named
+                            }),
+                        "{name}: the codec's frame is fixed by the build's {named:?}, and its \
+                         Rust tree states {constants:?}"
+                    );
+                    for value in [1u32, 300] {
+                        let bytes = forge::codec_size::largest_encoded_bytes(&sized_codec(
+                            &bounded_at_generation(model, value),
+                            &parsed.imports,
+                            base_dir,
+                            &mut HashSet::new(),
+                        ))
+                        .unwrap_or_else(|unbounded| {
+                            panic!("{name} bounded at {value} has no largest frame: {unbounded}")
+                        });
+                        for constant in &constants {
+                            assert_eq!(
+                                constant.at(u64::from(value)),
+                                bytes,
+                                "{name}: {constant:?} at {value} is not the largest frame of the \
+                                 codec bounded there"
+                            );
+                        }
+                    }
+                    at_build += 1;
                 }
                 refused => {
                     assert!(
@@ -22198,9 +22326,9 @@ int main(void) { (void)0; return 0; }
         }
         // So that a walk that compared nothing fails.
         assert!(
-            stated >= 80 && holding >= 20 && silent >= 10,
-            "{stated} codecs state their largest frame, {holding} of them holding another, and \
-             {silent} state none"
+            stated >= 80 && holding >= 20 && at_build >= 1 && silent >= 10,
+            "{stated} codecs state their largest frame, {holding} of them holding another, \
+             {at_build} state it as a sum of the build's limits, and {silent} state none"
         );
     }
 
