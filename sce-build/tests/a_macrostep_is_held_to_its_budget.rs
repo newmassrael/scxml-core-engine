@@ -777,3 +777,44 @@ fn a_list_or_a_map_stored_whole_costs_each_cell_it_holds_at_its_bound() {
         "a map of four entries"
     );
 }
+
+/// An `<if>` costs its tests and the dearest of its blocks, whichever block
+/// that is: a call in its `<elseif>` or its `<else>` is counted as one in its
+/// then-block is, and an `<if>` whose blocks call nothing costs less than the
+/// call. The transition on `tick` makes the call in every variant, since a
+/// document that imports an algorithm calls it. Turns red if the walk of an
+/// `<if>`'s blocks (`Action::nested_blocks`) leaves out a block.
+#[test]
+fn an_if_costs_the_dearest_of_its_blocks_whichever_it_is() {
+    let cheap = r#"      <assign location="repeated" expr="true"/>"#;
+    let shaped = |then: &str, elseif: &str, otherwise: &str| {
+        format!(
+            "      <if cond=\"repeated\">\n{then}\n      <elseif cond=\"repeated === false\"/>\n\
+             {elseif}\n      <else/>\n{otherwise}\n      </if>"
+        )
+    };
+    let go_term = |go: &str| {
+        let (_, cost) = beside_pairs(&ticking("branches", "", 16, go, CALL));
+        cost.transitions
+            .iter()
+            .find(|transition| transition.state == "a" && transition.index == 0)
+            .map(|transition| valued(&transition.term))
+            .unwrap_or_else(|| panic!("the transition on `go` is listed: {:?}", cost.transitions))
+    };
+    let nowhere = go_term(&shaped(cheap, cheap, cheap));
+    assert!(
+        nowhere < 1849,
+        "no block calls, and the <if> costs {nowhere}"
+    );
+    for (block, go) in [
+        ("then", shaped(CALL, cheap, cheap)),
+        ("elseif", shaped(cheap, CALL, cheap)),
+        ("else", shaped(cheap, cheap, CALL)),
+    ] {
+        let value = go_term(&go);
+        assert!(
+            value >= nowhere + 1800,
+            "the call in the {block} block: {value}, {nowhere} with no call"
+        );
+    }
+}
