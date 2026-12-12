@@ -6669,6 +6669,76 @@ fn names_document(manifest: &sce_build::action::tree::TreeManifest, document: &s
         .any(|rule| rule.arguments.iter().any(|argument| argument == document))
 }
 
+/// The Swift numerical conformance harness (`generate-conformance --language
+/// swift`) is a file of the swift-static-datamodel tree, compiled in the
+/// target beside the units the tree's other generations write, and it calls
+/// the unit of every fixture it holds (`conformance::lang_supports_fixture`).
+/// So every fixture it holds has its document named by a generation of the
+/// tree, as a catalog sweep names it: its path relative to the root, `.` and
+/// `..` read as written. Red if a kind Swift lowers is left out of the kinds
+/// the tree sweeps the catalog for, which leaves the harness calling a unit
+/// the target does not hold.
+#[test]
+fn the_swift_tree_writes_the_unit_of_every_fixture_its_harness_holds() {
+    use sce_build::conformance::{lang_supports_fixture, Manifest, FORGE_CATALOG_RELATIVE_PATH};
+    let root = repo_root();
+    let manifest = Manifest::load(&root.join(FORGE_CATALOG_RELATIVE_PATH))
+        .unwrap_or_else(|e| panic!("the conformance catalog loads: {e}"));
+    // The resources directory beside the catalog's, as a catalog sweep reads it.
+    let resources = Path::new(FORGE_CATALOG_RELATIVE_PATH)
+        .parent()
+        .and_then(Path::parent)
+        .expect("the catalog lies two directories below the root")
+        .join("resources");
+    let tree = sce_build::action::tree::tree(&root, "swift-static-datamodel")
+        .and_then(|manifest| manifest.expand(&root))
+        .unwrap_or_else(|e| panic!("the Swift tree expands: {e}"));
+    let named: std::collections::BTreeSet<&str> = tree
+        .generations
+        .iter()
+        .flat_map(|placed| placed.generation.arguments.iter().map(String::as_str))
+        .collect();
+    let mut held = 0;
+    let mut unwritten = Vec::new();
+    for fixture in &manifest.fixtures {
+        let holds = lang_supports_fixture(fixture, Language::Swift, &root.join(&resources))
+            .unwrap_or_else(|e| panic!("{}: {e}", fixture.name));
+        if !holds {
+            continue;
+        }
+        held += 1;
+        let document = as_written(&fixture.document_path(&resources));
+        if !named.contains(document.as_str()) {
+            unwritten.push(format!("{} ({document})", fixture.name));
+        }
+    }
+    // Held to something: the harness holds well over a hundred fixtures.
+    assert!(held > 100, "the Swift harness holds only {held} fixtures");
+    assert!(
+        unwritten.is_empty(),
+        "the Swift harness holds {} fixtures whose unit no generation of \
+         swift-static-datamodel writes:\n{}",
+        unwritten.len(),
+        unwritten.join("\n")
+    );
+}
+
+/// `path` with `.` and `..` read as they are written, a `..` with nothing
+/// before it to take back kept, as a catalog sweep names a fixture's document.
+fn as_written(path: &Path) -> String {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.display().to_string()
+}
+
 /// A scenario (`fixtures/static_datamodel/scenarios/<name>.json`) is the
 /// behaviour of a sce-static machine, stated once and replayed by every
 /// backend that lowers the model. Which backends those are is ASKED of the
