@@ -77,6 +77,7 @@ const TEMPLATE_DIRS: &[(&str, Syntax)] = &[
     ("/forge/rust/", Syntax::Rust),
     ("/forge/swift/", Syntax::Swift),
     ("/mesh/cpp/", Syntax::CFamily),
+    ("/mesh_router/c/", Syntax::CFamily),
     ("/mesh_router/kotlin/", Syntax::Kotlin),
     ("/mesh_router/rust/", Syntax::Rust),
     ("/mesh_router/swift/", Syntax::Swift),
