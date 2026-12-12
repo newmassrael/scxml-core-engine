@@ -11,7 +11,7 @@
 //! ([`spawn`], each in a process group of its own) is held here, and the first
 //! SIGTERM, SIGINT or SIGHUP is taken on a thread of its own, where it is safe
 //! to do more than a handler may: it ends every tool's group (SIGTERM, then
-//! SIGKILL to what is left after [`GRACE`]), removes every directory, and
+//! SIGKILL to what is left after `GRACE`), removes every directory, and
 //! ends the process as the signal would have, so its parent reads the signal
 //! (a shell's `128 + n`). Once it begins, no directory is made and no tool
 //! started, and a thread that reaches this registry waits for the end.
@@ -33,6 +33,7 @@ use std::time::Duration;
 
 /// How long a tool's group is given to end after SIGTERM before what is left
 /// of it is sent SIGKILL.
+#[cfg(unix)]
 const GRACE: Duration = Duration::from_secs(3);
 
 /// What a signal must end or remove before the process ends.
@@ -506,6 +507,7 @@ pub(crate) const DIR_PREFIX: &str = "sce-formal-";
 
 /// The process that made the directory named `name`, where it is named as a
 /// judge names one ([`DIR_PREFIX`]).
+#[cfg(unix)]
 fn maker(name: &str) -> Option<u32> {
     let mut fields = name.strip_prefix(DIR_PREFIX)?.rsplitn(4, '-');
     let digits = |field: &str| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
