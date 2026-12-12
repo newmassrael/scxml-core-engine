@@ -5,6 +5,8 @@
   `<sce:append>` and read by `<sce:foreach>`, `len` and an index, while the
   signature returns a scalar. The sum of the distinct values of `xs`, in the
   order each first appears, plus the last of them once more when there is one.
+  `xs` holds at most 40 values, the bound every call is held to
+  (docs/adr/0169, D2), more than the 8 `seen` holds.
 
   It declares may-fail because an append past the bound fails, and an algorithm
   that returns no list reports that failure only through its return. One of the
@@ -19,7 +21,7 @@
        sce:kind="algorithm"
        version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[40]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>

@@ -80,14 +80,14 @@ const ACCESS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// The codes of `held` that the license `license_id` holds, at most 128: a
-/// list returned, built in the destination its caller hands it.
+/// The codes of `held`, at most 256, that the license `license_id` holds, at
+/// most 128: a list returned, built in the destination its caller hands it.
 const LICENSEE_CODES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_licensee_codes" version="1.0">
   <sce:import kind="event-schema" src="probe_code.scxml" as="Code"/>
   <sce:signature>
-    <sce:param name="held" type="list&lt;record:Code&gt;"/>
+    <sce:param name="held" type="list&lt;record:Code&gt;[256]"/>
     <sce:param name="license_id" type="uint32"/>
     <sce:return type="list&lt;record:Code&gt;[128]" may-fail="true"/>
   </sce:signature>
@@ -104,15 +104,15 @@ const LICENSEE_CODES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// One rule of reach: no code held is no license, and every code required must
-/// be held.
+/// be held. `held` takes the 128 codes a license's list local holds.
 const RELEASE_REACH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_release_reach" version="1.0">
   <sce:import kind="event-schema" src="probe_code.scxml" as="Code"/>
   <sce:import kind="enum" src="probe_access.scxml" as="Access"/>
   <sce:signature>
-    <sce:param name="required" type="list&lt;record:Code&gt;"/>
-    <sce:param name="held" type="list&lt;record:Code&gt;"/>
+    <sce:param name="required" type="list&lt;record:Code&gt;[16]"/>
+    <sce:param name="held" type="list&lt;record:Code&gt;[128]"/>
     <sce:return type="enum:Access"/>
   </sce:signature>
   <sce:body>
@@ -147,9 +147,9 @@ const REACH_ANY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="algorithm" src="probe_licensee_codes.scxml" as="licenseeCodes"/>
   <sce:import kind="algorithm" src="probe_release_reach.scxml" as="releaseReach"/>
   <sce:signature>
-    <sce:param name="licenses" type="list&lt;record:License&gt;"/>
-    <sce:param name="held" type="list&lt;record:Code&gt;"/>
-    <sce:param name="required" type="list&lt;record:Code&gt;"/>
+    <sce:param name="licenses" type="list&lt;record:License&gt;[8]"/>
+    <sce:param name="held" type="list&lt;record:Code&gt;[256]"/>
+    <sce:param name="required" type="list&lt;record:Code&gt;[16]"/>
     <sce:return type="enum:Access" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -171,15 +171,16 @@ const REACH_ANY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// The sum of the distinct values of `xs`, plus the last of them once more: a
 /// list local of bound 8 built by `<sce:append>`, walked by `<sce:foreach>` inside
 /// and after the loop that builds it, read by `len` and at an index, and never
-/// returned. `xs` states no bound, so an append may pass the list's: the body
-/// declares `may-fail`, the channel that failure leaves through.
+/// returned. `xs` holds up to 40 values, more than the list's 8, so an append
+/// may pass the list's bound: the body declares `may-fail`, the channel that
+/// failure leaves through.
 /// `tests/forge/resources/algorithm_list_local_distinct.scxml` is the same body,
 /// which the numerical conformance harness runs on every lane.
 const DISTINCT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_distinct" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[40]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -215,7 +216,7 @@ const TWICE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_twice" version="1.0">
   <sce:import kind="algorithm" src="probe_distinct.scxml" as="distinct"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[40]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -232,7 +233,7 @@ const THRICE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_thrice" version="1.0">
   <sce:import kind="algorithm" src="probe_twice.scxml" as="twice"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[40]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>

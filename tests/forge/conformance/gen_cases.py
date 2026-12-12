@@ -2777,6 +2777,10 @@ def list_call_whole(values: list, limit: int):
 #: The bound of the working list `seen` of `algorithm_list_local_distinct`.
 LIST_DISTINCT_BOUND = 8
 
+#: The most values a case gives `algorithm_list_local_distinct`: the bound its
+#: parameter `xs` states (docs/adr/0169, D2.4).
+LIST_DISTINCT_ARGS = 40
+
 
 def list_local_distinct(values: list):
     """algorithm_list_local_distinct — the sum of the distinct values, in the
@@ -4651,15 +4655,15 @@ def list_below_args(rng: SplitMix64):
 
 
 def list_distinct_args(rng: SplitMix64):
-    """A list drawn from a pool of at most `LIST_DISTINCT_BOUND` + 2 values;
-    repeats are the point. A pool within the bound fits the working list, and
-    one of the bound drawn long enough fills it exactly; a larger one drawn long
-    enough passes it, which fails."""
+    """Up to `LIST_DISTINCT_ARGS` values drawn from a pool of at most
+    `LIST_DISTINCT_BOUND` + 2; repeats are the point. A pool within the bound
+    fits the working list, and one of the bound drawn long enough fills it
+    exactly; a larger one drawn long enough passes it, which fails."""
     pool = [
         rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX)
         for _ in range(rng.between(1, LIST_DISTINCT_BOUND + 2))
     ]
-    return [[rng.pick(pool) for _ in range(rng.between(0, 40))]]
+    return [[rng.pick(pool) for _ in range(rng.between(0, LIST_DISTINCT_ARGS))]]
 
 
 def weekly_args(rng: SplitMix64):
