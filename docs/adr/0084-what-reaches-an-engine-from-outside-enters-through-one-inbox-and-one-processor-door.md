@@ -417,8 +417,10 @@ there as follows (`StateMachine.h`, `StateMachine.cpp`):
   queue is consulted.
 - **A post wakes the machine by running it.** This is the D2 "runtime with its own loop wakes itself" for an engine
   whose loop has no thread: a thread that posts and then finds the machine free drives it, and a thread that ends
-  its drive releases the machine and then drives what was posted meanwhile. A sequentially consistent fence on each
-  side of that handover makes one of the two see the other, so no post is left unapplied.
+  its drive releases the machine and then drives what was posted meanwhile. The four accesses of that handover, a
+  post's count and its claim, a release and its read of the count, are sequentially consistent operations of the
+  inbox, which makes one of the two see the other, so no post is left unapplied. No standalone fence makes the
+  order: ThreadSanitizer, which runs the C++ suites across threads, models atomic operations and not fences.
 - **The inbox is the engine's own, and every door is safe from any thread.** `processEvent` and the raiser's
   dispatch, `completeHostInvoke`, `failHostInvoke` and `endHostInvokeIn` (whose session takes the ending through
   its own door, D2), and a deadline the scheduler fires are each taken inside the macrostep the calling thread runs,

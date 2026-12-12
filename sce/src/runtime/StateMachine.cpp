@@ -210,9 +210,9 @@ StateMachine::MacrostepScope::~MacrostepScope() {
 // never waits for it: what it hands the machine is posted, and the driving thread
 // applies it at its next macrostep boundary. The handover is the one place the two
 // can miss each other: the driving thread releases and then asks whether anything
-// was posted, and a poster posts and then asks whether the machine is free. A
-// sequentially consistent fence on each side, between its write and its read,
-// makes one of the two see the other (`standHere`, `finishDrive`).
+// was posted, and a poster posts and then asks whether the machine is free. The
+// inbox makes those four accesses sequentially consistent, which makes one of the
+// two see the other (`EngineInboxState::claimOwner`; `standHere`, `finishDrive`).
 
 /**
  * @brief The calling thread's hold on this machine for one drive
@@ -252,9 +252,8 @@ StateMachine::Standing StateMachine::standHere() {
     if (inbox.ownedHere()) {
         return Standing::Running;
     }
-    // Between a post this thread may have made and the claim: see the fence in
-    // `finishDrive`.
-    std::atomic_thread_fence(std::memory_order_seq_cst);
+    // A post this thread made comes before the claim in the order of the
+    // handover, which `finishDrive`'s release and read share.
     return inbox.claimOwner() ? Standing::Claimed : Standing::Busy;
 }
 
@@ -299,9 +298,9 @@ void StateMachine::finishDrive() {
         inbox.releaseOwner();
         // A post made while this thread drove found the machine taken and left its
         // input for this thread; one made from here on finds it free and drives it
-        // itself. The fence orders the release before the read below, as the
-        // poster's orders its post before its claim (`standHere`).
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        // itself. The release and the read below are two of the handover's four
+        // sequentially consistent accesses, with the poster's post and claim
+        // (`standHere`), so one of the two threads sees the other's write.
         // A machine not running applies nothing: before its first run what was
         // posted waits for it, and after its run the inbox is closed and empty.
         if (!isRunning_ || (!inbox.holdsPosts() && !holdsDueReleases())) {

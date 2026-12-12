@@ -280,9 +280,11 @@ public:
         }
     }
 
-    /// Whether a post was taken that the owner has not applied yet.
+    /// Whether a post was taken that the owner has not applied yet. Read by an
+    /// owner after `releaseOwner`, one of the handover's four accesses
+    /// (`claimOwner`).
     bool holdsPosts() const noexcept {
-        return held_.load(std::memory_order_acquire) != 0;
+        return held_.load(std::memory_order_seq_cst) != 0;
     }
 
     /// How many posts the inbox refused since it was made.
@@ -293,11 +295,27 @@ public:
     /**
      * @brief Make the calling thread the engine's owner when it has none; whether
      *        the calling thread is its owner now
+     *
+     * The handover. An engine whose owner is the thread running its macrosteps for
+     * as long as it runs them (the Interpreter, docs/adr/0084, D8) is woken by a
+     * post that finds it free: a poster posts and then claims, and an owner ending
+     * its drive releases and then asks whether anything was posted. The two must
+     * not miss each other, or a post is left with no thread to apply it. Each
+     * thread writes one place and then reads the other's, the store-buffering
+     * shape, which acquire and release do not order: either read may take the
+     * value from before the other thread's write. So the four accesses are
+     * sequentially consistent: the count a post adds to (`push`), `holdsPosts`,
+     * this compare-and-swap, its failure's read included, and `releaseOwner`.
+     * They fall in one total order, consistent with each thread's program order,
+     * and of the two reads the one that comes after the other thread's write in
+     * it sees that write or a later one (C++20 [atomics.order]). The order is in
+     * the operations and in no standalone fence, which ThreadSanitizer does not
+     * model.
      */
     bool claimOwner() noexcept {
         std::thread::id expected{};
         const std::thread::id self = std::this_thread::get_id();
-        if (owner_.compare_exchange_strong(expected, self, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        if (owner_.compare_exchange_strong(expected, self, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
             return true;
         }
         return expected == self;
@@ -319,9 +337,9 @@ public:
     }
 
     /// The engine has no owner from now on: its run ended, or was stopped, or a new
-    /// one is being entered.
+    /// one is being entered. One of the handover's four accesses (`claimOwner`).
     void releaseOwner() noexcept {
-        owner_.store(std::thread::id(), std::memory_order_release);
+        owner_.store(std::thread::id(), std::memory_order_seq_cst);
     }
 
 private:
@@ -374,7 +392,9 @@ private:
     bool push(Ring &ring, std::unique_ptr<Input> node) {
         for (;;) {
             if (auto producer = ring.queue.producer()) {
-                held_.fetch_add(1, std::memory_order_acq_rel);
+                // Counted before the push: one of the handover's four accesses
+                // (`claimOwner`), which an owner releasing reads by `holdsPosts`.
+                held_.fetch_add(1, std::memory_order_seq_cst);
                 if (producer->try_push(std::move(node)) == ::SCE::Forge::Queue::PushStatus::Ok) {
                     return true;
                 }
