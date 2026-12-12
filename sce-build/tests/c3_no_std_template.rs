@@ -360,10 +360,12 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
             "triggers: &[TriggerRow::at(0), TriggerRow::at(0), TriggerRow::NONE],",
             "trigger_events: &[TriggerEvent::count(1), TriggerEvent::new(EventId(0))],",
             "transition: ::sce_rust_runtime::TransitionId,",
+            // No state of the chart has exit content, so the hook reads none
+            // of what it is handed and names each parameter unread.
             "fn execute_exit_actions(\n        &mut self,\n        \
-             state: ::sce_rust_runtime::StateId,\n        \
-             sce_event_data: Self::EventData<'_>,\n        \
-             engine: &mut sce_rust_runtime::EngineState<Self>,\n    ) {",
+             _state: ::sce_rust_runtime::StateId,\n        \
+             _sce_event_data: Self::EventData<'_>,\n        \
+             _engine: &mut sce_rust_runtime::EngineState<Self>,\n    ) {",
         ] {
             assert!(
                 code.contains(expected),

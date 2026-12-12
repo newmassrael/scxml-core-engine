@@ -152,6 +152,7 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
     env.add_filter("extern_callback_path", filter_extern_callback_path);
     env.add_filter("callback_lang", filter_callback_lang);
     env.add_filter("reads_name", reads_name);
+    env.add_filter("named_if_read", named_if_read);
 }
 
 /// Whether the Rust expression `text` reads the local `name`: the name as a
@@ -166,6 +167,33 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
 /// local and changes nothing it builds.
 fn reads_name(text: String, name: String) -> bool {
     names_word(&text, &name)
+}
+
+/// The name a generated function binds its parameter `name` by, given the
+/// Rust text `body` of the function: `name` where the body reads it, and
+/// `_name` where it does not, which is how Rust says a parameter is unread
+/// on purpose. A function whose signature a caller or a trait fixes is handed
+/// every parameter, and whether its body reads one is what the body's content
+/// says, so the template decides the name after it has written the body.
+///
+/// A line that is only a comment reads nothing; any other word of the body
+/// that spells the name counts as a read, so a word of a literal or of a
+/// comment after code leaves the parameter named, and rustc says so, rather
+/// than naming one the body reads `_name`, which would not compile.
+fn named_if_read(name: String, body: String) -> String {
+    if reads_local(&body, &name) {
+        name
+    } else {
+        format!("_{name}")
+    }
+}
+
+/// Whether the Rust text `body` reads the local `name`: names it bare
+/// ([`names_word`]) on a line that is not only a comment.
+fn reads_local(body: &str, name: &str) -> bool {
+    body.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .any(|line| names_word(line, name))
 }
 
 /// Whether the Rust text `text` names `name` bare: as a whole word, and not a
@@ -3632,5 +3660,40 @@ mod reads_name_tests {
             assert!(!reads_name(text.to_string(), "one".to_string()), "{text}");
         }
         assert!(!reads_name("a".to_string(), String::new()));
+    }
+}
+
+#[cfg(test)]
+mod named_if_read_tests {
+    use super::named_if_read;
+
+    fn named(body: &str) -> String {
+        named_if_read("engine".to_string(), body.to_string())
+    }
+
+    #[test]
+    fn a_parameter_the_body_reads_keeps_its_name() {
+        for body in [
+            "        engine.raise(event);\n",
+            "        self.settle_child(engine);\n",
+            "        // W3C SCXML 3.8: the engine raises it.\n        engine.raise(event);\n",
+            "        f(\"engine\");\n",
+            "        g(); // the engine\n",
+        ] {
+            assert_eq!(named(body), "engine", "{body}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_the_body_does_not_read_is_named_unread() {
+        for body in [
+            "",
+            "        self.count += 1;\n",
+            "        // W3C SCXML 3.8: the engine has added this state.\n",
+            "        /// What the engine hands on.\n        self.engine_count += 1;\n",
+            "        self.engine.tick();\n        Engine::new();\n",
+        ] {
+            assert_eq!(named(body), "_engine", "{body}");
+        }
     }
 }

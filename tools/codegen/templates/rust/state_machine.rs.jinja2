@@ -42,12 +42,13 @@
 // `<send delay=...>` and no engine-borrowing actions never reference
 // `Duration`/`Engine`, leaving the imports unused.
 #![allow(unused_imports)]
-// Method parameters such as `_engine: &mut ::sce_rust_runtime::EngineState<Self>` and per-state
-// fields (`pending_event_invokeid`, `script_engine_initialized`, ...) are
-// emitted on every fixture for the StatePolicy trait shape but read only
-// by fixtures that actually exercise the corresponding W3C feature.
+// Per-state fields (`pending_event_invokeid`, `script_engine_initialized`,
+// ...) and the helper methods that read them are emitted on every fixture
+// for the StatePolicy trait shape but read only by fixtures that actually
+// exercise the corresponding W3C feature. A parameter a body does not read
+// is named `_name` where the body is written (`named_if_read`), so no
+// allow covers unused variables.
 #![allow(dead_code)]
-#![allow(unused_variables)]
 // Bindings emitted `mut` for the documents that write them: `json_parts` in
 // `<donedata>` evaluation is pushed only by a param that evaluates (test298
 // pushes nothing), and a send's `err_meta` gets a `send_id` only when the
@@ -486,9 +487,9 @@ impl {{ machine_name }}Payload {
     /// holds it to, so the decode refuses it first.
 {% endif %}
     fn received_{{ kind.method }}(
-        link: ::sce_rust_runtime::portable::SlotIndex,
+        {{ kind.received_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
-        {{ kind.header }}: &{{ kind.framer }},
+        {{ kind.received_names.header }}: &{{ kind.framer }},
     ) -> {% if kind.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
         {{ "::core::option::Option::Some(" if kind.fallible else "" }}match received {
 {% for row in kind.rows %}{% if not row.framed_fields %}
@@ -526,9 +527,9 @@ impl {{ machine_name }}Payload {
     fn sce_framed_{{ kind.method }}<P>(
         frames: &'static P,
         frame: ::sce_rust_runtime::portable::SlotIndex,
-        link: ::sce_rust_runtime::portable::SlotIndex,
+        {{ kind.framed_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
-        {{ kind.header }}: &{{ kind.framer }},
+        {{ kind.framed_names.header }}: &{{ kind.framer }},
     ) -> ::core::option::Option<({{ machine_name }}Event, Self)>
     where
         P: ::sce_rust_runtime::portable::FramePool + 'static,
@@ -550,7 +551,7 @@ impl {{ machine_name }}Payload {
             }
 {% endif %}{% endfor %}
 {% if kind.owns %}
-            _ => Self::received_{{ kind.method }}(link, received, {{ kind.header }}),
+            _ => Self::received_{{ kind.method }}({{ kind.framed_names.link }}, received, {{ kind.framed_names.header }}),
 {% endif %}
         }
     }
@@ -653,9 +654,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 {% for kind in link_coupling.kinds %}
     fn receive_{{ kind.method }}(
         &mut self,
-        link: ::sce_rust_runtime::portable::SlotIndex,
+        {{ kind.receive_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
-        {{ kind.header }}: &{{ kind.framer }},
+        {{ kind.receive_names.header }}: &{{ kind.framer }},
     ) {
 {% if kind.lends %}
         {# docs/adr/0124, as amended 2026-12-07: a record that holds a text or a
@@ -681,12 +682,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
             _ => {
 {% if kind.fallible %}
                 let ::core::option::Option::Some((event, payload)) =
-                    {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }})
+                    {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }})
                 else {
                     return;
                 };
 {% else %}
-                let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }});
+                let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }});
 {% endif %}
 {% if link_coupling.wire %}
                 let event_data = payload.data();
@@ -700,12 +701,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 {% else %}
 {% if kind.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }})
+            {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }})
         else {
             return;
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, {{ kind.header }});
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }});
 {% endif %}
 {% if link_coupling.wire %}
         let event_data = payload.data();
@@ -2387,9 +2388,17 @@ Default::default()
     value: moved out of `source` where the machine is built, and copied from the
     machine's own where `accept_params` declares the variables again.
 #}
-{% macro deployment_declarations(values, source) %}
+{#
+    Where `reader` is given, the Rust text the declarations come before, a
+    value it does not read is not declared: `accept_params` declares the
+    variables again for the initial values that read a deployment's value, and
+    the machine already holds every value none of them reads.
+#}
+{% macro deployment_declarations(values, source, reader=none) %}
 {% for value in values %}
+{% if reader is none or reader | reads_name(value.name) %}
         let {{ value.name }}: {{ value.ty }} = {% if source == "self" %}self.{{ value.name }}.clone(){% else %}{{ source }}.{{ value.id | to_snake_case }}{% endif %};
+{% endif %}
 {% endfor %}
 {% endmacro %}
 {% macro static_field_declarations(fields, enums, seed) %}
@@ -3048,10 +3057,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// that a variable declared after it whose initial value reads it reads the
     /// handed value (docs/adr/0098). Called before it initializes.
     pub fn accept_params(&mut self, handed: {{ machine_name }}InvokeParams) {
+{% set redeclared = static_field_redeclarations(static_fields, static_enums) %}
 {% if deployment %}
-{{ deployment_declarations(deployment["values"], "self") }}
+{{ deployment_declarations(deployment["values"], "self", redeclared) }}
 {% endif %}
-{{ static_field_redeclarations(static_fields, static_enums) }}
+{{ redeclared }}
 {% for view in static_views %}
         // docs/adr/0151, D9: the view is the value of its tables as they now start.
         self.{{ view.rebuild }}();
@@ -3680,7 +3690,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% if (model.needs_event_data and model.needs_script_engine) or (model.needs_event_name and model.needs_script_engine) or model.needs_event_type or model.needs_event_sendid or model.needs_event_origin or model.needs_event_origintype or model.needs_event_invokeid or static_principal %}
     // W3C SCXML 5.10: Populate pending event metadata from EventWithMetadata
     // Ports C++ EventMetadataHelper::populatePolicyFromMetadata
-    fn populate_event_metadata(&mut self, metadata: &sce_rust_runtime::EventMetadata) {
+{% set populate_body %}
 {% if model.needs_event_name and model.needs_script_engine %}
         self.pending_event_arrival_name = metadata.name.clone();
 {% endif %}
@@ -3699,7 +3709,11 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% if model.needs_event_invokeid %}
         self.pending_event_invokeid = metadata.invoke_id.clone();
 {% endif %}
-    }
+{% endset %}
+{# A machine that keeps no field of the event's metadata (one written for its
+   static principal alone) reads none of it. #}
+    fn populate_event_metadata(&mut self, {{ "metadata" | named_if_read(populate_body) }}: &sce_rust_runtime::EventMetadata) {
+{{ populate_body }}    }
 
     // W3C SCXML 5.10: Clear pending event metadata after transition processing
     // Ports C++ EventMetadataHelper::clearPolicyMetadata

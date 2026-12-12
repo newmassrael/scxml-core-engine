@@ -135,7 +135,7 @@
 {% set run_configuration = (", ::sce_rust_runtime::Configured<" ~ machine_name ~ "State, " ~ configured.records ~ ">" if configured else "") %}
 {% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ run_invokes ~ run_configuration ~ ">" %}
 {% set compiled_payload = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::Payload" %}
-{% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep or done_data or configured) else "") %}
+{% set hands_run = timed or macrostep or done_data or configured %}
 {% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data or configured) else "") %}
 {% set configured_bits = (configured.bits if configured else "") %}
 
@@ -171,9 +171,16 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
 // them by the policy's own `defer_invoke_*`, handed the run as the session
 // that invokes (docs/adr/0168, stage 2, step 5).
 {% endif %}
+{#
+    Each function is handed the run as `engine` where the machine keeps time,
+    completes a macrostep, keeps done data or a configuration; its body is
+    written first, and the parameter is named `_engine` where the body does
+    not read it (`named_if_read`), as rust/entry_exit_actions.rs.jinja2 names
+    the engine's hooks.
+#}
 impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% for function in compiled.enter %}
-    fn sce_enter_{{ function.number }}(&mut self{{ engine_param }}) {
+{% set function_body %}
 {% for block in model.states[function.id].on_entry_blocks %}
         'action_block: {
 {% with block_flow = namespace(ended=false) %}
@@ -189,11 +196,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% if function.final %}
 {% with state = model.states[function.id] %}{% include 'final_entry.rs.jinja2' %}{% endwith %}
 {% endif %}
-    }
+{% endset %}
+    fn sce_enter_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{{ function_body }}    }
 
 {% endfor %}
 {% for function in compiled.initial %}
-    fn sce_initial_{{ function.number }}(&mut self{{ engine_param }}) {
+{% set function_body %}
         'action_block: {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.id].initial_transition_actions %}
@@ -204,11 +213,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
 {% endwith %}
         }
-    }
+{% endset %}
+    fn sce_initial_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{{ function_body }}    }
 
 {% endfor %}
 {% for function in compiled.exit %}
-    fn sce_exit_{{ function.number }}(&mut self{{ engine_param }}) {
+{% set function_body %}
 {% for block in model.states[function.id].on_exit_blocks %}
         'action_block: {
 {% with block_flow = namespace(ended=false) %}
@@ -228,11 +239,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
 {% endwith %}
 {% endif %}
-    }
+{% endset %}
+    fn sce_exit_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{{ function_body }}    }
 
 {% endfor %}
 {% for function in compiled.contents %}
-    fn sce_content_{{ function.number }}(&mut self{{ engine_param }}) {
+{% set function_body %}
         'action_block: {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.source].transitions[function.index].actions %}
@@ -243,18 +256,22 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
 {% endwith %}
         }
-    }
+{% endset %}
+    fn sce_content_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{{ function_body }}    }
 
 {% endfor %}
 {% for function in compiled.guards %}
-    fn sce_guard_{{ function.number }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>) -> bool {
+{% set function_body %}
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
-    }
+{% endset %}
+    fn sce_guard_{{ function.number }}(&mut self, {{ "sce_event_data" | named_if_read(function_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>) -> bool {
+{{ function_body }}    }
 
 {% endfor %}
 {% if configured %}
 {% for function in compiled.histories_content %}
-    fn sce_history_{{ function.number }}(&mut self{{ engine_param }}) {
+{% set function_body %}
         'action_block: {
 {% with block_flow = namespace(ended=false) %}
 {% for action in model.history_states[function.id].default_actions %}
@@ -265,7 +282,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
 {% endwith %}
         }
-    }
+{% endset %}
+    fn sce_history_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{{ function_body }}    }
 
 {% endfor %}
 {% endif %}
@@ -654,7 +673,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// cleared with the rest of the budget once its microstep is taken
     /// (`CompiledRun::begin_macrostep`).
 {% endif %}
-    fn sce_select(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken) {
+{% set select_body %}
 {% if configured %}
         let sce_enabled = self.sce_enabled(event, sce_event_data);
         if sce_enabled.is_empty() {
@@ -666,7 +685,6 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.run.count_microstep();
 {% endif %}
         self.sce_microstep(sce_enabled.as_slice());
-    }
 {% else %}
         match self.run.get_current_state() {
 {% for state in compiled.states %}
@@ -702,8 +720,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             _ => {}
         }
         self.run.untaken(event, untaken);
-    }
 {% endif %}
+{% endset %}
+    fn sce_select(&mut self, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(select_body) }}: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken) {
+{{ select_body }}    }
 
     /// Stop the run: one that has not ended exits every active state, the
     /// atomic state first, as Appendix D's exitInterpreter exits them, and

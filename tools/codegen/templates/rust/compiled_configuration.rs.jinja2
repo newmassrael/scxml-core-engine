@@ -25,13 +25,7 @@
         self.sce_settle({{ configured.initial.enter }}, {{ configured.initial.from }});
     }
 
-    /// Appendix D's selectTransitions for `event`, and its
-    /// selectEventlessTransitions for the null event: each active atomic state,
-    /// in document order, asks its candidates, its own transitions and then
-    /// each ancestor's, outward, and the first whose guard holds is enabled,
-    /// once however many states reach it; then the conflicts are removed, as
-    /// removeConflictingTransitions removes them.
-    fn sce_enabled(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}) -> ::sce_rust_runtime::compiled::Enabled<{{ configured.capacity }}> {
+{% set enabled_body %}
         let sce_active = self.run.configuration_bits();
         let mut sce_enabled = ::sce_rust_runtime::compiled::Enabled::<{{ configured.capacity }}>::new();
         match event {
@@ -61,7 +55,17 @@
         sce_enabled.remove_conflicting(Self::sce_conflict);
 {% endif %}
         sce_enabled
-    }
+{% endset %}
+{# The event's data is read only by a guard, so a document with no guarded
+   candidate names it unread (`named_if_read`). #}
+    /// Appendix D's selectTransitions for `event`, and its
+    /// selectEventlessTransitions for the null event: each active atomic state,
+    /// in document order, asks its candidates, its own transitions and then
+    /// each ancestor's, outward, and the first whose guard holds is enabled,
+    /// once however many states reach it; then the conflicts are removed, as
+    /// removeConflictingTransitions removes them.
+    fn sce_enabled(&mut self, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(enabled_body) }}: {{ compiled_event_data }}) -> ::sce_rust_runtime::compiled::Enabled<{{ configured.capacity }}> {
+{{ enabled_body }}    }
 {% if configured.conflicts %}
 
     /// How a transition kept so far and a later candidate, both enabled by one
@@ -244,7 +248,7 @@
     /// `sce_default`, its invocations deferred, and the default content of a
     /// `<history>` of it in `sce_owed`; then all of them added to the
     /// configuration, as Appendix D's enterStates adds them.
-    fn sce_enter_set(&mut self, sce_enter: {{ configured_bits }}, sce_default: {{ configured_bits }}, sce_owed: {{ configured_bits }}) {
+{% set enter_set_body %}
 {% for state in configured.enters %}
         if (sce_enter & {{ state.bit }}) != 0 {
             let sce_active = self.run.configuration_bits() | (sce_enter & {{ state.upto }});
@@ -271,7 +275,12 @@
 {% endfor %}
         let sce_active = self.run.configuration_bits() | sce_enter;
         self.run.set_configuration_bits(sce_active);
-    }
+{% endset %}
+{# A document with no `<initial>` content enters nothing by default, and one
+   with no `<history>` default content owes none, so the sets that name them
+   are read only where the document has such content (`named_if_read`). #}
+    fn sce_enter_set(&mut self, sce_enter: {{ configured_bits }}, {{ "sce_default" | named_if_read(enter_set_body) }}: {{ configured_bits }}, {{ "sce_owed" | named_if_read(enter_set_body) }}: {{ configured_bits }}) {
+{{ enter_set_body }}    }
 
     /// The microstep that entered `sce_enter` brought the machine into the
     /// first active atomic state of `sce_from`, the subtree of the first
@@ -279,7 +288,7 @@
     /// reads its current state down from that target; a run whose entry
     /// reached a top-level `<final>` ends there, every active state exited as
     /// Appendix D's exitInterpreter exits them.
-    fn sce_settle(&mut self, sce_enter: {{ configured_bits }}, sce_from: {{ configured_bits }}) {
+    fn sce_settle(&mut self, {{ "sce_enter" if configured.top_finals is not none else "_sce_enter" }}: {{ configured_bits }}, sce_from: {{ configured_bits }}) {
         let sce_current = self.run.configuration_bits() & sce_from & {{ configured.atomic }};
         self.run.enter(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_current.trailing_zeros() as usize]);
 {% if configured.top_finals is not none %}

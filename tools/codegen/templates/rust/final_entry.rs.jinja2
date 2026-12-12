@@ -26,8 +26,16 @@
    (`DoneDataParam::native_value`), read from the machine's own fields, so no
    script engine is asked for any of them. #}
 {% set done_native = state.donedata.params | selectattr("native_value") | list | length > 0 %}
+{# A param whose location is empty names nothing to read (§scxml-5.7), so the
+   session is opened only where a param has a value the engine reads. #}
+{% set done_reads = namespace(any=false) %}
+{% for param in state.donedata.params %}
+{% if not param.native_value and (param.expr if param.expr is not none else param.location) %}
+{% set done_reads.any = true %}
+{% endif %}
+{% endfor %}
                 {
-{% if not done_native %}
+{% if not done_native and done_reads.any %}
                     self.assert_script_session();
                     let sid = self.session_id.as_ref().unwrap().clone();
                     let se = self.script_engine.clone();
