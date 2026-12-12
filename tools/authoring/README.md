@@ -798,9 +798,10 @@ refer to one another as one set, such as a statechart and the event schemas
 it imports, or a worker, its link and the link's codec. It passes each as
 `sce-codegen check --document`, so the product reads each document's kind. Its
 answer carries `open` and `next` like `validate_scxml`'s: what one member of the
-set leaves open is what the set leaves open. The design-time lints already run
-on every statechart of a set, reporting the first finding; `sce-codegen check
---lint --document …` reports every one.
+set leaves open is what the set leaves open. It adds `--lint` whenever the set
+holds a statechart, as `validate_scxml` does for one document: the product
+holds a set's statecharts to the design-time lints only under the flag, and
+refuses the flag over a set of forge documents alone, which has none to judge.
 `validate_scxml` runs `sce-codegen check --lint --error-format=json` and returns
 every diagnostic record with the verdict and manifest, as JSON. When the product
 ACCEPTS, the pseudocode page of the same document follows the JSON as its own
