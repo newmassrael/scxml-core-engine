@@ -230,7 +230,6 @@ const IMPLEMENTED: &[Implemented] = &[
             "sce-build/src/mesh/",
             "sce-build/src/lib.rs",
             "sce-build/src/generator.rs",
-            "sce-build/src/forge/generator.rs",
             "sce/include/mesh/",
             "tools/codegen/templates/mesh/",
             "backends/rust/mesh/src/zenoh.rs",
@@ -246,16 +245,18 @@ const IMPLEMENTED: &[Implemented] = &[
             "backends/swift/mesh/Sources/SceMesh/ZenohReconnectingInbox.swift",
             "backends/swift/mesh/Sources/SceMesh/Peers.swift",
             "backends/swift/mesh/Sources/SceMeshZenohKit/",
+            "tools/git-hooks/gate_registry.py",
+            "tools/git-hooks/gates/workspace-ignored.py",
         ],
         why: "SCE speaks Zenoh: transport/zenoh.rs plans the key \
               expressions and liveliness tokens, and templates/mesh/cpp \
               emits the session that publishes and queries over them. It is \
               admitted on the same argument as SOME/IP and DDS rather than \
               on having a standards body, which is the line a first draft \
-              drew and could not defend. The two generator paths are one \
-              diagnostic sentence each, not implementation: the generators \
-              explain a liveliness rule and a deferral in prose the user \
-              reads at run time. The Rust Mesh binding is the same speech in \
+              drew and could not defend. The generator path is one \
+              diagnostic sentence, not implementation: the generator \
+              explains a liveliness rule in prose the user reads at run \
+              time. The Rust Mesh binding is the same speech in \
               another runtime. inbox.rs holds the key space and the four \
               operations a client must perform, so that the client is \
               replaceable; zenoh.rs is the upstream client that performs \
@@ -276,7 +277,13 @@ const IMPLEMENTED: &[Implemented] = &[
               `zenoh_inbox` binding becomes, Package.swift names the kit \
               product, and SceMeshZenohKit is the in-memory router and the \
               conformance scenarios a client is held to. Four files and \
-              one directory that is Zenoh throughout, not the package.",
+              one directory that is Zenoh throughout, not the package. The \
+              gate that runs the binding's tests against upstream's router \
+              names them: workspace-ignored.py names the test file and why \
+              it runs on the host image, and gate_registry.py names the \
+              router that test needs and the release the image builds it \
+              at, the client's own, with its self-test's fixture of an \
+              ignored test.",
     },
     Implemented {
         token: "RFC 4122",
