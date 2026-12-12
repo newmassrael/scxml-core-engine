@@ -1181,13 +1181,11 @@ fn declared_one(
                 }
             }
         }
-        None if theorem.invariant.houdini.is_none() => {
-            if theorem.invariant.parts.is_empty() {
-                say(format!(
-                    "states no part of {} and rests on no Houdini record",
-                    theorem.invariant.name
-                ));
-            }
+        None if theorem.invariant.houdini.is_none() && theorem.invariant.parts.is_empty() => {
+            say(format!(
+                "states no part of {} and rests on no Houdini record",
+                theorem.invariant.name
+            ));
         }
         None => {}
     }
