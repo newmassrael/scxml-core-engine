@@ -24,11 +24,11 @@ mod pools {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
     // because an inner attribute cannot sit at an `include!` point; each module
     // carries them as outer attributes.
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod owner {
         include!(concat!(env!("OUT_DIR"), "/pool_conformance_owner.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod shared {
         include!(concat!(env!("OUT_DIR"), "/pool_conformance_shared.rs"));
     }

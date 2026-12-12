@@ -29,7 +29,7 @@ mod large_row;
 
 // The statechart of Step 24, written as the module `link_events_copier_sm` so
 // its inner attributes open a module body.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     // The link the machine imports, its framer and its codecs, which the
     // coupling it writes names as its siblings (`super::<document>`).

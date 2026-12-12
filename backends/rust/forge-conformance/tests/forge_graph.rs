@@ -75,7 +75,7 @@ use sce_rust_runtime::{Engine, SceClock};
 // holds, in the type the record's unit declares (docs/adr/0108, D6 item 4).
 // `sce:std/acl/acl_membership` is mounted with them, as the catalog's harness
 // mounts it: it names the record of its edges, `acl_edge`, the same way.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     pub mod graph_cases_integer_link {
         include!(concat!(env!("OUT_DIR"), "/graph_cases_integer_link.rs"));

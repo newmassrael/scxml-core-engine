@@ -53,7 +53,7 @@ mod link_modules {
 
 // The statechart of Step 19, written as the module `link_events_speaker_sm`
 // so its inner attributes open a module body.
-#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+#[allow(clippy::all, unused_imports, dead_code)]
 mod machine_modules {
     // The links the machine imports, their framer and the codec of the query
     // it sends, which the coupling and each send name as siblings
