@@ -536,7 +536,7 @@ impl WorkingStore for HeapGraphStore {
 /// generated machine names its collections' storage by. Tables held in place
 /// keep the limits of the largest graph reserved in the machine
 /// ([`GraphStore`]); tables on the heap keep a storage that grows to what
-/// they hold ([`HeapGraphStore`]).
+/// they hold (`HeapGraphStore`, under the feature `alloc`).
 pub trait GraphWorking {
     /// The working storage of graphs of at most `V` vertices, `E` entries of
     /// `edges` and `A` arcs.

@@ -6256,7 +6256,7 @@ impl SCXMLParser {
 
     /// SCE_MESH.md §13 path B — SCXML purity: sce:qos / sce:pattern /
     /// sce:reply-event / sce:reply-timeout / sce:deadline / sce:priority
-    /// attributes on <send> were removed. Stage 2 enforcement: presence
+    /// attributes on `<send>` were removed. Stage 2 enforcement: presence
     /// of any removed attribute is a hard build error
     /// (`ValidationError::RemovedAttribute`). No migration tolerance
     /// remains — third-party documents must migrate before building
@@ -8719,21 +8719,22 @@ impl SCXMLParser {
     ///
     /// Parse-time guarantees:
     /// - `kind`, `capacity` and `released` are present
-    ///   ([`ValidationError::MissingAttribute`]);
+    ///   ([`crate::forge::error::ValidationError::MissingAttribute`]);
     /// - `kind` is an identifier, since the door's operations on the kind's
     ///   table and the datamodel type `handle:<kind>` are spelled with it, and
     ///   `capacity` is a positive `u32`
-    ///   ([`ValidationError::AttributeRuleViolated`]);
-    /// - no two declarations name one kind ([`ValidationError::DuplicateId`]);
+    ///   ([`crate::forge::error::ValidationError::AttributeRuleViolated`]);
+    /// - no two declarations name one kind
+    ///   ([`crate::forge::error::ValidationError::DuplicateId`]);
     /// - each `scope` names a declared kind, and following the scopes from
     ///   any kind never comes back to a kind already passed, so they form a
-    ///   tree ([`ValidationError::HostHandleScope`]);
+    ///   tree ([`crate::forge::error::ValidationError::HostHandleScope`]);
     /// - the document declares `datamodel="sce-static"`, where a handle's
     ///   index and its ends are typed values
     ///   ([`ScxmlSemanticError::StaticDatamodelRule`]);
     /// - no event ends two kinds, and a kind's `released` is not its own
     ///   `delivery-ended`, so an end event names the kind and the way its
-    ///   handle ended ([`ValidationError::HostHandleType`]).
+    ///   handle ended ([`crate::forge::error::ValidationError::HostHandleType`]).
     ///
     /// Each end event is one of the machine's events, and the records its
     /// data is of are imported (`derive_host_handle_imports`).

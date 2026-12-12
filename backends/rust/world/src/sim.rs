@@ -912,8 +912,9 @@ impl Host {
     /// # Panics
     ///
     /// As [`Engine::attach_inbox`] does, when the engine's own inbox was made,
-    /// and as [`Engine::register_invoker`] does, for a type of the prefix SCE
-    /// reserves.
+    /// and as
+    /// [`EngineState::register_invoker`](sce_rust_runtime::EngineState::register_invoker)
+    /// does, for a type of the prefix SCE reserves.
     pub fn add_machine_serving<P, W, const N: usize>(
         &mut self,
         mut engine: Engine<P>,

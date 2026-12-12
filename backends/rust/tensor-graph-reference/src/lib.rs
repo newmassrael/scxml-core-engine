@@ -34,7 +34,7 @@
 //!   operators of the profile, each computed by [`elementwise`] as
 //!   [`Elementwise`] names it, ADD among them; the reductions, each computed
 //!   by [`reduce`] as [`Reduction`] names it; [`cast`]; [`table`]; and
-//!   the data layout operators [`concat`], [`pad`], [`reverse`], [`slice`],
+//!   the data layout operators [`concat()`], [`pad`], [`reverse`], [`slice()`],
 //!   [`tile`] and [`transpose`], whose `shape_t` arguments are the outputs of a
 //!   CONST_SHAPE ([`check_const_shape`]); [`gather`] and [`scatter`]; and
 //!   the pooling operators [`avg_pool2d`] and [`max_pool2d`], over the

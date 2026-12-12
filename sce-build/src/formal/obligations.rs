@@ -589,7 +589,7 @@ pub fn derive(
     derive_written(documents, limits, reading).map(|(manifest, _)| manifest)
 }
 
-/// [`derive`], with the model of each statechart the obligations were
+/// [`derive()`], with the model of each statechart the obligations were
 /// derived from, in the order of the documents.
 pub fn derive_written(
     documents: &[PathBuf],
