@@ -3631,6 +3631,9 @@ fn c11_engine_tables(
         "initial": tables.initial,
         "history": tables.uses_history(),
         "parallel": tables.uses_parallel(),
+        // Some state has a parent state: a state of the document has child
+        // states, so a walk of a subtree can meet one.
+        "nests": tables.states.iter().any(|row| row.parent.is_some()),
         "walk": walk,
         "entry_rows": entry_rows,
         "entry_paths": entry_pool,
@@ -12519,6 +12522,7 @@ mod tests {
         assert_eq!(tables["max_walk"], 40, "the sizes are the bounds given");
         assert_eq!(tables["history"], false);
         assert_eq!(tables["parallel"], false);
+        assert_eq!(tables["nests"], false, "both states are the document's own");
     }
 
     /// docs/adr/0224: a document with a `<parallel>` and a `<history>` is
@@ -12550,6 +12554,7 @@ mod tests {
         assert_eq!(tables["walk"], "sce_engine_general_walk");
         assert_eq!(tables["history"], true);
         assert_eq!(tables["parallel"], true);
+        assert_eq!(tables["nests"], true, "a and b are the parallel's children");
         assert_eq!(
             tables["states"][0]["row"],
             "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_PARALLEL, 2, SCE_ENGINE_ABSENT)"
@@ -12623,6 +12628,47 @@ mod tests {
             !source.contains("first_enabled_transition("),
             "a machine selects through the engine, not a selection of its own"
         );
+    }
+
+    /// docs/adr/0224: a C11 machine walks a state's subtree for its children
+    /// only where some state has a parent state. A document of one state has
+    /// no child state, and a walk of its subtree would name a row past its
+    /// last, which a compiler that checks an array's bounds refuses though the
+    /// walk never reaches it (the C11 MCU gate); a document one of whose states
+    /// holds another walks the subtree. Red if `nests` holds for a flat
+    /// document, or the template writes the walk whatever it says.
+    #[test]
+    fn c11_machine_walks_a_state_s_children_only_where_a_state_has_a_parent() {
+        let children = |source: &str| -> String {
+            let start = source
+                .find("SCE_C_UNUSED uint32_t state_children(")
+                .unwrap_or_else(|| panic!("state_children is written:\n{source}"));
+            let end = start + source[start..].find("\n}\n").expect("state_children ends");
+            source[start..end].to_string()
+        };
+        let (_, flat) = c11_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="only" datamodel="null">
+  <state id="only"><transition event="go" cond="In('only')"/></state>
+</scxml>"#,
+        );
+        let flat = children(&flat);
+        assert!(flat.contains("{\n    (void)s;\n    return 0u;"), "{flat}");
+        assert!(!flat.contains("sce_tables_parent("), "{flat}");
+        let (_, nested) = c11_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="outer" datamodel="null">
+  <state id="outer">
+    <state id="inner"><transition event="go" cond="In('inner')"/></state>
+  </state>
+</scxml>"#,
+        );
+        let nested = children(&nested);
+        assert!(
+            nested.contains(
+                "if (sce_tables_parent(&k_engine_tables, (sce_state_id_t)c) == (sce_state_id_t)s) {"
+            ),
+            "{nested}"
+        );
+        assert!(!nested.contains("(void)s;"), "{nested}");
     }
 
     /// A document whose content is host calls alone, with no eventless
