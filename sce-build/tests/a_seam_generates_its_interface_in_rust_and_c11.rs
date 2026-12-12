@@ -1430,9 +1430,9 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
             .to_string(),
         "let result = self.body.begin(&mut self.world, age, wanted, codes);".to_string(),
         format!(
-            "if !(if result.is_some() {{ ((match result {{ Some(sce_v) => sce_v as i128, \
+            "if !(if result.is_some() {{ (match result {{ Some(sce_v) => sce_v as i128, \
              None => unreachable!(\"{READ}\") }}) == \
-             (codes.as_slice()[(0i128) as usize] as i128)) }} else {{ true }}) {{"
+             (codes.as_slice()[(0i128) as usize] as i128) }} else {{ true }}) {{"
         ),
     ] {
         assert!(

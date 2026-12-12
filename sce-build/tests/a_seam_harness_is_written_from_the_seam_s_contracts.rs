@@ -130,9 +130,9 @@ fn the_world_of_link_tx_assumes_what_transmit_ensures() {
             "        let old = self.state.clone();",
             "        self.state.sent = Any::any();",
             "        let result: tx_result::TxResult = Any::any();",
-            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
-             (self.state.sent.as_slice() == bytes.as_slice()) } else { \
-             (self.state.sent.as_slice() == old.sent.as_slice()) }));",
+            "        kani::assume((if result == tx_result::TxResult::Sent { \
+             self.state.sent.as_slice() == bytes.as_slice() } else { \
+             self.state.sent.as_slice() == old.sent.as_slice() }));",
             "impl Any for tx_result::TxResult {",
             "            tx_result::TxResult::Dropped,",
             "pub struct FrameBufferHandle(u32);",
@@ -140,9 +140,9 @@ fn the_world_of_link_tx_assumes_what_transmit_ensures() {
             // The count of the frames sent: chosen by the call, one more on
             // `sent` and as it was on `dropped`.
             "        self.state.frames = Any::any();",
-            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
-             ((self.state.frames as i128) == ((old.frames as i128) + 1i128)) } else { \
-             ((self.state.frames as i128) == (old.frames as i128)) }));",
+            "        kani::assume((if result == tx_result::TxResult::Sent { \
+             (self.state.frames as i128) == ((old.frames as i128) + 1i128) } else { \
+             (self.state.frames as i128) == (old.frames as i128) }));",
         ],
     );
 }
@@ -205,12 +205,12 @@ fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
             "    assert!(<Body as LinkTxAbstraction>::invariant(&body), \
              \"the operation `tx` keeps the invariant\");",
             "    let after = <Body as LinkTxAbstraction>::abstract_state(&body);",
-            "    assert!((if (result == tx_result::TxResult::Sent) { \
-             (world.state.sent.as_slice() == frame.as_slice()) } else { \
-             (world.state.sent.as_slice() == world_before.sent.as_slice()) }), ",
-            "    assert!((if (result == tx_result::TxResult::Sent) { \
-             ((world.state.frames as i128) == ((world_before.frames as i128) + 1i128)) } else { \
-             ((world.state.frames as i128) == (world_before.frames as i128)) }), ",
+            "    assert!((if result == tx_result::TxResult::Sent { \
+             world.state.sent.as_slice() == frame.as_slice() } else { \
+             world.state.sent.as_slice() == world_before.sent.as_slice() }), ",
+            "    assert!((if result == tx_result::TxResult::Sent { \
+             (world.state.frames as i128) == ((world_before.frames as i128) + 1i128) } else { \
+             (world.state.frames as i128) == (world_before.frames as i128) }), ",
             "    assert!(after.open == before.open, \
              \"the operation `tx` leaves `open` as it was\");",
             "    kani::cover!(result == tx_result::TxResult::Sent, \"tx answers `sent`\");",
@@ -248,11 +248,11 @@ fn every_form_reads_each_name_where_its_place_puts_it() {
             "    let budget: u32 = Any::any();",
             "    kani::assume(((budget as i128) > 0i128));",
             "match <Body as EveryForm<W>>::init(&mut world, budget) {",
-            "    assert!((if (result == init_outcome::InitOutcome::Ready) { \
-             ((world.state.lent as i128) == 0i128) } else { true }), ",
+            "    assert!((if result == init_outcome::InitOutcome::Ready { \
+             (world.state.lent as i128) == 0i128 } else { true }), ",
             "    kani::assume((before.open && ((frame.as_slice().len() as i128) > 2i128)));",
-            "((&world.state.sent.as_slice()[(0i128) as usize..(2i128) as usize]) == \
-             (&frame.as_slice()[(0i128) as usize..(2i128) as usize]))",
+            "Sent { (&world.state.sent.as_slice()[(0i128) as usize..(2i128) as usize]) == \
+             (&frame.as_slice()[(0i128) as usize..(2i128) as usize]) } else {",
             "    assert!(((after.last == result) && \
              ((after.count as i128) == ((before.count as i128) + 1i128))), ",
             "    assert!(after.marks == before.marks, ",
@@ -471,13 +471,13 @@ fn the_world_above_a_seam_answers_each_operation_below_by_its_contract() {
             "        assert!(self.open, \"the operation `tx` of the seam below `link` requires `open`\");",
             "        let old = self.clone();",
             "        self.world.sent = Any::any();",
-            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
-             (self.world.sent.as_slice() == frame.as_slice()) } else { \
-             (self.world.sent.as_slice() == old.world.sent.as_slice()) }));",
+            "        kani::assume((if result == tx_result::TxResult::Sent { \
+             self.world.sent.as_slice() == frame.as_slice() } else { \
+             self.world.sent.as_slice() == old.world.sent.as_slice() }));",
             "        self.world.frames = Any::any();",
-            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
-             ((self.world.frames as i128) == ((old.world.frames as i128) + 1i128)) } else { \
-             ((self.world.frames as i128) == (old.world.frames as i128)) }));",
+            "        kani::assume((if result == tx_result::TxResult::Sent { \
+             (self.world.frames as i128) == ((old.world.frames as i128) + 1i128) } else { \
+             (self.world.frames as i128) == (old.world.frames as i128) }));",
         ],
     );
 }
@@ -510,21 +510,21 @@ fn the_harness_of_a_body_above_calls_the_seam_below_through_its_contract() {
             "    let below_before = world.below();",
             "    let below_after = world.below();",
             "    kani::assume((before.ready && below_before.link.open));",
-            "    assert!((if (result == tx_result::TxResult::Sent) { \
-             (below_after.link.world.sent.as_slice() == frame.as_slice()) } else { \
-             (below_after.link.world.sent.as_slice() == \
-             below_before.link.world.sent.as_slice()) }), ",
+            "    assert!((if result == tx_result::TxResult::Sent { \
+             below_after.link.world.sent.as_slice() == frame.as_slice() } else { \
+             below_after.link.world.sent.as_slice() == \
+             below_before.link.world.sent.as_slice() }), ",
             "    assert!(below_after.link.open == below_before.link.open, \
              \"the operation `send` leaves `world.link.open` as it was\");",
             "    assert!(below_after.link.world.sent == below_before.link.world.sent, \
              \"the operation `start` leaves `world.link.world.sent` as it was\");",
             "    assert!(below_after.link.open == below_before.link.open, \
              \"the init leaves `world.link.open` as it was\");",
-            "    assert!((if (result == tx_result::TxResult::Sent) { \
-             ((below_after.link.world.frames as i128) == \
-             ((below_before.link.world.frames as i128) + 1i128)) } else { \
-             ((below_after.link.world.frames as i128) == \
-             (below_before.link.world.frames as i128)) }), ",
+            "    assert!((if result == tx_result::TxResult::Sent { \
+             (below_after.link.world.frames as i128) == \
+             ((below_before.link.world.frames as i128) + 1i128) } else { \
+             (below_after.link.world.frames as i128) == \
+             (below_before.link.world.frames as i128) }), ",
             "    assert!(below_after.link.world.frames == below_before.link.world.frames, \
              \"the operation `start` leaves `world.link.world.frames` as it was\");",
             "#[kani::unwind(65)]",
@@ -701,8 +701,8 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_chosen_and_read() {
          (after.last == Some(tx_result::TxResult::Sent))), "
             .to_string(),
         format!(
-            "    assert!((if result.is_some() {{ ((match result {{ {VALUE} }}) == \
-             (codes.as_slice()[(0i128) as usize] as i128)) }} else {{ true }}), "
+            "    assert!((if result.is_some() {{ (match result {{ {VALUE} }}) == \
+             (codes.as_slice()[(0i128) as usize] as i128) }} else {{ true }}), "
         ),
         "    assert!((((world.state.classes.as_slice().len() as i128) == 0i128) || \
          ((world.state.classes.as_slice()[(0i128) as usize].as_bytes().len() as i128) \
