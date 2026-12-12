@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15, the amendment of 2026-12-12: the alarm searched with
+     nothing from outside, under the three deployments named here: one that
+     arms it, one whose threshold is 0 and one whose level is low. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="deployed_reads_exploration">
+  <sce:machine src="deployed_reads.scxml"/>
+  <sce:deployed data="limits">
+    <sce:value>{"floor": 2, "level": "high"}</sce:value>
+    <sce:value>{"floor": 0, "level": "high"}</sce:value>
+    <sce:value>{"floor": 2, "level": "low"}</sce:value>
+  </sce:deployed>
+</scxml>

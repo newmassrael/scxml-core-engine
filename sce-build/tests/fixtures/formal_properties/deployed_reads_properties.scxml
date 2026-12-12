@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15, the amendment of 2026-12-12: properties that read the
+     record the deployment supplies, which the alarm does not publish. Wherever
+     the deployment arms it, by a threshold above 0 and the high level, it can
+     ring again (DREAD-1); it rings only where the deployment arms it
+     (DREAD-2). Each part of either made stronger breaks it under one of the
+     deployments explored. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="deployed_reads_properties">
+  <sce:machine src="deployed_reads.scxml"/>
+  <sce:guarantee>
+    <sce:possible req="DREAD-1" from="limits.floor &gt; 0 &amp;&amp; limits.level === Level.high"
+                  cond="In('alarm')"/>
+    <sce:always req="DREAD-2"
+                cond="!In('alarm') || (limits.floor &gt; 0 &amp;&amp; limits.level === Level.high)"/>
+  </sce:guarantee>
+</scxml>

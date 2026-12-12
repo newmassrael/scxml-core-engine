@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15, the amendment of 2026-12-12, and docs/adr/0109, D12:
+     deployed_reads.scxml with a statement that writes the threshold its
+     deployment supplies as it rings. The value is then no longer the one its
+     user gave it, and the document is refused where it is read, by that
+     statement, before any property reads it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="deployed_reads_written" initial="start">
+  <sce:import kind="enum" src="deployed_reads_level.scxml" as="Level"/>
+  <sce:import kind="event-schema" src="deployed_reads_limits.scxml" as="Limits"/>
+  <datamodel>
+    <data id="limits" sce:type="record:Limits" sce:from="deployment"/>
+  </datamodel>
+  <state id="start">
+    <transition cond="limits.floor &gt; 0 &amp;&amp; limits.level === Level.high" target="watch"/>
+    <transition target="idle"/>
+  </state>
+  <state id="watch">
+    <onentry>
+      <send event="deployed_reads.ring" target="#_internal" delay="1s"/>
+    </onentry>
+    <transition event="deployed_reads.ring" target="alarm"/>
+  </state>
+  <state id="alarm">
+    <onentry>
+      <assign location="limits.floor" expr="0"/>
+      <send event="deployed_reads.quiet" target="#_internal" delay="1s"/>
+    </onentry>
+    <transition event="deployed_reads.quiet" target="watch"/>
+  </state>
+  <state id="idle"/>
+</scxml>

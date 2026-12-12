@@ -416,6 +416,15 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties beacon_properties.scxml beacon_exploration.scxml 1 \
         "BEACON-1 (<sce:possible>): holds within: the values of \`cfg\` the exploration names (2) reached" \
         "BEACON-2 (<sce:possible>): not judged: from a reachable state no state where it holds can be reached within the values of \`cfg\` the exploration names (2), which may be what cut the way"
+    # docs/adr/0115, D15, the amendment of 2026-12-12: an alarm whose
+    # properties read the record its deployment supplies, which it does not
+    # publish, a threshold and an enum field. Asked from where that record
+    # arms it, it can ring again; it rings only where the record arms it.
+    within_limits="holds within: the values of \`limits\` the exploration names (3) reached"
+    judge_properties deployed_reads_properties.scxml deployed_reads_exploration.scxml 0 \
+        "DREAD-1 (<sce:possible>): $within_limits" \
+        "DREAD-2 (<sce:always>): $within_limits" \
+        "every property holds as judged"
     judge_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0 \
         "every property holds as judged"
     judge_properties held_values_properties.scxml held_values_exploration.scxml 0 \

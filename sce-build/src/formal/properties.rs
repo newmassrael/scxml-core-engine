@@ -835,8 +835,9 @@ pub struct PropertiesModule {
     /// run is staged with (docs/adr/0156, D6).
     pub refinement: Option<Refinement>,
     /// What a condition reads the machine by, its states and its data, and
-    /// the ids of the `<data>` it publishes: a property of a deployment the
-    /// machine is a member of reads it by them too (docs/adr/0214, D8).
+    /// the ids of the `<data>` a property reads of it ([`readable_data`]): a
+    /// property of a deployment the machine is a member of reads it by them
+    /// too (docs/adr/0214, D8).
     pub(super) facts: Facts,
     pub(super) readable: BTreeSet<String>,
     /// What the module states that a judgement by composition reads of it
@@ -1811,29 +1812,7 @@ fn write_as(
         }
     }
 
-    // docs/adr/0115, D15: a property reads what the machine's user sees: a
-    // variable a reader is generated for, and in a `sce-static` statechart,
-    // whose variables are fields of the machine and have no reader, one it
-    // publishes.
-    let statechart = &documents.machine.model;
-    let static_data = statechart.datamodel == crate::model::Datamodel::SceStatic;
-    let readable: BTreeSet<String> = statechart
-        .readable_variables
-        .iter()
-        .chain(
-            statechart
-                .variables
-                .iter()
-                .chain(
-                    statechart
-                        .states
-                        .values()
-                        .flat_map(|state| state.datamodel.iter()),
-                )
-                .filter(|variable| static_data && variable.is_published()),
-        )
-        .map(|variable| variable.id.clone())
-        .collect();
+    let readable = readable_data(&documents.machine.model);
     // docs/adr/0214, D12: the counts of what crossed the interface the
     // conditions read, numbered as they are first read.
     let counted = RefCell::new(Counted::default());
@@ -3503,9 +3482,47 @@ struct Slot {
     atoms: Vec<Atom>,
 }
 
-/// What a condition may read: the machine's states and the data it
-/// publishes, the sends out of its session it makes with the data their
-/// events carry (docs/adr/0214, D4), and the observers.
+/// The ids of the `<data>` of `statechart` a property reads of its
+/// observation, the one rule every form that reads one is held to
+/// (docs/adr/0115, D15, and its amendment of 2026-12-12): what the machine's
+/// user sees. That is a variable a reader is generated for, and in a
+/// `sce-static` statechart, whose variables are fields of the machine and have
+/// no reader, one it publishes (`sce:direction="out"`) and each value its
+/// deployment supplies (`sce:from="deployment"`, docs/adr/0109, D12). The
+/// user gave the machine that value before it started, and the machine never
+/// writes it: every route that reads a document refuses a statement that
+/// writes one (`validation/deployment-value-assigned`), so the model chooses
+/// it once, at the start, and holds it unchanged through every step, a
+/// constant of the run. A property reads it without the machine publishing it
+/// back, which would add an output to the machine's interface for the
+/// property's sake. A map of a refinement and an invariant of the machine's
+/// own state read every `<data>` besides ([`Reading`]).
+fn readable_data(statechart: &SCXMLModel) -> BTreeSet<String> {
+    let static_data = statechart.datamodel == crate::model::Datamodel::SceStatic;
+    statechart
+        .readable_variables
+        .iter()
+        .chain(
+            statechart
+                .variables
+                .iter()
+                .chain(
+                    statechart
+                        .states
+                        .values()
+                        .flat_map(|state| state.datamodel.iter()),
+                )
+                .filter(|variable| {
+                    static_data && (variable.is_published() || variable.from_deployment)
+                }),
+        )
+        .map(|variable| variable.id.clone())
+        .collect()
+}
+
+/// What a condition may read: the machine's states, the data its user sees
+/// ([`readable_data`]), the sends out of its session it makes with the data
+/// their events carry (docs/adr/0214, D4), and the observers.
 struct World<'a> {
     facts: &'a Facts,
     readable: &'a BTreeSet<String>,
@@ -3555,8 +3572,8 @@ impl Observed<'_> {
         ))
     }
 
-    /// The `<data>` `name` as the observation holds it: one the machine
-    /// publishes, or any where `unpublished` are read too.
+    /// The `<data>` `name` as the observation holds it: one its user sees
+    /// ([`readable_data`]), or any where `unpublished` are read too.
     fn data(&self, name: &str, unpublished: bool) -> Result<Typed<Tla>, String> {
         match self.world.facts.data.iter().find(|(id, _)| id == name) {
             Some((_, ty)) if unpublished || self.world.readable.contains(name) => Ok(reads(
@@ -3565,7 +3582,7 @@ impl Observed<'_> {
             )),
             Some(_) => Err(format!(
                 "`{name}` is a <data> {} does not publish, and a property reads what the \
-                 machine's user sees",
+                 machine's user sees: what it publishes and the values its deployment supplies",
                 self.whose
             )),
             None => Err(format!("`{name}` is no <data> of {}", self.whose)),
@@ -6791,6 +6808,155 @@ mod tests {
             "DecimalText(data.cfg.ms) \\o <<109, 115>>",
         ] {
             assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
+    /// The alarm of the fixture read with its exploration, judged by the
+    /// properties whose guarantees, assumptions and invariants are `body`.
+    fn deployed_reads_with(body: &str) -> Documents {
+        let mut documents = read(
+            &fixture("deployed_reads_properties.scxml"),
+            &fixture("deployed_reads_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="deployed_reads_properties">
+            <sce:machine src="deployed_reads.scxml"/>
+            {body}
+            </scxml>"#
+        );
+        let ForgeDocument::Properties(properties) = forge(&text, "deployed_reads_properties")
+        else {
+            panic!("a properties document");
+        };
+        documents.properties.model = properties;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-12: a property reads a
+    /// value the deployment supplies, which the machine does not publish, as
+    /// it reads one the machine publishes: the record the alarm's deployment
+    /// supplies, a constant of the run, read by a possibility asked from where
+    /// its integer field is above a threshold and its enum field is a
+    /// variant, and by an `<sce:always>` that ties a state to the same, each
+    /// field written as the model holds it. Turns red if a value the
+    /// deployment supplies is no data a property reads (`readable_data`
+    /// keeping what the machine publishes alone, so the module is refused),
+    /// or a field of it is written otherwise than the model holds it.
+    #[test]
+    fn a_property_reads_a_value_the_deployment_supplies() {
+        let module = written_of(
+            "deployed_reads_properties.scxml",
+            "deployed_reads_exploration.scxml",
+        );
+        for expected in [
+            "Guarantee1From ==\n    (obs.made /\\ (",
+            "obs.data.limits.floor > 0",
+            "obs.data.limits.level = \"high\"",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+        assert_eq!(module.guarantees.len(), 2);
+        assert_eq!(module.guarantees[0].from.as_deref(), Some("Guarantee1From"));
+        assert_eq!(
+            module.machine.tables.bounds,
+            ["the values of `limits` the exploration names (3)"]
+        );
+    }
+
+    /// docs/adr/0115, D15 and D16, the amendment of 2026-12-12: every form
+    /// that reads an observation reads a value the deployment supplies by the
+    /// one rule (`readable_data`), the observation before included, and an
+    /// invariant of the machine's own state reads it too. An assumption is of
+    /// the event that comes alone, and one that reads such a value is refused
+    /// as one about the machine. Turns red if a form reads a value the
+    /// deployment supplies by a rule of its own, refusing it where another
+    /// reads it, or if an assumption reads one.
+    #[test]
+    fn every_form_reads_a_value_the_deployment_supplies_but_an_assumption() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="EACH-1" cond="!In('watch') || limits.floor &gt; 0"/>
+                <sce:step req="EACH-2" cond="previous(limits.floor) === limits.floor"/>
+                <sce:leads-to req="EACH-3"
+                    from="In('watch') &amp;&amp; limits.level === Level.high" to="In('alarm')"/>
+                <sce:recurs req="EACH-4" cond="In('alarm')" unless="limits.floor === 0"/>
+                <sce:possible req="EACH-5" from="limits.floor &gt; 0" cond="In('watch')"/>
+            </sce:guarantee>
+            <sce:invariant id="armed" cond="!In('alarm') || limits.level === Level.high"/>"#;
+        let module = write(&deployed_reads_with(body)).expect("a module");
+        assert_eq!(module.guarantees.len(), 5);
+        for expected in [
+            "before.observation.data.limits.floor",
+            "obs.data.limits.floor > 0",
+            "obs.data.limits.level = \"high\"",
+            "\\* armed\nInvariant1 ==\n",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+        let assumed = r#"<sce:assume>
+                <sce:always req="ENV-1" cond="limits.floor &gt; 0"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="EACH-1" cond="!In('watch') || limits.floor &gt; 0"/>
+            </sce:guarantee>"#;
+        let (code, found) = refusals_of(write(&deployed_reads_with(assumed)));
+        assert_eq!(code, "property-refused", "{found:?}");
+        assert!(
+            found.iter().any(|refusal| refusal.starts_with(
+                "`ENV-1` (<sce:always>): an assumption about the machine itself: it reads \
+                 `limits`"
+            )),
+            "{found:?}"
+        );
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-12, and docs/adr/0109,
+    /// D12: a property reads a value the deployment supplies as a constant
+    /// because the machine never writes it, and a machine that writes one is
+    /// refused where its document is read, before any property, by the
+    /// statement that writes it. Turns red if the judge of properties reads
+    /// a document that writes a value the deployment supplies, or refuses it
+    /// by anything but that statement.
+    #[test]
+    fn a_machine_that_writes_a_value_the_deployment_supplies_is_refused_by_the_statement() {
+        match read(
+            &fixture("deployed_reads_written_properties.scxml"),
+            &fixture("deployed_reads_written_exploration.scxml"),
+            document_model::Reading::default(),
+        ) {
+            Err(Unread::Document(refused)) => match &refused.error {
+                ForgeError::Validation(error) => match &**error {
+                    crate::forge::error::ValidationError::DeploymentValueAssigned {
+                        element,
+                        attr,
+                        location,
+                        value,
+                    } => assert_eq!(
+                        [
+                            element.as_str(),
+                            attr.as_str(),
+                            location.as_str(),
+                            value.as_str()
+                        ],
+                        ["<assign>", "location", "limits.floor", "limits"]
+                    ),
+                    other => panic!("expected the write refused, got {other:?}"),
+                },
+                other => panic!("expected the write refused, got {other:?}"),
+            },
+            other => panic!("expected the machine refused, got {other:?}"),
         }
     }
 

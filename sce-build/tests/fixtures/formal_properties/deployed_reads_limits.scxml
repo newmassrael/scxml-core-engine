@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the deployment of deployed_reads.scxml supplies (docs/adr/0115, D15,
+     the amendment of 2026-12-12): a threshold and a level of alarm. An event
+     schema used as a record type: no machine sends `deployed_reads.limits`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="deployed_reads_limits"
+       sce:event-name="deployed_reads.limits">
+  <sce:import kind="enum" src="deployed_reads_level.scxml" as="Level"/>
+  <datamodel>
+    <data id="floor" sce:type="int32" sce:direction="in"/>
+    <data id="level" sce:type="enum:Level" sce:direction="in"/>
+  </datamodel>
+</scxml>
