@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "87bc02e",
+  "embed_version": "8eda9f2",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 858,
+  "symbol_count": 859,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -4226,6 +4226,12 @@
       "kind": "function",
       "name": "SCE::Forge::Checked::add<T>",
       "signature": "T SCE::Forge::Checked::add<T>(AlgorithmFailure &, T, T) noexcept"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
+      "name": "SCE::Forge::Checked::append<T>",
+      "signature": "void SCE::Forge::Checked::append<T>(AlgorithmFailure &, std::vector<T> &, std::size_t, T)"
     },
     {
       "header": "sce/forge/algorithm.h",

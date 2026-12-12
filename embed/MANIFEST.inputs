@@ -6,7 +6,7 @@
 # is refused (scripts/gates/embed-manifest-stamp.sh).
 321033662b469ffb7a8c7949a76779d128f8d5b0 backends/cpp/forge-runtime/include/sce/forge/ProcedureServiceTypes.h
 a409c9d1c60b4128dc5c7d63b1047d9a21e1f2e6 backends/cpp/forge-runtime/include/sce/forge/ProcedureStateMachine.h
-a6e87ffd55102493bd362ee39c85293a35846362 backends/cpp/forge-runtime/include/sce/forge/algorithm.h
+0a11e12548bb69c92b0a9be3e2c2473179a0f43d backends/cpp/forge-runtime/include/sce/forge/algorithm.h
 1e1ee298d0f54622c88c06e9efad2a82a134d8cb backends/cpp/forge-runtime/include/sce/forge/bounded.h
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
 c89db24e1b5a3ae9d1137faa7c51f453c6c5259e backends/cpp/forge-runtime/include/sce/forge/broadcast_log_narrow.h
