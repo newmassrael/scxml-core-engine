@@ -62,7 +62,7 @@ use crate::event_descriptor::{attribute_matches, EventDescriptor};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::expr::{ExprKind, TypedExpr, WrittenStep};
 use crate::model::{
-    Action, BlockContent, ContentBlock, ContentSite, DoneDataContent, HeldView, Invoke,
+    Action, BlockContent, BlockRole, ContentBlock, ContentSite, DoneDataContent, HeldView, Invoke,
     MeshRpcTarget, SCXMLModel,
 };
 
@@ -956,22 +956,23 @@ impl<'m> Flows<'m> {
         let mut under = pc.to_vec();
         let mut read_all = Vec::new();
         let mut failures = Vec::new();
-        let conds = std::iter::once((action.cond.as_str(), action.then_actions.as_slice())).chain(
-            action
-                .elseif_branches
-                .iter()
-                .map(|branch| (branch.cond.as_str(), branch.actions.as_slice())),
-        );
-        for (cond, actions) in conds {
-            let reads = self.reads(cond, events);
-            under.extend(reads.iter().map(|&point| Pc {
-                point,
-                why: format!("a condition of {statement}"),
-            }));
-            read_all.extend(reads);
-            failures.extend(self.block(actions, &under, ctx));
+        for block in action.nested_blocks() {
+            let cond = match block.role {
+                BlockRole::Body => continue,
+                BlockRole::Then => Some(action.cond.as_str()),
+                BlockRole::ElseIf => block.cond,
+                BlockRole::Else => None,
+            };
+            if let Some(cond) = cond {
+                let reads = self.reads(cond, events);
+                under.extend(reads.iter().map(|&point| Pc {
+                    point,
+                    why: format!("a condition of {statement}"),
+                }));
+                read_all.extend(reads);
+            }
+            failures.extend(self.block(block.actions, &under, ctx));
         }
-        failures.extend(self.block(&action.else_actions, &under, ctx));
         let mut failed = Self::failing(&statement, read_all);
         failed.extend(failures);
         failed

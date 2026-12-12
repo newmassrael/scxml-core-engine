@@ -3795,8 +3795,7 @@ fn reads_event_origin(model: &SCXMLModel) -> bool {
                     a.idlocation.as_str(),
                 ];
                 found |= written.into_iter().chain(params).any(reads_origin_in)
-                    || a.elseif_branches
-                        .iter()
+                    || a.branch_conditions()
                         .any(|branch| reads_origin_in(&branch.cond));
             });
         }
