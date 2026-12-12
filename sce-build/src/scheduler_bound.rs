@@ -1322,12 +1322,7 @@ mod tests {
             ..Action::default()
         };
         let mut info = ScxmlInvokeInfo {
-            finalize_actions: vec![Action {
-                action_type: "if".to_string(),
-                cond: "true".to_string(),
-                then_actions: vec![send],
-                ..Action::default()
-            }],
+            finalize_actions: vec![Action::if_then("true", vec![send])],
             ..ScxmlInvokeInfo::default()
         };
         info.common.base.invoke_id = "child".to_string();
