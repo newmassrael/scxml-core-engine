@@ -40051,6 +40051,7 @@ mod tests {
             copies: false,
             depth: 0,
             lends: true,
+            striped: None,
         };
         let lent = target
             .map_loop(&walk(true))
