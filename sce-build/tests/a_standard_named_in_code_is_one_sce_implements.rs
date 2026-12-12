@@ -442,7 +442,8 @@ fn executable_text(source: &str, lang: Lang) -> String {
     }
 }
 
-/// Rust source with its comments and its `#[cfg(test)]` modules blanked.
+/// Rust source with its comments and what its `#[cfg(test)]` attributes
+/// govern blanked: a test module, and a test-only item, statement or field.
 ///
 /// Test modules live inside `src/` in this language, so a sweep over
 /// production code that read them would report a test's fixture as a
@@ -475,34 +476,7 @@ fn elide_rust_test_modules(source: &str) -> String {
             continue;
         }
         let start = i;
-        let mut j = i + attr.chars().count();
-        // An attribute may govern an item with a body or one without. A `;`
-        // before the first `{` means the latter — `#[cfg(test)] use x;` —
-        // and blanking to the next brace would eat the item after it.
-        let mut end = mask.len();
-        let mut depth = 0usize;
-        let mut opened = false;
-        while j < mask.len() {
-            match mask[j] {
-                ';' if !opened => {
-                    end = j + 1;
-                    break;
-                }
-                '{' => {
-                    depth += 1;
-                    opened = true;
-                }
-                '}' => {
-                    depth -= 1;
-                    if opened && depth == 0 {
-                        end = j + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            j += 1;
-        }
+        let end = end_of_attributed_item(&mask, i + attr.chars().count());
         for slot in out.iter_mut().take(end).skip(start) {
             if *slot != '\n' {
                 *slot = ' ';
@@ -511,6 +485,61 @@ fn elide_rust_test_modules(source: &str) -> String {
         i = end;
     }
     out.into_iter().collect()
+}
+
+/// The offset one past the item an outer attribute governs, scanning
+/// `mask` from `from`, the first character after the attribute.
+///
+/// Where the attribute stands decides how its item ends, and the grammar
+/// gives each place its own end:
+/// - an item or a statement ends at its `;`, or at the `}` that closes its
+///   body: `#[cfg(test)] use x;`, `#[cfg(test)] mod tests { .. }`;
+/// - a field, a field of a struct expression, an enum variant or a match arm
+///   ends at the `,` after it, or before the brace that closes the list it
+///   stands in, since the last one needs no comma: `#[cfg(test)] run:
+///   Option<usize>,` as the last field of a struct.
+///
+/// Only what stands at the attribute's own nesting ends the item. A `;` in an
+/// array type, a `,` in an argument list, between a generic's parameters or
+/// among the bounds of a `where` clause, and a brace inside parentheses all
+/// belong to it. A closing bracket at that nesting closes the group the
+/// attribute stands in, so the item ends before it.
+fn end_of_attributed_item(mask: &[char], from: usize) -> usize {
+    let mut depth = 0usize;
+    let mut generics = 0usize;
+    let mut in_where = false;
+    for (j, &c) in mask.iter().enumerate().skip(from) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                if depth == 0 {
+                    return j;
+                }
+                depth -= 1;
+                if depth == 0 && c == '}' {
+                    return j + 1;
+                }
+            }
+            ';' if depth == 0 => return j + 1,
+            ',' if depth == 0 && generics == 0 && !in_where => return j + 1,
+            '<' if depth == 0 => generics += 1,
+            // `->` and `=>` close no generic.
+            '>' if depth == 0 && (j == 0 || !matches!(mask[j - 1], '-' | '=')) => {
+                generics = generics.saturating_sub(1);
+            }
+            _ if depth == 0 && is_word_at(mask, j, "where") => in_where = true,
+            _ => {}
+        }
+    }
+    mask.len()
+}
+
+/// Whether `word` stands at `at` as a whole identifier, not inside one.
+fn is_word_at(s: &[char], at: usize, word: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    starts_with(s, at, word)
+        && (at == 0 || !ident(s[at - 1]))
+        && s.get(at + word.chars().count()).is_none_or(|&c| !ident(c))
 }
 
 // ---------------------------------------------------------------------------
@@ -1341,6 +1370,36 @@ fn the_decision_is_exercised_where_it_fails() {
             what: "a fixture inside a test module is not production",
             path: "sce-build/src/requirements_report.rs",
             source: "#[cfg(test)]\nmod t {\n  const D: &str = \"ISO 13400-2\";\n}\n",
+            lang: Lang::Rust,
+            refusals: 0,
+        },
+        Case {
+            what: "a test-only last field ends at its struct, and what follows is read",
+            path: "sce-build/src/requirements_report.rs",
+            source: "struct S {\n  #[cfg(test)]\n  run: Option<usize>,\n}\n\
+                     const D: &str = \"ISO 13400-2\";\n",
+            lang: Lang::Rust,
+            refusals: 1,
+        },
+        Case {
+            what: "a test-only field ends at its own comma, not at a call's",
+            path: "sce-build/src/requirements_report.rs",
+            source: "let s = S {\n  #[cfg(test)]\n  run: f(a, b),\n  tag: \"ISO 13400-2\",\n};\n",
+            lang: Lang::Rust,
+            refusals: 1,
+        },
+        Case {
+            what: "a test-only field's own fixture is not production",
+            path: "sce-build/src/requirements_report.rs",
+            source: "let s = S {\n  #[cfg(test)]\n  tag: \"ISO 13400-2\",\n  run: 1,\n};\n",
+            lang: Lang::Rust,
+            refusals: 0,
+        },
+        Case {
+            what: "a test-only function's body is not production, past its signature",
+            path: "sce-build/src/requirements_report.rs",
+            source: "#[cfg(test)]\nfn f<A, B>(x: [u8; 4]) -> u8 where A: Copy, B: Copy {\n\
+                     let d = \"ISO 13400-2\";\n0\n}\n",
             lang: Lang::Rust,
             refusals: 0,
         },
