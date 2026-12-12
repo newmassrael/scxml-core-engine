@@ -336,7 +336,8 @@ class AComparisonStartsTheChildrenOfItsDrafts(unittest.TestCase):
 @needs_the_generator
 class ADesignThatCannotStartIsAnAnswer(unittest.TestCase):
     """A draft whose child is not there cannot start it. That is the design's
-    answer, said in the engine's words, not a traceback out of the tool."""
+    answer, said in the product's or the engine's words, not a traceback out
+    of the tool."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -344,17 +345,23 @@ class ADesignThatCannotStartIsAnAnswer(unittest.TestCase):
         self.work = pathlib.Path(self._tmp.name)
 
     def test_a_comparison_names_the_draft_it_could_not_start(self):
+        """The product's check of one document walks the closure of what it
+        imports and starts, as `generate --with-imports` does, so a draft whose
+        child is not beside it is refused before anything plays it, the child
+        named, and is no behaviour to compare. Until 2026-12-07 the check passed
+        it and the draft was named among the `undriven` when it would not start."""
         from sce_author.compare import compare
 
         (self.work / "parent.scxml").write_text(PARENT, encoding="utf-8")
         # No child.scxml beside it: nothing for the comparison to build.
         (self.work / "other.scxml").write_text(SETTLED, encoding="utf-8")
-        behaviour = compare([self.work / "parent.scxml", self.work / "other.scxml"],
-                            _default_codegen(), drives=10, steps=6)["behaviour"]
-        self.assertEqual("not judged", behaviour["verdict"], behaviour)
-        self.assertEqual(["parent.scxml"], list(behaviour["undriven"]), behaviour)
-        self.assertIn("could not start", behaviour["undriven"]["parent.scxml"])
-        self.assertIn("child_sm", behaviour["undriven"]["parent.scxml"])
+        report = compare([self.work / "parent.scxml", self.work / "other.scxml"],
+                         _default_codegen(), drives=10, steps=6)
+        self.assertEqual(["parent.scxml"], list(report["refused"]), report["refused"])
+        said = " ".join(str(message) for message in report["refused"]["parent.scxml"])
+        self.assertIn("child.scxml", said)
+        self.assertEqual({"verdict": "not applicable",
+                          "why": "fewer than two accepted statecharts"}, report["behaviour"])
 
     def test_a_verification_refuses_a_design_it_could_not_start(self):
         import shutil
