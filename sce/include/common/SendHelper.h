@@ -24,8 +24,10 @@
 #include "common/UrlEncodingHelper.h"
 #endif
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SCE {
@@ -406,6 +408,48 @@ public:
     };
 
     /**
+     * @brief Where a target that names a session by its id goes, for classifyTarget
+     *
+     * A session has two spellings of its address: `#_scxml_<id>`, the id as
+     * written, and the location it publishes, `sce://scxml/<id>`, the id
+     * percent-encoded (IOProcessorHelper::scxmlLocation), whose escapes are
+     * read as the octets RFC 3986 makes them; those octets are an id only when
+     * they are UTF-8. The sender's own id, and the empty id of `#_scxml_`, is
+     * SelfExternal; a location whose id is empty or is not UTF-8 names no
+     * session and is Unreachable; any other id is Session, which an engine
+     * reaches only when it is the sender's parent or a running child. The one
+     * reading of a session address in the C++ core: classifyTarget takes it
+     * for every target value, written or computed, and the Interpreter's
+     * target factory and reachability check read it too.
+     * `tests/send_target/session_target_cases.json` holds the cases every
+     * lane's reader is held to (docs/adr/0214, the amendment of 2026-12-09).
+     *
+     * @return The target, or nothing for a value that is neither spelling of
+     *         a session address
+     */
+    static std::optional<SendTarget> classifySessionTarget(const std::string &target, const std::string &ownSessionId) {
+        using Kind = SendTarget::Kind;
+        if (isSessionTarget(target)) {
+            std::string sessionId = extractSessionId(target);
+            if (sessionId.empty() || sessionId == ownSessionId) {
+                return SendTarget{Kind::SelfExternal, ""};
+            }
+            return SendTarget{Kind::Session, std::move(sessionId)};
+        }
+        if (!IOProcessorHelper::isScxmlLocation(target)) {
+            return std::nullopt;
+        }
+        std::string located = IOProcessorHelper::sessionIdFromScxmlLocation(target);
+        if (located.empty()) {
+            return SendTarget{Kind::Unreachable, ""};
+        }
+        if (located == ownSessionId) {
+            return SendTarget{Kind::SelfExternal, ""};
+        }
+        return SendTarget{Kind::Session, located};
+    }
+
+    /**
      * @brief Classify a target value (§scxml-6.2.4, §scxml-C-1)
      *
      * §scxml-6.2.4: "If the value of the 'target' or 'targetexpr' attribute is
@@ -434,18 +478,8 @@ public:
         if (target == "#_parent") {
             return {Kind::Parent, ""};
         }
-        if (isSessionTarget(target)) {
-            const std::string sessionId = extractSessionId(target);
-            if (sessionId.empty() || sessionId == ownSessionId) {
-                return {Kind::SelfExternal, ""};
-            }
-            return {Kind::Session, sessionId};
-        }
-        if (const std::string located = IOProcessorHelper::sessionIdFromScxmlLocation(target); !located.empty()) {
-            if (located == ownSessionId) {
-                return {Kind::SelfExternal, ""};
-            }
-            return {Kind::Session, located};
+        if (std::optional<SendTarget> session = classifySessionTarget(target, ownSessionId)) {
+            return *std::move(session);
         }
         if (isChildInvokeTarget(target)) {
             return {Kind::Invocation, extractInvokeId(target)};

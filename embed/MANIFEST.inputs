@@ -67,7 +67,7 @@ a042bd02348438b04f333e72d724f89e8a7a0aa6 sce/include/common/ForeachValidator.h
 f1020e7b01acf81267de34e82823bc26673e42cb sce/include/common/ForwardedEvent.h
 9e89e5dc8d6c16780a8896cc42f894699f14a492 sce/include/common/GuardHelper.h
 7da417696bc82c52c422cd37bb9e2b72a59f9e4f sce/include/common/ILoggerBackend.h
-08a1d6e8b33289a62ee5f52221effefb1ccd6297 sce/include/common/IOProcessorHelper.h
+964a0e7fd0c46f8b3edeece28c8f9e2fb3455676 sce/include/common/IOProcessorHelper.h
 ca63431853398e5338ad6dec584a85bcc7c149c0 sce/include/common/InPredicateHelper.h
 df18d210b2425e8b736f1a23562f63d8fea9a3f5 sce/include/common/JsonText.h
 569718f2400a4a3e335e4d431a4b0fc412291498 sce/include/common/Latin1Bytes.h
@@ -84,7 +84,7 @@ a71be7daf670021d269fccce05d82b35fa04fa8d sce/include/common/SCXMLConstants.h
 9387f516bc1649a97fbcada69d3ddaa053892c5b sce/include/common/SceClock.h
 dc29d94f9a0fb11ab802e3a42ab9bf648936b028 sce/include/common/ScriptSessionFailure.h
 d24d11832c736e652a9f62d4827ae953763a21c5 sce/include/common/ScriptValueJson.h
-a40d32e77e7d7aa24d30a40e2302a1cc5d8b59f9 sce/include/common/SendHelper.h
+b750a96de3fd4db3e945276e0a622b8cc6c3ba84 sce/include/common/SendHelper.h
 4b8912a7ab63b89d25ea97660c1fe4dacf54687c sce/include/common/SendSchedulingHelper.h
 4510786ce4035389e5e3e8ca8a7444e500e10528 sce/include/common/SourceLocation.h
 03a31f00745e470bfc13e01ad3642c29137ce941 sce/include/common/StringUtils.h

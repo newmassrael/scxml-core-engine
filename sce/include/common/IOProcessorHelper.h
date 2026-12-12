@@ -18,6 +18,7 @@
 #include "common/SCXMLConstants.h"
 #include "common/UrlEncodingHelper.h"
 #include "core/EventOrigin.h"
+#include "sce/forge/utf8.h"
 #include <optional>
 #include <string>
 #include <vector>
@@ -100,17 +101,39 @@ public:
      * ... MUST match the 'location' field"), which only holds if something
      * can read a session back out of it.
      *
+     * A location names no session when nothing follows the prefix, or when
+     * its octets are not an id: each escape is the one octet RFC 3986 reads it
+     * as, and a session id is a text, so the octets must be UTF-8
+     * (Forge::is_well_formed_utf8, the one test of UTF-8 the C++ core reads
+     * octets with), as every lane reads them (docs/adr/0214, the amendment of
+     * 2026-12-09).
+     *
      * @param uri Candidate location
      * @return Decoded session id, or empty when `uri` is not an SCXML
      *         processor location or names no session
      */
     static std::string sessionIdFromScxmlLocation(const std::string &uri) {
-        static constexpr const char *kPrefix = "sce://scxml/";
-        const size_t prefixLen = std::char_traits<char>::length(kPrefix);
-        if (uri.size() <= prefixLen || uri.compare(0, prefixLen, kPrefix) != 0) {
+        if (!isScxmlLocation(uri)) {
             return "";
         }
-        return UrlEncodingHelper::urlDecode(uri.substr(prefixLen));
+        std::string id =
+            UrlEncodingHelper::urlDecode(uri.substr(std::char_traits<char>::length(SCXML_LOCATION_PREFIX)));
+        return SCE::Forge::is_well_formed_utf8(id.data(), id.size()) ? id : std::string();
+    }
+
+    /// What every location the SCXML Event I/O Processor publishes begins
+    /// with, before the session id it names. Alone, it names no session.
+    static constexpr const char *SCXML_LOCATION_PREFIX = "sce://scxml/";
+
+    /**
+     * @brief Whether `uri` is spelled as an SCXML Event I/O Processor location
+     *
+     * The processor's own scheme, whatever follows: a location that names no
+     * session (sessionIdFromScxmlLocation) is still this processor's address,
+     * one it cannot dispatch to, and not a target of another scheme.
+     */
+    static bool isScxmlLocation(const std::string &uri) {
+        return uri.rfind(SCXML_LOCATION_PREFIX, 0) == 0;
     }
 
     /**
