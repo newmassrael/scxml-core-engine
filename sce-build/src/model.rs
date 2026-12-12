@@ -1859,8 +1859,9 @@ pub struct Param {
     /// Codegen-internal: the backend's spelling of the type of the child
     /// variable [`Self::native_seed`] lands in, for a backend that must name
     /// the type of a value it holds while it learns whether it could be
-    /// computed — C11, which cannot ask an expression for its type. Empty
-    /// wherever [`Self::native_seed`] is.
+    /// computed — C11, which cannot ask an expression for its type, and Go,
+    /// which makes a literal declared by `:=` an `int` or a `float64`
+    /// whatever the variable's type. Empty wherever [`Self::native_seed`] is.
     #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_seed_type: String,

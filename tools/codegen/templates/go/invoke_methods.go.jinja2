@@ -44,6 +44,12 @@
     every candidate the same arguments: each is evaluated and left out
     (§scxml-6.4.3), and one that cannot be evaluated costs `error.execution`
     all the same, because an argument is the invoke's whatever the child keeps.
+
+    Each seed is declared of the type of the variable it lands in
+    (`Param::native_seed_type`): the slot it is handed through is a pointer to
+    that type, or that optional type itself, and a literal declared by `:=`
+    would be an untyped constant made `int` or `float64`, which no slot of a
+    `uint8` or a `float32` takes.
 #}
 {% macro seed_static_child(child_name, seeds, unkept, model, machine_name) %}
 {% set native_seeded = seeds | selectattr("native_seed") | list | length > 0 %}
@@ -57,7 +63,7 @@
 {% if param.native_fails %}
 					var sceFailure scealgorithm.Failure
 {% endif %}
-					sceValue := {{ param.native_seed }}
+					var sceValue {{ param.native_seed_type }} = {{ param.native_seed }}
 {% if param.native_fails %}
 					if !sceFailure.Failed() {
 						seed.V{{ param.name | to_pascal_case }} = {% if param.native_seed_optional %}sceValue{% else %}&sceValue{% endif %}
