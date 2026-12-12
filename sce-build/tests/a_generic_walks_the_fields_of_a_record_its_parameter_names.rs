@@ -310,6 +310,47 @@ fn a_list_pattern_that_states_a_bound_is_read_as_a_view_of_any_length() {
     }
 }
 
+/// Turns red if the item of a text arm is held to a bound in its form, or if
+/// a parameter of the generic's own signature that states none is not refused:
+/// the rule that a parameter states the most its argument holds
+/// (docs/adr/0169, D2.4, `algorithm/param-unbounded`) holds the signature a
+/// call is held to, judged where the generic itself is read, and the item
+/// stands for a field whose bound its record's schema states.
+#[test]
+fn the_signature_states_its_bounds_and_a_walks_item_is_held_to_none() {
+    let walked = walk(&arm(
+        "string",
+        "",
+        r#"<sce:assign target="total" expr="total + len(f)"/>"#,
+    ));
+    parse(&walker("", &walked));
+    let declared = r#"<sce:param name="value" type="$R"/>"#;
+    let text = walker("", &walked).replacen(
+        declared,
+        &format!("{declared}\n    <sce:param name=\"label\" type=\"string\"/>"),
+        1,
+    );
+    let err = refused(&text);
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::AlgorithmParamUnbounded),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    match &err.error {
+        ForgeError::Validation(refusal) => match refusal.as_ref() {
+            ValidationError::AlgorithmParamUnbounded { param, ty, .. } => {
+                assert_eq!((param.as_str(), ty.as_str()), ("label", "string"));
+            }
+            other => panic!("algorithm/param-unbounded, got {other:?}"),
+        },
+        other => panic!("algorithm/param-unbounded, got {other:?}"),
+    }
+    assert_eq!(
+        err.location.line,
+        Some(line_holding(&text, r#"name="label""#))
+    );
+}
+
 // ── Where a statement stands and what it names ──────────────────────────────
 
 /// Each rule of form of docs/adr/0209 (D2 to D4), broken once: the refusal is
