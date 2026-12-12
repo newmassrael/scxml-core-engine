@@ -28,7 +28,7 @@ pub mod link_modules {
     pub mod link_events_carried_data {
         include!(concat!(env!("OUT_DIR"), "/link_events_carried_data.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_copied {
         include!(concat!(env!("OUT_DIR"), "/link_events_copied.rs"));
     }

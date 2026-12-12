@@ -988,8 +988,8 @@ fn c11_deliver<'c>(code: &'c str, link: &str) -> &'c str {
 }
 
 /// `link_events_header.scxml` with its one row held to `when`, generated for
-/// C11 with the framer it imports beside it.
-fn header_link_held_when(when: &str) -> String {
+/// `language` with the framer it imports beside it.
+fn header_link_held_when(when: &str, language: Language) -> String {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         dir.path().join("link_events_frame.scxml"),
@@ -1006,7 +1006,7 @@ fn header_link_held_when(when: &str) -> String {
     std::fs::write(dir.path().join("link_events_header.scxml"), held).expect("write a document");
     let generated = sce_build::compile_forge_file(
         &dir.path().join("link_events_header.scxml"),
-        Language::C11,
+        language,
         &[],
         &sce_build::ForgeCompileOptions::default(),
     )
@@ -1080,7 +1080,7 @@ fn a_c11_path_that_can_refuse_a_whole_frame_takes_refused() {
          reading->refused, reading->ctx);",
     );
 
-    let held = header_link_held_when("decoded.msg_id === 1");
+    let held = header_link_held_when("decoded.msg_id === 1", Language::C11);
     let deliver = c11_deliver(&held, "link_events_header");
     assert!(
         deliver.starts_with(
@@ -1092,5 +1092,74 @@ fn a_c11_path_that_can_refuse_a_whole_frame_takes_refused() {
     assert!(
         deliver.contains("LINK_EVENTS_HEADER_REFUSAL_PATH_NO_ROW,"),
         "a frame no row holds for is refused:\n{deliver}"
+    );
+}
+
+/// The Rust path of `code`'s link that hands a whole frame to its rows, from
+/// its head to the line that closes its body.
+fn rust_deliver(code: &str) -> &str {
+    function(code, "fn deliver<")
+}
+
+/// The Rust link of a framer that is its header alone, whose one row, with no
+/// `when` and no codec of its own, holds for every frame, refuses no whole
+/// frame either: its path to the rows takes no `refused` and no type for it,
+/// which rustc warns of as an unused variable, while the stream's reader still
+/// hands an oversize frame's header to `refused`. The link allows no unused
+/// variable. Red if `deliver_refuses` holds for such a link, the template
+/// hands the path `refused` whatever it says, or the link opens with
+/// `#![allow(unused_variables)]` again.
+#[test]
+fn a_rust_path_that_can_refuse_no_whole_frame_takes_no_refused() {
+    for (link, frame) in [
+        ("link_events_header", "Whole::Frame(frame)"),
+        ("link_events_counted", "Read::Frame(frame)"),
+        ("link_events_judged", "Judged::Frame(frame)"),
+    ] {
+        let code = fixture_link(&format!("{link}.scxml"), Language::Rust);
+        let deliver = rust_deliver(&code);
+        assert!(
+            deliver.starts_with("fn deliver<I>(frame: &[u8], inject: &mut I) -> usize\nwhere\n"),
+            "{link}'s path to its rows takes no refused:\n{deliver}"
+        );
+        assert!(
+            !deliver.contains("refused") && !deliver.contains("Refusal"),
+            "{link}'s path to its rows refuses nothing:\n{deliver}"
+        );
+        assert_has(
+            &code,
+            &format!("{frame} => injected += deliver(frame, &mut inject),"),
+        );
+        assert_has(&code, "=> refuse_oversize(header, &mut refused),");
+        assert_lacks(&code, "unused_variables");
+    }
+}
+
+/// A Rust path that can refuse a whole frame takes `refused` and hands it
+/// each refusal, as the C11 one does: the stream link's framer reads past its
+/// header, and the header link with a `when` on its row can be handed a frame
+/// no row holds for. Red if `deliver_refuses` reads the framer alone or the
+/// rows alone, or the template drops `refused` whatever it says.
+#[test]
+fn a_rust_path_that_can_refuse_a_whole_frame_takes_refused() {
+    let head = "fn deliver<I, R>(frame: &[u8], inject: &mut I, refused: &mut R) -> usize\nwhere\n";
+    let stream = stream_link(Language::Rust);
+    assert!(rust_deliver(&stream).starts_with(head), "{stream}");
+    assert_has(
+        &stream,
+        "Whole::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),",
+    );
+    assert_lacks(&stream, "unused_variables");
+
+    let held = header_link_held_when("decoded.msg_id === 1", Language::Rust);
+    let deliver = rust_deliver(&held);
+    assert!(deliver.starts_with(head), "{deliver}");
+    assert!(
+        deliver.contains("path: LinkEventsHeaderRefusalPath::NoRow,"),
+        "a frame no row holds for is refused:\n{deliver}"
+    );
+    assert_has(
+        &held,
+        "Whole::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),",
     );
 }
