@@ -829,8 +829,16 @@ impl<const CAP: usize> ArrayBytes<CAP> {
     }
 
     /// The bytes held.
+    ///
+    /// Every value holds at most `CAP` bytes, as each constructor checks, and
+    /// the length is taken at most `CAP` here as well, where the compiler sees
+    /// it: the prefix is always there, so the read is a load, a comparison and
+    /// a conditional move with no branch to an empty answer, no larger than
+    /// its call (docs/adr/0219, D4, amendment of 2026-12-12).
     pub fn as_slice(&self) -> &[u8] {
-        self.bytes.get(..usize::from(self.len)).unwrap_or_default()
+        self.bytes
+            .get(..usize::from(self.len).min(CAP))
+            .unwrap_or_default()
     }
 }
 

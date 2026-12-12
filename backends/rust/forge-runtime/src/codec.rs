@@ -3049,6 +3049,89 @@ mod tests {
         }
     }
 
+    /// A run's length and its write hold in place the match on the run's form
+    /// alone, and a walked run's kept length: the loop of each form is one
+    /// function out of line, generic over nothing but the sink it writes, so no
+    /// reader of a run holds a copy of a loop (docs/adr/0219, D4, amendment of
+    /// 2026-12-12).
+    #[test]
+    fn a_runs_length_and_write_hold_only_the_match_on_its_form_in_place() {
+        let layout = built(include_str!("table/layout.rs"));
+        let bounded = built(include_str!("bounded.rs"));
+        let run = region(layout, "impl<'a> FrameRun<'a> {", "\n}\n");
+        let (attrs, body) = function(run, "len");
+        assert!(
+            attrs.contains("#[inline]"),
+            "a run's length is held where it is read: {attrs}"
+        );
+        assert!(
+            body.contains("RunForm::Laid(slices) => laid_len(slices)") && !body.contains("fold("),
+            "a run's length calls the count of a run laid out and folds nothing:\n{body}"
+        );
+        let (attrs, head) = function(layout, "laid_len");
+        assert!(
+            attrs.contains("#[inline(never)]"),
+            "the count of a run laid out is out of line: {attrs}"
+        );
+        assert!(
+            !head
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .contains("fn laid_len<"),
+            "the count of a run laid out is generic over nothing:\n{head}"
+        );
+        let write = region(
+            bounded,
+            "impl ByteRun for crate::table::FrameRun<'_> {",
+            "\n}\n",
+        );
+        let (attrs, body) = function(write, "write_to");
+        assert!(
+            attrs.contains("#[inline]"),
+            "a run's write is held where it is called: {attrs}"
+        );
+        assert!(
+            body.contains("RunForm::Laid(slices) => write_laid(slices, w)")
+                && body.contains("RunForm::Walked { walk, len } => write_walked(walk, len, w)")
+                && !body.contains("for "),
+            "a run's write calls the write of its form and loops over nothing:\n{body}"
+        );
+        let (attrs, head) = function(bounded, "write_laid");
+        assert!(
+            attrs.contains("#[inline(never)]"),
+            "the write of a run laid out is out of line: {attrs}"
+        );
+        assert!(
+            head.lines()
+                .next()
+                .unwrap_or_default()
+                .contains("fn write_laid<K: crate::codec::SceSink + ?Sized>("),
+            "the write of a run laid out is generic over the sink alone:\n{head}"
+        );
+    }
+
+    /// The bytes an `ArrayBytes` holds are read with the length taken at most
+    /// the capacity, which the compiler sees, so the read has no branch to an
+    /// empty answer and is no larger than its call (docs/adr/0219, D4,
+    /// amendment of 2026-12-12).
+    #[test]
+    fn the_bytes_of_an_array_are_read_with_no_branch_to_an_empty_answer() {
+        let storage = built(include_str!("storage.rs"));
+        let array = region(storage, "impl<const CAP: usize> ArrayBytes<CAP> {", "\n}\n");
+        let (_, body) = function(array, "as_slice");
+        assert!(
+            body.contains(".get(..usize::from(self.len).min(CAP))"),
+            "the length an ArrayBytes is read by is taken at most its capacity:\n{body}"
+        );
+        // Every length a value can hold reads back as the bytes it holds.
+        for held in [&[][..], &[7u8][..], &[1, 2, 3, 4][..]] {
+            let bytes = crate::storage::ArrayBytes::<4>::from_slice(held)
+                .expect("four bytes hold at most four");
+            assert_eq!(bytes.as_slice(), held);
+        }
+    }
+
     // ── RFC §synth-5-B string primitive — InvalidUtf8 variant exists and is
     // distinct from the other CodecError variants. The actual UTF-8
     // validation lives at the codec emit site (`core::str::from_utf8`
