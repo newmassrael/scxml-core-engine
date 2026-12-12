@@ -6878,6 +6878,10 @@ pub fn build_rust_event_payload(
     // `EventMetadata.data` when no typed payload rode with the event. Empty
     // under no_std, which has no such wire.
     let mut lift_arms = String::new();
+    // Whether an arm reads the delivery's data: an arm that refuses an event
+    // whose door lifts no record reads none, and a lift of only such arms
+    // names the parameter `_data`.
+    let mut lift_reads_data = false;
     for event in &payload_events {
         let variant = filters::to_event_variant(event.clone());
         let struct_name = rust_payload_struct(machine_name, event);
@@ -7038,6 +7042,7 @@ data,\n                    \"{}\",\n                    {},\n                   
             // build, so the lift's frame holds no event's temporaries beside
             // another's: a payload that holds a list at its bound is made on the
             // stack once, where the event that carries it is lifted.
+            lift_reads_data = true;
             lift_arms.push_str(&format!(
                 "            {machine_name}Event::{variant} => {{\n                \
 ::sce_rust_runtime::place::try_assign(payload, || {{\n                \
@@ -7202,8 +7207,9 @@ impl{policy_generics_decl} {machine_name}Inject for ::sce_rust_runtime::Engine<{
     let lift = if lift_arms.is_empty() {
         String::new()
     } else {
+        let data = if lift_reads_data { "data" } else { "_data" };
         format!(
-            "    fn lift_event_payload(\n        event: Self::Event,\n        data: &str,\n        \
+            "    fn lift_event_payload(\n        event: Self::Event,\n        {data}: &str,\n        \
 payload: &mut Self::Payload,\n    ) -> ::core::result::Result<(), \
 ::sce_rust_runtime::event_payload::PayloadRefusal> {{\n        \
 // A typed payload already rode with the event, so the producer was the\n        \

@@ -196,6 +196,42 @@ pub struct RustCouplingRefusal {
     pub closes: bool,
 }
 
+/// The names a function of the coupling binds what a pump hands on by: the
+/// handle of the instance and the framer's value. Each is its field's name
+/// where a row the function makes holds that field or the function hands it
+/// on, and the name with `_` before it where neither: a pump hands both on
+/// whatever the link's records hold.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct CouplingNames {
+    /// The name the handle of the instance is bound by.
+    pub link: &'static str,
+    /// The name the framer's value is bound by.
+    pub header: &'static str,
+}
+
+impl CouplingNames {
+    /// The names of a function that reads a field where `reads` says so.
+    fn reading(reads: impl Fn(&str) -> bool) -> Self {
+        Self {
+            link: if reads(LINK_FIELD) {
+                LINK_FIELD
+            } else {
+                "_link"
+            },
+            header: if reads(HEADER_FIELD) {
+                HEADER_FIELD
+            } else {
+                "_header"
+            },
+        }
+    }
+}
+
+/// Whether `fields` holds the field `id`.
+fn holds_field(fields: &[RustCouplingField], id: &str) -> bool {
+    fields.iter().any(|field| field.id == id)
+}
+
 /// One link the machine imports whose rows raise events, as the coupling
 /// receives them.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -211,9 +247,15 @@ pub struct RustCouplingKind {
     pub received: String,
     /// The type of its framer's value, by the sibling path.
     pub framer: String,
-    /// The name the framer's value is bound by, `_header` where no record
-    /// holds it.
-    pub header: &'static str,
+    /// The names `received_<method>`, the maker of the owned record, binds
+    /// the handle and the framer's value by.
+    pub received_names: CouplingNames,
+    /// The names `sce_framed_<method>`, the maker of a record that holds its
+    /// frame's slot, binds them by.
+    pub framed_names: CouplingNames,
+    /// The names `receive_<method>`, the call a pump hands an event to under
+    /// the drive, binds them by.
+    pub receive_names: CouplingNames,
     /// Whether the maker of the owned record answers none for some value: a
     /// text, a byte string or a list that does not fit the record its event
     /// carries, held to the bound the codec's decode holds it to, which the
@@ -299,7 +341,6 @@ pub fn rust_coupling(
             ))
         };
         let mut rows = Vec::with_capacity(kind.rows.len());
-        let mut header_held = false;
         let mut fallible = false;
         for event in &kind.rows {
             let alias = row_alias(event);
@@ -313,10 +354,7 @@ pub fn rust_coupling(
             for (id, ty) in &record.fields {
                 let place = match id.as_str() {
                     LINK_FIELD => LINK_FIELD.to_string(),
-                    HEADER_FIELD => {
-                        header_held = true;
-                        HEADER_FIELD.to_string()
-                    }
+                    HEADER_FIELD => HEADER_FIELD.to_string(),
                     _ => {
                         value_read = true;
                         format!("value.{id}")
@@ -392,6 +430,24 @@ pub fn rust_coupling(
         }
         let lends = rows.iter().any(|row| !row.lent.is_empty());
         let owns = rows.iter().any(|row| row.lent.is_empty());
+        // The owned maker makes every row whose record holds no frame; the
+        // framed maker each that does, and hands the rest to the owned maker;
+        // the call under the drive lends each lent row and hands the rest, or
+        // every row where none is lent, to the owned maker.
+        let received_names = CouplingNames::reading(|id| {
+            rows.iter()
+                .any(|row| row.framed_fields.is_empty() && holds_field(&row.fields, id))
+        });
+        let framed_names = CouplingNames::reading(|id| {
+            owns || rows.iter().any(|row| holds_field(&row.framed_fields, id))
+        });
+        let receive_names = CouplingNames::reading(|id| {
+            !lends
+                || owns
+                || rows
+                    .iter()
+                    .any(|row| !row.lent.is_empty() && holds_field(&row.lent_fields, id))
+        });
         let frames = kind
             .frames_pool
             .as_deref()
@@ -423,7 +479,9 @@ pub fn rust_coupling(
             method: crate::filters::to_snake_case(kind.alias.clone()),
             received: format!("{}Received", rust_sibling(&kind.link)),
             framer: rust_sibling(&kind.framer),
-            header: if header_held { HEADER_FIELD } else { "_header" },
+            received_names,
+            framed_names,
+            receive_names,
             fallible: fallible || frames.is_some(),
             lends,
             owns,

@@ -895,8 +895,9 @@ fn a_vertex_that_is_a_record_is_taken_by_its_name() {
     assert!(ok, "Rust generates a graph over records:\n{printed}");
     let reach = lowered(&code, "reach", "grid");
     for held in [
-        "|&key, &row, sce_vertex| sce_vertex.of(&key)",
-        "|&key, &row, sce_vertex| sce_vertex.of(&row)",
+        // Each end binds only the half of the entry its vertex reads.
+        "|&key, _, sce_vertex| sce_vertex.of(&key)",
+        "|_, &row, sce_vertex| sce_vertex.of(&row)",
         "let sce_root = &",
         "sce_graph.write_reached(&mut self.v_found);",
     ] {

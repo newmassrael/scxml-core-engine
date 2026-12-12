@@ -210,9 +210,20 @@
    told apart because the engine's setup below is emitted only for the second
    kind, and a machine with none has no engine to set up. #}
 {% set has_engine_params = action.params | rejectattr("is_static_literal") | rejectattr("native_value") | list | length > 0 %}
+{# Of those, a param with an empty `location` names nothing to read: it is
+   reported and left out without asking the engine, so the session is opened
+   only where a param has an `expr` or a location to read. #}
+{% set engine_reads = namespace(any=false) %}
+{% for param in action.params %}
+{% if not param.is_static_literal and not param.native_value and (param.expr or param.location) %}
+{% set engine_reads.any = true %}
+{% endif %}
+{% endfor %}
+{% set params_read_engine = engine_reads.any %}
 {% else %}
 {% set has_dynamic_params = false %}
 {% set has_engine_params = false %}
+{% set params_read_engine = false %}
 {% endif %}
 {# W3C SCXML 5.6.2: a <content expr> is read at send time, and one that fails
    costs what a failing <param> a script engine reads does — reported, the
@@ -641,7 +652,7 @@
         ::std::collections::BTreeMap::new();
     // W3C SCXML 6.2: Evaluate <param> expressions at send time
     let event_data_string: String = {
-{% if has_engine_params %}
+{% if params_read_engine %}
         self.assert_script_session();
         let sid = self.session_id.as_ref().unwrap().clone();
         let se = self.script_engine.clone();

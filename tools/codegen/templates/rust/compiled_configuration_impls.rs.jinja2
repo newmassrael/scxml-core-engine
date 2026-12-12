@@ -21,14 +21,16 @@ impl ::sce_rust_runtime::ConfiguredStates for {{ machine_name }}State {
         self as u16
     }
 
-    fn is_in_final_state(self, active: {{ configured_bits }}) -> bool {
+{% set in_final_body %}
         match self {
 {% for state in configured.in_final %}
             {{ machine_name }}State::{{ state.id | to_state_variant }} => {% if state.groups %}{% for group in state.groups %}{% if not loop.first %} && {% endif %}(active & {{ group }}) != 0{% endfor %}{% else %}true{% endif %},
 {% endfor %}
             _ => false,
         }
-    }
+{% endset %}
+    fn is_in_final_state(self, {{ "active" | named_if_read(in_final_body) }}: {{ configured_bits }}) -> bool {
+{{ in_final_body }}    }
 }
 {% if static_datamodel %}
 

@@ -37,7 +37,7 @@
     // which every constructor bound when the policy was built
     // (docs/adr/0045). A step that fails releases what the steps before it
     // made and is the error, so the start is refused with nothing half done.
-    fn do_initialize_data_model(&mut self, engine: &mut ::sce_rust_runtime::EngineState<Self>) -> Result<(), sce_rust_runtime::ScriptSessionFailure> {
+{% set initialize_body %}
         if self.script_engine_initialized {
             return Ok(());
         }
@@ -123,7 +123,9 @@
         self.publish_in_predicate_states(engine);
 {% endif %}
         Ok(())
-    }
+{% endset %}
+    fn do_initialize_data_model(&mut self, {{ "engine" | named_if_read(initialize_body) }}: &mut ::sce_rust_runtime::EngineState<Self>) -> Result<(), sce_rust_runtime::ScriptSessionFailure> {
+{{ initialize_body }}    }
 
     // W3C SCXML 5.9: Safe guard evaluation with error handling
     fn safe_evaluate_guard(&mut self, cond: &str, engine: &mut ::sce_rust_runtime::EngineState<Self>) -> bool {

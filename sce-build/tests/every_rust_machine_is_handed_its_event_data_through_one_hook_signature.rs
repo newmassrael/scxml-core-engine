@@ -77,10 +77,23 @@ const GUARD_HOOK: &str =
     "fn guard_holds( &mut self, transition: ::sce_rust_runtime::TransitionId, \
      sce_event_data: Self::EventData<'_>,";
 
+/// `code` with each hook parameter its body does not read named as the
+/// parameter it is: a generated hook names such a parameter `_name`
+/// (`named_if_read` in sce-build's filters), which is the same parameter of
+/// the same type, so the signature is one either way.
+fn read_as_named(code: &str) -> String {
+    [" _transition:", " _state:", " _sce_event_data:"]
+        .iter()
+        .fold(code.to_string(), |code, unread| {
+            code.replace(unread, &format!(" {}", &unread[2..]))
+        })
+}
+
 fn assert_one_signature(name: &str, code: &str) {
+    let named = read_as_named(code);
     for hook in HOOKS {
         let hook = collapsed(hook);
-        assert!(code.contains(&hook), "{name}: expected `{hook}`:\n{code}");
+        assert!(named.contains(&hook), "{name}: expected `{hook}`:\n{code}");
     }
     assert!(
         code.contains(&collapsed(

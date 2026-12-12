@@ -63,9 +63,6 @@
 {
     // W3C SCXML 4.6: <foreach array="{{ action.array | default("") }}" item="{{ action.item | default("") }}">
     self.assert_script_session();
-    let sid = self.session_id.as_ref().unwrap().clone();
-    let se = self.script_engine.clone();
-    let se: &dyn sce_rust_runtime::IScriptEngine = &*se;
 
     // Validate item attribute (1:1 with C++ ForeachHelper::isLegalVariableName).
     // The empty-`item` case is decided at codegen time and never reaches the
@@ -86,6 +83,9 @@
     {# W3C SCXML 4.6: `item` is a location expression, so it is lowered by
        the same frontend every other write target goes through. A legal
        identifier lowers to itself; anything else fails the guard below. #}
+    let sid = self.session_id.as_ref().unwrap().clone();
+    let se = self.script_engine.clone();
+    let se: &dyn sce_rust_runtime::IScriptEngine = &*se;
     let item_name = "{{ action.item | to_lua_location | escape_rust }}";
     if !sce_rust_runtime::helpers::foreach::is_legal_variable_name(item_name) {
         ::sce_rust_runtime::sce_log_error!("Foreach validation failed: '{}' is not a legal variable name", item_name);

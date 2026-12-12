@@ -9268,11 +9268,28 @@ impl StaticTarget for RustTarget {
                 name.to_string()
             }
         };
-        let key = bound(statement.key);
-        let row = statement.row.map_or_else(|| "_".to_string(), bound);
-        let end = |vertex: &str| format!("|{key}, {row}, sce_vertex| sce_vertex.of(&{vertex})");
+        // Each closure binds the entry's key and value only where its own
+        // expression reads them; one it does not read is `_`.
+        let key = |expression: &str| {
+            if crate::filters::names_word(expression, statement.key.0) {
+                bound(statement.key)
+            } else {
+                "_".to_string()
+            }
+        };
+        let row = |expression: &str| match statement.row {
+            Some(row) if crate::filters::names_word(expression, row.0) => bound(row),
+            _ => "_".to_string(),
+        };
+        let end = |vertex: &str| {
+            format!(
+                "|{}, {}, sce_vertex| sce_vertex.of(&{vertex})",
+                key(vertex),
+                row(vertex)
+            )
+        };
         let weight = match statement.weight {
-            Some(weight) => format!("|{key}, {row}| {weight}"),
+            Some(weight) => format!("|{}, {}| {weight}", key(weight), row(weight)),
             None => "|_, _| 0".to_string(),
         };
         let mut lines = vec!["{".to_string()];

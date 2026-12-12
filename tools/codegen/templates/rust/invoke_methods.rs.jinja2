@@ -987,7 +987,9 @@
 
     // W3C SCXML 6.4: Tick child state machines (propagate scheduler ticks).
     // The session is the engine's state or a compiled machine's run.
-    fn do_tick_children<H: sce_rust_runtime::helpers::invoke_processing::InvokingSession<Policy = Self>>(&mut self, engine: &mut H) {
+{# A session ticks a child only of an invoke it runs itself; with none, the
+   session it is handed is not read. #}
+    fn do_tick_children<H: sce_rust_runtime::helpers::invoke_processing::InvokingSession<Policy = Self>>(&mut self, {{ "engine" if (model.invokes | scxml or model.invokes | hybrid) else "_engine" }}: &mut H) {
 {% for invoke_info in model.invokes | scxml %}
 {{ child_tick(invoke_info, "child_" ~ invoke_info.field_suffix) }}
 {% endfor %}

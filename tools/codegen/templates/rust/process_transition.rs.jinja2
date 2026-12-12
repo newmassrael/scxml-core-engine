@@ -152,13 +152,10 @@
     // the event enables, in the order its state's transitions are written,
     // until one holds (docs/adr/0127). The transition is its number in the
     // tables, and every other transition has no guard.
-    {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
-    fn guard_holds(
-        &mut self,
-        transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
-    ) -> bool {
+{# A guard reads the event's data or the engine's state only where its
+   expression does, so each parameter is named by what the guards read
+   (`named_if_read`, rust/entry_exit_actions.rs.jinja2). #}
+{% set guard_dispatch %}
         match transition.0 {
 {% for state_id, state in model.states | dictsort %}
 {% for trans in state.transitions %}
@@ -172,7 +169,15 @@
 {% endfor %}
             _ => true,
         }
-    }
+{% endset %}
+    {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
+    fn guard_holds(
+        &mut self,
+        transition: ::sce_rust_runtime::TransitionId,
+        {{ "sce_event_data" | named_if_read(guard_dispatch) }}: Self::EventData<'_>,
+        {{ "engine" | named_if_read(guard_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>,
+    ) -> bool {
+{{ guard_dispatch }}    }
 
 {% endif %}
 {% if model.test_component %}
@@ -206,32 +211,14 @@
     }
 
 {% endif %}
-    // W3C SCXML 3.13: a transition's executable content, run by the engine
-    // between the microstep's exits and its entries. `transition` is a
-    // written transition's row, one whose row says it has content.
-    {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
-    fn execute_transition_content(
-        &mut self,
-        transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
-        engine: &mut sce_rust_runtime::EngineState<Self>,
-    ) {
-{% if model.needs_script_engine and (model.has_parallel_states or model.uses_in_predicate) %}
-        self.publish_in_predicate_states(engine);
 {% endif %}
-{% if model.has_transition_actions %}
-        match transition.0 {
-{% endif %}
-{% endif %}
+{% set transition_part %}
 {% if model.has_transition_actions %}
 {% for state_id, state in model.states | dictsort %}
 {% for trans in state.transitions %}
 {% if trans.actions %}
 {% if bodies %}
-    // {{ state_id }}, transition {{ trans.transition_index }}: its content, a
-    // function of its own (docs/adr/0175, D8).
-    #[cfg_attr(debug_assertions, inline(never))]
-    fn sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, engine: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(trans, "rust", "                ") }}
+{% set transition_body %}
 {% if trans.source_location %}
                 {{ sce_map.source_marker(trans.source_location, "rust", stmt_level=true, symbol_state=trans.symbol_state_path, symbol_artifact=trans.symbol_artifact) | trim }}
 {% endif %}
@@ -275,7 +262,12 @@
 {% endfor %}
 {% endwith %}
                 }
-    }
+{% endset %}
+    // {{ state_id }}, transition {{ trans.transition_index }}: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(&mut self, {{ "sce_event_data" | named_if_read(transition_body) }}: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, {{ "engine" | named_if_read(transition_body) }}: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(trans, "rust", "                ") }}
+{{ transition_body }}    }
 
 {% else %}
             // {{ state_id }}, transition {{ trans.transition_index }}
@@ -285,13 +277,31 @@
 {% endfor %}
 {% endfor %}
 {% endif %}
-{% if not bodies %}
+{% endset %}
+{% if bodies %}
+{{ transition_part }}
+{% else %}
+{% set transition_dispatch %}
+{% if model.needs_script_engine and (model.has_parallel_states or model.uses_in_predicate) %}
+        self.publish_in_predicate_states(engine);
+{% endif %}
 {% if model.has_transition_actions %}
-            _ => {}
+        match transition.0 {
+{{ transition_part }}            _ => {}
         }
 {% else %}
         // W3C SCXML 3.13: no transition in this document has content.
-        let _ = (transition, engine);
 {% endif %}
-    }
+{% endset %}
+    // W3C SCXML 3.13: a transition's executable content, run by the engine
+    // between the microstep's exits and its entries. `transition` is a
+    // written transition's row, one whose row says it has content.
+    {{ sce_map.source_marker(model.source_location, "rust", symbol_artifact=sce_artifact.machine) }}
+    fn execute_transition_content(
+        &mut self,
+        {{ "transition" | named_if_read(transition_dispatch) }}: ::sce_rust_runtime::TransitionId,
+        {{ "sce_event_data" | named_if_read(transition_dispatch) }}: Self::EventData<'_>,
+        {{ "engine" | named_if_read(transition_dispatch) }}: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+{{ transition_dispatch }}    }
 {% endif %}
