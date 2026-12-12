@@ -2766,7 +2766,9 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// features it is built with where it names them, the most events that come
 /// from outside where it names them, one line per event that may come with a
 /// line under it per value its data may be, and the values each `<data>` the
-/// deployment supplies or the host samples may hold. An exploration of a
+/// deployment supplies or the host samples may hold and the records each
+/// verified payload may read as. Each line that opens a block names the word
+/// a shape closes it with. An exploration of a
 /// deployment (docs/adr/0214, D7) says in their place each member with the
 /// exploration it is judged alone with, and the most events a wire holds,
 /// the most entries a journal holds (D5) and the most changes a causal
@@ -2822,24 +2824,33 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
         }
         out.nested(|out| {
             for event in &m.outside {
-                out.line(&format!("event {}", text(event)));
-                if let Some(data) = m.payloads.iter().find(|data| data.name == *event) {
-                    out.nested(|out| {
-                        for value in &data.values {
-                            out.line(&format!("value {}", text(value)));
-                        }
-                    });
-                }
+                out.line_of(vec![
+                    Part::Word(Word::Event),
+                    Part::Text(text(event).into_owned()),
+                ]);
+                let values = m
+                    .payloads
+                    .iter()
+                    .find(|data| data.name == *event)
+                    .map_or(&[] as &[String], |data| data.values.as_slice());
+                out.nested(|out| {
+                    for value in values {
+                        out.line(&format!("value {}", text(value)));
+                    }
+                });
             }
         });
         for (word, data) in m
             .deployed
             .iter()
-            .map(|data| ("deployed", data))
-            .chain(m.sampled.iter().map(|data| ("sampled", data)))
-            .chain(m.decoded.iter().map(|data| ("decoded", data)))
+            .map(|data| (Word::Deployed, data))
+            .chain(m.sampled.iter().map(|data| (Word::Sampled, data)))
+            .chain(m.decoded.iter().map(|data| (Word::Decoded, data)))
         {
-            out.line(&format!("{word} {}", text(&data.name)));
+            out.line_of(vec![
+                Part::Word(word),
+                Part::Text(text(&data.name).into_owned()),
+            ]);
             out.nested(|out| {
                 for value in &data.values {
                     out.line(&format!("value {}", text(value)));
@@ -5306,25 +5317,28 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
         // docs/adr/0199, D1: each admission set the document names, in its
         // order, every rule written out.
         for set in &m.admission_sets {
-            out.line(&format!(
-                "admission-set {} unknown-mandatory {} reserved {} unread-body {}",
-                word(&set.name),
-                if set.refuse_unknown_mandatory {
-                    "refuse"
-                } else {
-                    "read-past"
-                },
-                if set.refuse_reserved {
-                    "refuse"
-                } else {
-                    "read"
-                },
-                if set.refuse_unread_body {
-                    "refuse"
-                } else {
-                    "read-past"
-                },
-            ));
+            out.line_of(vec![
+                Part::Word(Word::AdmissionSet),
+                Part::Text(format!(
+                    "{} unknown-mandatory {} reserved {} unread-body {}",
+                    word(&set.name),
+                    if set.refuse_unknown_mandatory {
+                        "refuse"
+                    } else {
+                        "read-past"
+                    },
+                    if set.refuse_reserved {
+                        "refuse"
+                    } else {
+                        "read"
+                    },
+                    if set.refuse_unread_body {
+                        "refuse"
+                    } else {
+                        "read-past"
+                    },
+                )),
+            ]);
             // Each body the set reads by a codec of its own, under the set
             // (docs/adr/0199, amendment of 2026-12-10).
             out.nested(|out| {
@@ -6376,6 +6390,57 @@ mod block_heads_carry_their_words_tests {
         );
         assert!(
             lines.contains(&"    possible TURN-6 cond In('unlocked')"),
+            "{page}"
+        );
+    }
+
+    /// docs/adr/0115, D15: an event from outside, a value the deployment
+    /// supplies, an input the host samples and a payload's records each open
+    /// the block of what they may be under the word that names them. Turns red
+    /// if `render_exploration` opens one of these blocks with no word.
+    #[test]
+    fn an_explorations_events_and_data_open_their_blocks_by_word() {
+        let nodes = nodes_of(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="door_exploration">
+  <sce:machine src="door.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="knock">
+      <sce:value>1</sce:value>
+    </sce:event>
+    <sce:event name="leave"/>
+  </sce:outside>
+  <sce:deployed data="cfg">
+    <sce:value>2</sce:value>
+  </sce:deployed>
+  <sce:sampled data="reading">
+    <sce:value>3</sce:value>
+  </sce:sampled>
+  <sce:decoded schema="frame">
+    <sce:value>4</sce:value>
+  </sce:decoded>
+</scxml>"#,
+            "door_exploration",
+        );
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        assert_eq!(
+            page.lines().collect::<Vec<_>>(),
+            [
+                "exploration door_exploration of door.scxml",
+                "  outside most 2",
+                "    event knock",
+                "      value 1",
+                "    event leave",
+                "  deployed cfg",
+                "    value 2",
+                "  sampled reading",
+                "    value 3",
+                "  decoded frame",
+                "    value 4",
+            ],
             "{page}"
         );
     }

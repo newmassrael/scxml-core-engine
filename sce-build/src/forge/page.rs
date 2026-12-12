@@ -188,6 +188,10 @@ pub enum Word {
     TagField,
     TagFlag,
     PeekByte,
+    /// A codec's admission set (docs/adr/0199, D1). Each body it reads by a
+    /// codec of its own is nested under it, so its line names the word a
+    /// shape closes the block with.
+    AdmissionSet,
     Machine,
     EventSchema,
     Event,
@@ -344,6 +348,16 @@ pub enum Word {
     /// it (docs/adr/0115, D15), each opening the block of what it holds.
     Exploration,
     Outside,
+    /// What else an exploration lets the environment give the machine
+    /// (docs/adr/0115, D15): a value of a `<data>` the deployment supplies, of
+    /// an input the host samples, and a record a payload a host-run
+    /// `<invoke>` verifies may read as (docs/adr/0170, the amendment of
+    /// 2026-12-09, item 9). Each opens the block of the values it may be, so
+    /// its line names the word a shape closes it with; an event from outside
+    /// is a [`Word::Event`].
+    Deployed,
+    Sampled,
+    Decoded,
     /// A view's head, a table and who may read a row of it, the operators
     /// of its query that hold lines of their own, and a relation and the
     /// terms of its rewrite (docs/adr/0151, D1 and D5). Each opens a block,
@@ -536,6 +550,7 @@ impl Word {
         Word::TagField,
         Word::TagFlag,
         Word::PeekByte,
+        Word::AdmissionSet,
         Word::Machine,
         Word::EventSchema,
         Word::Event,
@@ -611,6 +626,9 @@ impl Word {
         Word::Prophecy,
         Word::Exploration,
         Word::Outside,
+        Word::Deployed,
+        Word::Sampled,
+        Word::Decoded,
         Word::View,
         Word::Table,
         Word::Visible,
@@ -796,6 +814,7 @@ fn en_word(w: Word) -> &'static str {
         Word::TagField => "tag-field",
         Word::TagFlag => "tag-flag",
         Word::PeekByte => "peek-byte",
+        Word::AdmissionSet => "admission-set",
         Word::Machine => "machine",
         Word::EventSchema => "event-schema",
         Word::Event => "event",
@@ -871,6 +890,9 @@ fn en_word(w: Word) -> &'static str {
         Word::Prophecy => "prophecy",
         Word::Exploration => "exploration",
         Word::Outside => "outside",
+        Word::Deployed => "deployed",
+        Word::Sampled => "sampled",
+        Word::Decoded => "decoded",
         Word::View => "view",
         Word::Table => "table",
         Word::Visible => "visible",
@@ -1457,6 +1479,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::TagField => "태그필드",
         Word::TagFlag => "태그플래그",
         Word::PeekByte => "미리보기바이트",
+        Word::AdmissionSet => "허용집합",
         Word::Machine => "상태기계",
         Word::EventSchema => "사건스키마",
         Word::Event => "사건이름",
@@ -1544,6 +1567,9 @@ fn ko_word(w: Word) -> &'static str {
         Word::Prophecy => "예언",
         Word::Exploration => "탐색",
         Word::Outside => "외부",
+        Word::Deployed => "배치값",
+        Word::Sampled => "표본값",
+        Word::Decoded => "해독값",
         Word::View => "뷰",
         Word::Table => "테이블",
         Word::Visible => "열람",
