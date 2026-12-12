@@ -623,7 +623,7 @@
             // the parent or a running child (docs/adr/0214, the amendment of
             // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                {% if dyn_target %}_rt{% else %}"{{ static_target | escape_kotlin }}"{% endif %},
+                {% if dyn_target %}_rt{% else %}"{{ action.target | escape_kotlin }}"{% endif %},
                 {% if dyn_event %}sendEvent{% else %}{{ machine_name }}Event.{{ action.event | to_event_ref }}{% endif %},
                 {% if dyn_event %}sendEventName{% else %}"{{ action.event | escape_kotlin }}"{% endif %},
                 sendData,
