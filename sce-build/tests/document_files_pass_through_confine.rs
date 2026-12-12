@@ -253,7 +253,8 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("unshown", 1),
             ("declared", 2),
             ("files_with", 2),
-            ("check", 1),
+            // The manifest every judgement of it reads first, with what it imports.
+            ("opened", 1),
             // The configuration of each run that holds, for the invariants it checks: what the
             // inductive and the Houdini entries of the manifest are held to.
             ("checked_by_holding_runs", 1),
@@ -333,8 +334,34 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     ("src/formal/schedules.rs", Why::Operator, &[("check", 2)]),
     // The documents the operator names on the command line (`formal obligations`), read whole
     // for the kind their root declares before they are parsed, and read first to find the
-    // explorations among them, under each of which an invariant's obligations are stated.
-    ("src/formal/obligations.rs", Why::Operator, &[("derive", 2)]),
+    // explorations among them, under each of which an invariant's obligations are stated, and
+    // the properties documents among them for the statements of two runs they declare.
+    (
+        "src/formal/obligations.rs",
+        Why::Operator,
+        &[("derive_written", 2), ("stated_noninterference", 1)],
+    ),
+    // What the obligation commands (`formal grandfather`, `judge`, `discharge`, `recompute`)
+    // are named on the command line: the obligation manifest the base's generator wrote
+    // (`--base-obligations`), the hand-written models, proofs and traces manifests, the
+    // grandfather list, the executors file and an executor's signing key. The operator's
+    // records of a judgement, not documents a document names.
+    ("src/formal/derived.rs", Why::Operator, &[("read", 1)]),
+    ("src/formal/discharges.rs", Why::Operator, &[("read", 1)]),
+    ("src/formal/grandfather.rs", Why::Operator, &[("read", 1)]),
+    (
+        "src/formal/attestation.rs",
+        Why::Operator,
+        &[("read_executors", 1)],
+    ),
+    (
+        "src/formal/discharger.rs",
+        Why::Operator,
+        &[("signing_key", 1)],
+    ),
+    // The record of an obligation's discharge, read back from the integrator's namespace of
+    // the store the executors write them to.
+    ("src/formal/attestation.rs", Why::Output, &[("find", 1)]),
     // The allowlist manifest the operator names (`formal allowlist`).
     ("src/formal/allowlist.rs", Why::Operator, &[("check", 1)]),
     // The work tree an allowlist is read in (docs/adr/0169, D14): the files git tracks there,
@@ -550,8 +577,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // the operator's record of a judgement, not a document a document names. It
             // is read inside the judge the arm hands to `judged`, and the nearest `fn`
             // above it is `read_alone`, the nested function a `--parse` run's report goes
-            // through, so the scan finds it there.
-            ("read_alone", 1),
+            // through, so the scan finds it there. So is the look of `formal grandfather
+            // --write` for the list it is named, which it writes afresh where none is there.
+            ("read_alone", 2),
             // The replay scenario a command is named: the operator's own
             // argument, as `cmd_scenarios` reads it. (The document a command is
             // named is read through `confine`, so a plan run can answer for a
