@@ -5001,7 +5001,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(extended, ["Effects", "Map", "Checked", "Values"]);
+        assert_eq!(
+            extended,
+            ["Effects", "Map", "Checked", "Values", "Iteration"]
+        );
         for module in extended {
             let (_, text) = semantics
                 .iter()
