@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -43,26 +44,22 @@ namespace SCE {
  * may legitimately differ, and one session's names must never answer for
  * another's.
  *
- * ## Growth does not rewrite what already lowered
+ * ## Growth is observable on purpose
  *
- * A scope only ever gains names, and it reaches the frontend's lowering at
- * exactly one place — `ecmascript::resolve`'s `read`, which asks whether a
- * name is declared and then either continues or refuses. So the scope decides
- * WHETHER text lowers and never WHAT it lowers to, and an expression that
- * lowered once lowers to the same Lua after every later declaration. That is
- * what lets `LuaEngine` key its per-session caches on the author's text alone;
- * it used to carry a scope generation beside them, and needed to while
- * `EcmaScriptToLuaTransformer` answered refusals WRONGLY rather than the
- * engine refusing.
+ * A scope only ever gains names, and most of what it gains decides only
+ * WHETHER text lowers. One kind of name also decides WHAT it lowers to: `Math`,
+ * `JSON`, `Object` and `Array` are writable globals of ECMA-262, and once the
+ * session declares one of them (a `<data id="Math">`, a `<script>`'s `var`),
+ * a reference to it is the session's variable rather than the language's
+ * object. `Math.round(2.5)` lowers to the library's rounding before and to a
+ * call of the variable's `round` after.
  *
- * ⚠ It is a premise, not a definition, so it is measured:
- * `sce-build/tests/scope_obligation.rs`'s
- * `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope` lowers every
- * expression in every tracked document against a ladder of growing scopes —
- * including two rungs that re-declare a name the scope already holds, which is
- * the growth an author's `<data id="Math">` produces and no run-time stage can
- * express. The day an emitter reads the scope, or a name can leave one, that
- * test fails and those caches need their generation back.
+ * So [`generation`] moves whenever a name is offered, and a caller that CACHES a
+ * lowering compares it: an entry lowered against an older scope is lowered
+ * again. `sce-build/tests/scope_obligation.rs`'s
+ * `a_lowering_changes_with_the_scope_only_where_a_language_object_is_redeclared`
+ * holds the frontend to that being the only way growth changes a lowering, and
+ * holds its own control to it still happening.
  *
  * ## Refusal is an answer
  *
@@ -116,8 +113,19 @@ public:
     /// variable an earlier `<script>` introduced.
     std::optional<std::string> lowerScript(const std::string &source) const;
 
+    /// How many times a name has been offered to this scope.
+    ///
+    /// A counter rather than a set comparison, and it counts OFFERS rather
+    /// than additions: re-declaring a name it already holds still moves it.
+    /// That over-counts, and over-counting costs one re-lowering while
+    /// under-counting would serve a stale answer.
+    uint64_t generation() const {
+        return generation_;
+    }
+
 private:
     SceLoweringScope *scope_ = nullptr;
+    uint64_t generation_ = 0;
 };
 
 }  // namespace SCE

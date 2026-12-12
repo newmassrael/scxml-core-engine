@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use sce_build::ecmascript::builtins::INSTALLED_GLOBALS;
+use sce_build::ecmascript::resolve::names_a_language_object;
 use sce_build::ecmascript::{DocumentScope, ScopeStage};
 use sce_build::ecmascript_acceptance::sites;
 use sce_build::model::SCXMLModel;
@@ -529,24 +530,29 @@ fn closed_control() -> SCXMLModel {
     control("", "", "", "Math.round(2.5) &gt; 0")
 }
 
-/// A lowering that SUCCEEDED is not changed by the scope growing.
+/// A lowering that SUCCEEDED changes as the scope grows only where a name
+/// the language's object held becomes the document's.
 ///
-/// This is the premise `LuaEngine`'s two per-session caches rest on.
-/// They are keyed on the AUTHOR'S text and hold only lowerings that
-/// succeeded — a refusal returns before either map is written — so
-/// serving a cached entry after the session declared something more is
-/// correct exactly while this holds. `sce/src/scripting/LuaEngine.cpp`
-/// cites this test by name where it says so.
+/// `Math`, `JSON`, `Object` and `Array` are writable globals of ECMA-262,
+/// and a document variable of one of those names is that global
+/// (`ecmascript::resolve`). So a reference the installed scope proves is the
+/// language's object is written in the object's vocabulary
+/// (`Math.round(x)` as `_scxml_round(x)`), and the same text, once the
+/// document declares the name, is an ordinary read of whatever it holds.
+/// That is the one way growth may change WHAT a success lowers to, and this
+/// test holds the frontend to it: a stage that only adds fresh names changes
+/// no lowering, a rung that re-declares changes one only where the source
+/// names an object of the language, and no growth turns a success into a
+/// refusal.
 ///
-/// It holds today for one reason, and the reason is narrow enough to be
-/// worth watching: [`DocumentScope`] reaches lowering at exactly one
-/// place — `ecmascript::resolve`'s `read`, which asks `declares` and
-/// either continues or refuses — and the set it asks only ever grows. So
-/// the scope decides WHETHER text lowers and never WHAT it lowers to.
-/// The day an emitter reads the scope, or a name can leave it, this test
-/// fails and those caches need their scope guard back. That is what its
-/// failure message says, because the next reader will meet it there and
-/// not here.
+/// The change is real, so `LuaEngine`'s two per-session caches, keyed on
+/// the AUTHOR'S text, carry the scope generation they were lowered against
+/// and a hit against an older one is a miss
+/// (`ScriptLanguageSeam.ALoweringCachedBeforeALanguageObjectWasReplacedIsNotReused`
+/// and its chunk sibling observe it). The control below is the witness that
+/// the change still exists: if it stops moving, the generation guards
+/// nothing this test can see, and the reason for it has to be found again
+/// before it is removed.
 ///
 /// ⚠ A vacuous pass is the failure mode to design against: if nothing
 /// lowered at a small scope, every comparison would be skipped and the
@@ -556,13 +562,14 @@ fn closed_control() -> SCXMLModel {
 /// floor on how many of them cross a step that re-declares an installed
 /// global.
 #[test]
-fn a_lowering_that_succeeded_is_unchanged_by_a_larger_scope() {
+fn a_lowering_changes_with_the_scope_only_where_a_language_object_is_redeclared() {
     let mut compared = 0usize;
     let mut across_redeclaration = 0usize;
+    let mut replaced: Vec<String> = Vec::new();
     let mut disagreements: Vec<String> = Vec::new();
 
     let control_model = closed_control();
-    let mut documents: Vec<(String, SCXMLModel)> = vec![("<control>".to_string(), control_model)];
+    let mut documents: Vec<(String, SCXMLModel)> = vec![(CONTROL.to_string(), control_model)];
     for path in corpus() {
         let Some(model) = parse(&path) else { continue };
         documents.push((
@@ -582,7 +589,8 @@ fn a_lowering_that_succeeded_is_unchanged_by_a_larger_scope() {
         let ladder = ladder(model);
         for site in &sites {
             // The first scope on the ladder that lowers this site pins
-            // the answer every later one has to repeat.
+            // the answer every later one has to repeat, but for the one
+            // change a re-declared object of the language explains.
             let mut pinned: Option<(&'static str, String)> = None;
             for rung in &ladder {
                 let Rung {
@@ -603,6 +611,9 @@ fn a_lowering_that_succeeded_is_unchanged_by_a_larger_scope() {
                 }
                 match here {
                     Ok(lua) if lua == *first => {}
+                    Ok(_) if *redeclares && names_a_language_object_in(&site.source) => {
+                        replaced.push(format!("{name}: {} {:?} at {label}", site.site, site.source));
+                    }
                     Ok(lua) => disagreements.push(format!(
                         "{name}: {} {:?}\n      at {first_label}: {first}\n      at {label}: {lua}",
                         site.site, site.source
@@ -618,15 +629,22 @@ fn a_lowering_that_succeeded_is_unchanged_by_a_larger_scope() {
 
     assert!(
         disagreements.is_empty(),
-        "{} lowering(s) changed when the scope grew, so a lowering cached \
-         against an earlier scope is no longer the answer. `LuaEngine`'s \
-         `exprExecCache` and `scriptExecCache` are keyed on the author's text \
-         and drop their scope guard on the strength of this test: restore \
-         `scopeGeneration` on both maps, and restore the three cases \
-         `sce-build/tests/mutations/a_session_scope_is_what_the_frontend_\
-         answers_with.cases` retired, before this is made green again.\n  {}",
+        "{} lowering(s) changed when the scope grew in a way no re-declared object of \
+         the language explains: a stage that only adds names changed what a success \
+         lowers to, or a larger scope refused what a smaller one lowered. `LuaEngine`'s \
+         caches re-lower against a newer scope, so they stay right, but a session that \
+         declares more names must never lose an answer it had, and a fresh name must \
+         never change one.\n  {}",
         disagreements.len(),
         disagreements.join("\n  ")
+    );
+    assert!(
+        replaced.iter().any(|entry| entry.starts_with(CONTROL)),
+        "the control's `Math.round` lowered the same once `Math` was the document's \
+         own name. Either the frontend stopped reading a re-declared object of the \
+         language as the document's variable, or this test stopped seeing it; \
+         `LuaEngine` keys its caches on the scope generation for this change, so \
+         find which before either is touched.\n  replaced: {replaced:?}"
     );
 
     // 6362 comparisons when this bound was set, of which 2222 cross a
@@ -646,5 +664,20 @@ fn a_lowering_that_succeeded_is_unchanged_by_a_larger_scope() {
          measures only the half a run produces"
     );
 
-    println!("ScopeGrowth: compared={compared} across_redeclaration={across_redeclaration}");
+    println!(
+        "ScopeGrowth: compared={compared} across_redeclaration={across_redeclaration} \
+         replaced={}",
+        replaced.len()
+    );
+}
+
+/// The name the control document is filed under.
+const CONTROL: &str = "<control>";
+
+/// Whether `source` names an object of the language a document may
+/// re-declare, word by word.
+fn names_a_language_object_in(source: &str) -> bool {
+    source
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .any(names_a_language_object)
 }

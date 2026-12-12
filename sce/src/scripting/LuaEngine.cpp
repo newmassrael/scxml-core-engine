@@ -841,14 +841,16 @@ ScriptResult LuaEngine::executeScriptInternal(const std::string &sessionId, cons
     // skip transformer and chunk cache lookup entirely. A cached entry from the
     // other language is a miss: the same text lowers differently.
     //
-    // The scope this chunk was lowered against is not part of the key. Only a
-    // successful lowering reaches this map, and a success does not change as
-    // the scope grows — `sce-build/tests/scope_obligation.rs`'s
-    // `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope` is what holds
-    // the frontend to that.
+    // An entry lowered against an OLDER scope is a miss for the same reason one
+    // step out: a chunk that reads `Math` lowers to the language's object until
+    // the session declares a `Math` of its own, and to a read of that variable
+    // after (`sce-build/tests/scope_obligation.rs`'s
+    // `a_lowering_changes_with_the_scope_only_where_a_language_object_is_redeclared`).
+    const uint64_t scopeGeneration = it->second->loweringScope.generation();
     auto &scriptExec = it->second->scriptExecCache;
     auto sit = scriptExec.find(script.text());
-    if (sit != scriptExec.end() && sit->second.language == script.language()) {
+    if (sit != scriptExec.end() && sit->second.language == script.language() &&
+        sit->second.scopeGeneration == scopeGeneration) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, sit->second.chunkRef);
         int status = lua_pcall(L, 0, LUA_MULTRET, 0);
         return luaResultToScriptResult(L, status);
@@ -871,7 +873,7 @@ ScriptResult LuaEngine::executeScriptInternal(const std::string &sessionId, cons
     }
 
     // Cache for fast path on subsequent calls
-    scriptExec[script.text()] = {it->second->chunkCache.at(luaScript).ref, script.language()};
+    scriptExec[script.text()] = {it->second->chunkCache.at(luaScript).ref, script.language(), scopeGeneration};
 
     int status = lua_pcall(L, 0, LUA_MULTRET, 0);
 
@@ -929,19 +931,17 @@ ScriptResult LuaEngine::evaluateExpressionInternal(const std::string &sessionId,
     // differently, and reusing the wrong chunk would be an off-by-one nobody
     // gets a diagnostic for.
     //
-    // The scope the entry was lowered against is NOT part of the key, and the
-    // reason is narrow enough to be worth naming: the scope decides WHETHER
-    // this text lowers, never WHAT it lowers to, so an entry made before a
-    // `<data id>` or a `<script>` declared something is still the right chunk
-    // afterwards — and only a lowering that SUCCEEDED is here, because a
-    // refusal returns above without writing. `sce-build/tests/
-    // scope_obligation.rs`'s
-    // `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope` holds the
-    // frontend to it; if that test fails, put a scope generation back on both
-    // caches' keys.
+    // An entry lowered against an OLDER scope is a miss for the same reason
+    // one step out: `Math.PI` lowers to the language's constant while the
+    // session declares no `Math` and to a read of the session's variable once
+    // a `<data id>` or a `<script>` declares one, so the frontend's answer
+    // depends on which names it was told about. Only a lowering that SUCCEEDED
+    // is here, because a refusal returns below without writing.
+    const uint64_t scopeGeneration = it->second->loweringScope.generation();
     auto &execCache = it->second->exprExecCache;
     auto execIt = execCache.find(expression.text());
-    if (execIt != execCache.end() && execIt->second.language == expression.language()) {
+    if (execIt != execCache.end() && execIt->second.language == expression.language() &&
+        execIt->second.scopeGeneration == scopeGeneration) {
         auto &info = execIt->second;
         lua_rawgeti(L, LUA_REGISTRYINDEX, info.chunkRef);
         int status = lua_pcall(L, 0, LUA_MULTRET, 0);
@@ -990,7 +990,7 @@ ScriptResult LuaEngine::evaluateExpressionInternal(const std::string &sessionId,
         int status = lua_pcall(L, 0, LUA_MULTRET, 0);
         if (status == LUA_OK) {
             // Cache for fast path on subsequent calls
-            execCache[expression.text()] = {cache.at(wrapped).ref, true, expression.language()};
+            execCache[expression.text()] = {cache.at(wrapped).ref, true, expression.language(), scopeGeneration};
             return luaResultToScriptResult(L, status);
         }
         std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Unknown Lua error";
@@ -1022,7 +1022,7 @@ ScriptResult LuaEngine::evaluateExpressionInternal(const std::string &sessionId,
             int status = lua_pcall(L, 0, LUA_MULTRET, 0);
             if (status == LUA_OK) {
                 // Cache for fast path on subsequent calls
-                execCache[expression.text()] = {cache.at(luaExpr).ref, false, expression.language()};
+                execCache[expression.text()] = {cache.at(luaExpr).ref, false, expression.language(), scopeGeneration};
                 return ScriptResult::createSuccess(ScriptUndefined{});
             }
             lua_pop(L, 1);

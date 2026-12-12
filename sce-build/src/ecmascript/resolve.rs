@@ -100,8 +100,9 @@ impl LanguageObjects {
 }
 
 /// Whether `name` names an object of the language a reference may be proved
-/// to be.
-fn names_a_language_object(name: &str) -> bool {
+/// to be, and so a name whose re-declaration changes what a reference to it
+/// lowers to.
+pub fn names_a_language_object(name: &str) -> bool {
     builtins::Namespace::from_ident(name).is_some() || name == "Array"
 }
 

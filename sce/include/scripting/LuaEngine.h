@@ -8,6 +8,7 @@
 #include "LoweringScope.h"
 #include <atomic>
 #include <climits>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -209,22 +210,17 @@ private:
             bool returnsValue;  // true: "return expr" form; false: assignment (ScriptUndefined)
             ScriptLanguage language = ScriptLanguage::ECMAScript;
 
-            // The scope this text was lowered against is NOT part of the key,
-            // and that is a premise held by a test rather than an assumption.
-            // Only a lowering that SUCCEEDED is cached — a refusal returns
-            // before this map is written — and the frontend answers a success
-            // the same way however many names are declared afterwards, because
-            // the scope reaches lowering at one place (`ecmascript::resolve`'s
-            // `read`) which either continues or refuses. So a session that
-            // declared something since still gets the right chunk from here.
-            // `sce-build/tests/scope_obligation.rs`'s
-            // `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope` is
-            // what holds the frontend to that; if it fails, this map and
-            // `ScriptExecInfo` need a scope generation on their keys again.
-            // While `EcmaScriptToLuaTransformer` stood they did carry one:
-            // a refusal was answered WRONGLY rather than refused, so a first
-            // evaluation could cache a wrong answer that a later declaration
-            // had to displace.
+            // The scope this text was lowered against. A hit on an older one
+            // is a MISS, because the lowering depended on it: `Math.PI` is
+            // the language's constant while the session declares no `Math`
+            // and a read of the session's variable once it does, so whichever
+            // evaluation came first would otherwise pin its answer for the
+            // life of the session. `ScriptExecInfo` carries the same field
+            // for the same reason. `sce-build/tests/scope_obligation.rs`'s
+            // `a_lowering_changes_with_the_scope_only_where_a_language_object_is_redeclared`
+            // holds the frontend to that being the one way growth changes a
+            // lowering.
+            uint64_t scopeGeneration = 0;
         };
 
         std::unordered_map<std::string, ExprExecInfo> exprExecCache;
@@ -236,11 +232,11 @@ private:
             int chunkRef;
             ScriptLanguage language = ScriptLanguage::ECMAScript;
 
-            // Keyed without the scope, for the reason `ExprExecInfo` spells
-            // out. A chunk asks the scope about less than an expression does —
-            // it hoists its own `var` bindings, so only the names it READS are
-            // in question — which makes this the easier half of the same
-            // premise, not a separate one.
+            // As `ExprExecInfo::scopeGeneration`. A chunk hoists its own `var`
+            // bindings, so its lowering asks the scope only about the names it
+            // READS, and that is enough: `r = Math.PI;` reads the language's
+            // constant until the session declares a `Math` of its own.
+            uint64_t scopeGeneration = 0;
         };
 
         std::unordered_map<std::string, ScriptExecInfo> scriptExecCache;

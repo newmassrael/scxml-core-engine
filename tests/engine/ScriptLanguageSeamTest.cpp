@@ -42,6 +42,7 @@
 #include "scripting/ScriptSource.h"
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <memory>
 #include <string>
 #include <variant>
 
@@ -207,13 +208,10 @@ TEST(ScriptLanguageSeam, ADataItemDeclarationIsWhatLetsTheFrontendAnswer) {
  * cache that remembered the refusal would answer the second question with the
  * first one's answer, and no later declaration could ever reach it.
  *
- * ⚠ What this case observes is the REFUSAL not being remembered, not a
- * lowering being redone. A lowering that succeeded is unchanged by the scope
- * growing — the scope decides whether text lowers, never what it lowers to —
- * which is why these caches carry no scope generation and why the premise is
- * measured where it can be, over the whole corpus, by
- * `sce-build/tests/scope_obligation.rs`'s
- * `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope`.
+ * ⚠ What this case observes is the REFUSAL not being remembered. A lowering
+ * that SUCCEEDED and is then lowered differently is the other half, and
+ * `ALoweringCachedBeforeALanguageObjectWasReplacedIsNotReused` below is its
+ * case.
  *
  * The first evaluation is the control as well as the setup. If it already
  * answered 0, the scope was never the selector and the assertion below would
@@ -272,14 +270,10 @@ TEST(ScriptLanguageSeam, AnExpressionRefusedAgainstAnOlderScopeIsAskedAgain) {
  * refusing, and a scope that never hears about `b` never lets it succeed at
  * all.
  *
- * ⚠⚠ A two-way form would need a name the frontend lowers DIFFERENTLY rather
- * than not at all, and on 2026-08-31 that was looked for and NOT FOUND. An
- * author `<data id>` shadowing an installed global was the candidate — it is
- * the only shape a scope that holds one flat set of names can express — and
- * `sce-build/tests/scope_obligation.rs` now measures 2222 comparisons across
- * exactly that step with no lowering changed by it. The scope decides WHETHER
- * text lowers and never WHAT it lowers to, so both engine caches were keyed on
- * the author's text alone and their scope generation removed.
+ * The two-way form needs a name the frontend lowers DIFFERENTLY rather than
+ * not at all, and an author's `<data id>` of an object of the language is
+ * that name: `AChunkCachedBeforeALanguageObjectWasReplacedIsNotReused` below
+ * is its case.
  */
 TEST(ScriptLanguageSeam, AChunkRefusedAgainstAnOlderScopeIsAskedAgain) {
     auto &engine = SCE::LuaEngine::instance();
@@ -306,6 +300,90 @@ TEST(ScriptLanguageSeam, AChunkRefusedAgainstAnOlderScopeIsAskedAgain) {
     ASSERT_TRUE(after.isSuccess()) << after.getErrorMessage();
     EXPECT_EQ(asWholeNumber(after.getInternalValue()), 0)
         << "ECMA-262 13.13.1 yields the LEFT operand when it is falsy, so `r` is 0";
+
+    engine.destroySession(sessionId);
+}
+
+/**
+ * @brief A lowering cached before a language object was replaced is not reused.
+ *
+ * `Math` is a writable global of ECMA-262, and a document variable of that
+ * name is that global. So the frontend writes `Math.PI` as the language's
+ * constant while the session declares no `Math`, and as a read of the
+ * session's variable once a `<data id="Math">` has declared one: the same text,
+ * lowered two ways by the scope. The per-session expression cache is keyed on
+ * the AUTHOR'S text, so a cache that ignored the scope would pin the first
+ * answer for the life of the session and the declaration could never reach it.
+ *
+ * The first evaluation is the control. If it did not answer true, the
+ * language's constant was never read and the assertion below could not tell a
+ * re-lowering from a cache hit.
+ */
+TEST(ScriptLanguageSeam, ALoweringCachedBeforeALanguageObjectWasReplacedIsNotReused) {
+    auto &engine = SCE::LuaEngine::instance();
+    const std::string sessionId = "seam_expression_cache_follows_the_scope";
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+
+    const SCE::ScriptSource readsPi = SCE::ScriptSource::ecmascript("Math.PI > 3");
+    auto before = engine.evaluateExpression(sessionId, readsPi).get();
+    ASSERT_TRUE(before.isSuccess()) << before.getErrorMessage();
+    ASSERT_TRUE(std::holds_alternative<bool>(before.getInternalValue()) && std::get<bool>(before.getInternalValue()))
+        << "`Math.PI > 3` is the control: with no `Math` of the session's it reads the language's constant, "
+           "which is more than 3";
+
+    auto replaced = std::make_shared<ScriptObject>();
+    replaced->properties["PI"] = ScriptValue{static_cast<int64_t>(0)};
+    ASSERT_TRUE(engine.setVariable(sessionId, "Math", ScriptValue{replaced}).get().isSuccess());
+
+    auto after = engine.evaluateExpression(sessionId, readsPi).get();
+    ASSERT_TRUE(after.isSuccess()) << after.getErrorMessage();
+    ASSERT_TRUE(std::holds_alternative<bool>(after.getInternalValue()))
+        << "`Math.PI > 3` answered something that is not a boolean";
+    EXPECT_FALSE(std::get<bool>(after.getInternalValue()))
+        << "the session's `Math` holds PI = 0, and a document variable of that name is the global "
+           "`Math`, so `Math.PI > 3` is false. True means the chunk lowered before the declaration "
+           "was reused: the cache's key does not carry the scope the text was lowered against.";
+
+    engine.destroySession(sessionId);
+}
+
+/**
+ * @brief The same, one grammar up: a `<script>` chunk cached before a
+ * language object was replaced is not reused.
+ *
+ * A chunk hoists its own `var` bindings, so what the scope decides in it is
+ * the names it only READS: `r` is the chunk's own, and `Math` is the
+ * language's until the session declares one. `scriptExecCache` is keyed on
+ * the author's TEXT as the expression cache is, and has the same guard for
+ * the same reason.
+ */
+TEST(ScriptLanguageSeam, AChunkCachedBeforeALanguageObjectWasReplacedIsNotReused) {
+    auto &engine = SCE::LuaEngine::instance();
+    const std::string sessionId = "seam_script_cache_follows_a_replaced_object";
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+
+    const SCE::ScriptSource chunk = SCE::ScriptSource::ecmascript("var r = Math.PI > 3;");
+    auto first = engine.executeScript(sessionId, chunk).get();
+    ASSERT_TRUE(first.isSuccess()) << first.getErrorMessage();
+    auto before = engine.evaluateExpression(sessionId, SCE::ScriptSource::ecmascript("r")).get();
+    ASSERT_TRUE(before.isSuccess()) << before.getErrorMessage();
+    ASSERT_TRUE(std::holds_alternative<bool>(before.getInternalValue()) && std::get<bool>(before.getInternalValue()))
+        << "the first run is the control: with no `Math` of the session's, `r` reads the language's "
+           "constant and is true";
+
+    auto replaced = std::make_shared<ScriptObject>();
+    replaced->properties["PI"] = ScriptValue{static_cast<int64_t>(0)};
+    ASSERT_TRUE(engine.setVariable(sessionId, "Math", ScriptValue{replaced}).get().isSuccess());
+
+    auto second = engine.executeScript(sessionId, chunk).get();
+    ASSERT_TRUE(second.isSuccess()) << second.getErrorMessage();
+    auto after = engine.evaluateExpression(sessionId, SCE::ScriptSource::ecmascript("r")).get();
+    ASSERT_TRUE(after.isSuccess()) << after.getErrorMessage();
+    ASSERT_TRUE(std::holds_alternative<bool>(after.getInternalValue())) << "`r` is not a boolean";
+    EXPECT_FALSE(std::get<bool>(after.getInternalValue()))
+        << "the session's `Math` holds PI = 0, so the same chunk run again sets `r` to false. True "
+           "means the chunk lowered before the declaration was reused under a key that does not carry "
+           "the scope it was lowered against.";
 
     engine.destroySession(sessionId);
 }

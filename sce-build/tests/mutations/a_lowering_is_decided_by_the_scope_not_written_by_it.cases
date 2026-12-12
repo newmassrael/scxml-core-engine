@@ -5,28 +5,23 @@
 # a_lowering_is_decided_by_the_scope_not_written_by_it.cases`.
 #
 # `LuaEngine`'s two per-session caches are keyed on the AUTHOR'S text and hold
-# only lowerings that SUCCEEDED — a refusal returns before either map is
-# written. They therefore serve a cached entry to a session that has declared
-# more names since, and that is correct exactly while a successful lowering is
-# unchanged by the scope growing. Until 2026-08-29 it was not: the frontend
-# refused what its scope did not name and `EcmaScriptToLuaTransformer` answered
-# it wrongly, so a first evaluation could succeed with the WRONG answer and a
-# later declaration had to be able to displace it. That is what the caches'
-# `scopeGeneration` field was for. With the rewriter retired a refusal is the
-# engine's answer and nothing wrong reaches a cache, so the field guarded
-# nothing a test could observe — three cases in
-# `a_session_scope_is_what_the_frontend_answers_with.cases` SURVIVED twice for
-# that reason, on 2026-08-29 and again on 2026-08-31.
+# only lowerings that SUCCEEDED: a refusal returns before either map is
+# written. From 2026-08-31 to 2026-12-09 a successful lowering was unchanged by
+# the scope growing, the scope decided only WHETHER text lowers, and the
+# caches carried no scope generation (`a_session_scope_is_what_the_frontend_`
+# `answers_with.cases` records why). Since 2026-12-09 one kind of growth does
+# change what a success lowers to: a document that declares `Math`, `JSON`,
+# `Object` or `Array` makes a reference to that name its own variable rather
+# than the language's object, so the caches carry the generation again.
 #
-# So the guard was removed and this premise put in its place, where it can be
+# What stays a premise is that this is the ONLY such change, and it is
 # measured: `scope_obligation.rs`'s
-# `a_lowering_that_succeeded_is_unchanged_by_a_larger_scope` lowers every
-# expression in every tracked document against a ladder of growing scopes and
-# requires the first success to be repeated verbatim by every larger one. It
-# holds for a narrow reason — `DocumentScope` reaches lowering at exactly one
-# place, `ecmascript::resolve`'s `read`, which asks `declares` and either
-# continues or refuses — and the day that stops being true the caches need
-# their guard back.
+# `a_lowering_changes_with_the_scope_only_where_a_language_object_is_redeclared`
+# lowers every expression in every tracked document against a ladder of
+# growing scopes and requires the first success to be repeated verbatim by
+# every larger one, but for a source that names an object of the language at
+# a rung that re-declares it. Its control requires that change still to
+# happen, so a frontend that stopped making it is named rather than passed.
 #
 # ⚠ A premise is worth only as much as its instrument, and this instrument's
 # failure mode is a VACUOUS pass: a ladder whose rungs are never compared
