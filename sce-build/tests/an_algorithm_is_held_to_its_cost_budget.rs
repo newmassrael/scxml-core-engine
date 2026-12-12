@@ -166,7 +166,7 @@ fn a_loop_costs_its_max_iter_passes_and_one_test_more() {
     // 1 + 11 tests of `s < 10` (3) + 10 passes of `s = s + 1` (4).
     let (term, _) = term_of(
         "",
-        r#"    <sce:while cond="s < 10" max-iter="10">
+        r#"    <sce:while cond="s &lt; 10" max-iter="10">
       <sce:assign target="s" expr="s + 1"/>
     </sce:while>"#,
     );
@@ -240,17 +240,16 @@ fn a_loop_that_starts_past_its_outer_counter_costs_the_pairs() {
 #[test]
 fn a_loop_whose_bound_moves_or_whose_counter_may_stand_is_held_to_its_max_iter() {
     // A body that may fail: an append past the list's 16 elements fails the
-    // call.
+    // call. A body that appends to a list returns it (SCE_FORGE.md 4.12).
     let appending = |before: &str, inside: &str| {
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe" version="1.0">
   <sce:signature>
-    <sce:return type="uint16" may-fail="true"/>
+    <sce:return type="list&lt;uint8&gt;[16]" may-fail="true"/>
   </sce:signature>
   <sce:body>
-    <sce:var name="s" type="uint16" init="0"/>
     <sce:var name="out" type="list&lt;uint8&gt;[16]"/>
     <sce:var name="i" type="uint32" init="0"/>
 {before}
@@ -258,19 +257,20 @@ fn a_loop_whose_bound_moves_or_whose_counter_may_stand_is_held_to_its_max_iter()
 {inside}
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>
-    <sce:return expr="s"/>
+    <sce:return expr="out"/>
   </sce:body>
 </scxml>
 "#
         )
     };
     let append = r#"      <sce:append target="out" expr="1"/>"#;
-    // The frame (4), `out` (1), `i = 0` (2) and the loop's own 5: 12. The
-    // append is its contract over one element (2) and its expression (1).
+    // `out` (1), `i = 0` (2), the return of `out` (2) and the loop's own 5:
+    // 10. The append is its contract over one element (2) and its expression
+    // (1).
     let moving = cost_of(&appending("", append));
-    assert_eq!(moving.term.to_string(), (12 + 40 * (4 + 3 + 4)).to_string());
+    assert_eq!(moving.term.to_string(), (10 + 40 * (4 + 3 + 4)).to_string());
     let fixed = cost_of(&appending(append, ""));
-    assert_eq!(fixed.term.to_string(), (12 + 3 + 16 * (4 + 4)).to_string());
+    assert_eq!(fixed.term.to_string(), (10 + 3 + 16 * (4 + 4)).to_string());
 
     let raised = |raise: &str| {
         format!(
@@ -314,13 +314,15 @@ fn a_call_costs_the_callees_term_read_at_its_argument() {
 
 /// An algorithm `probe` that is lent `ranked`, a map of the type `map_type`,
 /// to write, and the id and the amount it does `body` with; it imports the
-/// comparison `id_after` as `After`, which an ordered type names.
+/// comparison `id_after` as `After`, which an ordered type names, and the
+/// standard enum a put names its outcome by as `PutOutcome`.
 fn keyed(map_type: &str, body: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe" version="1.0">
   <sce:import kind="algorithm" src="id_after.scxml" as="After"/>
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
   <sce:signature>
     <sce:param name="ranked" type="{map_type}" inout="true"/>
     <sce:param name="id" type="uint32"/>
@@ -374,8 +376,13 @@ fn a_put_into_an_ordered_map_costs_its_moves_and_its_comparisons() {
             .expect("a comparison of two ids has a constant cost");
     let calls = u128::from(placing_comparisons(64));
     assert_eq!(calls, 7);
+    // An algorithm that does not declare may-fail names the outcome of a put
+    // (docs/adr/0108, D6), which costs the same over either map.
     assert_eq!(
-        ordered_over_put_order(r#"    <sce:put target="ranked" key="id" expr="amount"/>"#),
+        ordered_over_put_order(
+            r#"    <sce:var name="stored" type="enum:PutOutcome" init="PutOutcome.inserted"/>
+    <sce:put target="ranked" key="id" expr="amount" outcome="stored"/>"#
+        ),
         moves + calls * (1 + comparison),
         "a put: the move of the order and seven calls of the comparison"
     );
