@@ -300,6 +300,10 @@ static inline void {{ snake_name }}_refuse({{ snake_name }}_refused_fn refused, 
  * no event, a value a row's codec refuses raises no event of that row, and a
 {% if events.blocks %}
  * frame no row holds for raises none: each is handed to `refused`.
+{% if not events.deliver_refuses %}
+ * A whole frame of this link can be none of these, so the path takes no
+ * `refused`.
+{% endif %}
  *
  * The path stops at an event `inject` answers false for
  * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2). `*done`
@@ -309,14 +313,18 @@ static inline void {{ snake_name }}_refuse({{ snake_name }}_refused_fn refused, 
  * and nothing of the frame is handed on twice. Returns whether the frame was
  * delivered to its end, and adds the events injected to `*injected`. */
 static inline bool {{ snake_name }}_deliver(const uint8_t *data, size_t len,
-    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx, size_t *done,
+    {{ snake_name }}_inject_fn inject, {% if events.deliver_refuses %}{{ snake_name }}_refused_fn refused, {% endif %}void *ctx, size_t *done,
     size_t *injected) {
     size_t at = 0u;
 {% else %}
- * frame no row holds for raises none: each is handed to `refused`. Returns
- * how many events were injected. */
+ * frame no row holds for raises none: each is handed to `refused`.
+{% if not events.deliver_refuses %}
+ * A whole frame of this link can be none of these, so the path takes no
+ * `refused`.
+{% endif %}
+ * Returns how many events were injected. */
 static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
-    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    {{ snake_name }}_inject_fn inject, {% if events.deliver_refuses %}{{ snake_name }}_refused_fn refused, {% endif %}void *ctx) {
     size_t injected = 0;
 {% endif %}
 {% if not events.every_frame_holds %}
@@ -537,13 +545,13 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
     if (read->kind == SCE_LINK_READ_FRAME) {
 {% if events.blocks %}
         reading->done = 0u;
-        if (!{{ snake_name }}_deliver(read->bytes, read->len, reading->inject, reading->refused, reading->ctx,
+        if (!{{ snake_name }}_deliver(read->bytes, read->len, reading->inject, {% if events.deliver_refuses %}reading->refused, {% endif %}reading->ctx,
                 &reading->done, &reading->injected)) {
             reading->blocked = true;
             reading->frame_len = read->len;
         }
 {% else %}
-        reading->injected += {{ snake_name }}_deliver(read->bytes, read->len, reading->inject, reading->refused, reading->ctx);
+        reading->injected += {{ snake_name }}_deliver(read->bytes, read->len, reading->inject, {% if events.deliver_refuses %}reading->refused, {% endif %}reading->ctx);
 {% endif %}
         return;
     }
@@ -654,7 +662,7 @@ static inline size_t {{ prefix }}_pump(
         /* The frame the slot still holds, from the event that stopped the
          * last pump; then the rest of the piece it came in, which the
          * driver holds until it is asked for the next. */
-        if (!{{ snake_name }}_deliver(slot, self->held.frame_len, inject, refused, ctx, &self->held.done,
+        if (!{{ snake_name }}_deliver(slot, self->held.frame_len, inject, {% if events.deliver_refuses %}refused, {% endif %}ctx, &self->held.done,
                 &reading.injected)) {
             return reading.injected;
         }
@@ -756,7 +764,7 @@ static inline size_t {{ prefix }}_pump(
          * consumer did not take. The driver holds its bytes until it is
          * asked for the next frame, so it is asked for nothing, its tick
          * among it, until this one is delivered to its end. */
-        if (!{{ snake_name }}_deliver(self->held.frame.data, self->held.frame.len, inject, refused, ctx,
+        if (!{{ snake_name }}_deliver(self->held.frame.data, self->held.frame.len, inject, {% if events.deliver_refuses %}refused, {% endif %}ctx,
                 &self->held.done, &injected)) {
             return injected;
         }
@@ -765,7 +773,7 @@ static inline size_t {{ prefix }}_pump(
     self->driver.ops->poll(self->driver.self, deadline_us);
     while (self->driver.ops->rx(self->driver.self, &frame)) {
         self->held.done = 0u;
-        if (!{{ snake_name }}_deliver(frame.data, frame.len, inject, refused, ctx, &self->held.done, &injected)) {
+        if (!{{ snake_name }}_deliver(frame.data, frame.len, inject, {% if events.deliver_refuses %}refused, {% endif %}ctx, &self->held.done, &injected)) {
             self->held.frame = frame;
             self->held.blocked = true;
             break;
@@ -788,7 +796,7 @@ static inline size_t {{ prefix }}_pump(
     sce_forge_link_rx_frame_t frame;
     self->driver.ops->poll(self->driver.self, deadline_us);
     while (self->driver.ops->rx(self->driver.self, &frame)) {
-        injected += {{ snake_name }}_deliver(frame.data, frame.len, inject, refused, ctx);
+        injected += {{ snake_name }}_deliver(frame.data, frame.len, inject, {% if events.deliver_refuses %}refused, {% endif %}ctx);
     }
     return injected;
 }

@@ -980,3 +980,117 @@ fn an_event_a_row_of_which_carries_the_framer_s_value_is_handed_on_as_the_value_
          row_status = stream_header_frame_decode_borrowed(&body, &value);",
     );
 }
+
+/// The C11 path of `code`'s link `link` that hands a whole frame to its rows,
+/// from its head to the line that closes its body.
+fn c11_deliver<'c>(code: &'c str, link: &str) -> &'c str {
+    function(code, &format!("static inline size_t {link}_deliver("))
+}
+
+/// `link_events_header.scxml` with its one row held to `when`, generated for
+/// C11 with the framer it imports beside it.
+fn header_link_held_when(when: &str) -> String {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::write(
+        dir.path().join("link_events_frame.scxml"),
+        read("link_events_frame.scxml"),
+    )
+    .expect("write a document");
+    let row = r#"<sce:inbound event="header.frame"/>"#;
+    let text = read("link_events_header.scxml");
+    assert!(text.contains(row), "the committed link's row is {row}");
+    let held = text.replace(
+        row,
+        &format!(r#"<sce:inbound event="header.frame" when="{when}"/>"#),
+    );
+    std::fs::write(dir.path().join("link_events_header.scxml"), held).expect("write a document");
+    let generated = sce_build::compile_forge_file(
+        &dir.path().join("link_events_header.scxml"),
+        Language::C11,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("the held header link generates: {}", refused.error));
+    let [(_, code)] = generated.files.as_slice() else {
+        panic!("a link with no transmit pool writes one file");
+    };
+    code.clone()
+}
+
+/// A link whose framer is its header alone and whose one row, with no `when`
+/// and no codec of its own, holds for every frame refuses no whole frame: the
+/// stream's reader judged the header before it hands the frame on, and the
+/// frame raises the row's event whatever it holds. Its C11 path to the rows
+/// takes no `refused`, which a compiler that warns of an unused parameter
+/// refuses, while the reader still hands each refused header to `refused`.
+/// Red if `deliver_refuses` holds for such a link, or the template hands the
+/// path `refused` whatever it says.
+#[test]
+fn a_c11_path_that_can_refuse_no_whole_frame_takes_no_refused() {
+    for link in [
+        "link_events_header",
+        "link_events_counted",
+        "link_events_judged",
+    ] {
+        let code = fixture_link(&format!("{link}.scxml"), Language::C11);
+        let deliver = c11_deliver(&code, link);
+        assert!(
+            deliver.starts_with(&format!(
+                "static inline size_t {link}_deliver(const uint8_t *data, size_t len,\n    \
+                 {link}_inject_fn inject, void *ctx) {{"
+            )),
+            "{link}'s path to its rows takes no refused:\n{deliver}"
+        );
+        assert!(
+            !deliver.contains("refused") && !deliver.contains("_refuse("),
+            "{link}'s path to its rows refuses nothing:\n{deliver}"
+        );
+        assert_has(
+            &code,
+            &format!(
+                "reading->injected += {link}_deliver(read->bytes, read->len, reading->inject, \
+                 reading->ctx);"
+            ),
+        );
+        assert_has(
+            &code,
+            &format!("{link}_refuse_header(reading->refused, reading->ctx, read->bytes, read->len"),
+        );
+    }
+}
+
+/// A path that can refuse a whole frame takes `refused` and hands it each
+/// refusal: the stream link's framer reads past its header, so its decode of a
+/// frame can refuse it, and the header link with a `when` on its row can be
+/// handed a frame no row holds for. Red if `deliver_refuses` reads the framer
+/// alone or the rows alone.
+#[test]
+fn a_c11_path_that_can_refuse_a_whole_frame_takes_refused() {
+    let stream = stream_link(Language::C11);
+    assert!(
+        c11_deliver(&stream, "link_events_stream").starts_with(
+            "static inline size_t link_events_stream_deliver(const uint8_t *data, size_t len,\n    \
+             link_events_stream_inject_fn inject, link_events_stream_refused_fn refused, void *ctx) {"
+        ),
+        "{stream}"
+    );
+    assert_has(
+        &stream,
+        "reading->injected += link_events_stream_deliver(read->bytes, read->len, reading->inject, \
+         reading->refused, reading->ctx);",
+    );
+
+    let held = header_link_held_when("decoded.msg_id === 1");
+    let deliver = c11_deliver(&held, "link_events_header");
+    assert!(
+        deliver.starts_with(
+            "static inline size_t link_events_header_deliver(const uint8_t *data, size_t len,\n    \
+             link_events_header_inject_fn inject, link_events_header_refused_fn refused, void *ctx) {"
+        ),
+        "{deliver}"
+    );
+    assert!(
+        deliver.contains("LINK_EVENTS_HEADER_REFUSAL_PATH_NO_ROW,"),
+        "a frame no row holds for is refused:\n{deliver}"
+    );
+}

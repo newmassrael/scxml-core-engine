@@ -316,11 +316,13 @@ static inline {{ "bool" if events.blocks else "void" }} {{ snake_name }}_over_in
     {{ snake_name }}_over_reading_t *reading = ({{ snake_name }}_over_reading_t *)ctx;
     {{ "return " if events.blocks else "" }}reading->inject(reading->ctx, reading->frame, received, decoded);
 }
+{% if events.deliver_refuses %}
 
 static inline void {{ snake_name }}_over_refused(void *ctx, const {{ snake_name }}_refusal_t *refusal) {
     {{ snake_name }}_over_reading_t *reading = ({{ snake_name }}_over_reading_t *)ctx;
     reading->refused(reading->ctx, refusal);
 }
+{% endif %}
 
 /* What the runtime's reader gathered: a whole frame goes to the rows with
  * its slot's index; a frame longer than a slot of the pool is refused as
@@ -332,10 +334,10 @@ static inline bool {{ snake_name }}_over_gathered(void *ctx, const sce_link_gath
         reading->frame = gathered->index;
 {% if events.blocks %}
         return {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
-            {{ snake_name }}_over_refused, reading, gathered->done, &reading->injected);
+            {% if events.deliver_refuses %}{{ snake_name }}_over_refused, {% endif %}reading, gathered->done, &reading->injected);
 {% else %}
         reading->injected += {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
-            {{ snake_name }}_over_refused, reading);
+            {% if events.deliver_refuses %}{{ snake_name }}_over_refused, {% endif %}reading);
         return true;
 {% endif %}
     }
