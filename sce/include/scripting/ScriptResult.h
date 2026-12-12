@@ -236,6 +236,7 @@ public:
      * - int64_t: true if non-zero
      * - double: true if non-zero AND not NaN
      * - string: true if non-empty
+     * - array/object: true, an empty one among them
      * - undefined/null/error: false
      *
      * NaN is the arm that has to be written out: `NaN != 0.0` is true, so the
@@ -261,6 +262,11 @@ public:
             return !std::isnan(number) && number != 0.0;
         } else if (std::holds_alternative<std::string>(value_internal)) {
             return !std::get<std::string>(value_internal).empty();
+        } else if (std::holds_alternative<std::shared_ptr<ScriptArray>>(value_internal) ||
+                   std::holds_alternative<std::shared_ptr<ScriptObject>>(value_internal)) {
+            // Every Object is true, whatever it holds: a guard `cond="xs"` on an
+            // array takes its transition, as ECMA-262 7.1.2 says.
+            return true;
         }
         return false;
     }

@@ -405,6 +405,31 @@ TEST_F(ScriptResultTypeConversionTest, CompleteCoverage_AllScriptValueTypes) {
 }
 
 // ========================================
+// ToBoolean, the answer every guard and <if> cond takes
+// ========================================
+
+TEST_F(ScriptResultTypeConversionTest, ToBoolean_AnArrayOrAnObjectIsTrueEvenEmpty) {
+    // ECMA-262 7.1.2: every Object is true. `GuardHelper::evaluateGuard` reads
+    // a `cond=` through toBool(), so an array answered false here made a guard
+    // on it never hold; the shared ECMA-262 table asks it as the condition `xs`.
+    auto array = std::make_shared<ScriptArray>();
+    array->elements.push_back(1.5);
+    EXPECT_TRUE(ScriptResult::createSuccess(array).toBool());
+    EXPECT_TRUE(ScriptResult::createSuccess(std::make_shared<ScriptArray>()).toBool());
+
+    auto object = std::make_shared<ScriptObject>();
+    object->properties["b"] = int64_t(1);
+    EXPECT_TRUE(ScriptResult::createSuccess(object).toBool());
+    EXPECT_TRUE(ScriptResult::createSuccess(std::make_shared<ScriptObject>()).toBool());
+
+    // The values that are not Objects keep their answers.
+    EXPECT_FALSE(ScriptResult::createSuccess(ScriptNull{}).toBool());
+    EXPECT_FALSE(ScriptResult::createSuccess(ScriptUndefined{}).toBool());
+    EXPECT_FALSE(ScriptResult::createSuccess(std::string()).toBool());
+    EXPECT_FALSE(ScriptResult::createError("failed").toBool());
+}
+
+// ========================================
 // W3C SCXML Compliance Tests
 // ========================================
 
