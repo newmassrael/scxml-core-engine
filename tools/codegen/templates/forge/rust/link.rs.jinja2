@@ -41,7 +41,6 @@
 
 #![allow(clippy::all)]
 #![allow(unused_imports)]
-#![allow(unused_variables)]
 #![allow(dead_code)]
 
 use sce_link_runtime::{Driver, Link, LinkError, LinkTx, LinkTxWorld, RxFrame};
@@ -139,7 +138,7 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
 {% if not stream.loses %}
         while let Some(piece) = self.driver.rx() {
             self.deframe.feed_whole(&FRAME_LENGTH, slot, piece.data, |read| match read {
-                Whole::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Whole::Frame(frame) => injected += deliver(frame, &mut inject{% if events.deliver_refuses %}, &mut refused{% endif %}),
                 Whole::Oversize { header, .. } => refuse_oversize(header, &mut refused),
             });
         }
@@ -150,20 +149,20 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
             };
 {% if stream.framer_judges and not stream.counts_frame %}
             self.deframe.feed_judged(&FRAME_LENGTH, slot, piece.data, judge_header, |read| match read {
-                Judged::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Judged::Frame(frame) => injected += deliver(frame, &mut inject{% if events.deliver_refuses %}, &mut refused{% endif %}),
                 Judged::Oversize { header, .. } => refuse_oversize(header, &mut refused),
                 Judged::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
             });
 {% elif stream.framer_judges %}
             self.deframe.feed(&FRAME_LENGTH, slot, piece.data, judge_header, |read| match read {
-                Framed::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Framed::Frame(frame) => injected += deliver(frame, &mut inject{% if events.deliver_refuses %}, &mut refused{% endif %}),
                 Framed::Oversize { header, .. } => refuse_oversize(header, &mut refused),
                 Framed::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
                 Framed::Lost { header } => refuse_short(header, &mut refused),
             });
 {% else %}
             self.deframe.feed_unjudged(&FRAME_LENGTH, slot, piece.data, |read| match read {
-                Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Read::Frame(frame) => injected += deliver(frame, &mut inject{% if events.deliver_refuses %}, &mut refused{% endif %}),
                 Read::Oversize { header, .. } => refuse_oversize(header, &mut refused),
                 Read::Lost { header } => refuse_short(header, &mut refused),
             });
@@ -197,7 +196,7 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
         self.driver.poll(deadline_us);
         let mut injected = 0;
         while let Some(frame) = self.driver.rx() {
-            injected += deliver(frame.data, &mut inject, &mut refused);
+            injected += deliver(frame.data, &mut inject{% if events.deliver_refuses %}, &mut refused{% endif %});
         }
         injected
     }
@@ -283,7 +282,9 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
                         &mut |received: &{{ received_type }}, decoded: &{{ framer_ref }}| {
                             inject(index, received, decoded)
                         },
+{% if events.deliver_refuses %}
                         &mut refused,
+{% endif %}
                     )
                 }
                 Gathered::Oversize { header, .. } => refuse_oversize(header, &mut refused),
@@ -312,7 +313,9 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
                     &mut |received: &{{ received_type }}, decoded: &{{ framer_ref }}| {
                         inject(index, received, decoded)
                     },
+{% if events.deliver_refuses %}
                     &mut refused,
+{% endif %}
                 )
             }
             Datagram::Oversize { .. } => refused(&{{ owner }}Refusal {
@@ -604,14 +607,24 @@ where
 /// `when` holds for it, in document order, with the value the row carries and
 /// the frame. A row that names a codec decodes its value from the bytes after
 /// {% if events.stream %}the framer's header{% else %}the framer's{% endif %}, and a row that names a list injects its event once
-/// for each entry. A frame the framer refuses raises no event, a value a row's
-/// codec refuses raises no event of that row, and a frame no row holds for
-/// raises none: each is handed to `refused`, and the next frame is read.
+/// for each entry.
+{% if events.deliver_refuses %}
+/// A frame the framer refuses raises no event, a value a row's codec refuses
+/// raises no event of that row, and a frame no row holds for raises none: each
+/// is handed to `refused`, and the next frame is read.
+{% else %}
+/// No whole frame is refused here, so the path is not handed `refused`: the
+/// framer is its header alone, which the stream's reader judged before it
+/// handed the frame on, no row decodes by a codec of its own, and a row with
+/// no `when` holds for every frame.
+{% endif %}
 /// Answers how many events were injected.
-fn deliver<I, R>(frame: &[u8], inject: &mut I, refused: &mut R) -> usize
+fn deliver<I{% if events.deliver_refuses %}, R{% endif %}>(frame: &[u8], inject: &mut I{% if events.deliver_refuses %}, refused: &mut R{% endif %}) -> usize
 where
     I: FnMut(&{{ pascal_name }}Received<'_{% if events.received_borrowed %}, '_{% endif %}>, &{{ events.framer_type }}{% if events.framer_borrowed %}<'_>{% endif %}),
+{% if events.deliver_refuses %}
     R: FnMut(&{{ pascal_name }}Refusal<'_>),
+{% endif %}
 {
     let mut injected = 0;
 {% if events.stream and events.stream.framer_is_header %}

@@ -88,15 +88,15 @@ mod link_modules {
     pub mod link_events_tx_pool {
         include!(concat!(env!("OUT_DIR"), "/link_events_tx_pool.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_pooled {
         include!(concat!(env!("OUT_DIR"), "/link_events_pooled.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_direct {
         include!(concat!(env!("OUT_DIR"), "/link_events_direct.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_batching {
         include!(concat!(env!("OUT_DIR"), "/link_events_batching.rs"));
     }
@@ -112,19 +112,19 @@ mod link_modules {
     pub mod link_events_greeting {
         include!(concat!(env!("OUT_DIR"), "/link_events_greeting.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_session {
         include!(concat!(env!("OUT_DIR"), "/link_events_session.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_audited {
         include!(concat!(env!("OUT_DIR"), "/link_events_audited.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_blocking {
         include!(concat!(env!("OUT_DIR"), "/link_events_blocking.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_signalling {
         include!(concat!(env!("OUT_DIR"), "/link_events_signalling.rs"));
     }
@@ -132,7 +132,7 @@ mod link_modules {
     pub mod link_events_note {
         include!(concat!(env!("OUT_DIR"), "/link_events_note.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_noted {
         include!(concat!(env!("OUT_DIR"), "/link_events_noted.rs"));
     }
@@ -144,15 +144,15 @@ mod link_modules {
     pub mod stream_header_message {
         include!(concat!(env!("OUT_DIR"), "/stream_header_message.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_stream {
         include!(concat!(env!("OUT_DIR"), "/link_events_stream.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_counted {
         include!(concat!(env!("OUT_DIR"), "/link_events_counted.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_header {
         include!(concat!(env!("OUT_DIR"), "/link_events_header.rs"));
     }
@@ -164,11 +164,11 @@ mod link_modules {
     pub mod link_events_kinded_frame {
         include!(concat!(env!("OUT_DIR"), "/link_events_kinded_frame.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_judged {
         include!(concat!(env!("OUT_DIR"), "/link_events_judged.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_stream_blocking {
         include!(concat!(env!("OUT_DIR"), "/link_events_stream_blocking.rs"));
     }
@@ -176,18 +176,18 @@ mod link_modules {
     pub mod link_events_rx_pool {
         include!(concat!(env!("OUT_DIR"), "/link_events_rx_pool.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_gathered {
         include!(concat!(env!("OUT_DIR"), "/link_events_gathered.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_gathered_datagram {
         include!(concat!(
             env!("OUT_DIR"),
             "/link_events_gathered_datagram.rs"
         ));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_gathered_notes {
         include!(concat!(env!("OUT_DIR"), "/link_events_gathered_notes.rs"));
     }
@@ -203,7 +203,7 @@ mod link_modules {
     pub mod link_events_carried_data {
         include!(concat!(env!("OUT_DIR"), "/link_events_carried_data.rs"));
     }
-    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_carried {
         include!(concat!(env!("OUT_DIR"), "/link_events_carried.rs"));
     }
