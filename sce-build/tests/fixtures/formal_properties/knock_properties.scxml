@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S14: what the door that
+     answers one sender promises: it is shut or open. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="knock_properties">
+  <sce:machine src="knock.scxml"/>
+  <sce:guarantee>
+    <sce:always req="KNOCK-1" cond="In('shut') || In('open')"/>
+  </sce:guarantee>
+</scxml>
