@@ -55,7 +55,9 @@ use crate::forge::intrinsic_registry::Operation;
 use crate::forge::term::{Atom, Term};
 use crate::internal_queue_bound::{as_lowered, InternalEvents, MacrostepLength};
 use crate::microstep_bounds::MicrostepBounds;
-use crate::model::{Action, ContentSite, DoneDataContent, Invoke, Param, SCXMLModel, Transition};
+use crate::model::{
+    Action, BlockRole, ContentSite, DoneDataContent, Invoke, Param, SCXMLModel, Transition,
+};
 
 /// How far a macrostep reaches: its length and the events of its internal
 /// queue.
@@ -569,13 +571,23 @@ impl Walk<'_> {
             }
             "if" => {
                 let mut tests = one.plus(&self.content.expr(&action.cond));
-                let mut most = self.block(&action.then_actions);
-                for branch in &action.elseif_branches {
-                    tests = tests.plus(&self.content.expr(&branch.cond));
-                    most = most.max(&self.block(&branch.actions));
+                let mut most: Option<Term> = None;
+                for block in action.nested_blocks() {
+                    match block.role {
+                        BlockRole::Body => continue,
+                        BlockRole::ElseIf => {
+                            let cond = block.cond.unwrap_or_default();
+                            tests = tests.plus(&self.content.expr(cond));
+                        }
+                        BlockRole::Then | BlockRole::Else => {}
+                    }
+                    let cost = self.block(block.actions);
+                    most = Some(match most {
+                        Some(most) => most.max(&cost),
+                        None => cost,
+                    });
                 }
-                most = most.max(&self.block(&action.else_actions));
-                tests.plus(&most)
+                tests.plus(&most.unwrap_or_default())
             }
             "foreach" => {
                 let (rounds, item, key) = self.content.walked(&action.array);
