@@ -32,7 +32,14 @@
 // excuse the W3C corpus has for its illegal expressions, so it is named, in
 // `PROBES`, with the exact codes it must be refused by and the reason. The
 // entry is checked both ways: a probe refused by anything else, or by nothing,
-// fails here, so an exemption cannot outlive the thing it excuses.
+// fails here, so an exemption cannot outlive the thing it excuses. A document
+// that writes down a chart another proof states (docs/adr/0191) is the same
+// kind: repaired, it would no longer be that chart.
+//
+// The second half has the same shape. A document whose subject is a construct
+// no generated lane lowers yet, or that a lane lowers only under a bound a
+// deployment gives, is named in `REFUSED_BY_EVERY_BACKEND` with the code each
+// language refuses it by, and held both ways as a probe is.
 
 mod common;
 
@@ -51,12 +58,154 @@ struct Run {
 
 /// Authored machines the lints refuse on purpose: the document, the exact
 /// codes it must be refused by, and why that is its point.
-const PROBES: &[(&str, &[&str], &str)] = &[(
-    "integration_resources/a_delay_is_a_css2_time/a_delay_is_a_css2_time.scxml",
-    &["scxml/send-delay-invalid"],
-    "its subject is the bare-number delay: every backend must raise the argument \
-     error at that send, and only a document that writes one can show it",
-)];
+const PROBES: &[(&str, &[&str], &str)] = &[
+    (
+        "integration_resources/a_delay_is_a_css2_time/a_delay_is_a_css2_time.scxml",
+        &["scxml/send-delay-invalid"],
+        "its subject is the bare-number delay: every backend must raise the argument \
+         error at that send, and only a document that writes one can show it",
+    ),
+    (
+        "sce-build/tests/fixtures/formal_properties/turnstile_altered.scxml",
+        &["scxml/always-false-guard"],
+        "its subject is turnstile.scxml with one transition taken out as the formal \
+         coverage takes it out, its condition made false (docs/adr/0156, D16)",
+    ),
+    (
+        "docs/formal/documents/single_region_deep_history.scxml",
+        &["scxml/unreachable-state"],
+        "it is Vertep's singleRegionDeepHistory as that proof writes it, a region of \
+         two states of which only the first is ever entered (docs/adr/0191); its \
+         model is written from it",
+    ),
+    (
+        "integration_resources/single_region_deep_history/single_region_deep_history.scxml",
+        &["scxml/unreachable-state"],
+        "it runs Vertep's singleRegionDeepHistory as that proof writes it, a region of \
+         two states of which only the first is ever entered (docs/adr/0191)",
+    ),
+];
+
+/// Authored machines no backend generates as this sweep checks them: the
+/// document, each language with the code it refuses it by, and why. A
+/// document listed here that a backend accepts, or that one refuses by
+/// another code, fails the sweep, so an entry cannot outlive its reason.
+const REFUSED_BY_EVERY_BACKEND: &[(&str, &[(&str, &str)], &str)] = &[
+    (
+        "sce-build/tests/fixtures/append_policy/append_policy.scxml",
+        UNSUPPORTED_EVERYWHERE,
+        "its subject is an append that declares what it does when its list is full, \
+         which no generated lane lowers yet: each refuses it by name, and the \
+         Interpreter's lowering is the reference (docs/adr/0157, D4)",
+    ),
+    (
+        "sce-build/tests/fixtures/append_policy/append_policy_at_a_key.scxml",
+        UNSUPPORTED_EVERYWHERE,
+        "the same append, of a list held at a key of a map (docs/adr/0157, D4)",
+    ),
+    (
+        "sce-build/tests/fixtures/view_machine/held_desk.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view with a viewer, which only the Rust lane lowers and only under \
+         the max_viewers a deployment gives (docs/adr/0151, D8); its tree gives 2 \
+         (tools/codegen/trees/rust-static-datamodel.toml) and this sweep gives none",
+    ),
+    (
+        "sce-build/tests/fixtures/formal_properties/projects_desk.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view with a viewer, which only the Rust lane lowers and only under \
+         the max_viewers a deployment gives (docs/adr/0151, D8); it is the subject of \
+         the formal obligation of noninterference (docs/adr/0169, D3) and no tree \
+         generates it",
+    ),
+];
+
+/// What every backend answers an append whose list is full under a policy.
+const UNSUPPORTED_EVERYWHERE: &[(&str, &str)] = &[
+    ("rust", "generate/unsupported-feature"),
+    ("cpp", "generate/unsupported-feature"),
+    ("kotlin", "generate/unsupported-feature"),
+    ("go", "generate/unsupported-feature"),
+    ("python", "generate/unsupported-feature"),
+    ("c11", "generate/unsupported-feature"),
+];
+
+/// What every backend answers a held view with a viewer given no max_viewers.
+const HELD_VIEW_WITH_A_VIEWER: &[(&str, &str)] = &[
+    ("rust", "generate/unsupported-feature"),
+    ("cpp", "view/backend-unsupported"),
+    ("kotlin", "view/backend-unsupported"),
+    ("go", "view/backend-unsupported"),
+    ("python", "view/backend-unsupported"),
+    ("c11", "view/backend-unsupported"),
+];
+
+/// Each language of a `check` manifest with the code it refused the document
+/// by, and whether any accepted it.
+fn verdicts(stdout: &str) -> (Vec<(String, String)>, bool) {
+    let mut refused = Vec::new();
+    let mut accepted = false;
+    for line in stdout.lines().filter(|line| line.starts_with('{')) {
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(languages) = manifest.get("languages").and_then(|l| l.as_array()) else {
+            continue;
+        };
+        for verdict in languages {
+            let field = |name: &str| {
+                verdict
+                    .get(name)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            if field("status") == "ok" {
+                accepted = true;
+            } else {
+                refused.push((field("language"), field("code")));
+            }
+        }
+    }
+    (refused, accepted)
+}
+
+/// What each language in `refused` says when it is asked for `document` by
+/// name, one line each: the first record of its refusal. Asked only for a
+/// document the sweep reports, so the report names the defect, not only the
+/// code.
+fn refusals(document: &str, refused: &[(String, String)]) -> String {
+    refused
+        .iter()
+        .map(|(language, code)| {
+            let out = Command::new(sce_codegen_bin())
+                .args([
+                    "check",
+                    document,
+                    "--error-format=json",
+                    "-l",
+                    language.as_str(),
+                ])
+                .current_dir(common::corpus::repo_root())
+                .output()
+                .expect("spawn sce-codegen");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let message = stderr
+                .lines()
+                .filter(|line| line.starts_with('{'))
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find_map(|record| {
+                    record
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| stderr.trim().to_string());
+            format!("  {language}: {code}: {message}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// The `code` of every record on a `--error-format=json` stderr, in order.
 fn wire_codes(stderr: &str) -> Vec<String> {
@@ -156,11 +305,35 @@ fn every_authored_machine_is_lint_clean() {
                                         linted.stderr.trim()
                                     )),
                                 }
-                            } else if !linted.stdout.contains("\"status\":\"ok\"") {
-                                found.push(format!(
-                                    "{document}: no backend accepts it\n{}",
-                                    linted.stdout.trim()
-                                ));
+                            } else {
+                                let (refused, accepted) = verdicts(&linted.stdout);
+                                let listed = REFUSED_BY_EVERY_BACKEND
+                                    .iter()
+                                    .find(|(path, _, _)| *path == document);
+                                match listed {
+                                    Some((_, expected, reason)) => {
+                                        probed.push(document.clone());
+                                        let as_listed = !accepted
+                                            && refused
+                                                .iter()
+                                                .map(|(l, c)| (l.as_str(), c.as_str()))
+                                                .eq(expected.iter().copied());
+                                        if !as_listed {
+                                            found.push(format!(
+                                                "{document}: listed as refused by every \
+                                                 backend ({reason}) as {expected:?}, but \
+                                                 refused as {refused:?}{}\n{}",
+                                                if accepted { " and accepted" } else { "" },
+                                                refusals(document, &refused)
+                                            ));
+                                        }
+                                    }
+                                    None if !accepted => found.push(format!(
+                                        "{document}: no backend accepts it\n{}",
+                                        refusals(document, &refused)
+                                    )),
+                                    None => {}
+                                }
                             }
                         }
                         (judged, found, probed)
@@ -181,7 +354,18 @@ fn every_authored_machine_is_lint_clean() {
         });
 
     // An exemption is held to the thing it excuses: a probe the lints no longer
-    // refuse (the fixture changed, or the lint stopped firing) is a stale entry.
+    // refuse (the fixture changed, or the lint stopped firing) is a stale entry,
+    // and so is a document listed as refused by every backend that the lints
+    // refuse or that is no longer swept.
+    for (path, expected, reason) in REFUSED_BY_EVERY_BACKEND {
+        if !probed.iter().any(|seen| seen == path) {
+            violations.push(format!(
+                "{path}: listed as refused by every backend ({reason}) as {expected:?}, \
+                 but the sweep never judged its generation; remove the entry or restore \
+                 the document"
+            ));
+        }
+    }
     for (path, expected, reason) in PROBES {
         if !probed.iter().any(|seen| seen == path) {
             violations.push(format!(
