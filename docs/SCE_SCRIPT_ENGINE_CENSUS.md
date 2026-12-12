@@ -98,12 +98,12 @@ reword.
 ```census
 documents-floor 700
 documents-judged-floor 450
-engine-documents 285
+engine-documents 291
 native-prefix-documents 2
-datamodel-variable-init 545
-transition-guard 270
-assign-action 473
-child-invoke-needs-script-engine 68
+datamodel-variable-init 568
+transition-guard 290
+assign-action 497
+child-invoke-needs-script-engine 67
 log-expr 36
 send-param-expr 50
 send-dynamic-attr 106
@@ -129,6 +129,33 @@ means editing this table in the same commit that causes it. A row whose
 population reaches zero is removed in the commit that empties it, because
 a ceiling nothing can breach is indistinguishable from one whose key was
 never spelled correctly.
+
+⚠ **2026-12-13, deliberately, eight to eleven days late:** six documents landed
+between 2026-12-02 and 2026-12-05 without this table, each written in the
+ECMAScript data model on purpose, and the hand count of 2026-12-09 below started
+from ceilings that did not hold them.
+- `integration_resources/history_below_domain`, `history_chain_below_domain` and
+  `single_region_deep_history` (e3fc7884755) are the three charts whose steps
+  entered an active state (docs/adr/0191), run on every channel: each state counts
+  its entries in a `<data>` its `<onentry>` assigns, and guarded transitions read
+  the counts to land in the final that names the clause that broke.
+- `sce-build/tests/fixtures/formal_properties/turnstile_unpaid.scxml` (9ed01c044ef)
+  and `turnstile_altered.scxml` (31456807276) are the refinement and the altered
+  machine of `turnstile.scxml`, written in its data model, under the condition the
+  2026-12-02 entry states for it. The refusal named there no longer stands: the
+  model of a `sce-static` document is translated now, so rewriting the three is
+  owed, and the ceilings fall with them.
+- `docs/formal/documents/observed_calls.scxml` (4681469b6f3) is the chart whose
+  runs seen from outside `docs/formal/traces.json` declares (docs/adr/0190, D9).
+
+Together they raise `engine-documents` by six (285 to 291),
+`datamodel-variable-init` by 23 (545 to 568: nine, eight and three counters, and
+one in each of the other three), `assign-action` by 24 (473 to 497) and
+`transition-guard` by 20 (270 to 290, the three charts' guards; `cond="false"`
+of the altered turnstile is decided at build time), as the census of a2460e2b87a
+measured them; the same run read `child-invoke-needs-script-engine` at 67, and
+its ceiling is lowered to it. Tree Hygiene was red from the first push that
+reached this test with them until this entry.
 
 ⚠ **2026-12-09, deliberately:**
 `integration_resources/a_session_is_reached_by_its_id_written_or_computed/` (one engine document with two inline
