@@ -7815,3 +7815,12 @@ peer tables already carry `subscribable` and `subscribed`.
   restores a machine gives the link it starts `endpoint.values_held(peer).cloned().unwrap_or_default()`, or the
   restored machine, which does not subscribe again, holds no subscription. A consumer that matches `LinkEvent`
   exhaustively adds the arm; one that keeps checkpoints elsewhere keeps the new member with them.
+
+## A record of a cost past its budget carries no `actual` (ADR 0169, D2 item 5)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`obligation/cost-over-budget` no longer carries `actual`.** Its value was the cost SCE computed at the
+  build's limits, which the document does not hold, so a consumer that looked for it there found nothing;
+  SCE_ERROR_CONTRACT.md section 2.1 gives `actual` only to a value the document spells. The message still gives
+  the value, and `sce-codegen --error-format=json formal costs` lists it. The record's `id` is unchanged.

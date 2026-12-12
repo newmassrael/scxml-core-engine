@@ -450,10 +450,8 @@ fn a_body_past_the_default_budget_is_refused_with_its_term() {
         ] {
             assert!(why.contains(&held), "no `{held}` in: {why}");
         }
-        assert_eq!(
-            record.actual.as_deref(),
-            Some(PAIRS_VALUE.to_string().as_str())
-        );
+        // The value is one SCE computed, which the document does not hold.
+        assert_eq!(record.actual, None, "{why}");
     }
 }
 
@@ -507,7 +505,8 @@ fn a_callee_that_calls_an_expensive_import_refuses_its_caller() {
             record.code
         );
         assert!(why.contains(&format!("`{RELAYED_TERM}`")), "{why}");
-        assert_eq!(record.actual.as_deref(), Some(value.to_string().as_str()));
+        assert!(why.contains(&format!("{value} in all")), "{why}");
+        assert_eq!(record.actual, None, "{why}");
     }
 
     let path = fixture("pairs_relayed");
@@ -688,10 +687,9 @@ fn a_budget_written_as_a_term_of_a_named_limit_moves_with_the_limit() {
         "{:?}: {refused}",
         record.code
     );
-    assert_eq!(
-        record.actual.as_deref(),
-        Some((5 * 128 + 6).to_string().as_str())
-    );
+    let why = refused.to_string();
+    assert!(why.contains(&format!("{} in all", 5 * 128 + 6)), "{why}");
+    assert_eq!(record.actual, None, "{why}");
 }
 
 /// A budget is a positive number of ticks: one that is not is refused where the
@@ -886,7 +884,9 @@ fn a_generic_whose_cost_reads_no_parameter_is_refused_where_it_is_read() {
         refused.error
     );
     let value = FRAME + 1 + 1001 * 3 + 1000 * 4;
-    assert_eq!(record.actual.as_deref(), Some(value.to_string().as_str()));
+    let why = refused.error.to_string();
+    assert!(why.contains(&format!("{value} in all")), "{why}");
+    assert_eq!(record.actual, None, "{why}");
 
     // The same body, held to a budget of its parameter, is judged on its
     // instances, and the generic is read.

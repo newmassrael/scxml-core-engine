@@ -153,7 +153,8 @@ fn a_machine_whose_macrostep_passes_its_budget_is_refused() {
         ] {
             assert!(why.contains(&held), "no `{held}` in: {why}");
         }
-        assert_eq!(record.actual.as_deref(), Some(value.to_string().as_str()));
+        // The value is one SCE computed, which the document does not hold.
+        assert_eq!(record.actual, None, "{why}");
     }
 }
 
