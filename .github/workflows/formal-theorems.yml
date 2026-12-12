@@ -38,10 +38,10 @@ name: Formal Theorems
 # the suite's, its tests over the fixture and the proofs of the follower and of
 # Door's flat module, which no machine has timed whole (one run of Door's by
 # hand took 47 minutes, and its run without its part is as long again), so the
-# row reads a 125.0 min median until the lane has 25 runs of its own, above the
-# gap between pushes; `cancel-in-progress:
-# false` keeps the run in flight, as on every lane. A run on a cold cache is
-# TLAPS's build longer, which the timeout allows for.
+# row reads a 125.0 min median until the lane has 25 runs of its own. That is
+# above a 17.6 min median gap between pushes to `main`, so
+# `cancel-in-progress: false` keeps the run in flight, as on every lane. A run
+# on a cold cache is TLAPS's build longer, which the timeout allows for.
 on:
   push:
     branches: [ main, develop ]
