@@ -214,6 +214,12 @@ class TheInstantAMachineWasReadAtIsShown(_Drives, unittest.TestCase):
 # A wait armed with a number and no unit, and a catch-all that answers whatever comes: the
 # document measured on 2026-10-12. The argument error of the send is an event like any other,
 # and the catch-all took it -- which no value of the document and no send shows.
+#
+# The catch-all logs where the measured one sent `signal.dark` to the host. A send to a processor
+# the host serves raises `error.execution` when no handler is registered for it, the catch-all
+# takes that error and sends again, and the product refuses such a machine whole: the internal
+# events of one macrostep have no bound (docs/adr/0169, D2). A `<log>` cannot fail, so the
+# catch-all still runs its content and the error stays the one event this document shows.
 UNITLESS = """<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -224,7 +230,7 @@ UNITLESS = """<?xml version="1.0" encoding="UTF-8"?>
   </state>
   <state id="arming">
     <onentry><send event="signal.flashing" type="x-sce-host" delay="500"/></onentry>
-    <transition event="*"><send event="signal.dark" type="x-sce-host"/></transition>
+    <transition event="*"><log label="caught"/></transition>
   </state>
 </scxml>
 """
