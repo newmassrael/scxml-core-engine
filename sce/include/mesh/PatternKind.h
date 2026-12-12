@@ -4,10 +4,11 @@
 // SCE Mesh PatternKind — wire-stable communication pattern discriminator.
 //
 // Values are IMMUTABLE once shipped. Range 1-9 is in use; 10-13 carry a
-// subscription to a published value (docs/adr/0152, D4: valueSubscribe,
-// valueReset, valueChange, valueEnd), which the C++ router does not carry and
-// its build refuses, so this set leaves them out as it leaves out 22, and
-// dispatchEnvelope drops one as a value it does not know. 14-20 cover the full remote invoke
+// subscription to a published value (SCE_MESH.md §mesh-8.1, as docs/adr/0152
+// D4 amends it: valueSubscribe, valueReset, valueChange, valueEnd), which the
+// C++ router does not carry and its build refuses, so this set leaves them out
+// as it leaves out 22, and dispatchEnvelope drops one as a value it does not
+// know. 14-20 cover the full remote invoke
 // lifecycle (§mesh-9.6.2, Session F) — all seven wires are active and carry
 // the parent/child session lifecycle: wire 14 `InvokeStart` (P→C) starts
 // a child session, wire 15 `InvokeStarted` (C→P) stashes the child's
