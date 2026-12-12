@@ -758,16 +758,16 @@ impl CodecQuicVarintPositionsWire {
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
         }
-        w.write_quic_varint_u64(src.offset())?;
-        w.write_quic_varint_u16(_d_payload_len)?;
+        w.write_quic_varint_inner(src.offset())?;
+        w.write_quic_varint_inner(u64::from(_d_payload_len))?;
         src.payload().write_to(w)?;
-        w.write_quic_varint_u8(_d_count)?;
+        w.write_quic_varint_inner(u64::from(_d_count))?;
         for _e in src.items() {
             super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
         }
-        w.write_quic_varint_u32(_d_inner_len)?;
+        w.write_quic_varint_inner(u64::from(_d_inner_len))?;
         super::codec_repeat_elem::CodecRepeatElemForm::write_form(src.inner(), w)?;
-        w.write_quic_varint_u32(_d_kind)?;
+        w.write_quic_varint_inner(u64::from(_d_kind))?;
         match src.body() {
             CodecQuicVarintPositionsVariantForm::CodecVariantSessionOpen(_b) => super::codec_variant_session_open::CodecVariantSessionOpenForm::write_form(_b, w)?,
             CodecQuicVarintPositionsVariantForm::CodecVariantSessionClose(_b) => super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(_b, w)?,
@@ -838,16 +838,16 @@ impl CodecQuicVarintPositionsWire {
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
         }
-        w.write_quic_varint_u64(src.offset())?;
-        w.write_quic_varint_u16(_d_payload_len)?;
+        w.write_quic_varint_inner(src.offset())?;
+        w.write_quic_varint_inner(u64::from(_d_payload_len))?;
         src.payload().write_to(w)?;
-        w.write_quic_varint_u8(_d_count)?;
+        w.write_quic_varint_inner(u64::from(_d_count))?;
         for _e in src.items() {
             super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
         }
-        w.write_quic_varint_u32(_d_inner_len)?;
+        w.write_quic_varint_inner(u64::from(_d_inner_len))?;
         super::codec_repeat_elem::CodecRepeatElemForm::write_form(src.inner(), w)?;
-        w.write_quic_varint_u32(_d_kind)?;
+        w.write_quic_varint_inner(u64::from(_d_kind))?;
         super::codec_variant_session_open::CodecVariantSessionOpenForm::write_form(body, w)?;
         Ok(())
     }
@@ -911,16 +911,16 @@ impl CodecQuicVarintPositionsWire {
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
         }
-        w.write_quic_varint_u64(src.offset())?;
-        w.write_quic_varint_u16(_d_payload_len)?;
+        w.write_quic_varint_inner(src.offset())?;
+        w.write_quic_varint_inner(u64::from(_d_payload_len))?;
         src.payload().write_to(w)?;
-        w.write_quic_varint_u8(_d_count)?;
+        w.write_quic_varint_inner(u64::from(_d_count))?;
         for _e in src.items() {
             super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
         }
-        w.write_quic_varint_u32(_d_inner_len)?;
+        w.write_quic_varint_inner(u64::from(_d_inner_len))?;
         super::codec_repeat_elem::CodecRepeatElemForm::write_form(src.inner(), w)?;
-        w.write_quic_varint_u32(_d_kind)?;
+        w.write_quic_varint_inner(u64::from(_d_kind))?;
         super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(body, w)?;
         Ok(())
     }
@@ -984,16 +984,16 @@ impl CodecQuicVarintPositionsWire {
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
         }
-        w.write_quic_varint_u64(src.offset())?;
-        w.write_quic_varint_u16(_d_payload_len)?;
+        w.write_quic_varint_inner(src.offset())?;
+        w.write_quic_varint_inner(u64::from(_d_payload_len))?;
         src.payload().write_to(w)?;
-        w.write_quic_varint_u8(_d_count)?;
+        w.write_quic_varint_inner(u64::from(_d_count))?;
         for _e in src.items() {
             super::codec_repeat_elem::CodecRepeatElemForm::write_form(&_e, w)?;
         }
-        w.write_quic_varint_u32(_d_inner_len)?;
+        w.write_quic_varint_inner(u64::from(_d_inner_len))?;
         super::codec_repeat_elem::CodecRepeatElemForm::write_form(src.inner(), w)?;
-        w.write_quic_varint_u32(_d_kind)?;
+        w.write_quic_varint_inner(u64::from(_d_kind))?;
         super::codec_variant_session_close::CodecVariantSessionCloseForm::write_form(body, w)?;
         Ok(())
     }

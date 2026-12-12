@@ -1843,8 +1843,15 @@ impl StatePolicy for RequestLifePolicy {
     // transition guard reads a typed `_event.data.<field>` (NL→IR C1 Path A).
     type Payload = RequestLifePayload;
     // docs/adr/0124: the data of the event being processed, as every guard,
-    // `<sce:arg>` and transition content reads it, queued or lent alike.
-    type EventData<'e> = RequestLifeEventData<'e>;
+    // `<sce:arg>` and transition content reads it, queued or lent alike. The
+    // trait's bound is stated again, which a policy that borrows what its
+    // opener lends needs (docs/adr/0206, D3). Every function handed the data
+    // names the type itself, `RequestLifeEventData<'_>`: the projection
+    // holds only where the policy outlives the data, which no hook states.
+    type EventData<'e>
+        = RequestLifeEventData<'e>
+    where
+        Self: 'e;
     type Hal = sce_rust_runtime::StdHal;
 
     // W3C SCXML Appendix D externalQueue: what the host and other sessions
@@ -2233,7 +2240,7 @@ impl StatePolicy for RequestLifePolicy {
     // meets: each text and byte string held to the bound the lift holds it to,
     // and refused in the lift's words.
     fn admit_event_data(
-        event_data: Self::EventData<'_>,
+        event_data: RequestLifeEventData<'_>,
     ) -> ::core::result::Result<(), ::sce_rust_runtime::LentBreach> {
         match event_data {
             RequestLifeEventData::Claim(ev) => {
@@ -2261,7 +2268,7 @@ impl StatePolicy for RequestLifePolicy {
     // written in the saved form from the data every reader reads, owned by a
     // queue or lent by a host alike.
     fn trace_event_data(
-        event_data: Self::EventData<'_>,
+        event_data: RequestLifeEventData<'_>,
     ) -> ::core::option::Option<::std::string::String> {
         match event_data {
             RequestLifeEventData::Claim(event_data) => Some(::sce_rust_runtime::payload_wire(format_args!(
@@ -2296,7 +2303,7 @@ impl StatePolicy for RequestLifePolicy {
     fn execute_entry_actions(
         &mut self,
         _state: ::sce_rust_runtime::StateId,
-        _sce_event_data: Self::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
         _is_default_entry: bool,
     ) {
@@ -2313,7 +2320,7 @@ impl StatePolicy for RequestLifePolicy {
     fn execute_exit_actions(
         &mut self,
         _state: ::sce_rust_runtime::StateId,
-        _sce_event_data: Self::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // §scxml-D-exitStates orders one state's exit as onexit, then
@@ -2335,7 +2342,7 @@ impl StatePolicy for RequestLifePolicy {
     fn guard_holds(
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         engine: &mut sce_rust_runtime::EngineState<Self>,
     ) -> bool {
         match transition.0 {
@@ -2419,7 +2426,7 @@ impl StatePolicy for RequestLifePolicy {
     fn execute_transition_content(
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         match transition.0 {
@@ -2545,7 +2552,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_33(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:191 :: cancelled :: _transition_0
@@ -2562,7 +2569,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_31(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:181 :: completed :: _transition_0
@@ -2579,7 +2586,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_25(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:160 :: ended :: _transition_0
@@ -2596,7 +2603,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_26(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:163 :: ended :: _transition_1
@@ -2613,7 +2620,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_27(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:166 :: ended :: _transition_2
@@ -2630,7 +2637,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_28(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:169 :: ended :: _transition_3
@@ -2647,7 +2654,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_29(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:172 :: ended :: _transition_4
@@ -2664,7 +2671,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_30(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:175 :: ended :: _transition_5
@@ -2681,7 +2688,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_32(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:186 :: failed :: _transition_0
@@ -2698,7 +2705,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_21(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:142 :: interrupted :: _transition_0
@@ -2732,7 +2739,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_22(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:146 :: interrupted :: _transition_1
@@ -2756,7 +2763,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_23(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:150 :: interrupted :: _transition_2
@@ -2773,7 +2780,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_24(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:153 :: interrupted :: _transition_3
@@ -2790,7 +2797,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_10(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:96 :: open :: _transition_0
@@ -2807,7 +2814,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_11(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:99 :: open :: _transition_1
@@ -2824,7 +2831,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_12(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:102 :: open :: _transition_2
@@ -2841,7 +2848,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_13(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:105 :: open :: _transition_3
@@ -2858,7 +2865,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_14(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:108 :: open :: _transition_4
@@ -2875,7 +2882,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_15(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:111 :: open :: _transition_5
@@ -2892,7 +2899,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_0(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:48 :: request :: _transition_0
@@ -2909,7 +2916,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_1(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:54 :: request :: _transition_1
@@ -2926,7 +2933,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_2(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:57 :: request :: _transition_2
@@ -2976,7 +2983,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_3(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:63 :: request :: _transition_3
@@ -3026,7 +3033,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_4(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:69 :: request :: _transition_4
@@ -3043,7 +3050,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_5(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:73 :: request :: _transition_5
@@ -3093,7 +3100,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_6(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:79 :: request :: _transition_6
@@ -3110,7 +3117,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_7(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:82 :: request :: _transition_7
@@ -3127,7 +3134,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_8(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:85 :: request :: _transition_8
@@ -3144,7 +3151,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_9(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:89 :: request :: _transition_9
@@ -3161,7 +3168,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_16(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:118 :: running :: _transition_0
@@ -3195,7 +3202,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_17(
         &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:122 :: running :: _transition_1
@@ -3219,7 +3226,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_18(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:126 :: running :: _transition_2
@@ -3236,7 +3243,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_19(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:129 :: running :: _transition_3
@@ -3253,7 +3260,7 @@ impl RequestLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_20(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: RequestLifeEventData<'_>,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: request_life.scxml:132 :: running :: _transition_4

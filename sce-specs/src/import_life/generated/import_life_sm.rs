@@ -1186,8 +1186,15 @@ impl StatePolicy for ImportLifePolicy {
     // transition guard reads a typed `_event.data.<field>` (NL→IR C1 Path A).
     type Payload = ImportLifePayload;
     // docs/adr/0124: the data of the event being processed, as every guard,
-    // `<sce:arg>` and transition content reads it, queued or lent alike.
-    type EventData<'e> = ImportLifeEventData;
+    // `<sce:arg>` and transition content reads it, queued or lent alike. The
+    // trait's bound is stated again, which a policy that borrows what its
+    // opener lends needs (docs/adr/0206, D3). Every function handed the data
+    // names the type itself, `ImportLifeEventData`: the projection
+    // holds only where the policy outlives the data, which no hook states.
+    type EventData<'e>
+        = ImportLifeEventData
+    where
+        Self: 'e;
     type Hal = sce_rust_runtime::StdHal;
 
     // W3C SCXML Appendix D externalQueue: what the host and other sessions
@@ -1480,7 +1487,7 @@ impl StatePolicy for ImportLifePolicy {
     // written in the saved form from the data every reader reads, owned by a
     // queue or lent by a host alike.
     fn trace_event_data(
-        event_data: Self::EventData<'_>,
+        event_data: ImportLifeEventData,
     ) -> ::core::option::Option<::std::string::String> {
         match event_data {
             ImportLifeEventData::Accept(event_data) => {
@@ -1503,7 +1510,7 @@ impl StatePolicy for ImportLifePolicy {
     fn execute_entry_actions(
         &mut self,
         _state: ::sce_rust_runtime::StateId,
-        _sce_event_data: Self::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
         _is_default_entry: bool,
     ) {
@@ -1520,7 +1527,7 @@ impl StatePolicy for ImportLifePolicy {
     fn execute_exit_actions(
         &mut self,
         _state: ::sce_rust_runtime::StateId,
-        _sce_event_data: Self::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // §scxml-D-exitStates orders one state's exit as onexit, then
@@ -1542,7 +1549,7 @@ impl StatePolicy for ImportLifePolicy {
     fn guard_holds(
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
+        sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) -> bool {
         match transition.0 {
@@ -1562,7 +1569,7 @@ impl StatePolicy for ImportLifePolicy {
     fn execute_transition_content(
         &mut self,
         transition: ::sce_rust_runtime::TransitionId,
-        sce_event_data: Self::EventData<'_>,
+        sce_event_data: ImportLifeEventData,
         engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         match transition.0 {
@@ -1644,7 +1651,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_10(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:72 :: accepted :: _transition_0
@@ -1661,7 +1668,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_6(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:58 :: ended :: _transition_0
@@ -1678,7 +1685,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_7(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:61 :: ended :: _transition_1
@@ -1695,7 +1702,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_8(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:64 :: ended :: _transition_2
@@ -1712,7 +1719,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_9(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:67 :: ended :: _transition_3
@@ -1729,7 +1736,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_0(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:35 :: pending :: _transition_0
@@ -1746,7 +1753,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_1(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:38 :: pending :: _transition_1
@@ -1763,7 +1770,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_2(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:41 :: pending :: _transition_2
@@ -1780,7 +1787,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_3(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:45 :: pending :: _transition_3
@@ -1797,7 +1804,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_4(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:48 :: pending :: _transition_4
@@ -1814,7 +1821,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_5(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:51 :: pending :: _transition_5
@@ -1831,7 +1838,7 @@ impl ImportLifePolicy {
     #[cfg_attr(debug_assertions, inline(never))]
     fn sce_transition_content_11(
         &mut self,
-        _sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        _sce_event_data: ImportLifeEventData,
         _engine: &mut sce_rust_runtime::EngineState<Self>,
     ) {
         // SCE-MAP: import_life.scxml:77 :: rejected :: _transition_0
@@ -1951,17 +1958,11 @@ impl ImportLifePolicy {
         }
     }
 
-    fn sce_guard_0(
-        &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-    ) -> bool {
+    fn sce_guard_0(&mut self, sce_event_data: ImportLifeEventData) -> bool {
         matches!(sce_event_data, ImportLifeEventData::Accept(ev) if !ev.headMatches)
     }
 
-    fn sce_guard_1(
-        &mut self,
-        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-    ) -> bool {
+    fn sce_guard_1(&mut self, sce_event_data: ImportLifeEventData) -> bool {
         matches!(sce_event_data, ImportLifeEventData::Accept(ev) if ev.undecided > 0)
     }
 }
@@ -2043,11 +2044,7 @@ impl ImportLifeCompiled {
     /// refuses is answered as the engine answers it, and every guard that
     /// reads `_event.data` reads it in place.
     #[inline(never)]
-    pub fn process_event_with(
-        &mut self,
-        event: ImportLifeEvent,
-        event_data: <ImportLifePolicy as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-    ) {
+    pub fn process_event_with(&mut self, event: ImportLifeEvent, event_data: ImportLifeEventData) {
         self.sce_deliver(event, ::core::option::Option::Some(event_data));
     }
 
@@ -2069,9 +2066,7 @@ impl ImportLifeCompiled {
     fn sce_deliver(
         &mut self,
         event: ImportLifeEvent,
-        lent: ::core::option::Option<
-            <ImportLifePolicy as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
-        >,
+        lent: ::core::option::Option<ImportLifeEventData>,
     ) {
         if !self.run.is_running() {
             self.run.refuse(event);
@@ -2109,7 +2104,7 @@ impl ImportLifeCompiled {
     fn sce_select(
         &mut self,
         event: ImportLifeEvent,
-        sce_event_data: <ImportLifePolicy as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        sce_event_data: ImportLifeEventData,
         untaken: ::sce_rust_runtime::compiled::Untaken,
     ) {
         match self.run.get_current_state() {

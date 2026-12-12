@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 61d7ef543f6a6c69dd3e2496fffc68e6e6f55b23d0e33d22a6b181296e4b0b8c
+// source-hash: de0f763630b2957b08bc9a9b82fc940baab19e726bfd6223bc13c5b85de1955b
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -3317,6 +3317,33 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleArray(testCase.member("expected")).map { try oracleInteger($0, as: UInt64.self) }
         #expect(returned == expected, "algorithm_code_bits")
+    }}
+
+// MARK: - algorithm: algorithm_list_local_distinct
+
+@Test func algorithmListLocalDistinctMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_list_local_distinct") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { try oracleInteger($0, as: Int32.self) }
+        let outcome = Result { try AlgorithmListLocalDistinct.algorithmListLocalDistinct(arg0) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_list_local_distinct")
+            case .failure(let error):
+                Issue.record("algorithm_list_local_distinct: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_list_local_distinct: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_list_local_distinct: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleInteger(testCase.member("expected"), as: Int64.self)
+        #expect(returned == expected, "algorithm_list_local_distinct")
     }}
 
 // MARK: - algorithm: algorithm_crc16
