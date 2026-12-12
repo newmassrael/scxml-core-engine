@@ -377,3 +377,14 @@ Section 3's law stands: a source that says otherwise the second time is stopped,
 outside. Only what the stop is changes (ADR 0219, D2). `Measured::write_into` stops through the runtime's one stop,
 which panics with its message only where debug assertions are on. A release build aborts the process with `std` and
 halts in place without it. "Panics" in sections 2, 3 and 5 reads as that stop.
+
+## Amendment of 2026-12-12: a fixed-width integer is one write of its bytes
+
+The fixed-width integer writes (`write_u16_le` to `write_u64_be`) left `SceSink` for `SceSinkExt`, the trait of the
+writes made of a sink's own methods, which every sink has through one blanket implementation and no sink writes for
+itself. A method of `SceSink` is a slot of every `dyn SceSink` table, and a library built position-independent
+relocates each slot when it loads; a write that is the same code for every sink is no slot. `SliceSink` and
+`WindowSink` therefore write a fixed-width integer as one `write_bytes` of its bytes, where "First measurement" has
+them store it in place. A byte and a VLE are still stored in place behind one capacity test. No printed codec wrote
+through the fixed-width writes: a printed encode writes a fixed field byte by byte with `write_u8`, so the Reply path
+measured above is the code it was.

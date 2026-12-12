@@ -900,10 +900,15 @@ impl<'a> SceCursor<'a> {
 /// `SceSink` mirrors the read-side `SceCursor` borrow contract: callers
 /// own the destination storage, and codec bodies append bytes to it
 /// positionally without owning the buffer. The required methods write
-/// raw bytes and one byte, each stored by the sink itself; the fixed-width
-/// integers (`write_u16_le`, …) and the VLEs are provided as default methods,
-/// each one call of `write_bytes` with its whole encoding, so concrete sinks
-/// MAY override them for efficiency without changing the call surface.
+/// raw bytes and one byte, each stored by the sink itself; the VLEs and the
+/// QUIC variable-length integer are provided as default methods, each one call
+/// of `write_bytes` with its whole encoding, so concrete sinks MAY override them
+/// for efficiency without changing the call surface.
+///
+/// The trait holds only the methods a sink may write for itself. The writes made
+/// of them alone, which no sink writes for itself (the fixed-width integers and
+/// a QUIC variable-length integer of each width), are [`SceSinkExt`]'s, which
+/// every sink has: each method here is a slot of every `dyn SceSink` table.
 ///
 /// The sink states what a write can refuse with (docs/adr/0065 §4): a sink of
 /// bounded room refuses with `CodecError::BufferOverflow`, and a sink that
@@ -940,36 +945,6 @@ pub trait SceSink {
     /// header, flag and tag, and the sink stores it directly, where a write of
     /// a one-byte slice is a general copy for each (docs/adr/0061).
     fn write_u8(&mut self, b: u8) -> Result<(), Self::Error>;
-
-    /// Append a little-endian `u16` (2 bytes).
-    fn write_u16_le(&mut self, v: u16) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_le_bytes())
-    }
-
-    /// Append a big-endian `u16` (2 bytes).
-    fn write_u16_be(&mut self, v: u16) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_be_bytes())
-    }
-
-    /// Append a little-endian `u32` (4 bytes).
-    fn write_u32_le(&mut self, v: u32) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_le_bytes())
-    }
-
-    /// Append a big-endian `u32` (4 bytes).
-    fn write_u32_be(&mut self, v: u32) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_be_bytes())
-    }
-
-    /// Append a little-endian `u64` (8 bytes).
-    fn write_u64_le(&mut self, v: u64) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_le_bytes())
-    }
-
-    /// Append a big-endian `u64` (8 bytes).
-    fn write_u64_be(&mut self, v: u64) -> Result<(), Self::Error> {
-        self.write_bytes(&v.to_be_bytes())
-    }
 
     /// Append `value` as a base-128 VLE of `max_bits` payload width.
     /// The write-side counterpart of `SceCursor::read_vle_inner`: the
@@ -1020,6 +995,58 @@ pub trait SceSink {
         let mut encoding = [0u8; QUIC_VARINT_MAX_BYTES];
         self.write_bytes(encode_quic_varint(value, &mut encoding))
     }
+}
+
+/// The writes of a sink made of its own methods alone: a fixed-width integer,
+/// one [`SceSink::write_bytes`] of its bytes, and a QUIC variable-length
+/// integer of each width, one [`SceSink::write_quic_varint_inner`] of its
+/// value.
+///
+/// No sink writes these for itself, so they are not [`SceSink`]'s: a method of
+/// that trait is a slot of every `dyn SceSink` table, which a library built
+/// position-independent relocates slot by slot when it loads, and a write no
+/// sink overrides is the same code behind every slot. Here it is made once for
+/// each sink type a program calls it on, `dyn SceSink` among them, whose call
+/// of the trait's method is the one call through the table. The split is that
+/// of an object-safe core and the helpers written over it, as
+/// `std::io::Write` and `byteorder`'s `WriteBytesExt` are.
+///
+/// Every sink has these by the one implementation below, and no other can be
+/// written: the trait asks for `SceSink`, and the implementation covers every
+/// `SceSink`. A caller brings the trait into scope to call them
+/// (`use sce_forge_runtime::codec::SceSinkExt;`). A generated codec calls none
+/// of them: it writes a fixed-width integer by its bytes and a QUIC
+/// variable-length integer through `write_quic_varint_inner`.
+pub trait SceSinkExt: SceSink {
+    /// Append a little-endian `u16` (2 bytes).
+    fn write_u16_le(&mut self, v: u16) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_le_bytes())
+    }
+
+    /// Append a big-endian `u16` (2 bytes).
+    fn write_u16_be(&mut self, v: u16) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_be_bytes())
+    }
+
+    /// Append a little-endian `u32` (4 bytes).
+    fn write_u32_le(&mut self, v: u32) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_le_bytes())
+    }
+
+    /// Append a big-endian `u32` (4 bytes).
+    fn write_u32_be(&mut self, v: u32) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_be_bytes())
+    }
+
+    /// Append a little-endian `u64` (8 bytes).
+    fn write_u64_le(&mut self, v: u64) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_le_bytes())
+    }
+
+    /// Append a big-endian `u64` (8 bytes).
+    fn write_u64_be(&mut self, v: u64) -> Result<(), Self::Error> {
+        self.write_bytes(&v.to_be_bytes())
+    }
 
     /// Append a `quic-varint` `u8` field (1-2 wire bytes).
     fn write_quic_varint_u8(&mut self, v: u8) -> Result<(), Self::Error> {
@@ -1042,6 +1069,8 @@ pub trait SceSink {
         self.write_quic_varint_inner(v)
     }
 }
+
+impl<S: SceSink + ?Sized> SceSinkExt for S {}
 
 /// A bounded sink over a caller-owned `&mut [u8]`, defined once and made twice
 /// ([`SliceSink`], [`WindowSink`]): the two do the same, and differ in how hard
@@ -1091,9 +1120,9 @@ impl<'a> $name<'a> {
 
 impl<'a> $name<'a> {
     /// Append `N` bytes whose count the compiler knows: one capacity test and
-    /// stores, with no call to a copy routine. A byte, a fixed-width integer or
-    /// a VLE is written this way; only a string or a payload is of a length the
-    /// program learns at run time, and that one is [`SceSink::write_bytes`].
+    /// stores, with no call to a copy routine. A byte and a VLE are written this
+    /// way; a run of bytes is [`SceSink::write_bytes`], and so is a fixed-width
+    /// integer, a write of [`SceSinkExt`] that no sink writes for itself.
     #[inline(always)]
     fn put<const N: usize>(&mut self, bytes: [u8; N]) -> Result<(), CodecError> {
         // An array assignment, not `copy_from_slice`: at a small optimisation
@@ -1134,36 +1163,6 @@ impl<'a> SceSink for $name<'a> {
     #[$inline]
     fn write_u8(&mut self, b: u8) -> Result<(), CodecError> {
         self.put([b])
-    }
-
-    #[$inline]
-    fn write_u16_le(&mut self, v: u16) -> Result<(), CodecError> {
-        self.put(v.to_le_bytes())
-    }
-
-    #[$inline]
-    fn write_u16_be(&mut self, v: u16) -> Result<(), CodecError> {
-        self.put(v.to_be_bytes())
-    }
-
-    #[$inline]
-    fn write_u32_le(&mut self, v: u32) -> Result<(), CodecError> {
-        self.put(v.to_le_bytes())
-    }
-
-    #[$inline]
-    fn write_u32_be(&mut self, v: u32) -> Result<(), CodecError> {
-        self.put(v.to_be_bytes())
-    }
-
-    #[$inline]
-    fn write_u64_le(&mut self, v: u64) -> Result<(), CodecError> {
-        self.put(v.to_le_bytes())
-    }
-
-    #[$inline]
-    fn write_u64_be(&mut self, v: u64) -> Result<(), CodecError> {
-        self.put(v.to_be_bytes())
     }
 
     /// The VLE as one capacity test and its bytes: one or two stored in place,
@@ -2979,13 +2978,14 @@ mod tests {
             body.contains("self.write_bytes(encode_quic_varint(value, &mut encoding))"),
             "the provided write is one write of the one encoding:\n{body}"
         );
+        let helpers = region(codec, "pub trait SceSinkExt: SceSink {", "\n}\n");
         for width in [
             "write_quic_varint_u8",
             "write_quic_varint_u16",
             "write_quic_varint_u32",
             "write_quic_varint_u64",
         ] {
-            let (_, body) = function(sink, width);
+            let (_, body) = function(helpers, width);
             assert!(
                 body.contains("self.write_quic_varint_inner("),
                 "the provided {width} is a call of the provided write:\n{body}"
@@ -3298,8 +3298,8 @@ mod tests {
     #[test]
     fn the_slice_sink_writes_the_bytes_of_the_provided_methods() {
         // A sink that implements only the three required methods, so every
-        // integer and VLE is written by the trait's own provided code: the
-        // reference the slice sink's direct stores must equal.
+        // integer and VLE is written by the provided code: the reference the
+        // slice sink's own writes must equal.
         struct Reference {
             bytes: [u8; 64],
             len: usize,
@@ -3954,6 +3954,62 @@ mod tests {
         let d: &mut dyn SceSink<Error = CodecError> = &mut s;
         d.write_u32_le(0x0102_0304).unwrap();
         assert_eq!(buf, [0x04, 0x03, 0x02, 0x01]);
+    }
+
+    /// The names of the methods `text` declares at a trait's indentation, in
+    /// the order they are declared.
+    fn methods(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("    fn "))
+            .map(|rest| rest.split(['(', '<']).next().unwrap_or(rest))
+            .collect()
+    }
+
+    #[test]
+    fn a_sink_table_holds_only_the_writes_a_sink_may_write_for_itself() {
+        // Each method of `SceSink` is a slot of every `dyn SceSink` table, which
+        // a library built position-independent relocates when it loads. The
+        // trait holds the writes a sink may write for itself; the writes made of
+        // them alone are `SceSinkExt`'s, made where they are called.
+        let codec = built(include_str!("codec.rs"));
+        let sink = region(codec, "pub trait SceSink {", "\n}\n");
+        assert_eq!(
+            methods(sink),
+            [
+                "write_bytes",
+                "position",
+                "write_u8",
+                "write_vle_inner",
+                "write_vle_u16",
+                "write_vle_u32",
+                "write_vle_u64",
+                "write_quic_varint_inner",
+            ],
+            "the slots of a sink's table"
+        );
+        let helpers = region(codec, "pub trait SceSinkExt: SceSink {", "\n}\n");
+        assert_eq!(
+            methods(helpers),
+            [
+                "write_u16_le",
+                "write_u16_be",
+                "write_u32_le",
+                "write_u32_be",
+                "write_u64_le",
+                "write_u64_be",
+                "write_quic_varint_u8",
+                "write_quic_varint_u16",
+                "write_quic_varint_u32",
+                "write_quic_varint_u64",
+            ],
+            "the writes made of a sink's own"
+        );
+        // One implementation covers every sink, a sink object among them, so
+        // no sink writes one of these for itself.
+        assert!(
+            codec.contains("\nimpl<S: SceSink + ?Sized> SceSinkExt for S {}\n"),
+            "every sink has the writes made of its own"
+        );
     }
 
     // ── Tags a default arm holds ─────────────────────────────────

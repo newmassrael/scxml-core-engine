@@ -7824,3 +7824,20 @@ Landing: the commit that adds this section. No generated tree moves.
   build's limits, which the document does not hold, so a consumer that looked for it there found nothing;
   SCE_ERROR_CONTRACT.md section 2.1 gives `actual` only to a value the document spells. The message still gives
   the value, and `sce-codegen --error-format=json formal costs` lists it. The record's `id` is unchanged.
+## A Rust sink's table holds only the writes a sink may write for itself (`SceSinkExt`, ADR 0061 and 0198)
+
+Landing: the commits that add this section. A Rust codec that holds a `quic-varint` field moves when it is
+regenerated; every other generated tree is the text it was.
+
+- **The fixed-width writes (`write_u16_le`, `write_u16_be`, `write_u32_le`, `write_u32_be`, `write_u64_le`,
+  `write_u64_be`) and the QUIC widths (`write_quic_varint_u8` to `write_quic_varint_u64`) are `SceSinkExt`'s**, a
+  trait every `SceSink` has, `dyn SceSink` among them. A call of one fails with `E0599` ("items from traits can
+  only be used if the trait is in scope") until its module adds `use sce_forge_runtime::codec::SceSinkExt;`. The
+  call itself is written as before. A module that imports only `SceSink` and calls none of them changes nothing.
+- **An implementor of `SceSink` that wrote one of them for itself** fails with `E0407` ("method is not a member of
+  trait `SceSink`"): delete it. The write it gets is one `write_bytes` of the integer's bytes, or one
+  `write_quic_varint_inner` of the value, which a sink may still write for itself, as it may `write_bytes`,
+  `write_u8`, `write_vle_inner` and `write_vle_u16` to `write_vle_u64`.
+- **A regenerated Rust codec writes a `quic-varint` field with `write_quic_varint_inner`**, the value widened to
+  `u64`, and imports nothing new. A `dyn SceSink` table holds eight methods, where it held eighteen; `SliceSink`
+  and `WindowSink` write a fixed-width integer by `write_bytes`, the same bytes.

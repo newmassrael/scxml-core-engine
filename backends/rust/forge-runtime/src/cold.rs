@@ -142,7 +142,7 @@ pub fn put_run<E: core::fmt::Debug>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{ByteRun, CodecError, CountSink, SliceSink};
+    use crate::codec::{ByteRun, CodecError, CountSink, SceSinkExt, SliceSink};
     use crate::table::{FrameBytes, FrameRun};
 
     /// That a cold read of `bytes` and the read in place it replaces consumed

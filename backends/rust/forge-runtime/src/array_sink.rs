@@ -28,7 +28,7 @@
 
 use core::convert::Infallible;
 
-use crate::codec::{quic_varint_len, vle_len_u16, vle_len_u32, vle_len_u64, SceSink};
+use crate::codec::{quic_varint_len, vle_len_u16, vle_len_u32, vle_len_u64, SceSink, SceSinkExt};
 
 mod sealed {
     /// How a bounded write puts its bytes into its array. This crate's alone,
@@ -98,7 +98,7 @@ vle_write!(u32, write_vle_u32, vle_len_u32);
 vle_write!(u64, write_vle_u64, vle_len_u64);
 
 /// A value written as a QUIC variable-length integer (RFC 9000 §16), as
-/// [`SceSink::write_quic_varint_u8`] and its kin write it: one or two bytes for
+/// [`SceSinkExt::write_quic_varint_u8`] and its kin write it: one or two bytes for
 /// a `u8`, one to four for a `u16`, one to eight for a `u32` (docs/adr/0198).
 ///
 /// No `u64` is one: a value past [`crate::codec::QUIC_VARINT_MAX`] has no
