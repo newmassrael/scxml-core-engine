@@ -184,6 +184,18 @@ pub(super) fn emit(expr: &TypedExpr, expected: InferredType) -> Result<SwiftExpr
             return Ok(emit(operand, expected)?.prefixed(unop(*op)));
         }
     }
+    // Push-down: a conditional of untyped integers lands in a sized integer
+    // place with each branch written in that place's type
+    // ([`integer_conditional_in_place`]): `c ? a.count : 0` is an `Int`, which
+    // an `Int64` place does not take, and a literal branch takes the type of
+    // the other.
+    if let Some((condition, consequent, alternate)) = integer_conditional_in_place(expr, expected) {
+        return Ok(SwiftExpr::conditional(
+            emit(condition, InferredType::Bool)?,
+            emit(consequent, expected)?,
+            emit(alternate, expected)?,
+        ));
+    }
     if let ExprKind::Call { callee, args, .. } = &expr.kind {
         // `len(x)` is Swift's `Int`, which is none of the integer types a document
         // declares: in a sized-integer context it is converted to that one, as
@@ -854,6 +866,61 @@ mod tests {
         ctx.insert_var("a", int(true, 32));
         assert_eq!(spell("flag ? a : 0", &ctx), "flag ? a : 0");
         assert_eq!(spell("(flag ? a : 0) + 1", &ctx), "(flag ? a : 0) + 1");
+    }
+
+    /// A conditional of untyped integers lands in a sized integer place with each
+    /// branch written in that place's type, a nested conditional by the same rule:
+    /// a length is Swift's `Int` and a real made whole is written in the type it
+    /// is asked for, so `c ? days.count : 0` would be an `Int` where an `Int64`
+    /// is declared, which Swift does not convert. A literal branch takes the type
+    /// of the other; with no sized place the conditional keeps its own type.
+    #[test]
+    fn each_branch_of_an_integer_conditional_is_written_in_its_place() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var(
+            "days",
+            InferredType::List(
+                crate::forge::types::ListElem::of(&crate::forge::model::SceType::Int64)
+                    .expect("a list holds an int64"),
+            ),
+        );
+        ctx.insert_var("frame", InferredType::Bytes);
+        ctx.insert_var("lo", int(true, 64));
+        ctx.insert_var("x", InferredType::Float { bits: 64 });
+        ctx.insert_var("c", InferredType::Bool);
+        ctx.insert_var("d", InferredType::Bool);
+        let swift = |expr: &str, expected: InferredType| {
+            emit_in(expr, &ctx, expected)
+                .unwrap_or_else(|e| panic!("{expr} lowers for Swift: {e:?}"))
+        };
+        assert_eq!(
+            swift("c ? len(days) : 0", int(true, 64)),
+            "c ? Int64(truncatingIfNeeded: days.count) : 0"
+        );
+        assert_eq!(
+            swift("c ? (d ? len(days) : 1) : 0", int(true, 64)),
+            "c ? d ? Int64(truncatingIfNeeded: days.count) : 1 : 0"
+        );
+        assert_eq!(
+            swift("c ? len(frame) : 0", int(false, 8)),
+            "c ? UInt8(truncatingIfNeeded: frame.count) : 0"
+        );
+        assert_eq!(
+            swift("c ? floor(x) : 0", int(true, 32)),
+            "c ? Real.floor(x, to: Int32.self) : 0"
+        );
+        assert_eq!(
+            swift("c ? round(x) : len(days)", int(true, 16)),
+            "c ? Real.round(x, to: Int16.self) : Int16(truncatingIfNeeded: days.count)"
+        );
+        assert_eq!(
+            swift("lo === (c ? len(days) : 0)", InferredType::Bool),
+            "lo == (c ? Int64(truncatingIfNeeded: days.count) : 0)"
+        );
+        assert_eq!(
+            swift("c ? len(days) : 0", InferredType::Unknown),
+            "c ? days.count : 0"
+        );
     }
 
     /// A negation of a negation is not the `--` operator.

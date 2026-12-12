@@ -4700,6 +4700,37 @@ fn integer_literal_parts(node: &TypedExpr) -> Option<(String, bool)> {
     }
 }
 
+/// The condition and the two branches of `expr` where it is a conditional of
+/// untyped integers (`c ? len(a) : 0`) that lands in the sized integer place
+/// `expected`, or `None` for any other node or place.
+///
+/// [`land_integers`] types such a conditional by its place only where it is an
+/// operand of an operation; anywhere else it is left untyped, and so are its
+/// branches. A branch whose text has a type of its own, a length (Swift's
+/// `Int`, Rust's `usize`, C's `size_t`) or a real made whole, would keep that
+/// type where the place has another, and the conditional with it:
+/// `let n: Int64 = c ? a.count : 0` does not compile. Each emitter writes every
+/// branch where this answers in the place's type instead, as it writes a length
+/// or a real made whole that stands alone there, and a nested conditional by
+/// the same rule.
+fn integer_conditional_in_place(
+    expr: &TypedExpr,
+    expected: InferredType,
+) -> Option<(&TypedExpr, &TypedExpr, &TypedExpr)> {
+    match &expr.kind {
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } if expr.ty == InferredType::UntypedInt
+            && matches!(expected, InferredType::Int { .. }) =>
+        {
+            Some((&**condition, &**consequent, &**alternate))
+        }
+        _ => None,
+    }
+}
+
 /// The value of `node` where it is an integer literal as written, a minus that
 /// leads it included (SCE_FORGE.md §3.4); `None` for anything else: the start,
 /// the step and the bound a counted loop's passes are read from
@@ -12927,6 +12958,18 @@ fn emit_cpp(expr: &TypedExpr, expected: InferredType) -> Result<CppExpr, ExprErr
             return Ok(emit_cpp(operand, expected)?.prefixed(cpp_unop(*op)));
         }
     }
+    // Push-down: a conditional of untyped integers lands in a sized integer
+    // place with each branch written as that place takes it
+    // ([`integer_conditional_in_place`]), so a length in a branch is cast as
+    // one standing alone there is (below): `c ? xs.size() : 0` is a `size_t`,
+    // a sign comparison against an `int64` under `-Werror`.
+    if let Some((condition, consequent, alternate)) = integer_conditional_in_place(expr, expected) {
+        return Ok(CppExpr::conditional(
+            emit_cpp(condition, InferredType::Bool)?,
+            emit_cpp(consequent, expected)?,
+            emit_cpp(alternate, expected)?,
+        ));
+    }
     // Push-down: `len(x)` is a `size_t`, so against a signed integer it is a sign
     // comparison the build refuses under `-Werror` (`i < len(xs)` with `i: int64`).
     // In a signed context the length is cast to that width where the context is
@@ -14739,6 +14782,18 @@ fn emit_rust(expr: &TypedExpr, expected: InferredType) -> Result<RustExpr, Refus
                 inner
             });
         }
+    }
+    // Push-down: a conditional of untyped integers lands in a sized integer
+    // place with each branch written in that place's type
+    // ([`integer_conditional_in_place`]): `if c { a.len() } else { 0 }` is a
+    // `usize`, which an `i64` place does not take; Rust gives a literal branch
+    // the type of the other.
+    if let Some((condition, consequent, alternate)) = integer_conditional_in_place(expr, expected) {
+        return Ok(RustExpr::if_else(
+            emit_rust(condition, InferredType::Bool)?,
+            emit_rust(consequent, expected)?,
+            emit_rust(alternate, expected)?,
+        ));
     }
     // Push-down: `len(x)` lowers to Rust's `.len()`, which is always
     // `usize`. In a concrete-integer context (e.g. `i < len(a)` where
@@ -18176,6 +18231,16 @@ fn emit_c(expr: &TypedExpr, expected: InferredType) -> Result<CExpr, ExprError> 
             return Ok(emit_c(operand, expected)?.prefixed(c_unop(*op)));
         }
     }
+    // Push-down: a conditional of untyped integers lands in a sized integer
+    // place with each branch written as that place takes it
+    // ([`integer_conditional_in_place`]), as emit_cpp writes one.
+    if let Some((condition, consequent, alternate)) = integer_conditional_in_place(expr, expected) {
+        return Ok(CExpr::conditional(
+            emit_c(condition, InferredType::Bool)?,
+            emit_c(consequent, expected)?,
+            emit_c(alternate, expected)?,
+        ));
+    }
     // Push-down: `len(x)` is a `size_t`, so against a signed integer it is a sign
     // comparison C refuses under `-Werror` (`i < len(xs)` with `i: int64`). In a
     // signed context the length is cast to that width where the context is known,
@@ -19353,6 +19418,89 @@ mod tests {
         ctx.insert_var("n", int(false, 32));
         ctx.insert_var("i", int(false, 32));
         tp_with(expr, ExprTarget::Rust, &ctx)
+    }
+
+    /// A conditional of untyped integers lands in a sized integer place with each
+    /// branch written as that place takes it ([`integer_conditional_in_place`]),
+    /// a nested conditional by the same rule: a length is Rust's `usize`, C's and
+    /// C++'s `size_t` and Go's `int`, and a real made whole is written in the
+    /// type it is asked for, so a branch left in the conditional's own type keeps
+    /// its own where the place declares another (`if c { frame.len() } else { 0 }`
+    /// in an `i64`). Go names the place's type in its function literal already,
+    /// and Python's integers have no width. With no sized place the conditional
+    /// keeps its own type.
+    #[test]
+    fn each_branch_of_an_integer_conditional_is_written_in_its_place() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("frame", InferredType::Bytes);
+        ctx.insert_var("x", float(64));
+        ctx.insert_var("lo", int(true, 64));
+        ctx.insert_var("c", InferredType::Bool);
+        ctx.insert_var("d", InferredType::Bool);
+        let at = |src: &str, target: ExprTarget, expected: InferredType| {
+            transpile_typed(src, target, &ctx, &empty_renames(), expected)
+                .unwrap_or_else(|e| panic!("{src} lowers for {target:?}: {e:?}"))
+        };
+        assert_eq!(
+            at("c ? len(frame) : 0", ExprTarget::Rust, int(true, 64)),
+            "if c { frame.len() as i64 } else { 0 }"
+        );
+        assert_eq!(
+            at(
+                "c ? (d ? len(frame) : 1) : 0",
+                ExprTarget::Rust,
+                int(true, 64)
+            ),
+            "if c { if d { frame.len() as i64 } else { 1 } } else { 0 }"
+        );
+        assert_eq!(
+            at("c ? floor(x) : 0", ExprTarget::Rust, int(true, 32)),
+            "if c { x.floor() as i32 } else { 0 }"
+        );
+        assert_eq!(
+            at(
+                "lo === (c ? len(frame) : 0)",
+                ExprTarget::Rust,
+                InferredType::Bool
+            ),
+            "lo == if c { frame.len() as i64 } else { 0 }"
+        );
+        assert_eq!(
+            at(
+                "c ? len(frame) : 0",
+                ExprTarget::Rust,
+                InferredType::Unknown
+            ),
+            "if c { frame.len() } else { 0 }"
+        );
+        assert_eq!(
+            at("c ? len(frame) : 0", ExprTarget::C, int(true, 64)),
+            "c ? (int64_t)frame.len : 0"
+        );
+        assert_eq!(
+            at("c ? (d ? len(frame) : 1) : 0", ExprTarget::C, int(true, 32)),
+            "c ? d ? (int32_t)frame.len : 1 : 0"
+        );
+        assert_eq!(
+            at("c ? len(frame) : 0", ExprTarget::Cpp, int(true, 64)),
+            "c ? static_cast<std::int64_t>(frame.size()) : 0"
+        );
+        assert_eq!(
+            at(
+                "lo < (c ? len(frame) : 0)",
+                ExprTarget::Cpp,
+                InferredType::Bool
+            ),
+            "lo < (c ? static_cast<std::int64_t>(frame.size()) : 0)"
+        );
+        assert_eq!(
+            at("c ? len(frame) : 0", ExprTarget::Go, int(true, 64)),
+            "func() int64 { if c { return int64(len(frame)) }; return 0 }()"
+        );
+        assert_eq!(
+            at("c ? len(frame) : 0", ExprTarget::Python, int(true, 64)),
+            "len(frame) if c else 0"
+        );
     }
 
     #[test]
