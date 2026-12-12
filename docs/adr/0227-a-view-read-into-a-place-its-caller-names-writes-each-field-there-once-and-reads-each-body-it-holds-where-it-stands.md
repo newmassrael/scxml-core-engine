@@ -1,0 +1,187 @@
+# ADR 0227 — A view read into a place its caller names writes each field there once and reads each body it holds where it stands
+
+- Status: Accepted (2026-12-12), under the owner's standing rule: the most long-term correct, textbook structure, cost
+  ignored; decided, not asked.
+- Amends: ADR 0128 (section 4, a view is built once as a value): a view read into a place its caller names
+  (`decode_into`, `decode_with`, `read_into`, `read_into_with`) is read where that place stands, each field written
+  there once and each body it holds read in place where the place holds it; a view read as a value (`decode`, `read`,
+  `read_with`, the entry of a walk) is built as before. Section 5's fact, that safe Rust writes an arm's whole payload
+  to make an enum hold it, now shapes the view too: where the place holds another arm, the body is read as a value and
+  moved in once, never a default.
+- Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
+  backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
+  (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
+  one body).
+- Requested by: a downstream bare-metal consumer, 2026-12-12.
+
+## Context
+
+The consumer reads each pushed message of its receive path with the push view's `decode_with`, into a view it keeps
+from frame to frame. In its image, generated at SCE 3924b0aa64, the disassembly shows two copies a message:
+
+- the put's view (about 200 bytes), which the put's `read_with` returns through a return slot, copied into the
+  temporary of the arm that holds it (0xc8 bytes);
+- the push's view, which its `read_with` builds, copied into the caller's `*_out` (0xce bytes).
+
+That is 406 bytes moved a message, about 40 to 45 of the roughly 3,877 instructions a message costs. The delete arm,
+and every other view that dispatches an arm to a large body view (the body of a request, of a response), pays the
+same.
+
+### Where the copies are printed
+
+- The view's dispatch (`tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2`, `view_decode`):
+  `let body = match tag { X => ViewVariant::Arm(BodyView::read_with(cursor, .., _hook)), .. }` and then
+  `Self { .., body }`. The body view is the value of a call, and the arm a second value made of it.
+- The view's reads into a place (`tools/codegen/templates/forge/rust/codec.rs.jinja2`): `decode_with` was
+  `cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))`, and `decode_into` and `read_into` the same over
+  `read`. The view is the value of a call, and the caller's place is assigned it.
+- An embedded body is printed the same way (`embed_streaming_decode_stmt` of `EmbedDecodeInto::View`, its statement
+  read into a local by `rust_view_locals`): `let x = BodyView::read_with(..)`, then `Self { x, .. }`.
+
+ADR 0128 built a view once as a value because a view is a value of a few words (ADR 0049), so moving it moves a few
+words. That holds of a view's lists, which a view holds as their bytes and a count. It does not hold of its bodies: a
+view holds the view of each arm and of each embedded body whole, so the push's view is as large as the put's view it
+holds, and a move of it moves the put.
+
+### Why safe Rust leaves the copies
+
+Safe Rust promises nowhere that a value a function returns is built where its caller puts it. The compiler hands a
+large return value a slot its caller provides, and for `let x = f()` that slot is `x`. In `Arm(f())` the call's value
+goes to a temporary, which the aggregate then moves into the arm. In `*out = f()` it goes to a temporary that is then
+assigned through `out`: the place behind a `&mut` the caller holds keeps its old value until the call has returned,
+which a call that wrote there directly would not. Removing either copy is the optimiser's (LLVM's call-slot
+optimisation), which must prove that the callee neither reads nor writes the destination through another pointer and
+that an early write is not observed; through a pointer a closure captured (`read_frame`'s), into a callee handed other
+pointers (the reader, the hook), it does not prove it, and the consumer's image shows it did not. Where the call is
+inlined, scalar replacement of aggregates usually removes the temporaries; where it is out of line, as ADR 0137 places a
+body two sites read, nothing does.
+
+C++17 guarantees the elision Rust lacks, for initialisation: a prvalue initialises its final object directly
+(`T x = f();`, `return T{..};`, a member initialised by a call). It guarantees nothing for assignment (`*out = f();`
+move-assigns from a materialised temporary), nor for making a `std::variant` hold an alternative given as a value. A
+C++ decoder that reads into an object its caller keeps is therefore handed the object (an out-parameter, as a message
+parser that merges into a message is) and constructs an alternative where it lives (`emplace`). Safe Rust has no
+placement construction: the placement proposal was withdrawn, and `MaybeUninit` with raw writes is unsafe. In safe
+Rust, the one way that guarantees a value is written once where it stands is that the callee is handed the place, a
+`&mut T`, and writes it there.
+
+## Decision
+
+### D1. A view read into a place is handed the place
+
+Every view has a read into the place its caller names: `read_into(cursor, _out, ..)`, and with a chain hook
+`read_into_with(cursor, _out, .., hook)`, beside `read` and `read_with`. As with those two (ADR 0195), one is the body
+and the other a call of it: `read_into` where no read of the view reaches a chain, `read_into_with` where one does. The
+body is printed from the text the value read is printed from (one plan, ADR 0081; the macro's `view_in_place`): each
+field is read into a local by the same statement, and stored into `_out` where the value read builds a struct literal
+of the locals; a group is built from its elements on a frame the reader did not refuse, as the value read builds it. A
+view that is its codec (ADR 0049's alias) is read into its place by the codec's own `read_into`, and its
+`read_into_with` is a call of it.
+
+`decode_into` is `cursor.read_frame(|cursor| Self::read_into(cursor, _out, ..))`, and `decode_with` is
+`cursor.read_frame(|cursor| Self::read_into_with(cursor, _out, .., hook))`. Their names and signatures do not change,
+so a consumer's call sites do not. `decode`, `read` and `read_with` answer a value, as before.
+
+### D2. Each body the view holds is read where it stands
+
+An arm of the view's variant is read where `_out.body` stands:
+
+- where `_out.body` holds that arm, its body is read in place:
+  `if let Arm(_b) = &mut _out.body { BodyView::read_into_with(cursor, _b, .., _hook); }`; the default arm sets its tag
+  and reads its body the same way;
+- where it holds another, the body is read as a value and the arm made of it once:
+  `_out.body = Arm(BodyView::read_with(cursor, .., _hook))`.
+
+An embedded body is read where its field stands: an ungated one in place,
+`BodyView::read_into_with(cursor, &mut _out.x, .., _hook)`, within its length where a length bounds it; a gated one in
+place where its `Maybe` holds a body, and read as a value and made present once (`set`) where it holds none; absent,
+the field is made absent, as before. The elements of a group are read into the locals its construction takes, as
+before.
+
+A destination read into frame after frame, which `decode_into` and `decode_with` exist for, holds the arm the last
+frame chose. Where the frames choose the same arm, as a stream of puts does, every byte of the view is written once,
+where it stands. A frame that changes the arm moves one value in, where the value read moved two.
+
+### D3. No default is written first
+
+ADR 0128 holds: no arm of a view is made holding a default body, and no field is written with a default and then with
+what the frame says. Its section 5 says why its eager form writes an arm's default where the destination holds
+another arm: safe Rust cannot make an enum hold an arm without writing the payload. The view writes the payload it read
+instead, so where the place holds another arm the one write is the body read as a value, never a default. A refused
+frame leaves `_out` holding what the reads made of it, which `decode_into` has always said is not to be read; the read
+into place returns before it stores a group on a refused frame, where the value read returns the view's default.
+
+### D4. The read into place is an entry point
+
+It is placed as the view's value read is, by the count of the view's sites (ADR 0137), and it reads what it holds by
+entry points (ADR 0140): a body in place by `read_into_with`, a body read as a value by `read_with`. It has no form
+held in place, since no hot site reads into a place: a hot body's form held in place (`read_with_inline`) builds its
+arms as values within one inlined body, as before. A site of a body is still one site: the read into place calls the
+body's read into place, and its value read only where the arm changes; a build links the reads it calls, so the count
+of sites still says how many callers a body's read has where it is linked. A view read by its table (ADR 0180, D4) is
+built by the table's walker as a value, and its `read_into_with` stores that value whole; a table is the form of a
+codec off the hot path.
+
+### D5. How the result is held
+
+- On the generated text, by `sce-build`'s tests: a view's `decode_with` is the one read of its frame into its place
+  and its `decode_into` stores no view read elsewhere; a view's read into place tests its arm and its default arm where
+  `_out.body` stands, reads each body in place there, makes an arm of a body read as a value only on the other branch,
+  and writes no default, builds no `let body = match` and stores no view whole; an ungated embedded body is read in
+  place, a gated one in place or made present once, and a bounded one in place within its length
+  (`a_frame_is_read_through_one_reader_and_answers_once`); the read into place is placed as the view's read is and
+  calls no form held in place (`a_body_read_is_out_of_line_where_its_set_reads_it_twice`).
+- On the consumer's image, generated again at the landing: the push's `decode_with` path copies no 0xc8 or 0xce bytes
+  for a put read into a destination that held the put arm, and a pushed message costs about the 40 to 45 instructions
+  the two copies cost fewer. The consumer measures it on the same image and window as before, and names the figures
+  here.
+
+## Consequences
+
+- Every view's `decode_into`, `decode_with` and `read_into` change text, every view gains `read_into_with`, and so does
+  every codec that is its own view. No public type changes, and no function that existed changes its signature.
+- Every Rust golden under `tests/forge/expected/views/`, and every committed tree of generated Rust codecs with views,
+  is generated again.
+- A view's body is printed once more, as its read into place. A build links what it calls: a consumer that reads by
+  `decode_with` alone links the read into place of each view on its path, and the value read of a body only where an
+  arm may change.
+- A body named hot by a build is reached by its own `decode` through its entry points (ADR 0140, section 2), so the
+  read into place of a root reads its children by their entry points; this record does not change where code is
+  placed.
+
+## Alternatives considered
+
+- **Hold the arm's read and `decode_with` in place** (extend ADR 0140's forms held in place to them). After inlining,
+  scalar replacement usually builds each field where it lands. Refused as the mechanism: nothing guarantees it, since
+  the optimiser leaves an aggregate that escapes, one whose arms lay different types over the same bytes or one past
+  its limits; it holds only on a path a build names hot, every cold read keeping both copies; it copies each body into
+  each hot site, the size ADR 0140's amendments measured; and a root's `decode` reaches its entry points by ADR 0140's
+  own rule. It places code, where the copies are a question of where a value is placed. It composes with this record:
+  the place is named by D1 wherever the code is.
+- **Install a default arm and read into it** (the eager form's rule, ADR 0128, section 5). It writes a default and
+  then overwrites it, which ADR 0128 refuses for a view. Refused.
+- **Build the arm's payload in its place through `MaybeUninit`**, in the generated read or in a runtime primitive that
+  emplaces an arm. A generated read holds no unsafe code (ADR 0128, section 6), and a primitive would put every
+  generated read of a body on uninitialised memory to save the one move an arm change makes. Refused.
+- **Hold the arms' bodies outside the enum** (a field for each arm, or a reference). The public type changes, and the
+  view grows by every arm. Refused.
+- **A new entry point beside `decode_with`.** The consumer would change its call sites, and `decode_with` already names
+  the place. Refused.
+- **Count the read into place as sites of its own** (ADR 0137). Each site of a body is read by one call of its read
+  into place and, where the arm changes, one of its value read, and a build links what it calls. Refused: the count
+  of sites is kept.
+
+## Order of the changes
+
+1. This record, with the amendment line of ADR 0128.
+2. `sce-build`: the view's read into place in the template and the decode macro, the embedded body's statement in the
+   generator, and their tests.
+3. The main session generates the view goldens and the committed trees again, and runs the tests of `sce-build`, the
+   clippy gate of the view goldens and the round trips.
+4. The consumer generates its set again and measures its receive path.
+
+## Acceptance
+
+Accepted on all of these: the tests of D5 pass; the view goldens and the committed trees, generated again, pass
+`cargo clippy -D warnings` with `alloc` on; their round trips pass; the consumer measures the two copies gone from the
+push's path.

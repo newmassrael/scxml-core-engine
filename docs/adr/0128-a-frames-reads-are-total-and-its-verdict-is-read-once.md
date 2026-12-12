@@ -10,6 +10,10 @@
 - Amended by: ADR 0137 (2026-11-26): `SceCursor::read_frame` answers the value the read returns, its verdict is one
   function of the runtime, a view's `decode` is the read of its frame (sections 2 and 4), and a refusal is recorded
   by one out-of-line call (section 1).
+- Amended by: ADR 0227 (2026-12-12): a view read into a place its caller names (`decode_into`, `decode_with`,
+  `read_into`, `read_into_with`) writes each field there once and reads each body it holds where it stands, in place
+  where the place holds it and as a value moved in once where it holds another arm or none, never a default
+  (sections 4 and 5).
 - Requested by: a downstream bare-metal consumer, 2026-11-25.
 
 ## Context
