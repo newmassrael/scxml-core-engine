@@ -4,7 +4,7 @@
 //! The one runner of CBMC (docs/adr/0170, D4 and D6, and the amendment of
 //! order step 4): the pinned release's `goto-cc`, which compiles a C11 body and
 //! its harness into one goto program; `goto-instrument`, which prints that
-//! program for the rule of D5 to read ([`super::seam_rule_c11`]); and `cbmc`,
+//! program for the rule of D5 to read (`super::seam_rule_c11`); and `cbmc`,
 //! which checks each function of the harness. Each runs with the programs of
 //! the release first on the search path, as its package's `bin/cbmc` runs, and
 //! with its data, and that of every process it starts, bounded as Kani's is.

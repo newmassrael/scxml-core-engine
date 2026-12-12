@@ -174,7 +174,10 @@ pub fn named_by_path(file: &str, text: &str) -> BTreeSet<String> {
 
 /// The counts of the line of results Verus printed in `output`: the
 /// functions it verified and the errors it found; None where it printed no
-/// such line, so it judged nothing.
+/// such line, so it judged nothing. The judge of a seam's Verus
+/// specification reads it (`super::seam_verus`), which only a native build
+/// holds.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn results(output: &str) -> Option<(u64, u64)> {
     let found = RESULTS.captures(output)?;
     Some((
@@ -183,7 +186,8 @@ pub(super) fn results(output: &str) -> Option<(u64, u64)> {
     ))
 }
 
-/// Whether Verus warned of anything in `output`.
+/// Whether Verus warned of anything in `output`, read as [`results`] is.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn warned(output: &str) -> bool {
     WARNING.is_match(output)
 }

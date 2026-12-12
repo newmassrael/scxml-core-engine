@@ -4,7 +4,7 @@
 //! The one runner of Kani (docs/adr/0170, D4 and D6, and the amendment of
 //! order step 3, item 9): the pinned release's `cargo kani` on a crate, and the
 //! expansion of the crate by the Rust release that release runs on, which the
-//! rule of D5 reads ([`super::seam_rule`]). Each runs with its data, and that
+//! rule of D5 reads (`super::seam_rule`). Each runs with its data, and that
 //! of every process it starts, bounded as tlapm's is.
 //!
 //! What Kani printed is read one harness at a time: whether it reported the
