@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module Door instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: 4eb07fbbf9e332955d00663ef4aa6ca6e909594e5a8f46fd3333bc0a54812a82
+\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
 EXTENDS DocumentTables, Effects, DoorAssumptions
 
 (*
@@ -517,6 +517,96 @@ Fires(sel) == sel.pick[1] # 0 \/ sel.pick[2] # 0 \/ sel.pick[3] # 0 \/ sel.pick[
 \* @type: $fselection => Seq(Int);
 Fired(sel) == (IF sel.pick[1] # 0 THEN <<sel.pick[1]>> ELSE <<>>) \o (IF sel.pick[2] # 0 THEN <<sel.pick[2]>> ELSE <<>>) \o (IF sel.pick[3] # 0 THEN <<sel.pick[3]>> ELSE <<>>) \o (IF sel.pick[4] # 0 THEN <<sel.pick[4]>> ELSE <<>>)
 
+\* The stage ms_xr1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_xr1(m, ms_ex3) ==
+    IF ms_ex3 THEN [m EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+
+\* The stage ms_xr2 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr2(ms_ex2, ms_xr1) ==
+    IF ms_ex2 THEN [ms_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
+
+\* The stage ms_xr3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr3(ms_ex1, ms_xr2) ==
+    IF ms_ex1 THEN [ms_xr2 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
+
+\* The stage ms_xr4 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr4(ms_ex0, ms_xr3) ==
+    IF ms_ex0 THEN [ms_xr3 EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
+
+\* The stage ms_xo1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_xo1(m, ms_ex0) ==
+    IF ms_ex0 THEN [m EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+
+\* The stage ms_xo2 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo2(ms_ex1, ms_xo1) ==
+    IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
+
+\* The stage ms_xo3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo3(ms_ex2, ms_xo2) ==
+    IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
+
+\* The stage ms_xo4 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo4(ms_ex3, ms_xo3) ==
+    IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
+
+\* The stage ms_left of Microstep.
+\* @type: (Bool, Bool, Bool, Bool, $fmachine) => $fmachine;
+Microstep_left(ms_ex0, ms_ex1, ms_ex2, ms_ex3, ms_exited) ==
+    [ms_exited EXCEPT !.conf.s_asking = @ /\ ~ms_ex0, !.conf.s_again = @ /\ ~ms_ex1, !.conf.s_pass = @ /\ ~ms_ex2, !.conf.s_fail = @ /\ ~ms_ex3, !.inv = @ \ ((IF ms_ex0 THEN {"asking"} ELSE {}) \cup (IF ms_ex1 THEN {"again"} ELSE {}))]
+
+\* The stage ms_c1 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c1(sel, ms_left) ==
+    IF sel.pick[1] = 1 THEN RunBlock("states.asking.transitions[0]", ms_left) ELSE ms_left
+
+\* The stage ms_nd2 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nd2(sel, ms_fired) ==
+    LET ms_nd2a == [ms_fired EXCEPT !.conf.s_again = TRUE, !.inv = @ \cup {"again"}]
+    IN  IF (sel.pick[1] = 1) THEN ms_nd2a ELSE ms_fired
+
+\* The stage ms_nd3 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nd3(sel, ms_nd2) ==
+    LET ms_nd3a == [ms_nd2 EXCEPT !.conf.s_pass = TRUE]
+        ms_nd3e == [ms_nd3a EXCEPT !.phase = "exit"]
+    IN  IF (sel.pick[2] = 3) THEN ms_nd3e ELSE ms_nd2
+
+\* The stage ms_nd4 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd4(ms_fr3, ms_nd3) ==
+    LET ms_nd4a == [ms_nd3 EXCEPT !.conf.s_fail = TRUE]
+        ms_nd4e == [ms_nd4a EXCEPT !.phase = "exit"]
+    IN  IF ms_fr3 THEN ms_nd4e ELSE ms_nd3
+
+\* The stage ms_nr1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_nr1(ms_fired, ms_fr3) ==
+    LET ms_nr1a == [ms_fired EXCEPT !.conf.s_fail = TRUE]
+        ms_nr1e == [ms_nr1a EXCEPT !.phase = "exit"]
+    IN  IF ms_fr3 THEN ms_nr1e ELSE ms_fired
+
+\* The stage ms_nr2 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nr2(sel, ms_nr1) ==
+    LET ms_nr2a == [ms_nr1 EXCEPT !.conf.s_pass = TRUE]
+        ms_nr2e == [ms_nr2a EXCEPT !.phase = "exit"]
+    IN  IF (sel.pick[2] = 3) THEN ms_nr2e ELSE ms_nr1
+
+\* The stage ms_nr3 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nr3(sel, ms_nr2) ==
+    LET ms_nr3a == [ms_nr2 EXCEPT !.conf.s_again = TRUE, !.inv = @ \cup {"again"}]
+    IN  IF (sel.pick[1] = 1) THEN ms_nr3a ELSE ms_nr2
+
 \* AppendixD.tla's Microstep.
 \* @type: ($fselection, $fmachine) => $fresult;
 Microstep(sel, m) ==
@@ -526,37 +616,27 @@ Microstep(sel, m) ==
         ms_ex1 == (m.conf.s_again /\ (ms_d1_r \/ ms_d2_r))
         ms_ex2 == (m.conf.s_pass /\ (ms_d1_r \/ ms_d2_r))
         ms_ex3 == (m.conf.s_fail /\ (ms_d1_r \/ ms_d2_r))
-        ms_xr1 == IF ms_ex3 THEN [m EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xr2 == IF ms_ex2 THEN [ms_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
-        ms_xr3 == IF ms_ex1 THEN [ms_xr2 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
-        ms_xr4 == IF ms_ex0 THEN [ms_xr3 EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
-        ms_xo1 == IF ms_ex0 THEN [m EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xo2 == IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
-        ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
-        ms_xo4 == IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
+        ms_xr1 == Microstep_xr1(m, ms_ex3)
+        ms_xr2 == Microstep_xr2(ms_ex2, ms_xr1)
+        ms_xr3 == Microstep_xr3(ms_ex1, ms_xr2)
+        ms_xr4 == Microstep_xr4(ms_ex0, ms_xr3)
+        ms_xo1 == Microstep_xo1(m, ms_ex0)
+        ms_xo2 == Microstep_xo2(ms_ex1, ms_xo1)
+        ms_xo3 == Microstep_xo3(ms_ex2, ms_xo2)
+        ms_xo4 == Microstep_xo4(ms_ex3, ms_xo3)
         ms_exited == IF ExitOrder THEN ms_xr4 ELSE ms_xo4
-        ms_left == [ms_exited EXCEPT !.conf.s_asking = @ /\ ~ms_ex0, !.conf.s_again = @ /\ ~ms_ex1, !.conf.s_pass = @ /\ ~ms_ex2, !.conf.s_fail = @ /\ ~ms_ex3, !.inv = @ \ ((IF ms_ex0 THEN {"asking"} ELSE {}) \cup (IF ms_ex1 THEN {"again"} ELSE {}))]
+        ms_left == Microstep_left(ms_ex0, ms_ex1, ms_ex2, ms_ex3, ms_exited)
         \* @type: Seq(Str);
         ms_exitSeq == IF ExitOrder THEN (IF ms_ex3 THEN <<"fail">> ELSE <<>>) \o (IF ms_ex2 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex1 THEN <<"again">> ELSE <<>>) \o (IF ms_ex0 THEN <<"asking">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"asking">> ELSE <<>>) \o (IF ms_ex1 THEN <<"again">> ELSE <<>>) \o (IF ms_ex2 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex3 THEN <<"fail">> ELSE <<>>)
-        ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.asking.transitions[0]", ms_left) ELSE ms_left
+        ms_c1 == Microstep_c1(sel, ms_left)
         ms_fired == ms_c1
         ms_fr3 == ((sel.pick[1] = 2) \/ (sel.pick[2] = 4) \/ (sel.pick[2] = 5))
-        ms_nd2a == [ms_fired EXCEPT !.conf.s_again = TRUE, !.inv = @ \cup {"again"}]
-        ms_nd2 == IF (sel.pick[1] = 1) THEN ms_nd2a ELSE ms_fired
-        ms_nd3a == [ms_nd2 EXCEPT !.conf.s_pass = TRUE]
-        ms_nd3e == [ms_nd3a EXCEPT !.phase = "exit"]
-        ms_nd3 == IF (sel.pick[2] = 3) THEN ms_nd3e ELSE ms_nd2
-        ms_nd4a == [ms_nd3 EXCEPT !.conf.s_fail = TRUE]
-        ms_nd4e == [ms_nd4a EXCEPT !.phase = "exit"]
-        ms_nd4 == IF ms_fr3 THEN ms_nd4e ELSE ms_nd3
-        ms_nr1a == [ms_fired EXCEPT !.conf.s_fail = TRUE]
-        ms_nr1e == [ms_nr1a EXCEPT !.phase = "exit"]
-        ms_nr1 == IF ms_fr3 THEN ms_nr1e ELSE ms_fired
-        ms_nr2a == [ms_nr1 EXCEPT !.conf.s_pass = TRUE]
-        ms_nr2e == [ms_nr2a EXCEPT !.phase = "exit"]
-        ms_nr2 == IF (sel.pick[2] = 3) THEN ms_nr2e ELSE ms_nr1
-        ms_nr3a == [ms_nr2 EXCEPT !.conf.s_again = TRUE, !.inv = @ \cup {"again"}]
-        ms_nr3 == IF (sel.pick[1] = 1) THEN ms_nr3a ELSE ms_nr2
+        ms_nd2 == Microstep_nd2(sel, ms_fired)
+        ms_nd3 == Microstep_nd3(sel, ms_nd2)
+        ms_nd4 == Microstep_nd4(ms_fr3, ms_nd3)
+        ms_nr1 == Microstep_nr1(ms_fired, ms_fr3)
+        ms_nr2 == Microstep_nr2(sel, ms_nr1)
+        ms_nr3 == Microstep_nr3(sel, ms_nr2)
         ms_entered == IF EntryOrder THEN ms_nd4 ELSE ms_nr3
         \* @type: Seq(Str);
         ms_entrySeq == IF EntryOrder THEN (IF (sel.pick[1] = 1) THEN <<"again">> ELSE <<>>) \o (IF (sel.pick[2] = 3) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr3 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr3 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[2] = 3) THEN <<"pass">> ELSE <<>>) \o (IF (sel.pick[1] = 1) THEN <<"again">> ELSE <<>>)
@@ -637,15 +717,25 @@ Init ==
     /\ invoking = Unstarted.inv
     /\ services \in DocServicesStart
 
+\* The stage st_nd1 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd1(st_bound) ==
+    LET st_nd1a == [st_bound EXCEPT !.conf.s_asking = TRUE, !.inv = @ \cup {"asking"}]
+    IN  st_nd1a
+
+\* The stage st_nr4 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr4(st_bound) ==
+    LET st_nr4a == [st_bound EXCEPT !.conf.s_asking = TRUE, !.inv = @ \cup {"asking"}]
+    IN  st_nr4a
+
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
 StartFrom(m) ==
     LET st_b == [m EXCEPT !.phase = "loop"]
         st_bound == RunBlock("datamodel", st_b)
-        st_nd1a == [st_bound EXCEPT !.conf.s_asking = TRUE, !.inv = @ \cup {"asking"}]
-        st_nd1 == st_nd1a
-        st_nr4a == [st_bound EXCEPT !.conf.s_asking = TRUE, !.inv = @ \cup {"asking"}]
-        st_nr4 == st_nr4a
+        st_nd1 == StartFrom_nd1(st_bound)
+        st_nr4 == StartFrom_nr4(st_bound)
         st_entered == IF EntryOrder THEN st_nd1 ELSE st_nr4
         \* @type: Seq(Str);
         st_entrySeq == <<"asking">>
@@ -685,17 +775,57 @@ ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = ext
 \* @type: Bool;
 CanStop == phase = "exit"
 
+\* The stage sp_xr1 of StopResult.
+\* @type: $fmachine;
+StopResult_xr1 ==
+    IF active.s_fail THEN [Machine EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
+\* The stage sp_xr2 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr2(sp_xr1) ==
+    IF active.s_pass THEN [sp_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
+
+\* The stage sp_xr3 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr3(sp_xr2) ==
+    IF active.s_again THEN [sp_xr2 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
+
+\* The stage sp_xr4 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr4(sp_xr3) ==
+    IF active.s_asking THEN [sp_xr3 EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
+
+\* The stage sp_xo1 of StopResult.
+\* @type: $fmachine;
+StopResult_xo1 ==
+    IF active.s_asking THEN [Machine EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
+\* The stage sp_xo2 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo2(sp_xo1) ==
+    IF active.s_again THEN [sp_xo1 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
+
+\* The stage sp_xo3 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo3(sp_xo2) ==
+    IF active.s_pass THEN [sp_xo2 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
+
+\* The stage sp_xo4 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo4(sp_xo3) ==
+    IF active.s_fail THEN [sp_xo3 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
+
 \* AppendixD.tla's StopResult.
 \* @type: $fresult;
 StopResult ==
-    LET sp_xr1 == IF active.s_fail THEN [Machine EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xr2 == IF active.s_pass THEN [sp_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
-        sp_xr3 == IF active.s_again THEN [sp_xr2 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
-        sp_xr4 == IF active.s_asking THEN [sp_xr3 EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
-        sp_xo1 == IF active.s_asking THEN [Machine EXCEPT !.conf.s_asking = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xo2 == IF active.s_again THEN [sp_xo1 EXCEPT !.conf.s_again = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
-        sp_xo3 == IF active.s_pass THEN [sp_xo2 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
-        sp_xo4 == IF active.s_fail THEN [sp_xo3 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
+    LET sp_xr1 == StopResult_xr1
+        sp_xr2 == StopResult_xr2(sp_xr1)
+        sp_xr3 == StopResult_xr3(sp_xr2)
+        sp_xr4 == StopResult_xr4(sp_xr3)
+        sp_xo1 == StopResult_xo1
+        sp_xo2 == StopResult_xo2(sp_xo1)
+        sp_xo3 == StopResult_xo3(sp_xo2)
+        sp_xo4 == StopResult_xo4(sp_xo3)
         sp_stopped == IF ExitOrder THEN sp_xr4 ELSE sp_xo4
         \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_fail THEN <<"fail">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_again THEN <<"again">> ELSE <<>>) \o (IF active.s_asking THEN <<"asking">> ELSE <<>>) ELSE (IF active.s_asking THEN <<"asking">> ELSE <<>>) \o (IF active.s_again THEN <<"again">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_fail THEN <<"fail">> ELSE <<>>)
@@ -710,15 +840,25 @@ StopOutcome == IF active.s_pass THEN "pass" ELSE IF active.s_fail THEN "fail" EL
 \* @type: Bool;
 CanInvoke == phase = "loop" /\ invoking # {} /\ MacrostepDone(Machine)
 
+\* The stage ia_1 of InvokeAnswers.
+\* @type: Set($fanswer);
+InvokeAnswers_1 ==
+    IF "asking" \in invoking
+                 THEN DocInvokeAfter("asking", {NoAnswer(services)}, datamodel, currentEvent, active)
+                 ELSE {NoAnswer(services)}
+
+\* The stage ia_2 of InvokeAnswers.
+\* @type: Set($fanswer) => Set($fanswer);
+InvokeAnswers_2(ia_1) ==
+    IF "again" \in invoking
+                 THEN DocInvokeAfter("again", ia_1, datamodel, currentEvent, active)
+                 ELSE ia_1
+
 \* AppendixD.tla's InvokeAnswers.
 \* @type: Set($fanswer);
 InvokeAnswers ==
-    LET ia_1 == IF "asking" \in invoking
-                 THEN DocInvokeAfter("asking", {NoAnswer(services)}, datamodel, currentEvent, active)
-                 ELSE {NoAnswer(services)}
-        ia_2 == IF "again" \in invoking
-                 THEN DocInvokeAfter("again", ia_1, datamodel, currentEvent, active)
-                 ELSE ia_1
+    LET ia_1 == InvokeAnswers_1
+        ia_2 == InvokeAnswers_2(ia_1)
     IN  ia_2
 
 \* A computation of the calls is Beyond.
@@ -874,6 +1014,10 @@ LiveSpec ==
 \* AppendixD.tla's CallsKeepPreconditions.
 \* @type: Bool;
 CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
+
+\* AppendixD.tla's Unstarted holds no state, and its StopResult leaves none.
+\* @type: Bool;
+InactiveBeforeAndAfter == phase \in {"start", "end"} => active = Inactive
 
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;
@@ -1033,29 +1177,6 @@ DelayedBound == delayed.len <= DelayedCapacity
 \* The type invariant: every variable typed, and every bound held.
 \* @type: Bool;
 TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
-
-\* Each variable any value of its type, for Apalache to start a step of
-\* Houdini from (docs/adr/0156, D9), conjoined with the candidates
-\* assumed. It narrows nothing the types do not: Gen gives every value of
-\* a type whose sequences and sets are no longer than 2, the longest
-\* text of the data, of an event's data and of a call's arguments, and the
-\* states that invoke; a value past that is one the type invariant's parts
-\* exclude. A step reads no sequence of told, which it writes anew.
-\* @type: Bool;
-AnyState ==
-    /\ active = Gen(2)
-    /\ recorded = Gen(2)
-    /\ datamodel = Gen(2)
-    /\ internalQueue = Gen(2)
-    /\ externalQueue = Gen(2)
-    /\ delayed = Gen(2)
-    /\ currentEvent = Gen(2)
-    /\ phase = Gen(2)
-    /\ told = Gen(2)
-    /\ arrived = Gen(2)
-    /\ outcome = Gen(2)
-    /\ invoking = Gen(2)
-    /\ services = Gen(2)
 
 \* The test's verdict: the session never ends in fail, and it ends in pass.
 NeverFails == outcome # "fail"

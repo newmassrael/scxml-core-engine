@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module W3CTest570 instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: 4eb07fbbf9e332955d00663ef4aa6ca6e909594e5a8f46fd3333bc0a54812a82
+\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
 EXTENDS DocumentTables, Effects, W3CTest570Assumptions
 
 (*
@@ -500,6 +500,265 @@ Fires(sel) == sel.pick[1] # 0 \/ sel.pick[2] # 0 \/ sel.pick[3] # 0 \/ sel.pick[
 \* @type: $fselection => Seq(Int);
 Fired(sel) == (IF sel.pick[1] # 0 THEN <<sel.pick[1]>> ELSE <<>>) \o (IF sel.pick[2] # 0 THEN <<sel.pick[2]>> ELSE <<>>) \o (IF sel.pick[3] # 0 THEN <<sel.pick[3]>> ELSE <<>>) \o (IF sel.pick[4] # 0 THEN <<sel.pick[4]>> ELSE <<>>) \o (IF sel.pick[5] # 0 THEN <<sel.pick[5]>> ELSE <<>>) \o (IF sel.pick[6] # 0 THEN <<sel.pick[6]>> ELSE <<>>) \o (IF sel.pick[7] # 0 THEN <<sel.pick[7]>> ELSE <<>>)
 
+\* The stage ms_xr1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_xr1(m, ms_ex9) ==
+    IF ms_ex9 THEN [m EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+
+\* The stage ms_xr2 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr2(ms_ex8, ms_xr1) ==
+    IF ms_ex8 THEN [ms_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
+
+\* The stage ms_xr3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr3(ms_ex7, ms_xr2) ==
+    IF ms_ex7 THEN [ms_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
+
+\* The stage ms_xr4 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr4(ms_ex6, ms_xr3) ==
+    IF ms_ex6 THEN [ms_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
+
+\* The stage ms_xr5 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr5(ms_ex5, ms_xr4) ==
+    IF ms_ex5 THEN [ms_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr4
+
+\* The stage ms_xr6 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr6(ms_ex4, ms_xr5) ==
+    IF ms_ex4 THEN [ms_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr5
+
+\* The stage ms_xr7 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr7(ms_ex3, ms_xr6) ==
+    IF ms_ex3 THEN [ms_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr6
+
+\* The stage ms_xr8 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr8(ms_ex2, ms_xr7) ==
+    IF ms_ex2 THEN [ms_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr7
+
+\* The stage ms_xr9 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr9(ms_ex1, ms_xr8) ==
+    IF ms_ex1 THEN [ms_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr8
+
+\* The stage ms_xr10 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xr10(ms_ex0, ms_xr9) ==
+    IF ms_ex0 THEN [ms_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr9
+
+\* The stage ms_xo1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_xo1(m, ms_ex0) ==
+    IF ms_ex0 THEN [m EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
+
+\* The stage ms_xo2 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo2(ms_ex1, ms_xo1) ==
+    IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
+
+\* The stage ms_xo3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo3(ms_ex2, ms_xo2) ==
+    IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
+
+\* The stage ms_xo4 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo4(ms_ex3, ms_xo3) ==
+    IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
+
+\* The stage ms_xo5 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo5(ms_ex4, ms_xo4) ==
+    IF ms_ex4 THEN [ms_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo4
+
+\* The stage ms_xo6 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo6(ms_ex5, ms_xo5) ==
+    IF ms_ex5 THEN [ms_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo5
+
+\* The stage ms_xo7 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo7(ms_ex6, ms_xo6) ==
+    IF ms_ex6 THEN [ms_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo6
+
+\* The stage ms_xo8 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo8(ms_ex7, ms_xo7) ==
+    IF ms_ex7 THEN [ms_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo7
+
+\* The stage ms_xo9 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo9(ms_ex8, ms_xo8) ==
+    IF ms_ex8 THEN [ms_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo8
+
+\* The stage ms_xo10 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_xo10(ms_ex9, ms_xo9) ==
+    IF ms_ex9 THEN [ms_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo9
+
+\* The stage ms_left of Microstep.
+\* @type: (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, $fmachine) => $fmachine;
+Microstep_left(ms_ex0, ms_ex1, ms_ex2, ms_ex3, ms_ex4, ms_ex5, ms_ex6, ms_ex7, ms_ex8, ms_ex9, ms_exited) ==
+    [ms_exited EXCEPT !.conf.s_p0 = @ /\ ~ms_ex0, !.conf.s_p0s1 = @ /\ ~ms_ex1, !.conf.s_p0s11 = @ /\ ~ms_ex2, !.conf.s_p0s1final = @ /\ ~ms_ex3, !.conf.s_p0s2 = @ /\ ~ms_ex4, !.conf.s_p0s21 = @ /\ ~ms_ex5, !.conf.s_p0s2final = @ /\ ~ms_ex6, !.conf.s_s1 = @ /\ ~ms_ex7, !.conf.s_pass = @ /\ ~ms_ex8, !.conf.s_fail = @ /\ ~ms_ex9]
+
+\* The stage ms_c1 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c1(sel, ms_left) ==
+    IF sel.pick[1] = 1 THEN RunBlock("states.p0.transitions[0]", ms_left) ELSE ms_left
+
+\* The stage ms_c2 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c2(sel, ms_c1) ==
+    IF sel.pick[2] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c1) ELSE ms_c1
+
+\* The stage ms_c3 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c3(sel, ms_c2) ==
+    IF sel.pick[3] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c2) ELSE ms_c2
+
+\* The stage ms_c4 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c4(sel, ms_c3) ==
+    IF sel.pick[4] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c3) ELSE ms_c3
+
+\* The stage ms_nd1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_nd1(ms_fired, ms_fp0) ==
+    LET ms_nd1a == [ms_fired EXCEPT !.conf.s_p0 = TRUE]
+        ms_nd1b == RunBlock("onentry p0", ms_nd1a)
+    IN  IF ms_fp0 THEN ms_nd1b ELSE ms_fired
+
+\* The stage ms_nd2 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd2(ms_in1, ms_nd1) ==
+    LET ms_nd2a == [ms_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
+    IN  IF ms_in1 THEN ms_nd2a ELSE ms_nd1
+
+\* The stage ms_nd3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd3(ms_df1, ms_nd2) ==
+    LET ms_nd3a == [ms_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
+    IN  IF ms_df1 THEN ms_nd3a ELSE ms_nd2
+
+\* The stage ms_nd4 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nd4(sel, ms_nd3) ==
+    LET ms_nd4a == [ms_nd3 EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_nd4w == IF DoneCompound THEN [ms_nd4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nd4a
+        ms_nd4e == IF (DoneParallel /\ ms_nd4w.conf.s_p0s1final /\ ms_nd4w.conf.s_p0s2final) THEN [ms_nd4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd4w
+    IN  IF (sel.pick[1] = 4) THEN ms_nd4e ELSE ms_nd3
+
+\* The stage ms_nd5 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd5(ms_in4, ms_nd4) ==
+    LET ms_nd5a == [ms_nd4 EXCEPT !.conf.s_p0s2 = TRUE]
+    IN  IF ms_in4 THEN ms_nd5a ELSE ms_nd4
+
+\* The stage ms_nd6 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd6(ms_df4, ms_nd5) ==
+    LET ms_nd6a == [ms_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
+    IN  IF ms_df4 THEN ms_nd6a ELSE ms_nd5
+
+\* The stage ms_nd7 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nd7(sel, ms_nd6) ==
+    LET ms_nd7a == [ms_nd6 EXCEPT !.conf.s_p0s2final = TRUE]
+        ms_nd7w == IF DoneCompound THEN [ms_nd7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nd7a
+        ms_nd7e == IF (DoneParallel /\ ms_nd7w.conf.s_p0s1final /\ ms_nd7w.conf.s_p0s2final) THEN [ms_nd7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd7w
+    IN  IF (sel.pick[3] = 5) THEN ms_nd7e ELSE ms_nd6
+
+\* The stage ms_nd8 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd8(ms_fr7, ms_nd7) ==
+    LET ms_nd8a == [ms_nd7 EXCEPT !.conf.s_s1 = TRUE]
+    IN  IF ms_fr7 THEN ms_nd8a ELSE ms_nd7
+
+\* The stage ms_nd9 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nd9(sel, ms_nd8) ==
+    LET ms_nd9a == [ms_nd8 EXCEPT !.conf.s_pass = TRUE]
+        ms_nd9e == [ms_nd9a EXCEPT !.phase = "exit"]
+    IN  IF (sel.pick[5] = 6) THEN ms_nd9e ELSE ms_nd8
+
+\* The stage ms_nd10 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nd10(ms_fr9, ms_nd9) ==
+    LET ms_nd10a == [ms_nd9 EXCEPT !.conf.s_fail = TRUE]
+        ms_nd10e == [ms_nd10a EXCEPT !.phase = "exit"]
+    IN  IF ms_fr9 THEN ms_nd10e ELSE ms_nd9
+
+\* The stage ms_nr1 of Microstep.
+\* @type: ($fmachine, Bool) => $fmachine;
+Microstep_nr1(ms_fired, ms_fr9) ==
+    LET ms_nr1a == [ms_fired EXCEPT !.conf.s_fail = TRUE]
+        ms_nr1e == [ms_nr1a EXCEPT !.phase = "exit"]
+    IN  IF ms_fr9 THEN ms_nr1e ELSE ms_fired
+
+\* The stage ms_nr2 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nr2(sel, ms_nr1) ==
+    LET ms_nr2a == [ms_nr1 EXCEPT !.conf.s_pass = TRUE]
+        ms_nr2e == [ms_nr2a EXCEPT !.phase = "exit"]
+    IN  IF (sel.pick[5] = 6) THEN ms_nr2e ELSE ms_nr1
+
+\* The stage ms_nr3 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr3(ms_fr7, ms_nr2) ==
+    LET ms_nr3a == [ms_nr2 EXCEPT !.conf.s_s1 = TRUE]
+    IN  IF ms_fr7 THEN ms_nr3a ELSE ms_nr2
+
+\* The stage ms_nr4 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nr4(sel, ms_nr3) ==
+    LET ms_nr4a == [ms_nr3 EXCEPT !.conf.s_p0s2final = TRUE]
+        ms_nr4w == IF DoneCompound THEN [ms_nr4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nr4a
+        ms_nr4e == IF (DoneParallel /\ ms_nr4w.conf.s_p0s1final /\ ms_nr4w.conf.s_p0s2final) THEN [ms_nr4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr4w
+    IN  IF (sel.pick[3] = 5) THEN ms_nr4e ELSE ms_nr3
+
+\* The stage ms_nr5 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr5(ms_df4, ms_nr4) ==
+    LET ms_nr5a == [ms_nr4 EXCEPT !.conf.s_p0s21 = TRUE]
+    IN  IF ms_df4 THEN ms_nr5a ELSE ms_nr4
+
+\* The stage ms_nr6 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr6(ms_in4, ms_nr5) ==
+    LET ms_nr6a == [ms_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
+    IN  IF ms_in4 THEN ms_nr6a ELSE ms_nr5
+
+\* The stage ms_nr7 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_nr7(sel, ms_nr6) ==
+    LET ms_nr7a == [ms_nr6 EXCEPT !.conf.s_p0s1final = TRUE]
+        ms_nr7w == IF DoneCompound THEN [ms_nr7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nr7a
+        ms_nr7e == IF (DoneParallel /\ ms_nr7w.conf.s_p0s1final /\ ms_nr7w.conf.s_p0s2final) THEN [ms_nr7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr7w
+    IN  IF (sel.pick[1] = 4) THEN ms_nr7e ELSE ms_nr6
+
+\* The stage ms_nr8 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr8(ms_df1, ms_nr7) ==
+    LET ms_nr8a == [ms_nr7 EXCEPT !.conf.s_p0s11 = TRUE]
+    IN  IF ms_df1 THEN ms_nr8a ELSE ms_nr7
+
+\* The stage ms_nr9 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr9(ms_in1, ms_nr8) ==
+    LET ms_nr9a == [ms_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
+    IN  IF ms_in1 THEN ms_nr9a ELSE ms_nr8
+
+\* The stage ms_nr10 of Microstep.
+\* @type: (Bool, $fmachine) => $fmachine;
+Microstep_nr10(ms_fp0, ms_nr9) ==
+    LET ms_nr10a == [ms_nr9 EXCEPT !.conf.s_p0 = TRUE]
+        ms_nr10b == RunBlock("onentry p0", ms_nr10a)
+    IN  IF ms_fp0 THEN ms_nr10b ELSE ms_nr9
+
 \* AppendixD.tla's Microstep.
 \* @type: ($fselection, $fmachine) => $fresult;
 Microstep(sel, m) ==
@@ -518,34 +777,34 @@ Microstep(sel, m) ==
         ms_ex7 == (m.conf.s_s1 /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
         ms_ex8 == (m.conf.s_pass /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
         ms_ex9 == (m.conf.s_fail /\ (ms_d1_r \/ ms_d2_r \/ ms_d3_r \/ ms_d4_r \/ ms_d5_r))
-        ms_xr1 == IF ms_ex9 THEN [m EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xr2 == IF ms_ex8 THEN [ms_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr1
-        ms_xr3 == IF ms_ex7 THEN [ms_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr2
-        ms_xr4 == IF ms_ex6 THEN [ms_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr3
-        ms_xr5 == IF ms_ex5 THEN [ms_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr4
-        ms_xr6 == IF ms_ex4 THEN [ms_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr5
-        ms_xr7 == IF ms_ex3 THEN [ms_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr6
-        ms_xr8 == IF ms_ex2 THEN [ms_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr7
-        ms_xr9 == IF ms_ex1 THEN [ms_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr8
-        ms_xr10 == IF ms_ex0 THEN [ms_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xr9
-        ms_xo1 == IF ms_ex0 THEN [m EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE m
-        ms_xo2 == IF ms_ex1 THEN [ms_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo1
-        ms_xo3 == IF ms_ex2 THEN [ms_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo2
-        ms_xo4 == IF ms_ex3 THEN [ms_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo3
-        ms_xo5 == IF ms_ex4 THEN [ms_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo4
-        ms_xo6 == IF ms_ex5 THEN [ms_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo5
-        ms_xo7 == IF ms_ex6 THEN [ms_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo6
-        ms_xo8 == IF ms_ex7 THEN [ms_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo7
-        ms_xo9 == IF ms_ex8 THEN [ms_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo8
-        ms_xo10 == IF ms_ex9 THEN [ms_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE ms_xo9
+        ms_xr1 == Microstep_xr1(m, ms_ex9)
+        ms_xr2 == Microstep_xr2(ms_ex8, ms_xr1)
+        ms_xr3 == Microstep_xr3(ms_ex7, ms_xr2)
+        ms_xr4 == Microstep_xr4(ms_ex6, ms_xr3)
+        ms_xr5 == Microstep_xr5(ms_ex5, ms_xr4)
+        ms_xr6 == Microstep_xr6(ms_ex4, ms_xr5)
+        ms_xr7 == Microstep_xr7(ms_ex3, ms_xr6)
+        ms_xr8 == Microstep_xr8(ms_ex2, ms_xr7)
+        ms_xr9 == Microstep_xr9(ms_ex1, ms_xr8)
+        ms_xr10 == Microstep_xr10(ms_ex0, ms_xr9)
+        ms_xo1 == Microstep_xo1(m, ms_ex0)
+        ms_xo2 == Microstep_xo2(ms_ex1, ms_xo1)
+        ms_xo3 == Microstep_xo3(ms_ex2, ms_xo2)
+        ms_xo4 == Microstep_xo4(ms_ex3, ms_xo3)
+        ms_xo5 == Microstep_xo5(ms_ex4, ms_xo4)
+        ms_xo6 == Microstep_xo6(ms_ex5, ms_xo5)
+        ms_xo7 == Microstep_xo7(ms_ex6, ms_xo6)
+        ms_xo8 == Microstep_xo8(ms_ex7, ms_xo7)
+        ms_xo9 == Microstep_xo9(ms_ex8, ms_xo8)
+        ms_xo10 == Microstep_xo10(ms_ex9, ms_xo9)
         ms_exited == IF ExitOrder THEN ms_xr10 ELSE ms_xo10
-        ms_left == [ms_exited EXCEPT !.conf.s_p0 = @ /\ ~ms_ex0, !.conf.s_p0s1 = @ /\ ~ms_ex1, !.conf.s_p0s11 = @ /\ ~ms_ex2, !.conf.s_p0s1final = @ /\ ~ms_ex3, !.conf.s_p0s2 = @ /\ ~ms_ex4, !.conf.s_p0s21 = @ /\ ~ms_ex5, !.conf.s_p0s2final = @ /\ ~ms_ex6, !.conf.s_s1 = @ /\ ~ms_ex7, !.conf.s_pass = @ /\ ~ms_ex8, !.conf.s_fail = @ /\ ~ms_ex9]
+        ms_left == Microstep_left(ms_ex0, ms_ex1, ms_ex2, ms_ex3, ms_ex4, ms_ex5, ms_ex6, ms_ex7, ms_ex8, ms_ex9, ms_exited)
         \* @type: Seq(Str);
         ms_exitSeq == IF ExitOrder THEN (IF ms_ex9 THEN <<"fail">> ELSE <<>>) \o (IF ms_ex8 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex6 THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_ex5 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_ex4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_ex3 THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_ex2 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_ex1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_ex0 THEN <<"p0">> ELSE <<>>) ELSE (IF ms_ex0 THEN <<"p0">> ELSE <<>>) \o (IF ms_ex1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_ex2 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_ex3 THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_ex4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_ex5 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_ex6 THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_ex7 THEN <<"s1">> ELSE <<>>) \o (IF ms_ex8 THEN <<"pass">> ELSE <<>>) \o (IF ms_ex9 THEN <<"fail">> ELSE <<>>)
-        ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.p0.transitions[0]", ms_left) ELSE ms_left
-        ms_c2 == IF sel.pick[2] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c1) ELSE ms_c1
-        ms_c3 == IF sel.pick[3] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c2) ELSE ms_c2
-        ms_c4 == IF sel.pick[4] = 1 THEN RunBlock("states.p0.transitions[0]", ms_c3) ELSE ms_c3
+        ms_c1 == Microstep_c1(sel, ms_left)
+        ms_c2 == Microstep_c2(sel, ms_c1)
+        ms_c3 == Microstep_c3(sel, ms_c2)
+        ms_c4 == Microstep_c4(sel, ms_c3)
         ms_fired == ms_c4
         ms_fp0 == (((sel.pick[1] = 4) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0) \/ ((sel.pick[3] = 5) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0))
         ms_fp1 == ((sel.pick[1] = 4) /\ EnterAncestors /\ EntryUpToActive /\ ~ms_fired.conf.s_p0s1)
@@ -556,60 +815,26 @@ Microstep(sel, m) ==
         ms_df1 == (FillParallel /\ ms_fp0 /\ ~(ms_fp1 \/ (sel.pick[1] = 4)))
         ms_in4 == ((FillParallel /\ ms_fp0 /\ ~(ms_fp4 \/ (sel.pick[3] = 5))) \/ ms_fp4)
         ms_df4 == (FillParallel /\ ms_fp0 /\ ~(ms_fp4 \/ (sel.pick[3] = 5)))
-        ms_nd1a == [ms_fired EXCEPT !.conf.s_p0 = TRUE]
-        ms_nd1b == RunBlock("onentry p0", ms_nd1a)
-        ms_nd1 == IF ms_fp0 THEN ms_nd1b ELSE ms_fired
-        ms_nd2a == [ms_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
-        ms_nd2 == IF ms_in1 THEN ms_nd2a ELSE ms_nd1
-        ms_nd3a == [ms_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
-        ms_nd3 == IF ms_df1 THEN ms_nd3a ELSE ms_nd2
-        ms_nd4a == [ms_nd3 EXCEPT !.conf.s_p0s1final = TRUE]
-        ms_nd4w == IF DoneCompound THEN [ms_nd4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nd4a
-        ms_nd4e == IF (DoneParallel /\ ms_nd4w.conf.s_p0s1final /\ ms_nd4w.conf.s_p0s2final) THEN [ms_nd4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd4w
-        ms_nd4 == IF (sel.pick[1] = 4) THEN ms_nd4e ELSE ms_nd3
-        ms_nd5a == [ms_nd4 EXCEPT !.conf.s_p0s2 = TRUE]
-        ms_nd5 == IF ms_in4 THEN ms_nd5a ELSE ms_nd4
-        ms_nd6a == [ms_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
-        ms_nd6 == IF ms_df4 THEN ms_nd6a ELSE ms_nd5
-        ms_nd7a == [ms_nd6 EXCEPT !.conf.s_p0s2final = TRUE]
-        ms_nd7w == IF DoneCompound THEN [ms_nd7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nd7a
-        ms_nd7e == IF (DoneParallel /\ ms_nd7w.conf.s_p0s1final /\ ms_nd7w.conf.s_p0s2final) THEN [ms_nd7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nd7w
-        ms_nd7 == IF (sel.pick[3] = 5) THEN ms_nd7e ELSE ms_nd6
-        ms_nd8a == [ms_nd7 EXCEPT !.conf.s_s1 = TRUE]
-        ms_nd8 == IF ms_fr7 THEN ms_nd8a ELSE ms_nd7
-        ms_nd9a == [ms_nd8 EXCEPT !.conf.s_pass = TRUE]
-        ms_nd9e == [ms_nd9a EXCEPT !.phase = "exit"]
-        ms_nd9 == IF (sel.pick[5] = 6) THEN ms_nd9e ELSE ms_nd8
-        ms_nd10a == [ms_nd9 EXCEPT !.conf.s_fail = TRUE]
-        ms_nd10e == [ms_nd10a EXCEPT !.phase = "exit"]
-        ms_nd10 == IF ms_fr9 THEN ms_nd10e ELSE ms_nd9
-        ms_nr1a == [ms_fired EXCEPT !.conf.s_fail = TRUE]
-        ms_nr1e == [ms_nr1a EXCEPT !.phase = "exit"]
-        ms_nr1 == IF ms_fr9 THEN ms_nr1e ELSE ms_fired
-        ms_nr2a == [ms_nr1 EXCEPT !.conf.s_pass = TRUE]
-        ms_nr2e == [ms_nr2a EXCEPT !.phase = "exit"]
-        ms_nr2 == IF (sel.pick[5] = 6) THEN ms_nr2e ELSE ms_nr1
-        ms_nr3a == [ms_nr2 EXCEPT !.conf.s_s1 = TRUE]
-        ms_nr3 == IF ms_fr7 THEN ms_nr3a ELSE ms_nr2
-        ms_nr4a == [ms_nr3 EXCEPT !.conf.s_p0s2final = TRUE]
-        ms_nr4w == IF DoneCompound THEN [ms_nr4a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s2", UNIT)>>)] ELSE ms_nr4a
-        ms_nr4e == IF (DoneParallel /\ ms_nr4w.conf.s_p0s1final /\ ms_nr4w.conf.s_p0s2final) THEN [ms_nr4w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr4w
-        ms_nr4 == IF (sel.pick[3] = 5) THEN ms_nr4e ELSE ms_nr3
-        ms_nr5a == [ms_nr4 EXCEPT !.conf.s_p0s21 = TRUE]
-        ms_nr5 == IF ms_df4 THEN ms_nr5a ELSE ms_nr4
-        ms_nr6a == [ms_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
-        ms_nr6 == IF ms_in4 THEN ms_nr6a ELSE ms_nr5
-        ms_nr7a == [ms_nr6 EXCEPT !.conf.s_p0s1final = TRUE]
-        ms_nr7w == IF DoneCompound THEN [ms_nr7a EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0s1", UNIT)>>)] ELSE ms_nr7a
-        ms_nr7e == IF (DoneParallel /\ ms_nr7w.conf.s_p0s1final /\ ms_nr7w.conf.s_p0s2final) THEN [ms_nr7w EXCEPT !.intq = QueueCat(@, <<Variant("Ev_done_2estate_2ep0", UNIT)>>)] ELSE ms_nr7w
-        ms_nr7 == IF (sel.pick[1] = 4) THEN ms_nr7e ELSE ms_nr6
-        ms_nr8a == [ms_nr7 EXCEPT !.conf.s_p0s11 = TRUE]
-        ms_nr8 == IF ms_df1 THEN ms_nr8a ELSE ms_nr7
-        ms_nr9a == [ms_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
-        ms_nr9 == IF ms_in1 THEN ms_nr9a ELSE ms_nr8
-        ms_nr10a == [ms_nr9 EXCEPT !.conf.s_p0 = TRUE]
-        ms_nr10b == RunBlock("onentry p0", ms_nr10a)
-        ms_nr10 == IF ms_fp0 THEN ms_nr10b ELSE ms_nr9
+        ms_nd1 == Microstep_nd1(ms_fired, ms_fp0)
+        ms_nd2 == Microstep_nd2(ms_in1, ms_nd1)
+        ms_nd3 == Microstep_nd3(ms_df1, ms_nd2)
+        ms_nd4 == Microstep_nd4(sel, ms_nd3)
+        ms_nd5 == Microstep_nd5(ms_in4, ms_nd4)
+        ms_nd6 == Microstep_nd6(ms_df4, ms_nd5)
+        ms_nd7 == Microstep_nd7(sel, ms_nd6)
+        ms_nd8 == Microstep_nd8(ms_fr7, ms_nd7)
+        ms_nd9 == Microstep_nd9(sel, ms_nd8)
+        ms_nd10 == Microstep_nd10(ms_fr9, ms_nd9)
+        ms_nr1 == Microstep_nr1(ms_fired, ms_fr9)
+        ms_nr2 == Microstep_nr2(sel, ms_nr1)
+        ms_nr3 == Microstep_nr3(ms_fr7, ms_nr2)
+        ms_nr4 == Microstep_nr4(sel, ms_nr3)
+        ms_nr5 == Microstep_nr5(ms_df4, ms_nr4)
+        ms_nr6 == Microstep_nr6(ms_in4, ms_nr5)
+        ms_nr7 == Microstep_nr7(sel, ms_nr6)
+        ms_nr8 == Microstep_nr8(ms_df1, ms_nr7)
+        ms_nr9 == Microstep_nr9(ms_in1, ms_nr8)
+        ms_nr10 == Microstep_nr10(ms_fp0, ms_nr9)
         ms_entered == IF EntryOrder THEN ms_nd10 ELSE ms_nr10
         \* @type: Seq(Str);
         ms_entrySeq == IF EntryOrder THEN (IF ms_fp0 THEN <<"p0">> ELSE <<>>) \o (IF ms_in1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_df1 THEN <<"p0s11">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s2">> ELSE <<>>) \o (IF ms_df4 THEN <<"p0s21">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr9 THEN <<"fail">> ELSE <<>>) ELSE (IF ms_fr9 THEN <<"fail">> ELSE <<>>) \o (IF (sel.pick[5] = 6) THEN <<"pass">> ELSE <<>>) \o (IF ms_fr7 THEN <<"s1">> ELSE <<>>) \o (IF (sel.pick[3] = 5) THEN <<"p0s2final">> ELSE <<>>) \o (IF ms_df4 THEN <<"p0s21">> ELSE <<>>) \o (IF ms_in4 THEN <<"p0s2">> ELSE <<>>) \o (IF (sel.pick[1] = 4) THEN <<"p0s1final">> ELSE <<>>) \o (IF ms_df1 THEN <<"p0s11">> ELSE <<>>) \o (IF ms_in1 THEN <<"p0s1">> ELSE <<>>) \o (IF ms_fp0 THEN <<"p0">> ELSE <<>>)
@@ -690,32 +915,82 @@ Init ==
     /\ invoking = Unstarted.inv
     /\ services \in DocServicesStart
 
+\* The stage st_nd1 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd1(st_b) ==
+    LET st_nd1a == [st_b EXCEPT !.conf.s_p0 = TRUE]
+        st_nd1b == RunBlock("onentry p0", st_nd1a)
+    IN  st_nd1b
+
+\* The stage st_nd2 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd2(st_nd1) ==
+    LET st_nd2a == [st_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
+    IN  IF FillParallel THEN st_nd2a ELSE st_nd1
+
+\* The stage st_nd3 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd3(st_nd2) ==
+    LET st_nd3a == [st_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
+    IN  IF FillParallel THEN st_nd3a ELSE st_nd2
+
+\* The stage st_nd5 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd5(st_nd3) ==
+    LET st_nd5a == [st_nd3 EXCEPT !.conf.s_p0s2 = TRUE]
+    IN  IF FillParallel THEN st_nd5a ELSE st_nd3
+
+\* The stage st_nd6 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd6(st_nd5) ==
+    LET st_nd6a == [st_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
+    IN  IF FillParallel THEN st_nd6a ELSE st_nd5
+
+\* The stage st_nr5 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr5(st_b) ==
+    LET st_nr5a == [st_b EXCEPT !.conf.s_p0s21 = TRUE]
+    IN  IF FillParallel THEN st_nr5a ELSE st_b
+
+\* The stage st_nr6 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr6(st_nr5) ==
+    LET st_nr6a == [st_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
+    IN  IF FillParallel THEN st_nr6a ELSE st_nr5
+
+\* The stage st_nr8 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr8(st_nr6) ==
+    LET st_nr8a == [st_nr6 EXCEPT !.conf.s_p0s11 = TRUE]
+    IN  IF FillParallel THEN st_nr8a ELSE st_nr6
+
+\* The stage st_nr9 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr9(st_nr8) ==
+    LET st_nr9a == [st_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
+    IN  IF FillParallel THEN st_nr9a ELSE st_nr8
+
+\* The stage st_nr10 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr10(st_nr9) ==
+    LET st_nr10a == [st_nr9 EXCEPT !.conf.s_p0 = TRUE]
+        st_nr10b == RunBlock("onentry p0", st_nr10a)
+    IN  st_nr10b
+
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
 StartFrom(m) ==
     LET st_b == [m EXCEPT !.phase = "loop"]
-        st_nd1a == [st_b EXCEPT !.conf.s_p0 = TRUE]
-        st_nd1b == RunBlock("onentry p0", st_nd1a)
-        st_nd1 == st_nd1b
-        st_nd2a == [st_nd1 EXCEPT !.conf.s_p0s1 = TRUE]
-        st_nd2 == IF FillParallel THEN st_nd2a ELSE st_nd1
-        st_nd3a == [st_nd2 EXCEPT !.conf.s_p0s11 = TRUE]
-        st_nd3 == IF FillParallel THEN st_nd3a ELSE st_nd2
-        st_nd5a == [st_nd3 EXCEPT !.conf.s_p0s2 = TRUE]
-        st_nd5 == IF FillParallel THEN st_nd5a ELSE st_nd3
-        st_nd6a == [st_nd5 EXCEPT !.conf.s_p0s21 = TRUE]
-        st_nd6 == IF FillParallel THEN st_nd6a ELSE st_nd5
-        st_nr5a == [st_b EXCEPT !.conf.s_p0s21 = TRUE]
-        st_nr5 == IF FillParallel THEN st_nr5a ELSE st_b
-        st_nr6a == [st_nr5 EXCEPT !.conf.s_p0s2 = TRUE]
-        st_nr6 == IF FillParallel THEN st_nr6a ELSE st_nr5
-        st_nr8a == [st_nr6 EXCEPT !.conf.s_p0s11 = TRUE]
-        st_nr8 == IF FillParallel THEN st_nr8a ELSE st_nr6
-        st_nr9a == [st_nr8 EXCEPT !.conf.s_p0s1 = TRUE]
-        st_nr9 == IF FillParallel THEN st_nr9a ELSE st_nr8
-        st_nr10a == [st_nr9 EXCEPT !.conf.s_p0 = TRUE]
-        st_nr10b == RunBlock("onentry p0", st_nr10a)
-        st_nr10 == st_nr10b
+        st_nd1 == StartFrom_nd1(st_b)
+        st_nd2 == StartFrom_nd2(st_nd1)
+        st_nd3 == StartFrom_nd3(st_nd2)
+        st_nd5 == StartFrom_nd5(st_nd3)
+        st_nd6 == StartFrom_nd6(st_nd5)
+        st_nr5 == StartFrom_nr5(st_b)
+        st_nr6 == StartFrom_nr6(st_nr5)
+        st_nr8 == StartFrom_nr8(st_nr6)
+        st_nr9 == StartFrom_nr9(st_nr8)
+        st_nr10 == StartFrom_nr10(st_nr9)
         st_entered == IF EntryOrder THEN st_nd6 ELSE st_nr10
         \* @type: Seq(Str);
         st_entrySeq == IF EntryOrder THEN <<"p0">> \o (IF FillParallel THEN <<"p0s1">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s11">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s2">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s21">> ELSE <<>>) ELSE (IF FillParallel THEN <<"p0s21">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s2">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s11">> ELSE <<>>) \o (IF FillParallel THEN <<"p0s1">> ELSE <<>>) \o <<"p0">>
@@ -755,29 +1030,129 @@ ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = ext
 \* @type: Bool;
 CanStop == phase = "exit"
 
+\* The stage sp_xr1 of StopResult.
+\* @type: $fmachine;
+StopResult_xr1 ==
+    IF active.s_fail THEN [Machine EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
+\* The stage sp_xr2 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr2(sp_xr1) ==
+    IF active.s_pass THEN [sp_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
+
+\* The stage sp_xr3 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr3(sp_xr2) ==
+    IF active.s_s1 THEN [sp_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
+
+\* The stage sp_xr4 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr4(sp_xr3) ==
+    IF active.s_p0s2final THEN [sp_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
+
+\* The stage sp_xr5 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr5(sp_xr4) ==
+    IF active.s_p0s21 THEN [sp_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr4
+
+\* The stage sp_xr6 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr6(sp_xr5) ==
+    IF active.s_p0s2 THEN [sp_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr5
+
+\* The stage sp_xr7 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr7(sp_xr6) ==
+    IF active.s_p0s1final THEN [sp_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr6
+
+\* The stage sp_xr8 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr8(sp_xr7) ==
+    IF active.s_p0s11 THEN [sp_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr7
+
+\* The stage sp_xr9 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr9(sp_xr8) ==
+    IF active.s_p0s1 THEN [sp_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr8
+
+\* The stage sp_xr10 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xr10(sp_xr9) ==
+    IF active.s_p0 THEN [sp_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr9
+
+\* The stage sp_xo1 of StopResult.
+\* @type: $fmachine;
+StopResult_xo1 ==
+    IF active.s_p0 THEN [Machine EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
+\* The stage sp_xo2 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo2(sp_xo1) ==
+    IF active.s_p0s1 THEN [sp_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
+
+\* The stage sp_xo3 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo3(sp_xo2) ==
+    IF active.s_p0s11 THEN [sp_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
+
+\* The stage sp_xo4 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo4(sp_xo3) ==
+    IF active.s_p0s1final THEN [sp_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
+
+\* The stage sp_xo5 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo5(sp_xo4) ==
+    IF active.s_p0s2 THEN [sp_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo4
+
+\* The stage sp_xo6 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo6(sp_xo5) ==
+    IF active.s_p0s21 THEN [sp_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo5
+
+\* The stage sp_xo7 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo7(sp_xo6) ==
+    IF active.s_p0s2final THEN [sp_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo6
+
+\* The stage sp_xo8 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo8(sp_xo7) ==
+    IF active.s_s1 THEN [sp_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo7
+
+\* The stage sp_xo9 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo9(sp_xo8) ==
+    IF active.s_pass THEN [sp_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo8
+
+\* The stage sp_xo10 of StopResult.
+\* @type: $fmachine => $fmachine;
+StopResult_xo10(sp_xo9) ==
+    IF active.s_fail THEN [sp_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo9
+
 \* AppendixD.tla's StopResult.
 \* @type: $fresult;
 StopResult ==
-    LET sp_xr1 == IF active.s_fail THEN [Machine EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xr2 == IF active.s_pass THEN [sp_xr1 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr1
-        sp_xr3 == IF active.s_s1 THEN [sp_xr2 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr2
-        sp_xr4 == IF active.s_p0s2final THEN [sp_xr3 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr3
-        sp_xr5 == IF active.s_p0s21 THEN [sp_xr4 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr4
-        sp_xr6 == IF active.s_p0s2 THEN [sp_xr5 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr5
-        sp_xr7 == IF active.s_p0s1final THEN [sp_xr6 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr6
-        sp_xr8 == IF active.s_p0s11 THEN [sp_xr7 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr7
-        sp_xr9 == IF active.s_p0s1 THEN [sp_xr8 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr8
-        sp_xr10 == IF active.s_p0 THEN [sp_xr9 EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xr9
-        sp_xo1 == IF active.s_p0 THEN [Machine EXCEPT !.conf.s_p0 = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xo2 == IF active.s_p0s1 THEN [sp_xo1 EXCEPT !.conf.s_p0s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo1
-        sp_xo3 == IF active.s_p0s11 THEN [sp_xo2 EXCEPT !.conf.s_p0s11 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo2
-        sp_xo4 == IF active.s_p0s1final THEN [sp_xo3 EXCEPT !.conf.s_p0s1final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo3
-        sp_xo5 == IF active.s_p0s2 THEN [sp_xo4 EXCEPT !.conf.s_p0s2 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo4
-        sp_xo6 == IF active.s_p0s21 THEN [sp_xo5 EXCEPT !.conf.s_p0s21 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo5
-        sp_xo7 == IF active.s_p0s2final THEN [sp_xo6 EXCEPT !.conf.s_p0s2final = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo6
-        sp_xo8 == IF active.s_s1 THEN [sp_xo7 EXCEPT !.conf.s_s1 = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo7
-        sp_xo9 == IF active.s_pass THEN [sp_xo8 EXCEPT !.conf.s_pass = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo8
-        sp_xo10 == IF active.s_fail THEN [sp_xo9 EXCEPT !.conf.s_fail = IF ExitOneByOne THEN FALSE ELSE @] ELSE sp_xo9
+    LET sp_xr1 == StopResult_xr1
+        sp_xr2 == StopResult_xr2(sp_xr1)
+        sp_xr3 == StopResult_xr3(sp_xr2)
+        sp_xr4 == StopResult_xr4(sp_xr3)
+        sp_xr5 == StopResult_xr5(sp_xr4)
+        sp_xr6 == StopResult_xr6(sp_xr5)
+        sp_xr7 == StopResult_xr7(sp_xr6)
+        sp_xr8 == StopResult_xr8(sp_xr7)
+        sp_xr9 == StopResult_xr9(sp_xr8)
+        sp_xr10 == StopResult_xr10(sp_xr9)
+        sp_xo1 == StopResult_xo1
+        sp_xo2 == StopResult_xo2(sp_xo1)
+        sp_xo3 == StopResult_xo3(sp_xo2)
+        sp_xo4 == StopResult_xo4(sp_xo3)
+        sp_xo5 == StopResult_xo5(sp_xo4)
+        sp_xo6 == StopResult_xo6(sp_xo5)
+        sp_xo7 == StopResult_xo7(sp_xo6)
+        sp_xo8 == StopResult_xo8(sp_xo7)
+        sp_xo9 == StopResult_xo9(sp_xo8)
+        sp_xo10 == StopResult_xo10(sp_xo9)
         sp_stopped == IF ExitOrder THEN sp_xr10 ELSE sp_xo10
         \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_fail THEN <<"fail">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_p0s2final THEN <<"p0s2final">> ELSE <<>>) \o (IF active.s_p0s21 THEN <<"p0s21">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s1final THEN <<"p0s1final">> ELSE <<>>) \o (IF active.s_p0s11 THEN <<"p0s11">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0 THEN <<"p0">> ELSE <<>>) ELSE (IF active.s_p0 THEN <<"p0">> ELSE <<>>) \o (IF active.s_p0s1 THEN <<"p0s1">> ELSE <<>>) \o (IF active.s_p0s11 THEN <<"p0s11">> ELSE <<>>) \o (IF active.s_p0s1final THEN <<"p0s1final">> ELSE <<>>) \o (IF active.s_p0s2 THEN <<"p0s2">> ELSE <<>>) \o (IF active.s_p0s21 THEN <<"p0s21">> ELSE <<>>) \o (IF active.s_p0s2final THEN <<"p0s2final">> ELSE <<>>) \o (IF active.s_s1 THEN <<"s1">> ELSE <<>>) \o (IF active.s_pass THEN <<"pass">> ELSE <<>>) \o (IF active.s_fail THEN <<"fail">> ELSE <<>>)
@@ -951,6 +1326,10 @@ LiveSpec ==
 \* @type: Bool;
 CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
+\* AppendixD.tla's Unstarted holds no state, and its StopResult leaves none.
+\* @type: Bool;
+InactiveBeforeAndAfter == phase \in {"start", "end"} => active = Inactive
+
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;
 OneChildOfScxml ==
@@ -1122,29 +1501,6 @@ DelayedBound == delayed.len <= DelayedCapacity
 \* The type invariant: every variable typed, and every bound held.
 \* @type: Bool;
 TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
-
-\* Each variable any value of its type, for Apalache to start a step of
-\* Houdini from (docs/adr/0156, D9), conjoined with the candidates
-\* assumed. It narrows nothing the types do not: Gen gives every value of
-\* a type whose sequences and sets are no longer than 1, the longest
-\* text of the data, of an event's data and of a call's arguments, and the
-\* states that invoke; a value past that is one the type invariant's parts
-\* exclude. A step reads no sequence of told, which it writes anew.
-\* @type: Bool;
-AnyState ==
-    /\ active = Gen(1)
-    /\ recorded = Gen(1)
-    /\ datamodel = Gen(1)
-    /\ internalQueue = Gen(1)
-    /\ externalQueue = Gen(1)
-    /\ delayed = Gen(1)
-    /\ currentEvent = Gen(1)
-    /\ phase = Gen(1)
-    /\ told = Gen(1)
-    /\ arrived = Gen(1)
-    /\ outcome = Gen(1)
-    /\ invoking = Gen(1)
-    /\ services = Gen(1)
 
 \* The test's verdict: the session never ends in fail, and it ends in pass.
 NeverFails == outcome # "fail"

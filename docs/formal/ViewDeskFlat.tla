@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module ViewDesk instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: 4eb07fbbf9e332955d00663ef4aa6ca6e909594e5a8f46fd3333bc0a54812a82
+\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
 EXTENDS DocumentTables, Effects, ViewDeskAssumptions
 
 (*
@@ -364,13 +364,18 @@ Fires(sel) == sel.pick[1] # 0
 \* @type: $fselection => Seq(Int);
 Fired(sel) == (IF sel.pick[1] # 0 THEN <<sel.pick[1]>> ELSE <<>>)
 
+\* The stage ms_c1 of Microstep.
+\* @type: ($fselection, $fmachine) => $fmachine;
+Microstep_c1(sel, ms_exited) ==
+    IF sel.pick[1] = 1 THEN RunBlock("states.open.transitions[0]", ms_exited) ELSE ms_exited
+
 \* AppendixD.tla's Microstep.
 \* @type: ($fselection, $fmachine) => $fresult;
 Microstep(sel, m) ==
     LET ms_exited == m
         \* @type: Seq(Str);
         ms_exitSeq == <<>>
-        ms_c1 == IF sel.pick[1] = 1 THEN RunBlock("states.open.transitions[0]", ms_exited) ELSE ms_exited
+        ms_c1 == Microstep_c1(sel, ms_exited)
         ms_fired == ms_c1
         ms_entered == ms_fired
         \* @type: Seq(Str);
@@ -452,15 +457,25 @@ Init ==
     /\ invoking = Unstarted.inv
     /\ services \in DocServicesStart
 
+\* The stage st_nd1 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nd1(st_bound) ==
+    LET st_nd1a == [st_bound EXCEPT !.conf.s_open = TRUE]
+    IN  st_nd1a
+
+\* The stage st_nr1 of StartFrom.
+\* @type: $fmachine => $fmachine;
+StartFrom_nr1(st_bound) ==
+    LET st_nr1a == [st_bound EXCEPT !.conf.s_open = TRUE]
+    IN  st_nr1a
+
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
 StartFrom(m) ==
     LET st_b == [m EXCEPT !.phase = "loop"]
         st_bound == RunBlock("datamodel", st_b)
-        st_nd1a == [st_bound EXCEPT !.conf.s_open = TRUE]
-        st_nd1 == st_nd1a
-        st_nr1a == [st_bound EXCEPT !.conf.s_open = TRUE]
-        st_nr1 == st_nr1a
+        st_nd1 == StartFrom_nd1(st_bound)
+        st_nr1 == StartFrom_nr1(st_bound)
         st_entered == IF EntryOrder THEN st_nd1 ELSE st_nr1
         \* @type: Seq(Str);
         st_entrySeq == <<"open">>
@@ -500,11 +515,21 @@ ExternalResult == TakeEvent([Machine EXCEPT !.extq = QueueTail(@), !.event = ext
 \* @type: Bool;
 CanStop == phase = "exit"
 
+\* The stage sp_xr1 of StopResult.
+\* @type: $fmachine;
+StopResult_xr1 ==
+    IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
+\* The stage sp_xo1 of StopResult.
+\* @type: $fmachine;
+StopResult_xo1 ==
+    IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+
 \* AppendixD.tla's StopResult.
 \* @type: $fresult;
 StopResult ==
-    LET sp_xr1 == IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
-        sp_xo1 == IF active.s_open THEN [Machine EXCEPT !.conf.s_open = IF ExitOneByOne THEN FALSE ELSE @] ELSE Machine
+    LET sp_xr1 == StopResult_xr1
+        sp_xo1 == StopResult_xo1
         sp_stopped == IF ExitOrder THEN sp_xr1 ELSE sp_xo1
         \* @type: Seq(Str);
         sp_seq == IF ExitOrder THEN (IF active.s_open THEN <<"open">> ELSE <<>>) ELSE (IF active.s_open THEN <<"open">> ELSE <<>>)
@@ -678,6 +703,10 @@ LiveSpec ==
 \* @type: Bool;
 CallsKeepPreconditions == CanInvoke => \A a \in InvokeAnswers : a.kept
 
+\* AppendixD.tla's Unstarted holds no state, and its StopResult leaves none.
+\* @type: Bool;
+InactiveBeforeAndAfter == phase \in {"start", "end"} => active = Inactive
+
 \* AppendixD.tla's LegalConfiguration, of the configuration active holds.
 \* @type: Bool;
 OneChildOfScxml ==
@@ -835,28 +864,5 @@ DelayedBound == delayed.len <= DelayedCapacity
 \* The type invariant: every variable typed, and every bound held.
 \* @type: Bool;
 TypeOK == VariablesTyped /\ QueueBound /\ DelayedBound
-
-\* Each variable any value of its type, for Apalache to start a step of
-\* Houdini from (docs/adr/0156, D9), conjoined with the candidates
-\* assumed. It narrows nothing the types do not: Gen gives every value of
-\* a type whose sequences and sets are no longer than 8, the longest
-\* text of the data, of an event's data and of a call's arguments, and the
-\* states that invoke; a value past that is one the type invariant's parts
-\* exclude. A step reads no sequence of told, which it writes anew.
-\* @type: Bool;
-AnyState ==
-    /\ active = Gen(8)
-    /\ recorded = Gen(8)
-    /\ datamodel = Gen(8)
-    /\ internalQueue = Gen(8)
-    /\ externalQueue = Gen(8)
-    /\ delayed = Gen(8)
-    /\ currentEvent = Gen(8)
-    /\ phase = Gen(8)
-    /\ told = Gen(8)
-    /\ arrived = Gen(8)
-    /\ outcome = Gen(8)
-    /\ invoking = Gen(8)
-    /\ services = Gen(8)
 
 ====
