@@ -2765,10 +2765,11 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// An exploration document (docs/adr/0115, D15): the machine it explores, the
 /// features it is built with where it names them, the most events that come
 /// from outside where it names them, one line per event that may come with a
-/// line under it per value its data may be, and the values each `<data>` the
-/// deployment supplies or the host samples may hold and the records each
-/// verified payload may read as. Each line that opens a block names the word
-/// a shape closes it with. An exploration of a
+/// line under it per value its data may be and per origin it may come with
+/// (docs/adr/0214, the amendment of 2026-12-09, S14), and the values each
+/// `<data>` the deployment supplies or the host samples may hold and the
+/// records each verified payload may read as. Each line that opens a block
+/// names the word a shape closes it with. An exploration of a
 /// deployment (docs/adr/0214, D7) says in their place each member with the
 /// exploration it is judged alone with, and the most events a wire holds,
 /// the most entries a journal holds (D5) and the most changes a causal
@@ -2833,9 +2834,23 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
                     .iter()
                     .find(|data| data.name == *event)
                     .map_or(&[] as &[String], |data| data.values.as_slice());
+                let origins = m
+                    .origins
+                    .iter()
+                    .find(|named| named.name == *event)
+                    .map_or(&[] as &[String], |named| named.origins.as_slice());
                 out.nested(|out| {
                     for value in values {
                         out.line(&format!("value {}", text(value)));
+                    }
+                    // The empty origin, `<sce:origin/>`, the one an event
+                    // that comes from no sender reads, is the word alone.
+                    for origin in origins {
+                        if origin.is_empty() {
+                            out.line("origin");
+                        } else {
+                            out.line(&format!("origin {}", text(origin)));
+                        }
                     }
                 });
             }
@@ -6394,10 +6409,13 @@ mod block_heads_carry_their_words_tests {
         );
     }
 
-    /// docs/adr/0115, D15: an event from outside, a value the deployment
-    /// supplies, an input the host samples and a payload's records each open
-    /// the block of what they may be under the word that names them. Turns red
-    /// if `render_exploration` opens one of these blocks with no word.
+    /// docs/adr/0115, D15, and docs/adr/0214, the amendment of 2026-12-09,
+    /// S14: an event from outside, a value the deployment supplies, an input
+    /// the host samples and a payload's records each open the block of what
+    /// they may be under the word that names them, and an event's origins are
+    /// said under it after its values, the empty origin as the word alone.
+    /// Turns red if `render_exploration` opens one of these blocks with no
+    /// word, or leaves an origin off the page.
     #[test]
     fn an_explorations_events_and_data_open_their_blocks_by_word() {
         let nodes = nodes_of(
@@ -6408,7 +6426,9 @@ mod block_heads_carry_their_words_tests {
   <sce:machine src="door.scxml"/>
   <sce:outside most="2">
     <sce:event name="knock">
+      <sce:origin>mesh://phone/1</sce:origin>
       <sce:value>1</sce:value>
+      <sce:origin/>
     </sce:event>
     <sce:event name="leave"/>
   </sce:outside>
@@ -6433,6 +6453,8 @@ mod block_heads_carry_their_words_tests {
                 "  outside most 2",
                 "    event knock",
                 "      value 1",
+                "      origin mesh://phone/1",
+                "      origin",
                 "    event leave",
                 "  deployed cfg",
                 "    value 2",
