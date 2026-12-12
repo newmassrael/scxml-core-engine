@@ -1378,7 +1378,10 @@ impl<'m> Flows<'m> {
     }
 
     /// The first point where a value leaves, in the order they were met, that
-    /// a filtered table reaches, with the shortest chain from one.
+    /// a filtered table reaches, with the shortest chain from one. A point where
+    /// a value leaves is no table, so the chain holds at least one flow: a table
+    /// bound as a public one reaches its binding by the flow that shows every
+    /// viewer its rows.
     fn first_leak(&self, tables: &[usize]) -> Option<Leak> {
         let mut came: Vec<Option<(usize, usize)>> = vec![None; self.points.len()];
         let mut seen = vec![false; self.points.len()];
@@ -1415,9 +1418,6 @@ impl<'m> Flows<'m> {
             _ => self.describe(at),
         };
         let mut chain = self.describe(at);
-        if steps.is_empty() {
-            chain.push_str(" is the filtered table itself");
-        }
         for (from, edge_at) in steps {
             let edge = &self.out[from][edge_at];
             chain.push_str(&format!(" -> {} ({})", self.describe(edge.to), edge.how));
