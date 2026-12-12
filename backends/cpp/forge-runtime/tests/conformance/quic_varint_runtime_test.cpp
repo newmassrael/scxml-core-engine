@@ -131,14 +131,16 @@ void a_write_takes_the_shortest_length() {
     VectorSink sink8(out8);
     CHECK(!sink8.write_quic_varint_u8(37).has_value() && out8 == std::vector<std::uint8_t>{0x25},
           "a u8 writes 37 in one byte");
+    // The expected bytes are named: a braced list's commas would split the
+    // macro's arguments.
+    const std::vector<std::uint8_t> two{0x7B, 0xBD};
     std::vector<std::uint8_t> out16;
     VectorSink sink16(out16);
-    CHECK(!sink16.write_quic_varint_u16(15293).has_value() && out16 == std::vector<std::uint8_t>{0x7B, 0xBD},
-          "a u16 writes 15293 in two bytes");
+    CHECK(!sink16.write_quic_varint_u16(15293).has_value() && out16 == two, "a u16 writes 15293 in two bytes");
+    const std::vector<std::uint8_t> four{0x9D, 0x7F, 0x3E, 0x7D};
     std::vector<std::uint8_t> out32;
     VectorSink sink32(out32);
-    CHECK(!sink32.write_quic_varint_u32(494878333U).has_value() &&
-              out32 == std::vector<std::uint8_t>{0x9D, 0x7F, 0x3E, 0x7D},
+    CHECK(!sink32.write_quic_varint_u32(494878333U).has_value() && out32 == four,
           "a u32 writes 494878333 in four bytes");
 }
 
