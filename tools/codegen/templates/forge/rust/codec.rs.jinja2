@@ -739,6 +739,14 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         Self::read{{ form }}(cursor{{ decode_forward_args_with_comma }})
     }
 {% endfor %}
+
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook (docs/adr/0227): `{{ struct_name }}` is its own view
+    /// and holds no chain, so `_hook` is shown nothing and may be any hook.
+    #[inline(always)]
+    pub fn read_into_with{{ hook_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H){{ decode_where }} {
+        Self::read_into(cursor, _out{{ decode_forward_args_with_comma }});
+    }
 {% endif %}
 
 {% if has_quantity %}
@@ -1115,10 +1123,12 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
     }
 
-    /// [`Self::decode`] into a destination the caller owns. On `Err`, `_out`
-    /// holds what the reads made of the frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read(cursor{{ decode_forward_args_with_comma }}))
+        cursor.read_frame(|cursor| Self::read_into(cursor, _out{{ decode_forward_args_with_comma }}))
     }
 
     /// Read the frame through `cursor`, the frame's reader, as a view built
@@ -1209,16 +1219,85 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
 
 {% endfor %}
-    /// [`Self::decode_into`] with each chain entry shown to `hook`
-    /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
-    /// hook's among them.
-    pub fn decode_with{{ view_hook_generics }}(cursor: &mut SceCursor<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, hook: &mut H) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, hook))
+{# docs/adr/0227: the view read into the place its caller names. Safe Rust
+   promises no value a function returns is built where its caller puts it, so
+   a view read as a value and stored, and an arm made of a body read as a
+   value, are each a copy the optimiser may or may not remove. The read into
+   place is handed the place and writes each field there once, and reads each
+   body the view holds where it stands. It is an entry point: what it holds it
+   reads by entry points (docs/adr/0140), and it is placed by the sites of the
+   view's read (docs/adr/0137). #}
+{% if view_body_hooked %}
+    /// [`Self::read_into_with`] with `()` for the hook, which is shown
+    /// nothing.
+    pub fn read_into(cursor: &mut SceReader<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
+        Self::read_into_with(cursor, _out{{ decode_forward_args_with_comma }}, &mut ());
     }
 
-    /// [`Self::read`] into a destination the caller owns.
+    /// [`Self::read_with`] into `_out`, the place the caller names
+    /// (docs/adr/0227): each field is written there once and each body the
+    /// view holds, an arm of its variant or an embedded body, is read where it
+    /// stands in `_out`, in place where `_out` holds that arm or a present
+    /// body already, as a destination read into frame after frame does, and
+    /// otherwise read as a value and moved in once. No default is written
+    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+{% if view_table_route %}
+    ///
+    /// The view is read by its table, which builds it as a value
+    /// (docs/adr/0180, D4); the value is stored whole.
+    #[inline(always)]
+{% elif view_read_attr %}
+    {{ view_read_attr }}
+{% endif %}
+    pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
+{% if view_table_route %}
+        *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, _hook);
+{% else %}
+{% with view_decode = true, view_in_place = true, site_suffix = "" %}
+{% include '_macros/forge_rust_codec_decode_body.jinja2' %}
+{% endwith %}
+{% endif %}
+    }
+{% else %}
+    /// [`Self::read`] into `_out`, the place the caller names
+    /// (docs/adr/0227): each field is written there once and each body the
+    /// view holds, an arm of its variant or an embedded body, is read where it
+    /// stands in `_out`, in place where `_out` holds that arm or a present
+    /// body already, as a destination read into frame after frame does, and
+    /// otherwise read as a value and moved in once. No default is written
+    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry: the
+    /// body is read here, one function whatever hook
+    /// [`Self::read_into_with`] is handed (docs/adr/0195).
+{% if view_read_attr %}
+    {{ view_read_attr }}
+{% endif %}
     pub fn read_into(cursor: &mut SceReader<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
-        *_out = Self::read(cursor{{ decode_forward_args_with_comma }});
+        let _hook = &mut ();
+{% with view_decode = true, view_in_place = true, site_suffix = "" %}
+{% include '_macros/forge_rust_codec_decode_body.jinja2' %}
+{% endwith %}
+    }
+
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook: no read of this view reaches a chain, so `_hook` is
+    /// shown nothing and the read is one body whatever the hook
+    /// (docs/adr/0195, docs/adr/0227).
+    #[inline(always)]
+    pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
+        Self::read_into(cursor, _out{{ decode_forward_args_with_comma }});
+    }
+{% endif %}
+
+    /// [`Self::decode_into`] with each chain entry shown to `hook`
+    /// ([`Self::read_into_with`]), read where `_out` stands
+    /// (docs/adr/0227); the frame's verdict is the first refusal, the hook's
+    /// among them.
+    pub fn decode_with{{ view_hook_generics }}(cursor: &mut SceCursor<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, hook: &mut H) -> Result<(), CodecError> {
+        cursor.read_frame(|cursor| Self::read_into_with(cursor, _out{{ decode_forward_args_with_comma }}, hook))
     }
 
     /// Fill `_out`, the builder form [`{{ value_type }}`] a sender fills and
