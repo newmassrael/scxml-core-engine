@@ -218,7 +218,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidStateMachine(
         if (!declareHandedValue(engine, sid, "tParent", ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'tParent' with expr
             try {
-                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_parent\"", "'#_parent'")))
+                engine.setVariable(sid, "tParent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_parent'")))
             } catch (e: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='tParent'> expr failed to evaluate")
             }
@@ -513,7 +513,7 @@ class ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -564,9 +564,14 @@ class ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckNow,
 "kAckNow",
                 sendData,
@@ -604,7 +609,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckNow,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_1")
                 return@send true
@@ -653,9 +658,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckNow,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckLater,
 "kAckLater",
                 sendData,
@@ -693,7 +703,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckLater,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_2")
                 return@send true
@@ -744,9 +754,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckLater,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckNow,
 "sAckNow",
                 sendData,
@@ -784,7 +799,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckNow,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("tParent", "tParent")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("tParent")))
             } catch (_: Exception) {
                 raisePlatformError(ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_3")
                 return@send true
@@ -833,9 +848,14 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckNow,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckLater,
 "sAckLater",
                 sendData,

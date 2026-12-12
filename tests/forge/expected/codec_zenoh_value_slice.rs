@@ -242,6 +242,14 @@ impl<S: CodecZenohValueSliceStorage> CodecZenohValueSliceIn<S> {
         Self::read(cursor)
     }
 
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook (docs/adr/0227): `CodecZenohValueSlice` is its own view
+    /// and holds no chain, so `_hook` is shown nothing and may be any hook.
+    #[inline(always)]
+    pub fn read_into_with<'f, H>(cursor: &mut SceReader<'f>, _out: &mut Self, _hook: &mut H) where S: CodecZenohValueSliceFrom<'f> {
+        Self::read_into(cursor, _out);
+    }
+
 
     /// Encode `self` into the caller-owned sink. Every value has a frame
     /// (docs/adr/0065), so the only error is the sink's own:

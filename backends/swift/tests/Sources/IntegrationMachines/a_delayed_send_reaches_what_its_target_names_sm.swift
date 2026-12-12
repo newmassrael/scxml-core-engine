@@ -1100,27 +1100,34 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                 // W3C SCXML 6.2: send id="__send_6"
                 do {
                     let sendEventData = ""
-                    if self.sessionID != "stranger" {
-                        // W3C SCXML C.1: `#_scxml_<sessionid>` names a session this processor
-                        // cannot reach — error.communication, nothing delivered, the block ended.
-                        var sendError = EventWithMetadata.platformError(ADelayedSendReachesWhatItsTargetNamesEvent.errorCommunication, reason: .targetUnreachable, message: "<send target=#_scxml_stranger> names a session this processor cannot reach")
+                    // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
+                    // the same value written in `target` is, at once or after the delay, by
+                    // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
+                    let sendRouted = engine.sendToTarget(
+                        event: engine.resolveEventByName("lost"),
+                        eventName: "lost",
+                        target: "#_scxml_stranger",
+                        ownSessionID: self.sessionID,
+                        delay: Duration.microseconds(20000),
+                        sendID: "__send_6",
+                        eventData: sendEventData,
+                        sender: self.sessionID
+                    )
+                    if sendRouted == .notSupported {
+                        var sendError = EventWithMetadata.platformError(ADelayedSendReachesWhatItsTargetNamesEvent.errorExecution, reason: .sendTargetInvalid, message: "<send> target is not a target")
                         sendError.metadata.sendID = "__send_6"
                         engine.raise(sendError)
 
                         break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
-                    else {
-                    // W3C SCXML 6.2 / C.1: deliver the event to this session's own external
-                    // queue, carrying the pair the SCXML processor writes for this session as
-                    // its origin and this session as its sender (docs/adr/0090).
-                        // W3C SCXML 6.2: delayed to this session's external queue.
-                        engine.scheduleEvent(
-                            ADelayedSendReachesWhatItsTargetNamesEvent.lost,
-                            delay: Duration.microseconds(20000),
-                            sendID: "__send_6",
-                            eventData: sendEventData,
-                            sender: self.sessionID
-                        )
+                    if sendRouted == .notReachable {
+                        var sendError = EventWithMetadata.platformError(ADelayedSendReachesWhatItsTargetNamesEvent.errorCommunication, reason: .targetUnreachable, message: "<send> target names a session this processor cannot reach")
+                        sendError.metadata.sendID = "__send_6"
+                        engine.raise(sendError)
+
+                        break sceBlock  // W3C SCXML 4.9: the error ends the block
                     }
                 }
 
@@ -1430,7 +1437,8 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("ping"),
                         eventName: "ping",
@@ -1468,7 +1476,8 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("lost"),
                         eventName: "lost",
@@ -1501,7 +1510,8 @@ public final class ADelayedSendReachesWhatItsTargetNamesPolicy: InvocablePolicy 
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("stop"),
                         eventName: "stop",

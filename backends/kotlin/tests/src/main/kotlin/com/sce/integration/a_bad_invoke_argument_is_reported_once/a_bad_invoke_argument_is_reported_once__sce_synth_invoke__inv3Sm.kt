@@ -178,7 +178,7 @@ class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv3StateMachine(
         if (!declareHandedValue(engine, sid, "alsoBroken", ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv3Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'alsoBroken' with expr
             try {
-                engine.setVariable(sid, "alsoBroken", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "alsoBroken", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv3Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='alsoBroken'> expr failed to evaluate")
             }

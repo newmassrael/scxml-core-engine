@@ -217,7 +217,7 @@ class Test158StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test158Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test158Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }

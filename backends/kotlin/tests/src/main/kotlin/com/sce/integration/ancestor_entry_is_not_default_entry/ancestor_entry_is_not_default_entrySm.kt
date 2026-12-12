@@ -402,7 +402,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
         if (!declareHandedValue(engine, sid, "defaulted", AncestorEntryIsNotDefaultEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'defaulted' with expr
             try {
-                engine.setVariable(sid, "defaulted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "defaulted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AncestorEntryIsNotDefaultEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='defaulted'> expr failed to evaluate")
             }
@@ -411,7 +411,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
         if (!declareHandedValue(engine, sid, "lobbied", AncestorEntryIsNotDefaultEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'lobbied' with expr
             try {
-                engine.setVariable(sid, "lobbied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "lobbied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AncestorEntryIsNotDefaultEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='lobbied'> expr failed to evaluate")
             }
@@ -420,7 +420,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
         if (!declareHandedValue(engine, sid, "idled", AncestorEntryIsNotDefaultEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'idled' with expr
             try {
-                engine.setVariable(sid, "idled", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "idled", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AncestorEntryIsNotDefaultEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='idled'> expr failed to evaluate")
             }
@@ -429,7 +429,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
         if (!declareHandedValue(engine, sid, "targeted", AncestorEntryIsNotDefaultEntryEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'targeted' with expr
             try {
-                engine.setVariable(sid, "targeted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "targeted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AncestorEntryIsNotDefaultEntryEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='targeted'> expr failed to evaluate")
             }
@@ -638,10 +638,10 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
     // chosen's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfChosen(state: AncestorEntryIsNotDefaultEntryState, event: AncestorEntryIsNotDefaultEntryEvent?): EnabledTransition<AncestorEntryIsNotDefaultEntryState, HistoryId>? = when {
         event is AncestorEntryIsNotDefaultEntryEvent.Back -> TransitionsPart0.transitionChosenAt0
-        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(defaulted, 0))", "defaulted != 0")) -> TransitionsPart0.transitionChosenAt1
-        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(lobbied, 1))", "lobbied != 1")) -> TransitionsPart0.transitionChosenAt2
-        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(idled, 1))", "idled != 1")) -> TransitionsPart0.transitionChosenAt3
-        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(targeted, 2))", "targeted != 2")) -> TransitionsPart0.transitionChosenAt4
+        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("defaulted != 0")) -> TransitionsPart0.transitionChosenAt1
+        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("lobbied != 1")) -> TransitionsPart0.transitionChosenAt2
+        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("idled != 1")) -> TransitionsPart0.transitionChosenAt3
+        event is AncestorEntryIsNotDefaultEntryEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("targeted != 2")) -> TransitionsPart0.transitionChosenAt4
         event is AncestorEntryIsNotDefaultEntryEvent.Check -> TransitionsPart0.transitionChosenAt5
         else -> null
     }
@@ -689,7 +689,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("defaulted", "defaulted"), com.sce.runtime.ScriptSource.lua("_scxml_add(defaulted, 1)", "defaulted + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("defaulted"), com.sce.runtime.ScriptSource.ecmascript("defaulted + 1"))) {
                 return@run
             }
                 }
@@ -701,7 +701,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("targeted", "targeted"), com.sce.runtime.ScriptSource.lua("_scxml_add(targeted, 1)", "targeted + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("targeted"), com.sce.runtime.ScriptSource.ecmascript("targeted + 1"))) {
                 return@run
             }
                 }
@@ -741,7 +741,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("idled", "idled"), com.sce.runtime.ScriptSource.lua("_scxml_add(idled, 1)", "idled + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("idled"), com.sce.runtime.ScriptSource.ecmascript("idled + 1"))) {
                 return@run
             }
                 }
@@ -753,7 +753,7 @@ class AncestorEntryIsNotDefaultEntryStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("lobbied", "lobbied"), com.sce.runtime.ScriptSource.lua("_scxml_add(lobbied, 1)", "lobbied + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("lobbied"), com.sce.runtime.ScriptSource.ecmascript("lobbied + 1"))) {
                 return@run
             }
                 }

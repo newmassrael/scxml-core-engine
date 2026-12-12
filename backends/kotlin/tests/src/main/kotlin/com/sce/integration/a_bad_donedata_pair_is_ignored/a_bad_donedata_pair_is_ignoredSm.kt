@@ -344,7 +344,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
         if (!declareHandedValue(engine, sid, "errors", ABadDonedataPairIsIgnoredEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -353,7 +353,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
         if (!declareHandedValue(engine, sid, "shape", ABadDonedataPairIsIgnoredEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'shape' with expr
             try {
-                engine.setVariable(sid, "shape", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "shape", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='shape'> expr failed to evaluate")
             }
@@ -362,7 +362,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
         if (!declareHandedValue(engine, sid, "v", ABadDonedataPairIsIgnoredEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'v' with expr
             try {
-                engine.setVariable(sid, "v", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("7", "7")))
+                engine.setVariable(sid, "v", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("7")))
             } catch (e: Exception) {
                 raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='v'> expr failed to evaluate")
             }
@@ -371,7 +371,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
         if (!declareHandedValue(engine, sid, "obj", ABadDonedataPairIsIgnoredEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'obj' with expr
             try {
-                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='obj'> expr failed to evaluate")
             }
@@ -572,7 +572,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
     // p's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfP(state: ABadDonedataPairIsIgnoredState, event: ABadDonedataPairIsIgnoredEvent?): EnabledTransition<ABadDonedataPairIsIgnoredState, HistoryId>? = when {
         event is ABadDonedataPairIsIgnoredEvent.Error.Execution -> TransitionsPart0.transitionPAt0
-        event is ABadDonedataPairIsIgnoredEvent.Done.State.R1 && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(((_event.data.good == 7) and (_typeof(_event.data.empty) == \"undefined\")) and (_typeof(_event.data.bad) == \"undefined\"))", "_event.data.good === 7 && typeof _event.data.empty === 'undefined' && typeof _event.data.bad === 'undefined'")) -> TransitionsPart0.transitionPAt1
+        event is ABadDonedataPairIsIgnoredEvent.Done.State.R1 && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data.good === 7 && typeof _event.data.empty === 'undefined' && typeof _event.data.bad === 'undefined'")) -> TransitionsPart0.transitionPAt1
         event is ABadDonedataPairIsIgnoredEvent.Done.State.R1 -> TransitionsPart0.transitionPAt2
         event is ABadDonedataPairIsIgnoredEvent.Done.State.P -> TransitionsPart0.transitionPAt3
         else -> null
@@ -636,13 +636,13 @@ class ABadDonedataPairIsIgnoredStateMachine(
                     // error.execution, and this pair is ignored.
                     raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<donedata> <param name='empty'> has an empty location")
                     try {
-                        doneParams["good"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.lua("v", "v"))
+                        doneParams["good"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.ecmascript("v"))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='good'> failed to evaluate")
                     }
                     try {
-                        doneParams["bad"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))
+                        doneParams["bad"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError(ABadDonedataPairIsIgnoredEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='bad'> failed to evaluate")
@@ -754,7 +754,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
                 // SCE-MAP: a_bad_donedata_pair_is_ignored.scxml:51 :: p :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -763,7 +763,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
                 // SCE-MAP: a_bad_donedata_pair_is_ignored.scxml:54 :: p :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("shape", "shape"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("shape"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }
@@ -772,7 +772,7 @@ class ABadDonedataPairIsIgnoredStateMachine(
                 // SCE-MAP: a_bad_donedata_pair_is_ignored.scxml:58 :: p :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("shape", "shape"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("shape"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return
             }
     }

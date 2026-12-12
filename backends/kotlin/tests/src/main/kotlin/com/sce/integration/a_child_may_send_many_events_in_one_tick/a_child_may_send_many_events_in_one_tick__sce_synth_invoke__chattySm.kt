@@ -170,7 +170,7 @@ class AChildMaySendManyEventsInOneTickSceSynthInvokeChattyStateMachine(
         if (!declareHandedValue(engine, sid, "items", AChildMaySendManyEventsInOneTickSceSynthInvokeChattyEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'items' with expr
             try {
-                engine.setVariable(sid, "items", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}", "[1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1]")))
+                engine.setVariable(sid, "items", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1]")))
             } catch (e: Exception) {
                 raisePlatformError(AChildMaySendManyEventsInOneTickSceSynthInvokeChattyEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='items'> expr failed to evaluate")
             }
@@ -179,7 +179,7 @@ class AChildMaySendManyEventsInOneTickSceSynthInvokeChattyStateMachine(
         if (!declareHandedValue(engine, sid, "item", AChildMaySendManyEventsInOneTickSceSynthInvokeChattyEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'item' with expr
             try {
-                engine.setVariable(sid, "item", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "item", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AChildMaySendManyEventsInOneTickSceSynthInvokeChattyEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='item'> expr failed to evaluate")
             }
@@ -398,7 +398,7 @@ class AChildMaySendManyEventsInOneTickSceSynthInvokeChattyStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("items", "items"), "item", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("items"), "item", "") {
 
 
             if (run send@{

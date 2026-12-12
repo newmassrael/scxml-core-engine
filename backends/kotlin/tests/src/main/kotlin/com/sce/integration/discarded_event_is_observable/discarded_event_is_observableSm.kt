@@ -227,7 +227,7 @@ class DiscardedEventIsObservableStateMachine(
         if (!declareHandedValue(engine, sid, "pokes", DiscardedEventIsObservableEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pokes' with expr
             try {
-                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(DiscardedEventIsObservableEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pokes'> expr failed to evaluate")
             }
@@ -236,7 +236,7 @@ class DiscardedEventIsObservableStateMachine(
         if (!declareHandedValue(engine, sid, "nudges", DiscardedEventIsObservableEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'nudges' with expr
             try {
-                engine.setVariable(sid, "nudges", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "nudges", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(DiscardedEventIsObservableEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='nudges'> expr failed to evaluate")
             }
@@ -531,7 +531,7 @@ class DiscardedEventIsObservableStateMachine(
                 // SCE-MAP: discarded_event_is_observable.scxml:38 :: idle :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -540,7 +540,7 @@ class DiscardedEventIsObservableStateMachine(
                 // SCE-MAP: discarded_event_is_observable.scxml:41 :: idle :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("nudges", "nudges"), com.sce.runtime.ScriptSource.lua("_scxml_add(nudges, 1)", "nudges + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("nudges"), com.sce.runtime.ScriptSource.ecmascript("nudges + 1"))) {
                 return
             }
     }

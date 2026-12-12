@@ -201,7 +201,7 @@ class Test147StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test147Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test147Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -400,7 +400,7 @@ class Test147StateMachine(
 
     // s0's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS0(state: Test147State, event: Test147Event?): EnabledTransition<Test147State, HistoryId>? = when {
-        event is Test147Event.Bar && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(Var1, 1)", "Var1 == 1")) -> TransitionsPart0.transitionS0At0
+        event is Test147Event.Bar && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("Var1 == 1")) -> TransitionsPart0.transitionS0At0
         event != null -> TransitionsPart0.transitionS0At1
         else -> null
     }
@@ -439,20 +439,20 @@ class Test147StateMachine(
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("false", "false")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("false")) { ifCondFailed1 = true }) {
 
             raiseInternal(Test147Event.Foo)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var1", "Var1"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var1, 1)", "Var1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var1"), com.sce.runtime.ScriptSource.ecmascript("Var1 + 1"))) {
                 return@run
             }
-            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("true", "true")) { ifCondFailed1 = true }) {
+            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("true")) { ifCondFailed1 = true }) {
 
             raiseInternal(Test147Event.Bar)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var1", "Var1"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var1, 1)", "Var1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var1"), com.sce.runtime.ScriptSource.ecmascript("Var1 + 1"))) {
                 return@run
             }
             } else {
@@ -460,7 +460,7 @@ class Test147StateMachine(
             raiseInternal(Test147Event.Baz)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var1", "Var1"), com.sce.runtime.ScriptSource.lua("_scxml_add(Var1, 1)", "Var1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var1"), com.sce.runtime.ScriptSource.ecmascript("Var1 + 1"))) {
                 return@run
             }
             }

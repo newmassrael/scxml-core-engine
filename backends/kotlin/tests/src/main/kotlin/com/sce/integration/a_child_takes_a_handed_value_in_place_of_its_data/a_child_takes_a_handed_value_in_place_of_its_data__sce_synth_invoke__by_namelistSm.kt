@@ -204,7 +204,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistStateMachin
         if (!declareHandedValue(engine, sid, "listed", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'listed' with expr
             try {
-                engine.setVariable(sid, "listed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("nil.invalidProperty", "undefined.invalidProperty")))
+                engine.setVariable(sid, "listed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("undefined.invalidProperty")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='listed'> expr failed to evaluate")
             }
@@ -213,7 +213,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistStateMachin
         if (!declareHandedValue(engine, sid, "record", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'record' with expr
             try {
-                engine.setVariable(sid, "record", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own record\"", "'own record'")))
+                engine.setVariable(sid, "record", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own record'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='record'> expr failed to evaluate")
             }
@@ -222,7 +222,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistStateMachin
         if (!declareHandedValue(engine, sid, "errors", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -503,7 +503,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistStateMachin
                 // SCE-MAP: a_child_takes_a_handed_value_in_place_of_its_data.scxml:195 :: collect :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -519,28 +519,28 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistStateMachin
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "listed", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("listed", "listed")))
+                putParam(sendPayload, "listed", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("listed")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='listed'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "stray", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_typeof(stray)", "typeof stray")))
+                putParam(sendPayload, "stray", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof stray")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='stray'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "record", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("(function() if (((((_typeof(record) == \"object\") and (record ~= nil)) and (record.name == \"whole\")) and (record.inner.depth == 2)) and (#record.list == 3)) then return \"whole\" end return \"broken\" end)()", "typeof record === 'object' && record !== null && record.name === 'whole' && record.inner.depth === 2 && record.list.length === 3 ? 'whole' : 'broken'")))
+                putParam(sendPayload, "record", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof record === 'object' && record !== null && record.name === 'whole' && record.inner.depth === 2 && record.list.length === 3 ? 'whole' : 'broken'")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='record'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "errors", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("errors", "errors")))
+                putParam(sendPayload, "errors", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("errors")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByNamelistEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='errors'> could not be read")
                 paramFailed = true

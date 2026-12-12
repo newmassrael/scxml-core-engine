@@ -927,7 +927,7 @@ func (p *StaticInvokeParamsPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticInvokeParamsSceSynthInvokeWatcherInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1017,10 +1017,10 @@ func (p *StaticInvokeParamsPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticInvokeParamsSceSynthInvokeWorkerInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
-					sceValue := p.vEnabled
+					var sceValue bool = p.vEnabled
 					seed.VEnabled = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

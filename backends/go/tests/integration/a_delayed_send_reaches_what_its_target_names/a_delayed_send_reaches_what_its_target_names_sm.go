@@ -1450,22 +1450,27 @@ func (p *ADelayedSendReachesWhatItsTargetNamesPolicy) ExecuteEntryActions(state 
 	{
 		eventDataStr := ""
 		_ = eventDataStr
-	// W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only one
-	// this processor reaches by that name is its own — the bare prefix names
-	// it too (test 190). Any other is not reachable: error.communication,
-	// nothing delivered, the block ended (W3C SCXML 4.9).
-	if p.SessionID != "stranger" {
-		errEvt := sce.NewPlatformError(ADelayedSendReachesWhatItsTargetNamesEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send target='#_scxml_stranger'> names a session this processor cannot reach")
-		errEvt.Metadata.SendID = "__send_6"
-		engine.Raise(errEvt)
-		return
-	} else {
-	// W3C SCXML 6.2: delayed to this session's external queue. §scxml-C-1: the
-	// sender is this session, as on the immediate path.
-	if delayEvt, delayOk := p.GetEventFromName("lost"); delayOk {
-		engine.ScheduleEvent(delayEvt, sce.DelayOfUs(20000), "__send_6", eventDataStr, p.SessionID)
-	}
-
+	// W3C SCXML C.1: a written target that names a session by its id —
+	// `#_scxml_<sessionid>`, the bare prefix naming this session (test 190), or
+	// a published location — is read as the same value computed is, so it
+	// reaches this session, the parent or a running child as a targetexpr does,
+	// and anything else is error.communication, the block ended (4.9).
+	{
+		sendEvt, sendHasEvt := engine.ResolveEventByName("lost")
+		routed := engine.SendToTarget(sendEvt, sendHasEvt, "lost", "#_scxml_stranger", p.SessionID,
+sce.DelayOfUs(20000), "__send_6", eventDataStr, p.SessionID)
+		if routed == sce.TargetNotSupported {
+			errEvt := sce.NewPlatformError(ADelayedSendReachesWhatItsTargetNamesEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> target is not a target")
+			errEvt.Metadata.SendID = "__send_6"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+		if routed == sce.TargetNotReachable {
+			errEvt := sce.NewPlatformError(ADelayedSendReachesWhatItsTargetNamesEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> target names a session this processor cannot reach")
+			errEvt.Metadata.SendID = "__send_6"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
 	}
 	}
 	}

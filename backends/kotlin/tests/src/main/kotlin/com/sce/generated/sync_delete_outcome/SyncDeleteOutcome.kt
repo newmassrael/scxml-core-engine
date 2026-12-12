@@ -34,7 +34,7 @@ fun syncDeleteOutcome(kind: UByte, status: Int): com.sce.forge.runtime.Algorithm
         }
         var outcome: UByte = 2.toUByte()
         if (kind == 4.toUByte() && status < 500) {
-            outcome = (if (status < 300 || status == 404 || status == 410) 0 else 1).toUByte()
+            outcome = if (status < 300 || status == 404 || status == 410) 0.toUByte() else 1.toUByte()
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(outcome)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

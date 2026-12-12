@@ -53,7 +53,7 @@ fun sheetShow(cells: List<LwwCellPayload>, trail: LongArray): com.sce.forge.runt
                 var shownValue: Long = 0
                 var shownFault: UByte = 1.toUByte()
                 var u: Long = 0
-                while (u < trail.size) {
+                while (u < trail.size.toLong()) {
                     if (trail[u.toInt()] == bestAt) {
                         shownValue = com.sce.forge.runtime.SceChecked.at(trail, (u + 1).toLong())
                         shownFault = com.sce.forge.runtime.SceChecked.narrowToUByte(com.sce.forge.runtime.SceChecked.at(trail, (u + 2).toLong()))

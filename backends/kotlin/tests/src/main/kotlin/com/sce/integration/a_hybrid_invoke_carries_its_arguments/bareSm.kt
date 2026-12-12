@@ -178,7 +178,7 @@ class BareStateMachine(
         if (!declareHandedValue(engine, sid, "nowhere", BareEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'nowhere' with expr
             try {
-                engine.setVariable(sid, "nowhere", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "nowhere", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(BareEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='nowhere'> expr failed to evaluate")
             }

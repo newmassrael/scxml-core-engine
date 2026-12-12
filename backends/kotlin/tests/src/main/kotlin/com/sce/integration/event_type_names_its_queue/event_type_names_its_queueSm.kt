@@ -223,7 +223,7 @@ class EventTypeNamesItsQueueStateMachine(
         if (!declareHandedValue(engine, sid, "intCode", EventTypeNamesItsQueueEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'intCode' with expr
             try {
-                engine.setVariable(sid, "intCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "intCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventTypeNamesItsQueueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='intCode'> expr failed to evaluate")
             }
@@ -232,7 +232,7 @@ class EventTypeNamesItsQueueStateMachine(
         if (!declareHandedValue(engine, sid, "sendCode", EventTypeNamesItsQueueEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sendCode' with expr
             try {
-                engine.setVariable(sid, "sendCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sendCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventTypeNamesItsQueueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sendCode'> expr failed to evaluate")
             }
@@ -241,7 +241,7 @@ class EventTypeNamesItsQueueStateMachine(
         if (!declareHandedValue(engine, sid, "extCode", EventTypeNamesItsQueueEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'extCode' with expr
             try {
-                engine.setVariable(sid, "extCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "extCode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(EventTypeNamesItsQueueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='extCode'> expr failed to evaluate")
             }
@@ -493,7 +493,7 @@ class EventTypeNamesItsQueueStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "a", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("1", "1")))
+                putParam(sendPayload, "a", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("1")))
             } catch (_: Exception) {
                 raisePlatformError(EventTypeNamesItsQueueEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='a'> could not be read")
                 paramFailed = true
@@ -562,22 +562,22 @@ class EventTypeNamesItsQueueStateMachine(
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"internal\")", "_event.type == 'internal'")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'internal'")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("intCode", "intCode"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("intCode"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
-            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"external\")", "_event.type == 'external'")) { ifCondFailed1 = true }) {
+            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'external'")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("intCode", "intCode"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("intCode"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return
             }
             } else {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("intCode", "intCode"), com.sce.runtime.ScriptSource.lua("3", "3"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("intCode"), com.sce.runtime.ScriptSource.ecmascript("3"))) {
                 return
             }
             }
@@ -591,22 +591,22 @@ class EventTypeNamesItsQueueStateMachine(
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"internal\")", "_event.type == 'internal'")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'internal'")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sendCode", "sendCode"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sendCode"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
-            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"external\")", "_event.type == 'external'")) { ifCondFailed2 = true }) {
+            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'external'")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sendCode", "sendCode"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sendCode"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return
             }
             } else {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sendCode", "sendCode"), com.sce.runtime.ScriptSource.lua("3", "3"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sendCode"), com.sce.runtime.ScriptSource.ecmascript("3"))) {
                 return
             }
             }
@@ -620,22 +620,22 @@ class EventTypeNamesItsQueueStateMachine(
 
 
             var ifCondFailed3 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"internal\")", "_event.type == 'internal'")) { ifCondFailed3 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'internal'")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("extCode", "extCode"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("extCode"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
-            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.type, \"external\")", "_event.type == 'external'")) { ifCondFailed3 = true }) {
+            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type == 'external'")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("extCode", "extCode"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("extCode"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return
             }
             } else {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("extCode", "extCode"), com.sce.runtime.ScriptSource.lua("3", "3"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("extCode"), com.sce.runtime.ScriptSource.ecmascript("3"))) {
                 return
             }
             }

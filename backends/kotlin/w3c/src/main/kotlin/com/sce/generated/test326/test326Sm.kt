@@ -222,7 +222,7 @@ class Test326StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test326Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("_ioprocessors", "_ioprocessors")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors")))
             } catch (e: Exception) {
                 raisePlatformError(Test326Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -431,8 +431,8 @@ class Test326StateMachine(
 
     // s0's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS0(state: Test326State, event: Test326Event?): EnabledTransition<Test326State, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_typeof(Var1) ~= \"undefined\")", "typeof Var1 !== 'undefined'")) -> TransitionsPart0.transitionS0At0
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("true", "true")) -> TransitionsPart0.transitionS0At1
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("typeof Var1 !== 'undefined'")) -> TransitionsPart0.transitionS0At0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("true")) -> TransitionsPart0.transitionS0At1
         else -> null
     }
 
@@ -490,7 +490,7 @@ class Test326StateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("_ioprocessors", "_ioprocessors"), com.sce.runtime.ScriptSource.lua("\"otherName\"", "'otherName'"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("_ioprocessors"), com.sce.runtime.ScriptSource.ecmascript("'otherName'"))) {
                 return@run
             }
 
@@ -504,7 +504,7 @@ class Test326StateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("Var2", "Var2"), com.sce.runtime.ScriptSource.lua("_ioprocessors", "_ioprocessors"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("Var2"), com.sce.runtime.ScriptSource.ecmascript("_ioprocessors"))) {
                 return@run
             }
                 }

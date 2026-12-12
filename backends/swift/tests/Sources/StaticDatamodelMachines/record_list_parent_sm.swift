@@ -1687,7 +1687,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.join"),
                         eventName: "record_list.join",
@@ -1765,7 +1766,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.edit"),
                         eventName: "record_list.edit",
@@ -1835,7 +1837,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.clear"),
                         eventName: "record_list.clear",
@@ -1901,7 +1904,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.retire"),
                         eventName: "record_list.retire",
@@ -1967,7 +1971,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.verdict"),
                         eventName: "record_list.verdict",
@@ -2029,7 +2034,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.confirm"),
                         eventName: "record_list.confirm",
@@ -2091,7 +2097,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.withdraw"),
                         eventName: "record_list.withdraw",
@@ -2149,7 +2156,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.role"),
                         eventName: "record_list.role",
@@ -2211,7 +2219,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.room"),
                         eventName: "record_list.room",
@@ -2277,7 +2286,8 @@ public final class RecordListParentPolicy: InvocablePolicy {
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName("record_list.change"),
                         eventName: "record_list.change",

@@ -1208,10 +1208,10 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridFirstInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
-					sceValue := p.vEnabled
+					var sceValue bool = p.vEnabled
 					seed.VEnabled = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1303,11 +1303,11 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridSecondInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.SubUint32(&sceFailure, p.vBase, 4)
+					var sceValue uint32 = scealgorithm.SubUint32(&sceFailure, p.vBase, 4)
 					if !sceFailure.Failed() {
 						seed.VExtra = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1418,10 +1418,10 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridFirstInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
-					sceValue := p.vEnabled
+					var sceValue bool = p.vEnabled
 					seed.VEnabled = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1513,11 +1513,11 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridSecondInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.MulUint32(&sceFailure, p.vBase, 2000000000)
+					var sceValue uint32 = scealgorithm.MulUint32(&sceFailure, p.vBase, 2000000000)
 					if !sceFailure.Failed() {
 						seed.VExtra = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the
@@ -1628,10 +1628,10 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridFirstInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
-					sceValue := p.vEnabled
+					var sceValue bool = p.vEnabled
 					seed.VEnabled = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1713,7 +1713,7 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridSecondInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1818,10 +1818,10 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridFirstInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
-					sceValue := p.vEnabled
+					var sceValue bool = p.vEnabled
 					seed.VEnabled = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1913,11 +1913,11 @@ func (p *StaticInvokeHybridPolicy) ExecutePendingInvokes(engine *sce.Engine[Stat
 			{
 				var seed StaticHybridSecondInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				{
 					var sceFailure scealgorithm.Failure
-					sceValue := scealgorithm.SubUint32(&sceFailure, p.vBase, 4)
+					var sceValue uint32 = scealgorithm.SubUint32(&sceFailure, p.vBase, 4)
 					if !sceFailure.Failed() {
 						seed.VExtra = &sceValue					} else {
 						// §scxml-5.7.1: a value that failed is reported and the

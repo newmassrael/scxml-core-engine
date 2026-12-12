@@ -539,7 +539,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "errors", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -548,7 +548,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterAssign", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterAssign' with expr
             try {
-                engine.setVariable(sid, "afterAssign", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterAssign", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterAssign'> expr failed to evaluate")
             }
@@ -557,7 +557,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterScript", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterScript' with expr
             try {
-                engine.setVariable(sid, "afterScript", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterScript", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterScript'> expr failed to evaluate")
             }
@@ -566,7 +566,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterLog", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterLog' with expr
             try {
-                engine.setVariable(sid, "afterLog", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterLog", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterLog'> expr failed to evaluate")
             }
@@ -575,7 +575,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterCancel", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterCancel' with expr
             try {
-                engine.setVariable(sid, "afterCancel", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterCancel", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterCancel'> expr failed to evaluate")
             }
@@ -584,7 +584,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterIfInner", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterIfInner' with expr
             try {
-                engine.setVariable(sid, "afterIfInner", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterIfInner", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterIfInner'> expr failed to evaluate")
             }
@@ -593,7 +593,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterIf", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterIf' with expr
             try {
-                engine.setVariable(sid, "afterIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterIf'> expr failed to evaluate")
             }
@@ -602,7 +602,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "ifThen", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'ifThen' with expr
             try {
-                engine.setVariable(sid, "ifThen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "ifThen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='ifThen'> expr failed to evaluate")
             }
@@ -611,7 +611,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "ifElse", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'ifElse' with expr
             try {
-                engine.setVariable(sid, "ifElse", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "ifElse", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='ifElse'> expr failed to evaluate")
             }
@@ -620,7 +620,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterIfCond", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterIfCond' with expr
             try {
-                engine.setVariable(sid, "afterIfCond", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterIfCond", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterIfCond'> expr failed to evaluate")
             }
@@ -629,7 +629,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "elseifThen", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'elseifThen' with expr
             try {
-                engine.setVariable(sid, "elseifThen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "elseifThen", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='elseifThen'> expr failed to evaluate")
             }
@@ -638,7 +638,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "elseifElse", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'elseifElse' with expr
             try {
-                engine.setVariable(sid, "elseifElse", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "elseifElse", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='elseifElse'> expr failed to evaluate")
             }
@@ -647,7 +647,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterElseifCond", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterElseifCond' with expr
             try {
-                engine.setVariable(sid, "afterElseifCond", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterElseifCond", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterElseifCond'> expr failed to evaluate")
             }
@@ -656,7 +656,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterNestedIf", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterNestedIf' with expr
             try {
-                engine.setVariable(sid, "afterNestedIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterNestedIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterNestedIf'> expr failed to evaluate")
             }
@@ -665,7 +665,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterOuterIf", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterOuterIf' with expr
             try {
-                engine.setVariable(sid, "afterOuterIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterOuterIf", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterOuterIf'> expr failed to evaluate")
             }
@@ -674,7 +674,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterSingle", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterSingle' with expr
             try {
-                engine.setVariable(sid, "afterSingle", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterSingle", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterSingle'> expr failed to evaluate")
             }
@@ -683,7 +683,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "afterTrans", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterTrans' with expr
             try {
-                engine.setVariable(sid, "afterTrans", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "afterTrans", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterTrans'> expr failed to evaluate")
             }
@@ -692,7 +692,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "initRan", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'initRan' with expr
             try {
-                engine.setVariable(sid, "initRan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "initRan", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='initRan'> expr failed to evaluate")
             }
@@ -701,7 +701,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "pairs", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pairs' with expr
             try {
-                engine.setVariable(sid, "pairs", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pairs", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pairs'> expr failed to evaluate")
             }
@@ -710,7 +710,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "sum", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sum' with expr
             try {
-                engine.setVariable(sid, "sum", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sum", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sum'> expr failed to evaluate")
             }
@@ -719,7 +719,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "outer", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'outer' with expr
             try {
-                engine.setVariable(sid, "outer", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{1, 2}", "[1, 2]")))
+                engine.setVariable(sid, "outer", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[1, 2]")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='outer'> expr failed to evaluate")
             }
@@ -728,7 +728,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "inner", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'inner' with expr
             try {
-                engine.setVariable(sid, "inner", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{10, 20}", "[10, 20]")))
+                engine.setVariable(sid, "inner", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[10, 20]")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='inner'> expr failed to evaluate")
             }
@@ -737,7 +737,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "o", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'o' with expr
             try {
-                engine.setVariable(sid, "o", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "o", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='o'> expr failed to evaluate")
             }
@@ -746,7 +746,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "i", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'i' with expr
             try {
-                engine.setVariable(sid, "i", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "i", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='i'> expr failed to evaluate")
             }
@@ -755,7 +755,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
         if (!declareHandedValue(engine, sid, "obj", AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'obj' with expr
             try {
-                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='obj'> expr failed to evaluate")
             }
@@ -987,12 +987,12 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterSingle", "afterSingle"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterSingle"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1005,7 +1005,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                     run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("initRan", "initRan"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("initRan"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                     }
@@ -1018,12 +1018,12 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterAssign", "afterAssign"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterAssign"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1033,12 +1033,12 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
 
             // W3C SCXML 4.9: a script that fails has raised error.execution, and
             // the error ends the block.
-            if (!executeScriptBlock(com.sce.runtime.ScriptSource.lua("obj.missing.deep = 1", "obj.missing.deep = 1;"))) {
+            if (!executeScriptBlock(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep = 1;"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterScript", "afterScript"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterScript"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1050,7 +1050,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             // block (W3C SCXML 4.9).
             if (run log@{
                 try {
-                    println("unreadable: " + (scriptEngine?.evaluateExpr(scriptSessionId ?: "", com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))?.toString() ?: ""))
+                    println("unreadable: " + (scriptEngine?.evaluateExpr(scriptSessionId ?: "", com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))?.toString() ?: ""))
                     false
                 } catch (_: Exception) {
                     raisePlatformError(AnErrorEndsTheBlockItWasRaisedInEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<log> expr failed to evaluate")
@@ -1061,7 +1061,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterLog", "afterLog"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterLog"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1077,7 +1077,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 val engineCancel = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sidCancel = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    val v = engineCancel.evaluateExpr(sidCancel, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"))
+                    val v = engineCancel.evaluateExpr(sidCancel, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"))
                     val sendidToCancel = v?.toString() ?: ""
                     if (sendidToCancel.isNotEmpty()) cancelSend(sendidToCancel)
                     false
@@ -1090,7 +1090,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterCancel", "afterCancel"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterCancel"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1099,15 +1099,15 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("true", "true")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("true")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterIfInner", "afterIfInner"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterIfInner"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             }
@@ -1116,7 +1116,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterIf", "afterIf"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterIf"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1125,16 +1125,16 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_truthy(obj.missing.deep)", "obj.missing.deep")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ifThen", "ifThen"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ifThen"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             } else {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ifElse", "ifElse"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ifElse"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             }
@@ -1143,7 +1143,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterIfCond", "afterIfCond"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterIfCond"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1152,22 +1152,22 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
 
 
             var ifCondFailed3 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("false", "false")) { ifCondFailed3 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("false")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("elseifThen", "elseifThen"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("elseifThen"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return@run
             }
-            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_truthy(obj.missing.deep)", "obj.missing.deep")) { ifCondFailed3 = true }) {
+            } else if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("elseifThen", "elseifThen"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("elseifThen"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             } else {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("elseifElse", "elseifElse"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("elseifElse"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             }
@@ -1176,7 +1176,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterElseifCond", "afterElseifCond"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterElseifCond"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1185,14 +1185,14 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
 
 
             var ifCondFailed4 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("true", "true")) { ifCondFailed4 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("true")) { ifCondFailed4 = true }) {
 
 
             var ifCondFailed5 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("_scxml_truthy(obj.missing.deep)", "obj.missing.deep")) { ifCondFailed5 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep")) { ifCondFailed5 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ifThen", "ifThen"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ifThen"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
                 return@run
             }
             }
@@ -1201,7 +1201,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterNestedIf", "afterNestedIf"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterNestedIf"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
             }
@@ -1210,7 +1210,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterOuterIf", "afterOuterIf"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterOuterIf"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -1223,7 +1223,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("outer", "outer"), "o", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("outer"), "o", "") {
 
 
             if (run foreach@{
@@ -1231,13 +1231,13 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("inner", "inner"), "i", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("inner"), "i", "") {
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("pairs", "pairs"), com.sce.runtime.ScriptSource.lua("_scxml_add(pairs, 1)", "pairs + 1"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("pairs"), com.sce.runtime.ScriptSource.ecmascript("pairs + 1"))
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("sum", "sum"), com.sce.runtime.ScriptSource.lua("_scxml_add(sum, (o * i))", "sum + o * i"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("sum"), com.sce.runtime.ScriptSource.ecmascript("sum + o * i"))
                     }
                     false
                 } catch (e: com.sce.runtime.ActionBlockAbort) {
@@ -1322,7 +1322,7 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 // SCE-MAP: an_error_ends_the_block_it_was_raised_in.scxml:85 :: p :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -1331,12 +1331,12 @@ class AnErrorEndsTheBlockItWasRaisedInStateMachine(
                 // SCE-MAP: an_error_ends_the_block_it_was_raised_in.scxml:88 :: p :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterTrans", "afterTrans"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterTrans"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }

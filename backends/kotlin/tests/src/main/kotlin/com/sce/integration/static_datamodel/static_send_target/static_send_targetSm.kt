@@ -500,9 +500,14 @@ class StaticSendTargetStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 StaticSendTargetEvent.Landed,
 "landed",
                 sendData,
@@ -552,9 +557,14 @@ StaticSendTargetEvent.Landed,
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 StaticSendTargetEvent.Landed,
 "landed",
                 sendData,

@@ -398,7 +398,7 @@ class WildcardInDocumentOrderStateMachine(
         if (!declareHandedValue(engine, sid, "armed", WildcardInDocumentOrderEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'armed' with expr
             try {
-                engine.setVariable(sid, "armed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("false", "false")))
+                engine.setVariable(sid, "armed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("false")))
             } catch (e: Exception) {
                 raisePlatformError(WildcardInDocumentOrderEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='armed'> expr failed to evaluate")
             }
@@ -407,7 +407,7 @@ class WildcardInDocumentOrderStateMachine(
         if (!declareHandedValue(engine, sid, "guardedEntries", WildcardInDocumentOrderEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'guardedEntries' with expr
             try {
-                engine.setVariable(sid, "guardedEntries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "guardedEntries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(WildcardInDocumentOrderEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='guardedEntries'> expr failed to evaluate")
             }
@@ -416,7 +416,7 @@ class WildcardInDocumentOrderStateMachine(
         if (!declareHandedValue(engine, sid, "sealedEntries", WildcardInDocumentOrderEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sealedEntries' with expr
             try {
-                engine.setVariable(sid, "sealedEntries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sealedEntries", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(WildcardInDocumentOrderEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sealedEntries'> expr failed to evaluate")
             }
@@ -629,21 +629,21 @@ class WildcardInDocumentOrderStateMachine(
 
     // guardClosedLeaf's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfGuardClosedLeaf(state: WildcardInDocumentOrderState, event: WildcardInDocumentOrderEvent?): EnabledTransition<WildcardInDocumentOrderState, HistoryId>? = when {
-        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_truthy(armed)", "armed")) -> TransitionsPart0.transitionGuardClosedLeafAt0
+        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("armed")) -> TransitionsPart0.transitionGuardClosedLeafAt0
         else -> null
     }
 
 
     // guardedInternal's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfGuardedInternal(state: WildcardInDocumentOrderState, event: WildcardInDocumentOrderEvent?): EnabledTransition<WildcardInDocumentOrderState, HistoryId>? = when {
-        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_truthy(armed)", "armed")) -> TransitionsPart0.transitionGuardedInternalAt0
+        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("armed")) -> TransitionsPart0.transitionGuardedInternalAt0
         else -> null
     }
 
 
     // guardedTo's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfGuardedTo(state: WildcardInDocumentOrderState, event: WildcardInDocumentOrderEvent?): EnabledTransition<WildcardInDocumentOrderState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(guardedEntries, 1)", "guardedEntries == 1")) -> TransitionsPart0.transitionGuardedToAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("guardedEntries == 1")) -> TransitionsPart0.transitionGuardedToAt0
         event == null -> TransitionsPart0.transitionGuardedToAt1
         else -> null
     }
@@ -658,7 +658,7 @@ class WildcardInDocumentOrderStateMachine(
 
     // guardOpenLeaf's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfGuardOpenLeaf(state: WildcardInDocumentOrderState, event: WildcardInDocumentOrderEvent?): EnabledTransition<WildcardInDocumentOrderState, HistoryId>? = when {
-        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_truthy(armed)", "armed")) -> TransitionsPart0.transitionGuardOpenLeafAt0
+        event != null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("armed")) -> TransitionsPart0.transitionGuardOpenLeafAt0
         else -> null
     }
 
@@ -672,7 +672,7 @@ class WildcardInDocumentOrderStateMachine(
 
     // sealedTo's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfSealedTo(state: WildcardInDocumentOrderState, event: WildcardInDocumentOrderEvent?): EnabledTransition<WildcardInDocumentOrderState, HistoryId>? = when {
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(sealedEntries, 1)", "sealedEntries == 1")) -> TransitionsPart0.transitionSealedToAt0
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("sealedEntries == 1")) -> TransitionsPart0.transitionSealedToAt0
         event == null -> TransitionsPart0.transitionSealedToAt1
         else -> null
     }
@@ -751,7 +751,7 @@ class WildcardInDocumentOrderStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("guardedEntries", "guardedEntries"), com.sce.runtime.ScriptSource.lua("_scxml_add(guardedEntries, 1)", "guardedEntries + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("guardedEntries"), com.sce.runtime.ScriptSource.ecmascript("guardedEntries + 1"))) {
                 return@run
             }
 
@@ -769,7 +769,7 @@ class WildcardInDocumentOrderStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("armed", "armed"), com.sce.runtime.ScriptSource.lua("true", "true"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("armed"), com.sce.runtime.ScriptSource.ecmascript("true"))) {
                 return@run
             }
 
@@ -797,7 +797,7 @@ class WildcardInDocumentOrderStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sealedEntries", "sealedEntries"), com.sce.runtime.ScriptSource.lua("_scxml_add(sealedEntries, 1)", "sealedEntries + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sealedEntries"), com.sce.runtime.ScriptSource.ecmascript("sealedEntries + 1"))) {
                 return@run
             }
 

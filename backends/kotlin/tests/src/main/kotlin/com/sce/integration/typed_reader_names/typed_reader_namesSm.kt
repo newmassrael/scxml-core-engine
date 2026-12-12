@@ -235,7 +235,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "box", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'box' with expr
             try {
-                engine.setVariable(sid, "box", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("1", "1")))
+                engine.setVariable(sid, "box", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("1")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='box'> expr failed to evaluate")
             }
@@ -244,7 +244,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "object", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'object' with expr
             try {
-                engine.setVariable(sid, "object", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("2", "2")))
+                engine.setVariable(sid, "object", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("2")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='object'> expr failed to evaluate")
             }
@@ -253,7 +253,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "pass", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pass' with expr
             try {
-                engine.setVariable(sid, "pass", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("3", "3")))
+                engine.setVariable(sid, "pass", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("3")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pass'> expr failed to evaluate")
             }
@@ -262,7 +262,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "screen-rules", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'screen-rules' with expr
             try {
-                engine.setVariable(sid, "screen-rules", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("4", "4")))
+                engine.setVariable(sid, "screen-rules", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("4")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='screen-rules'> expr failed to evaluate")
             }
@@ -271,7 +271,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "auto", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'auto' with expr
             try {
-                engine.setVariable(sid, "auto", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("5", "5")))
+                engine.setVariable(sid, "auto", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("5")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='auto'> expr failed to evaluate")
             }
@@ -280,7 +280,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "self", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'self' with expr
             try {
-                engine.setVariable(sid, "self", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("6", "6")))
+                engine.setVariable(sid, "self", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("6")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='self'> expr failed to evaluate")
             }
@@ -289,7 +289,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "new", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'new' with expr
             try {
-                engine.setVariable(sid, "new", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("7", "7")))
+                engine.setVariable(sid, "new", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("7")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='new'> expr failed to evaluate")
             }
@@ -298,7 +298,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "start", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'start' with expr
             try {
-                engine.setVariable(sid, "start", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("8", "8")))
+                engine.setVariable(sid, "start", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("8")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='start'> expr failed to evaluate")
             }
@@ -307,7 +307,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "t", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 't' with expr
             try {
-                engine.setVariable(sid, "t", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("9", "9")))
+                engine.setVariable(sid, "t", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("9")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='t'> expr failed to evaluate")
             }
@@ -316,7 +316,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "a_b", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'a_b' with expr
             try {
-                engine.setVariable(sid, "a_b", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("10", "10")))
+                engine.setVariable(sid, "a_b", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("10")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='a_b'> expr failed to evaluate")
             }
@@ -325,7 +325,7 @@ class TypedReaderNamesStateMachine(
         if (!declareHandedValue(engine, sid, "a-b", TypedReaderNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'a-b' with expr
             try {
-                engine.setVariable(sid, "a-b", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("11", "11")))
+                engine.setVariable(sid, "a-b", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("11")))
             } catch (e: Exception) {
                 raisePlatformError(TypedReaderNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='a-b'> expr failed to evaluate")
             }
@@ -600,22 +600,22 @@ class TypedReaderNamesStateMachine(
                 // SCE-MAP: typed_reader_names.scxml:49 :: idle :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("box", "box"), com.sce.runtime.ScriptSource.lua("_scxml_add(box, 10)", "box + 10"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("box"), com.sce.runtime.ScriptSource.ecmascript("box + 10"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("object", "object"), com.sce.runtime.ScriptSource.lua("_scxml_add(object, 10)", "object + 10"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("object"), com.sce.runtime.ScriptSource.ecmascript("object + 10"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pass", "pass"), com.sce.runtime.ScriptSource.lua("_scxml_add(pass, 10)", "pass + 10"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pass"), com.sce.runtime.ScriptSource.ecmascript("pass + 10"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("a_b", "a_b"), com.sce.runtime.ScriptSource.lua("_scxml_add(a_b, 10)", "a_b + 10"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("a_b"), com.sce.runtime.ScriptSource.ecmascript("a_b + 10"))) {
                 return
             }
     }

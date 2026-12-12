@@ -1063,7 +1063,7 @@ func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) ExecutePendingInvokes(engin
 			{
 				var seed StaticHybridWatcherInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1145,7 +1145,7 @@ func (p *StaticInvokeTreeSceSynthInvokeWorkerPolicy) ExecutePendingInvokes(engin
 			{
 				var seed StaticHybridHolderInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

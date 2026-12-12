@@ -1351,22 +1351,27 @@ func (p *ASendReachesOnlyWhatItsTargetNamesPolicy) ExecuteEntryActions(state ASe
 	{
 		eventDataStr := ""
 		_ = eventDataStr
-	// W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only one
-	// this processor reaches by that name is its own — the bare prefix names
-	// it too (test 190). Any other is not reachable: error.communication,
-	// nothing delivered, the block ended (W3C SCXML 4.9).
-	if p.SessionID != "stranger" {
-		errEvt := sce.NewPlatformError(ASendReachesOnlyWhatItsTargetNamesEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send target='#_scxml_stranger'> names a session this processor cannot reach")
-		errEvt.Metadata.SendID = "__send_4"
-		engine.Raise(errEvt)
-		return
-	} else {
+	// W3C SCXML C.1: a written target that names a session by its id —
+	// `#_scxml_<sessionid>`, the bare prefix naming this session (test 190), or
+	// a published location — is read as the same value computed is, so it
+	// reaches this session, the parent or a running child as a targetexpr does,
+	// and anything else is error.communication, the block ended (4.9).
 	{
-		meta := sce.NewEventWithMetadata(ASendReachesOnlyWhatItsTargetNamesEventLost)
-		meta.Metadata = sce.SentBySession("__send_4", p.SessionID)
-		meta.Metadata.Data = eventDataStr
-		engine.RaiseExternalWithMeta(meta)
-	}
+		sendEvt, sendHasEvt := engine.ResolveEventByName("lost")
+		routed := engine.SendToTarget(sendEvt, sendHasEvt, "lost", "#_scxml_stranger", p.SessionID,
+0, "__send_4", eventDataStr, p.SessionID)
+		if routed == sce.TargetNotSupported {
+			errEvt := sce.NewPlatformError(ASendReachesOnlyWhatItsTargetNamesEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> target is not a target")
+			errEvt.Metadata.SendID = "__send_4"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+		if routed == sce.TargetNotReachable {
+			errEvt := sce.NewPlatformError(ASendReachesOnlyWhatItsTargetNamesEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> target names a session this processor cannot reach")
+			errEvt.Metadata.SendID = "__send_4"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
 	}
 	}
 	}
@@ -1656,15 +1661,27 @@ sce.DelayOfUs(10000), "__send_7", eventDataStr, p.SessionID)
 	{
 		eventDataStr := ""
 		_ = eventDataStr
-	// W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and the only one
-	// this processor reaches by that name is its own — the bare prefix names
-	// it too (test 190). Any other is not reachable: error.communication,
-	// nothing delivered, the block ended (W3C SCXML 4.9).
+	// W3C SCXML C.1: a written target that names a session by its id —
+	// `#_scxml_<sessionid>`, the bare prefix naming this session (test 190), or
+	// a published location — is read as the same value computed is, so it
+	// reaches this session, the parent or a running child as a targetexpr does,
+	// and anything else is error.communication, the block ended (4.9).
 	{
-		meta := sce.NewEventWithMetadata(ASendReachesOnlyWhatItsTargetNamesEventBare)
-		meta.Metadata = sce.SentBySession("__send_8", p.SessionID)
-		meta.Metadata.Data = eventDataStr
-		engine.RaiseExternalWithMeta(meta)
+		sendEvt, sendHasEvt := engine.ResolveEventByName("bare")
+		routed := engine.SendToTarget(sendEvt, sendHasEvt, "bare", "#_scxml_", p.SessionID,
+0, "__send_8", eventDataStr, p.SessionID)
+		if routed == sce.TargetNotSupported {
+			errEvt := sce.NewPlatformError(ASendReachesOnlyWhatItsTargetNamesEventErrorExecution, sceerrorreason.ErrorReasonSendTargetInvalid, "<send> target is not a target")
+			errEvt.Metadata.SendID = "__send_8"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
+		if routed == sce.TargetNotReachable {
+			errEvt := sce.NewPlatformError(ASendReachesOnlyWhatItsTargetNamesEventErrorCommunication, sceerrorreason.ErrorReasonTargetUnreachable, "<send> target names a session this processor cannot reach")
+			errEvt.Metadata.SendID = "__send_8"
+			engine.Raise(errEvt)
+			return // W3C SCXML 4.9: the error ends the block
+		}
 	}
 	}
 	}

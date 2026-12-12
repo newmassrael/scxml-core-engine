@@ -219,7 +219,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundStateMachine
         if (!declareHandedValue(engine, sid, "handed", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'handed' with expr
             try {
-                engine.setVariable(sid, "handed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own late\"", "'own late'")))
+                engine.setVariable(sid, "handed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own late'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='handed'> expr failed to evaluate")
             }
@@ -418,8 +418,8 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundStateMachine
 
     // collect's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfCollect(state: AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundState, event: AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent?): EnabledTransition<AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundState, HistoryId>? = when {
-        event is AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Report && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(kept ~= \"own kept\")", "kept !== 'own kept'")) -> TransitionsPart0.transitionCollectAt0
-        event is AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Report && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(handed ~= \"handed late\")", "handed !== 'handed late'")) -> TransitionsPart0.transitionCollectAt1
+        event is AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Report && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("kept !== 'own kept'")) -> TransitionsPart0.transitionCollectAt0
+        event is AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Report && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("handed !== 'handed late'")) -> TransitionsPart0.transitionCollectAt1
         event is AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Report -> TransitionsPart0.transitionCollectAt2
         else -> null
     }
@@ -449,7 +449,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundStateMachine
                     val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                     val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                     try {
-                        val v = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own kept\"", "'own kept'"))
+                        val v = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own kept'"))
                         engine.setVariable(sid, "kept", v)
                     } catch (e: Exception) {
                         raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeLateBoundEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kept'> expr failed to evaluate")

@@ -151,6 +151,14 @@ impl CodecChainPrevEntry {
         Self::read(cursor, after_marker, tagged)
     }
 
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook (docs/adr/0227): `CodecChainPrevEntry` is its own view
+    /// and holds no chain, so `_hook` is shown nothing and may be any hook.
+    #[inline(always)]
+    pub fn read_into_with<H>(cursor: &mut SceReader<'_>, _out: &mut Self, after_marker: u8, tagged: u8, _hook: &mut H) {
+        Self::read_into(cursor, _out, after_marker, tagged);
+    }
+
     // RFC §synth-5-B flags primitive: per-bit-range accessors over
     // the carrier field. Single-bit (width=1) reads as bool; multi-bit
     // (width>=2) reads as the smallest unsigned integer that fits the

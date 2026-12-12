@@ -2140,7 +2140,7 @@ func (p *RecordListParentPolicy) ExecutePendingInvokes(engine *sce.Engine[Record
 			{
 				var seed RecordListParentSceSynthInvokeListInvokeParams
 				{
-					sceValue := true
+					var sceValue bool = true
 					seed.VAnnounce = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

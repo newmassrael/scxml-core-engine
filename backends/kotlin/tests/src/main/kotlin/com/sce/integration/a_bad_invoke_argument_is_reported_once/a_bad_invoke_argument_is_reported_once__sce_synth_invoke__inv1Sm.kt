@@ -202,7 +202,7 @@ class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1StateMachine(
         if (!declareHandedValue(engine, sid, "fromLoc", ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'fromLoc' with expr
             try {
-                engine.setVariable(sid, "fromLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "fromLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='fromLoc'> expr failed to evaluate")
             }
@@ -211,7 +211,7 @@ class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1StateMachine(
         if (!declareHandedValue(engine, sid, "emptyLoc", ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'emptyLoc' with expr
             try {
-                engine.setVariable(sid, "emptyLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "emptyLoc", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='emptyLoc'> expr failed to evaluate")
             }
@@ -220,7 +220,7 @@ class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1StateMachine(
         if (!declareHandedValue(engine, sid, "broken", ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'broken' with expr
             try {
-                engine.setVariable(sid, "broken", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"unset\"", "'unset'")))
+                engine.setVariable(sid, "broken", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'unset'")))
             } catch (e: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='broken'> expr failed to evaluate")
             }
@@ -501,21 +501,21 @@ class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1StateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "fromLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("fromLoc", "fromLoc")))
+                putParam(sendPayload, "fromLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("fromLoc")))
             } catch (_: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='fromLoc'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "emptyLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("emptyLoc", "emptyLoc")))
+                putParam(sendPayload, "emptyLoc", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("emptyLoc")))
             } catch (_: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='emptyLoc'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "broken", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("broken", "broken")))
+                putParam(sendPayload, "broken", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("broken")))
             } catch (_: Exception) {
                 raisePlatformError(ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv1Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='broken'> could not be read")
                 paramFailed = true

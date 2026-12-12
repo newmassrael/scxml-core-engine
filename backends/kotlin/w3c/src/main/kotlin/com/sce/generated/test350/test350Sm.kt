@@ -195,7 +195,7 @@ class Test350StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test350Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_scxml_\"", "'#_scxml_'")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_scxml_'")))
             } catch (e: Exception) {
                 raisePlatformError(Test350Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -204,7 +204,7 @@ class Test350StateMachine(
         if (!declareHandedValue(engine, sid, "Var2", Test350Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var2' with expr
             try {
-                engine.setVariable(sid, "Var2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("_sessionid", "_sessionid")))
+                engine.setVariable(sid, "Var2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("_sessionid")))
             } catch (e: Exception) {
                 raisePlatformError(Test350Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var2'> expr failed to evaluate")
             }

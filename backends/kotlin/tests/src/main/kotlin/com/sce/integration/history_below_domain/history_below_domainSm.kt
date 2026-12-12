@@ -553,7 +553,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_p", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_p' with expr
             try {
-                engine.setVariable(sid, "entered_p", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_p", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_p'> expr failed to evaluate")
             }
@@ -562,7 +562,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_q", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_q' with expr
             try {
-                engine.setVariable(sid, "entered_q", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_q", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_q'> expr failed to evaluate")
             }
@@ -571,7 +571,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_r1", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_r1' with expr
             try {
-                engine.setVariable(sid, "entered_r1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_r1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_r1'> expr failed to evaluate")
             }
@@ -580,7 +580,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_a", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_a' with expr
             try {
-                engine.setVariable(sid, "entered_a", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_a", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_a'> expr failed to evaluate")
             }
@@ -589,7 +589,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_a1", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_a1' with expr
             try {
-                engine.setVariable(sid, "entered_a1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_a1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_a1'> expr failed to evaluate")
             }
@@ -598,7 +598,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_a2", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_a2' with expr
             try {
-                engine.setVariable(sid, "entered_a2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_a2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_a2'> expr failed to evaluate")
             }
@@ -607,7 +607,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_r2", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_r2' with expr
             try {
-                engine.setVariable(sid, "entered_r2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_r2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_r2'> expr failed to evaluate")
             }
@@ -616,7 +616,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_b1", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_b1' with expr
             try {
-                engine.setVariable(sid, "entered_b1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_b1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_b1'> expr failed to evaluate")
             }
@@ -625,7 +625,7 @@ class HistoryBelowDomainStateMachine(
         if (!declareHandedValue(engine, sid, "entered_b2", HistoryBelowDomainEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered_b2' with expr
             try {
-                engine.setVariable(sid, "entered_b2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered_b2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(HistoryBelowDomainEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered_b2'> expr failed to evaluate")
             }
@@ -848,15 +848,15 @@ class HistoryBelowDomainStateMachine(
 
     // P's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfP(state: HistoryBelowDomainState, event: HistoryBelowDomainEvent?): EnabledTransition<HistoryBelowDomainState, HistoryId>? = when {
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_p, 1))", "entered_p != 1")) -> TransitionsPart0.transitionPAt0
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_q, 1))", "entered_q != 1")) -> TransitionsPart0.transitionPAt1
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_r1, 1))", "entered_r1 != 1")) -> TransitionsPart0.transitionPAt2
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_a, 1))", "entered_a != 1")) -> TransitionsPart0.transitionPAt3
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_r2, 1))", "entered_r2 != 1")) -> TransitionsPart0.transitionPAt4
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_b1, 1))", "entered_b1 != 1")) -> TransitionsPart0.transitionPAt5
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_a1, 2))", "entered_a1 != 2")) -> TransitionsPart0.transitionPAt6
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_a2, 1))", "entered_a2 != 1")) -> TransitionsPart0.transitionPAt7
-        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(entered_b2, 1))", "entered_b2 != 1")) -> TransitionsPart0.transitionPAt8
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_p != 1")) -> TransitionsPart0.transitionPAt0
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_q != 1")) -> TransitionsPart0.transitionPAt1
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_r1 != 1")) -> TransitionsPart0.transitionPAt2
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_a != 1")) -> TransitionsPart0.transitionPAt3
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_r2 != 1")) -> TransitionsPart0.transitionPAt4
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_b1 != 1")) -> TransitionsPart0.transitionPAt5
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_a1 != 2")) -> TransitionsPart0.transitionPAt6
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_a2 != 1")) -> TransitionsPart0.transitionPAt7
+        event is HistoryBelowDomainEvent.Check && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("entered_b2 != 1")) -> TransitionsPart0.transitionPAt8
         event is HistoryBelowDomainEvent.Check -> TransitionsPart0.transitionPAt9
         else -> null
     }
@@ -893,7 +893,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_a", "entered_a"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_a, 1)", "entered_a + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_a"), com.sce.runtime.ScriptSource.ecmascript("entered_a + 1"))) {
                 return@run
             }
                 }
@@ -905,7 +905,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_a1", "entered_a1"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_a1, 1)", "entered_a1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_a1"), com.sce.runtime.ScriptSource.ecmascript("entered_a1 + 1"))) {
                 return@run
             }
                 }
@@ -917,7 +917,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_a2", "entered_a2"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_a2, 1)", "entered_a2 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_a2"), com.sce.runtime.ScriptSource.ecmascript("entered_a2 + 1"))) {
                 return@run
             }
                 }
@@ -929,7 +929,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_b1", "entered_b1"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_b1, 1)", "entered_b1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_b1"), com.sce.runtime.ScriptSource.ecmascript("entered_b1 + 1"))) {
                 return@run
             }
                 }
@@ -941,7 +941,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_b2", "entered_b2"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_b2, 1)", "entered_b2 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_b2"), com.sce.runtime.ScriptSource.ecmascript("entered_b2 + 1"))) {
                 return@run
             }
                 }
@@ -977,7 +977,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_p", "entered_p"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_p, 1)", "entered_p + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_p"), com.sce.runtime.ScriptSource.ecmascript("entered_p + 1"))) {
                 return@run
             }
                 }
@@ -989,7 +989,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_q", "entered_q"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_q, 1)", "entered_q + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_q"), com.sce.runtime.ScriptSource.ecmascript("entered_q + 1"))) {
                 return@run
             }
                 }
@@ -1001,7 +1001,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_r1", "entered_r1"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_r1, 1)", "entered_r1 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_r1"), com.sce.runtime.ScriptSource.ecmascript("entered_r1 + 1"))) {
                 return@run
             }
                 }
@@ -1013,7 +1013,7 @@ class HistoryBelowDomainStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered_r2", "entered_r2"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered_r2, 1)", "entered_r2 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered_r2"), com.sce.runtime.ScriptSource.ecmascript("entered_r2 + 1"))) {
                 return@run
             }
                 }

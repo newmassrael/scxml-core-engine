@@ -208,7 +208,7 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
         if (!declareHandedValue(engine, sid, "processor", AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'processor' with expr
             try {
-                engine.setVariable(sid, "processor", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"http://www.w3.org/TR/scxml/#SCXMLEventProcessor\"", "'http://www.w3.org/TR/scxml/#SCXMLEventProcessor'")))
+                engine.setVariable(sid, "processor", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'http://www.w3.org/TR/scxml/#SCXMLEventProcessor'")))
             } catch (e: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='processor'> expr failed to evaluate")
             }
@@ -415,7 +415,7 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
 
     // listening's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfListening(state: AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidState, event: AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent?): EnabledTransition<AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidState, HistoryId>? = when {
-        event is AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Hi && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("((_event.origin == _event.data.location) and (_event.origintype == processor))", "_event.origin === _event.data.location && _event.origintype === processor")) -> TransitionsPart0.transitionListeningAt0
+        event is AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Hi && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.origin === _event.data.location && _event.origintype === processor")) -> TransitionsPart0.transitionListeningAt0
         event is AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Hi -> TransitionsPart0.transitionListeningAt1
         else -> null
     }
@@ -452,7 +452,7 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "location", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml'].location")))
+                putParam(sendPayload, "location", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml'].location")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='location'> could not be read")
                 paramFailed = true
@@ -578,7 +578,7 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origin")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_2")
                 return@send true
@@ -591,7 +591,7 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
             // W3C SCXML 6.2: a type the platform does not support is the same
             // error as one that cannot be evaluated.
             val sendTypeValue = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.origintype", "_event.origintype")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.origintype")))
             } catch (_: Exception) {
                 raisePlatformError(AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> typeexpr could not be evaluated", "__send_2")
                 return@send true
@@ -611,9 +611,14 @@ class AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidStateMachine(
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
             // the delay, by the table SendHelper.classifyTarget holds (C++
-            // `SendHelper::classifyTarget`).
+            // `SendHelper::classifyTarget`). A written target that names a
+            // session by its id (`#_scxml_<id>`, the bare prefix naming this
+            // session, test 190, or a published location) is routed by it too,
+            // so it reaches what the same value computed reaches: this session,
+            // the parent or a running child (docs/adr/0214, the amendment of
+            // 2026-12-09); anything else is error.communication.
             when (sendToTarget(
-                _rt,
+_rt,
 AnOriginIsTheAddressItsSenderPublishedSceSynthInvokeKidEvent.HiBack,
 "hiBack",
                 sendData,

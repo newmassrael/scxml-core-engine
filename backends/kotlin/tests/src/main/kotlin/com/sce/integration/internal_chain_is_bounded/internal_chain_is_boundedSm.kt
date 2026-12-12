@@ -457,7 +457,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "pokes", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pokes' with expr
             try {
-                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pokes", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pokes'> expr failed to evaluate")
             }
@@ -466,7 +466,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "laps", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'laps' with expr
             try {
-                engine.setVariable(sid, "laps", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "laps", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='laps'> expr failed to evaluate")
             }
@@ -475,7 +475,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "links", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'links' with expr
             try {
-                engine.setVariable(sid, "links", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "links", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='links'> expr failed to evaluate")
             }
@@ -484,7 +484,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "beats", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'beats' with expr
             try {
-                engine.setVariable(sid, "beats", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "beats", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='beats'> expr failed to evaluate")
             }
@@ -493,7 +493,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "alts", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'alts' with expr
             try {
-                engine.setVariable(sid, "alts", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "alts", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='alts'> expr failed to evaluate")
             }
@@ -502,7 +502,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "ignores", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'ignores' with expr
             try {
-                engine.setVariable(sid, "ignores", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "ignores", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='ignores'> expr failed to evaluate")
             }
@@ -511,7 +511,7 @@ class InternalChainIsBoundedStateMachine(
         if (!declareHandedValue(engine, sid, "pending", InternalChainIsBoundedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pending' with expr
             try {
-                engine.setVariable(sid, "pending", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pending", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(InternalChainIsBoundedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pending'> expr failed to evaluate")
             }
@@ -715,7 +715,7 @@ class InternalChainIsBoundedStateMachine(
     // alt's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfAlt(state: InternalChainIsBoundedState, event: InternalChainIsBoundedEvent?): EnabledTransition<InternalChainIsBoundedState, HistoryId>? = when {
         event is InternalChainIsBoundedEvent.Tick -> TransitionsPart0.transitionAltAt0
-        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(pending, 1)", "pending == 1")) -> TransitionsPart0.transitionAltAt1
+        event == null && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("pending == 1")) -> TransitionsPart0.transitionAltAt1
         event is InternalChainIsBoundedEvent.Poke -> TransitionsPart0.transitionAltAt2
         else -> null
     }
@@ -723,7 +723,7 @@ class InternalChainIsBoundedStateMachine(
 
     // bounded's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfBounded(state: InternalChainIsBoundedState, event: InternalChainIsBoundedEvent?): EnabledTransition<InternalChainIsBoundedState, HistoryId>? = when {
-        event is InternalChainIsBoundedEvent.Link && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(laps < 999)", "laps < 999")) -> TransitionsPart0.transitionBoundedAt0
+        event is InternalChainIsBoundedEvent.Link && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("laps < 999")) -> TransitionsPart0.transitionBoundedAt0
         event is InternalChainIsBoundedEvent.Link -> TransitionsPart0.transitionBoundedAt1
         event is InternalChainIsBoundedEvent.Poke -> TransitionsPart0.transitionBoundedAt2
         else -> null
@@ -744,7 +744,7 @@ class InternalChainIsBoundedStateMachine(
 
     // ignoring's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfIgnoring(state: InternalChainIsBoundedState, event: InternalChainIsBoundedEvent?): EnabledTransition<InternalChainIsBoundedState, HistoryId>? = when {
-        event is InternalChainIsBoundedEvent.Beatless && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(ignores < 999)", "ignores < 999")) -> TransitionsPart0.transitionIgnoringAt0
+        event is InternalChainIsBoundedEvent.Beatless && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("ignores < 999")) -> TransitionsPart0.transitionIgnoringAt0
         event is InternalChainIsBoundedEvent.Beatless -> TransitionsPart0.transitionIgnoringAt1
         event is InternalChainIsBoundedEvent.Poke -> TransitionsPart0.transitionIgnoringAt2
         else -> null
@@ -753,7 +753,7 @@ class InternalChainIsBoundedStateMachine(
 
     // resuming's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfResuming(state: InternalChainIsBoundedState, event: InternalChainIsBoundedEvent?): EnabledTransition<InternalChainIsBoundedState, HistoryId>? = when {
-        event is InternalChainIsBoundedEvent.Beat && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(beats < 1499)", "beats < 1499")) -> TransitionsPart0.transitionResumingAt0
+        event is InternalChainIsBoundedEvent.Beat && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("beats < 1499")) -> TransitionsPart0.transitionResumingAt0
         event is InternalChainIsBoundedEvent.Beat -> TransitionsPart0.transitionResumingAt1
         event is InternalChainIsBoundedEvent.Poke -> TransitionsPart0.transitionResumingAt2
         else -> null
@@ -882,12 +882,12 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:212 :: alt :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("alts", "alts"), com.sce.runtime.ScriptSource.lua("_scxml_add(alts, 1)", "alts + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("alts"), com.sce.runtime.ScriptSource.ecmascript("alts + 1"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pending", "pending"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pending"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }
@@ -896,7 +896,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:216 :: alt :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pending", "pending"), com.sce.runtime.ScriptSource.lua("0", "0"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pending"), com.sce.runtime.ScriptSource.ecmascript("0"))) {
                 return
             }
 
@@ -907,7 +907,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:220 :: alt :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -931,7 +931,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:154 :: bounded :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("laps", "laps"), com.sce.runtime.ScriptSource.lua("_scxml_add(laps, 1)", "laps + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("laps"), com.sce.runtime.ScriptSource.ecmascript("laps + 1"))) {
                 return
             }
 
@@ -942,7 +942,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:158 :: bounded :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("laps", "laps"), com.sce.runtime.ScriptSource.lua("_scxml_add(laps, 1)", "laps + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("laps"), com.sce.runtime.ScriptSource.ecmascript("laps + 1"))) {
                 return
             }
     }
@@ -951,7 +951,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:163 :: bounded :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -978,7 +978,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:123 :: idle :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -1032,7 +1032,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:245 :: ignoring :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ignores", "ignores"), com.sce.runtime.ScriptSource.lua("_scxml_add(ignores, 1)", "ignores + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ignores"), com.sce.runtime.ScriptSource.ecmascript("ignores + 1"))) {
                 return
             }
 
@@ -1045,7 +1045,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:250 :: ignoring :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ignores", "ignores"), com.sce.runtime.ScriptSource.lua("_scxml_add(ignores, 1)", "ignores + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ignores"), com.sce.runtime.ScriptSource.ecmascript("ignores + 1"))) {
                 return
             }
     }
@@ -1054,7 +1054,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:253 :: ignoring :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -1078,7 +1078,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:193 :: resuming :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("beats", "beats"), com.sce.runtime.ScriptSource.lua("_scxml_add(beats, 1)", "beats + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("beats"), com.sce.runtime.ScriptSource.ecmascript("beats + 1"))) {
                 return
             }
 
@@ -1089,7 +1089,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:197 :: resuming :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("beats", "beats"), com.sce.runtime.ScriptSource.lua("_scxml_add(beats, 1)", "beats + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("beats"), com.sce.runtime.ScriptSource.ecmascript("beats + 1"))) {
                 return
             }
     }
@@ -1098,7 +1098,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:200 :: resuming :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }
@@ -1121,7 +1121,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:175 :: spin :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("links", "links"), com.sce.runtime.ScriptSource.lua("_scxml_add(links, 1)", "links + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("links"), com.sce.runtime.ScriptSource.ecmascript("links + 1"))) {
                 return
             }
 
@@ -1132,7 +1132,7 @@ class InternalChainIsBoundedStateMachine(
                 // SCE-MAP: internal_chain_is_bounded.scxml:179 :: spin :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pokes", "pokes"), com.sce.runtime.ScriptSource.lua("_scxml_add(pokes, 1)", "pokes + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pokes"), com.sce.runtime.ScriptSource.ecmascript("pokes + 1"))) {
                 return
             }
     }

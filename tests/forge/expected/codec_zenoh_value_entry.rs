@@ -1249,10 +1249,12 @@ impl<'a> CodecZenohValueEntryView<'a> {
         cursor.read_frame(|cursor| Self::read(cursor, after_shm))
     }
 
-    /// [`Self::decode`] into a destination the caller owns. On `Err`, `_out`
-    /// holds what the reads made of the frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns, read where it
+    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
+    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
+    /// frame and is not to be read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read(cursor, after_shm))
+        cursor.read_frame(|cursor| Self::read_into(cursor, _out, after_shm))
     }
 
     /// Read the frame through `cursor`, the frame's reader, as a view built
@@ -1310,16 +1312,90 @@ impl<'a> CodecZenohValueEntryView<'a> {
         Self::read(cursor, after_shm)
     }
 
-    /// [`Self::decode_into`] with each chain entry shown to `hook`
-    /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
-    /// hook's among them.
-    pub fn decode_with<H: CodecZenohValueEntryHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8, hook: &mut H) -> Result<(), CodecError> {
-        cursor.read_frame(|cursor| *_out = Self::read_with(cursor, after_shm, hook))
+    /// [`Self::read`] into `_out`, the place the caller names
+    /// (docs/adr/0227): each field is written there once and each body the
+    /// view holds, an arm of its variant or an embedded body, is read where it
+    /// stands in `_out`, in place where `_out` holds that arm or a present
+    /// body already, as a destination read into frame after frame does, and
+    /// otherwise read as a value and moved in once. No default is written
+    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
+    /// the frame and is not to be read.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry: the
+    /// body is read here, one function whatever hook
+    /// [`Self::read_into_with`] is handed (docs/adr/0195).
+    #[inline(never)]
+    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8) {
+        let _hook = &mut ();
+        // Declared-but-unconsumed flag inputs: defensive suppress per declared
+        // `<sce:flag-input>` so codecs that haven't (yet) consumed an
+        // input via `present-if` compile cleanly. The validator enforces
+        // declaration; consumption is a per-codec design choice.
+        let _ = after_shm;
+        // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
+        // sit before the variant suffix on the wire).
+        let raw = cursor.take_array::<1>();
+        let header = raw[0];
+        // Dispatch on the tag field; each arm reads its body's view where
+        // `_out.body` holds it (docs/adr/0227): in place where it holds that
+        // arm, as a destination read into frame after frame does, and as a
+        // value moved in once where it holds another, so no arm is installed
+        // holding a default body (docs/adr/0128). The default arm (when
+        // declared) carries the runtime tag value so encode can round-trip it
+        // back onto the wire.
+        match (header >> 5) & 0x03 {
+            0u8 => {
+                if let CodecZenohValueEntryViewVariant::CodecZenohExtUnit(_b) = &mut _out.body {
+                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
+                } else {
+                    _out.body = CodecZenohValueEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook));
+                }
+            }
+            1u8 => {
+                if let CodecZenohValueEntryViewVariant::CodecZenohExtZint(_b) = &mut _out.body {
+                    CodecZenohExtZintView::read_into_with(cursor, _b, _hook);
+                } else {
+                    _out.body = CodecZenohValueEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook));
+                }
+            }
+            2u8 => {
+                if let CodecZenohValueEntryViewVariant::CodecZenohValueZbuf(_b) = &mut _out.body {
+                    CodecZenohValueZbufView::read_into_with(cursor, _b, after_shm, _hook);
+                } else {
+                    _out.body = CodecZenohValueEntryViewVariant::CodecZenohValueZbuf(CodecZenohValueZbufView::read_with(cursor, after_shm, _hook));
+                }
+            }
+            other => {
+                if let CodecZenohValueEntryViewVariant::Default { tag: _t, body: _b } = &mut _out.body {
+                    *_t = CodecZenohValueEntryUnknownTag(other);
+                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
+                } else {
+                    _out.body = CodecZenohValueEntryViewVariant::Default {
+                        tag: CodecZenohValueEntryUnknownTag(other),
+                        body: CodecZenohExtUnitView::read_with(cursor, _hook),
+                    };
+                }
+            }
+        }
+        _out.header = header;
+
     }
 
-    /// [`Self::read`] into a destination the caller owns.
-    pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8) {
-        *_out = Self::read(cursor, after_shm);
+    /// [`Self::read_into`], under the name every view reads into its place
+    /// with a chain hook: no read of this view reaches a chain, so `_hook` is
+    /// shown nothing and the read is one body whatever the hook
+    /// (docs/adr/0195, docs/adr/0227).
+    #[inline(always)]
+    pub fn read_into_with<H: CodecZenohValueEntryHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, after_shm: u8, _hook: &mut H) {
+        Self::read_into(cursor, _out, after_shm);
+    }
+
+    /// [`Self::decode_into`] with each chain entry shown to `hook`
+    /// ([`Self::read_into_with`]), read where `_out` stands
+    /// (docs/adr/0227); the frame's verdict is the first refusal, the hook's
+    /// among them.
+    pub fn decode_with<H: CodecZenohValueEntryHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, after_shm: u8, hook: &mut H) -> Result<(), CodecError> {
+        cursor.read_frame(|cursor| Self::read_into_with(cursor, _out, after_shm, hook))
     }
 
     /// Fill `_out`, the builder form [`CodecZenohValueEntryIn`] a sender fills and

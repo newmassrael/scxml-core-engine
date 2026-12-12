@@ -287,7 +287,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "served", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'served' with expr
             try {
-                engine.setVariable(sid, "served", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "served", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='served'> expr failed to evaluate")
             }
@@ -296,7 +296,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "refused", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'refused' with expr
             try {
-                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='refused'> expr failed to evaluate")
             }
@@ -305,7 +305,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "plain", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'plain' with expr
             try {
-                engine.setVariable(sid, "plain", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "plain", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='plain'> expr failed to evaluate")
             }
@@ -314,7 +314,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "paramErrors", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'paramErrors' with expr
             try {
-                engine.setVariable(sid, "paramErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "paramErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='paramErrors'> expr failed to evaluate")
             }
@@ -323,7 +323,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "mode", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'mode' with expr
             try {
-                engine.setVariable(sid, "mode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"pairs\"", "'pairs'")))
+                engine.setVariable(sid, "mode", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'pairs'")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='mode'> expr failed to evaluate")
             }
@@ -332,7 +332,7 @@ class StatechartHostProcessorStateMachine(
         if (!declareHandedValue(engine, sid, "nothing", StatechartHostProcessorEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'nothing' with expr
             try {
-                engine.setVariable(sid, "nothing", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("nil", "null")))
+                engine.setVariable(sid, "nothing", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("null")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='nothing'> expr failed to evaluate")
             }
@@ -534,7 +534,7 @@ class StatechartHostProcessorStateMachine(
         event is StatechartHostProcessorEvent.Plain.Arrived -> TransitionsPart0.transitionDispatchingAt0
         event is StatechartHostProcessorEvent.Turn.Done -> TransitionsPart0.transitionDispatchingAt1
         event is StatechartHostProcessorEvent.Error.Execution -> TransitionsPart0.transitionDispatchingAt2
-        event is StatechartHostProcessorEvent.Advance && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(served > 0)", "served > 0")) -> TransitionsPart0.transitionDispatchingAt3
+        event is StatechartHostProcessorEvent.Advance && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("served > 0")) -> TransitionsPart0.transitionDispatchingAt3
         else -> null
     }
 
@@ -666,7 +666,7 @@ class StatechartHostProcessorStateMachine(
             val sendPayload = mutableMapOf<String, Any?>()
             putParam(sendPayload, "kept", "here")
             try {
-                putParam(sendPayload, "broken", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("nothing.deep", "nothing.deep")))
+                putParam(sendPayload, "broken", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("nothing.deep")))
             } catch (_: Exception) {
                 raisePlatformError(StatechartHostProcessorEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='broken'> could not be read")
                 paramFailed = true
@@ -766,7 +766,7 @@ class StatechartHostProcessorStateMachine(
                 // SCE-MAP: statechart_host_processor.scxml:73 :: dispatching :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("plain", "plain"), com.sce.runtime.ScriptSource.lua("_scxml_add(plain, 1)", "plain + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("plain"), com.sce.runtime.ScriptSource.ecmascript("plain + 1"))) {
                 return
             }
     }
@@ -775,7 +775,7 @@ class StatechartHostProcessorStateMachine(
                 // SCE-MAP: statechart_host_processor.scxml:76 :: dispatching :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("served", "served"), com.sce.runtime.ScriptSource.lua("_scxml_add(served, 1)", "served + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("served"), com.sce.runtime.ScriptSource.ecmascript("served + 1"))) {
                 return
             }
     }
@@ -784,7 +784,7 @@ class StatechartHostProcessorStateMachine(
                 // SCE-MAP: statechart_host_processor.scxml:79 :: dispatching :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("refused", "refused"), com.sce.runtime.ScriptSource.lua("_scxml_add(refused, 1)", "refused + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("refused"), com.sce.runtime.ScriptSource.ecmascript("refused + 1"))) {
                 return
             }
     }
@@ -807,7 +807,7 @@ class StatechartHostProcessorStateMachine(
                 // SCE-MAP: statechart_host_processor.scxml:95 :: pairs :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("paramErrors", "paramErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(paramErrors, 1)", "paramErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("paramErrors"), com.sce.runtime.ScriptSource.ecmascript("paramErrors + 1"))) {
                 return
             }
     }

@@ -181,7 +181,7 @@ class Test501StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test501Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml']['location']")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml']['location']")))
             } catch (e: Exception) {
                 raisePlatformError(Test501Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }

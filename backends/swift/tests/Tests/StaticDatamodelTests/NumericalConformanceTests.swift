@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e6f70588fde713b95402b00df08f62ed7f8ca5ca9c6f67f685dbc636b49b1de2
+// source-hash: 61d7ef543f6a6c69dd3e2496fffc68e6e6f55b23d0e33d22a6b181296e4b0b8c
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -2774,6 +2774,20 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let returned = AlgorithmTickElapsed.algorithmTickElapsed(arg0, arg1, arg2)
         let expected = try oracleTruth(testCase.member("expected"))
         #expect(returned == expected, "algorithm_tick_elapsed")
+    }}
+
+// MARK: - algorithm: algorithm_text_order
+
+@Test func algorithmTextOrderMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_text_order") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleText(args[0])
+        let arg1 = try oracleText(args[1])
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmTextOrder.algorithmTextOrder(arg0, arg1, arg2)
+        let expected = try oracleTruth(testCase.member("expected"))
+        #expect(returned == expected, "algorithm_text_order")
     }}
 
 // MARK: - algorithm: algorithm_tick_until_due

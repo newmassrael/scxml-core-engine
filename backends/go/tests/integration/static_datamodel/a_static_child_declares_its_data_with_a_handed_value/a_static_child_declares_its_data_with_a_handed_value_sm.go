@@ -617,7 +617,7 @@ func (p *AStaticChildDeclaresItsDataWithAHandedValuePolicy) ExecutePendingInvoke
 			{
 				var seed AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerInvokeParams
 				{
-					sceValue := p.vBase
+					var sceValue uint32 = p.vBase
 					seed.VStart = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

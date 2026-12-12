@@ -1022,7 +1022,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "started", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'started' with expr
             try {
-                engine.setVariable(sid, "started", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "started", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='started'> expr failed to evaluate")
             }
@@ -1031,7 +1031,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "started2", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'started2' with expr
             try {
-                engine.setVariable(sid, "started2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "started2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='started2'> expr failed to evaluate")
             }
@@ -1040,7 +1040,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "refused", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'refused' with expr
             try {
-                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='refused'> expr failed to evaluate")
             }
@@ -1049,7 +1049,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "ended", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'ended' with expr
             try {
-                engine.setVariable(sid, "ended", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "ended", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='ended'> expr failed to evaluate")
             }
@@ -1058,7 +1058,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "entered", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entered' with expr
             try {
-                engine.setVariable(sid, "entered", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "entered", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entered'> expr failed to evaluate")
             }
@@ -1067,7 +1067,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "destination", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'destination' with expr
             try {
-                engine.setVariable(sid, "destination", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"pane://dyn\"", "'pane://dyn'")))
+                engine.setVariable(sid, "destination", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'pane://dyn'")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='destination'> expr failed to evaluate")
             }
@@ -1076,7 +1076,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "n", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'n' with expr
             try {
-                engine.setVariable(sid, "n", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("7", "7")))
+                engine.setVariable(sid, "n", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("7")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='n'> expr failed to evaluate")
             }
@@ -1085,7 +1085,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "dropped", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'dropped' with expr
             try {
-                engine.setVariable(sid, "dropped", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "dropped", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='dropped'> expr failed to evaluate")
             }
@@ -1094,7 +1094,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "doneId", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'doneId' with expr
             try {
-                engine.setVariable(sid, "doneId", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "doneId", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='doneId'> expr failed to evaluate")
             }
@@ -1103,7 +1103,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "matched", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'matched' with expr
             try {
-                engine.setVariable(sid, "matched", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "matched", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='matched'> expr failed to evaluate")
             }
@@ -1112,7 +1112,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "slot", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'slot' with expr
             try {
-                engine.setVariable(sid, "slot", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{[\"id\"] = \"\", [\"sid\"] = \"\"}", "({ id: '', sid: '' })")))
+                engine.setVariable(sid, "slot", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({ id: '', sid: '' })")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='slot'> expr failed to evaluate")
             }
@@ -1121,7 +1121,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "slotted", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'slotted' with expr
             try {
-                engine.setVariable(sid, "slotted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "slotted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='slotted'> expr failed to evaluate")
             }
@@ -1130,7 +1130,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "pinged", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pinged' with expr
             try {
-                engine.setVariable(sid, "pinged", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "pinged", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pinged'> expr failed to evaluate")
             }
@@ -1139,7 +1139,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "leaked", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'leaked' with expr
             try {
-                engine.setVariable(sid, "leaked", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "leaked", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='leaked'> expr failed to evaluate")
             }
@@ -1148,7 +1148,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "lost", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'lost' with expr
             try {
-                engine.setVariable(sid, "lost", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "lost", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='lost'> expr failed to evaluate")
             }
@@ -1157,7 +1157,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "expired", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'expired' with expr
             try {
-                engine.setVariable(sid, "expired", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "expired", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='expired'> expr failed to evaluate")
             }
@@ -1166,7 +1166,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "finished", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'finished' with expr
             try {
-                engine.setVariable(sid, "finished", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "finished", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='finished'> expr failed to evaluate")
             }
@@ -1175,7 +1175,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "misdated", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'misdated' with expr
             try {
-                engine.setVariable(sid, "misdated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "misdated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='misdated'> expr failed to evaluate")
             }
@@ -1184,7 +1184,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "granted", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'granted' with expr
             try {
-                engine.setVariable(sid, "granted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "granted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='granted'> expr failed to evaluate")
             }
@@ -1193,7 +1193,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "denied", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'denied' with expr
             try {
-                engine.setVariable(sid, "denied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "denied", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='denied'> expr failed to evaluate")
             }
@@ -1202,7 +1202,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "unreadable", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'unreadable' with expr
             try {
-                engine.setVariable(sid, "unreadable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "unreadable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='unreadable'> expr failed to evaluate")
             }
@@ -1211,7 +1211,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "scope", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'scope' with expr
             try {
-                engine.setVariable(sid, "scope", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"storage\"", "'storage'")))
+                engine.setVariable(sid, "scope", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'storage'")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='scope'> expr failed to evaluate")
             }
@@ -1220,7 +1220,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "level", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'level' with expr
             try {
-                engine.setVariable(sid, "level", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("2", "2")))
+                engine.setVariable(sid, "level", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("2")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='level'> expr failed to evaluate")
             }
@@ -1229,7 +1229,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "failed", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'failed' with expr
             try {
-                engine.setVariable(sid, "failed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "failed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='failed'> expr failed to evaluate")
             }
@@ -1238,7 +1238,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "overturned", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'overturned' with expr
             try {
-                engine.setVariable(sid, "overturned", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "overturned", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='overturned'> expr failed to evaluate")
             }
@@ -1247,7 +1247,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "unstarted", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'unstarted' with expr
             try {
-                engine.setVariable(sid, "unstarted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "unstarted", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='unstarted'> expr failed to evaluate")
             }
@@ -1256,7 +1256,7 @@ class StatechartHostInvokerStateMachine(
         if (!declareHandedValue(engine, sid, "revived", StatechartHostInvokerEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'revived' with expr
             try {
-                engine.setVariable(sid, "revived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "revived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='revived'> expr failed to evaluate")
             }
@@ -1482,7 +1482,7 @@ class StatechartHostInvokerStateMachine(
 
     // done's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfDone(state: StatechartHostInvokerState, event: StatechartHostInvokerEvent?): EnabledTransition<StatechartHostInvokerState, HistoryId>? = when {
-        (event is StatechartHostInvokerEvent.Done.Invoke || event is StatechartHostInvokerEvent.Done.Invoke.Gate || event is StatechartHostInvokerEvent.Done.Invoke.Job || event is StatechartHostInvokerEvent.Done.Invoke.Perm || event is StatechartHostInvokerEvent.Done.Invoke.Probe || event is StatechartHostInvokerEvent.Done.Invoke.Probe2 || event is StatechartHostInvokerEvent.Done.Invoke.Slow) && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.invokeid == doneId)", "_event.invokeid === doneId")) -> TransitionsPart0.transitionDoneAt0
+        (event is StatechartHostInvokerEvent.Done.Invoke || event is StatechartHostInvokerEvent.Done.Invoke.Gate || event is StatechartHostInvokerEvent.Done.Invoke.Job || event is StatechartHostInvokerEvent.Done.Invoke.Perm || event is StatechartHostInvokerEvent.Done.Invoke.Probe || event is StatechartHostInvokerEvent.Done.Invoke.Probe2 || event is StatechartHostInvokerEvent.Done.Invoke.Slow) && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === doneId")) -> TransitionsPart0.transitionDoneAt0
         event is StatechartHostInvokerEvent.Again -> TransitionsPart0.transitionDoneAt1
         else -> null
     }
@@ -1497,7 +1497,7 @@ class StatechartHostInvokerStateMachine(
 
     // failing's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfFailing(state: StatechartHostInvokerState, event: StatechartHostInvokerEvent?): EnabledTransition<StatechartHostInvokerState, HistoryId>? = when {
-        event is StatechartHostInvokerEvent.Error.Invoke.Job && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("((((_event.invokeid == \"job\") and (_event.data == \"no\")) and (_event.origin == \"host://job\")) and (_event.origintype == \"x-sce-host\"))", "_event.invokeid === 'job' && _event.data === 'no' && _event.origin === 'host://job' && _event.origintype === 'x-sce-host'")) -> TransitionsPart0.transitionFailingAt0
+        event is StatechartHostInvokerEvent.Error.Invoke.Job && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === 'job' && _event.data === 'no' && _event.origin === 'host://job' && _event.origintype === 'x-sce-host'")) -> TransitionsPart0.transitionFailingAt0
         event is StatechartHostInvokerEvent.Done.Invoke.Job -> TransitionsPart0.transitionFailingAt1
         else -> null
     }
@@ -1505,8 +1505,8 @@ class StatechartHostInvokerStateMachine(
 
     // invoking's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfInvoking(state: StatechartHostInvokerState, event: StatechartHostInvokerEvent?): EnabledTransition<StatechartHostInvokerState, HistoryId>? = when {
-        event is StatechartHostInvokerEvent.Done.Invoke.Probe && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.invokeid == \"probe\")", "_event.invokeid === 'probe'")) -> TransitionsPart0.transitionInvokingAt0
-        event is StatechartHostInvokerEvent.Done.Invoke.Probe2 && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.invokeid == \"probe2\")", "_event.invokeid === 'probe2'")) -> TransitionsPart0.transitionInvokingAt1
+        event is StatechartHostInvokerEvent.Done.Invoke.Probe && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === 'probe'")) -> TransitionsPart0.transitionInvokingAt0
+        event is StatechartHostInvokerEvent.Done.Invoke.Probe2 && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === 'probe2'")) -> TransitionsPart0.transitionInvokingAt1
         event is StatechartHostInvokerEvent.Error.Execution -> TransitionsPart0.transitionInvokingAt2
         event is StatechartHostInvokerEvent.Leave -> TransitionsPart0.transitionInvokingAt3
         event is StatechartHostInvokerEvent.Evaluate -> TransitionsPart0.transitionInvokingAt4
@@ -1522,7 +1522,7 @@ class StatechartHostInvokerStateMachine(
 
     // locating's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfLocating(state: StatechartHostInvokerState, event: StatechartHostInvokerEvent?): EnabledTransition<StatechartHostInvokerState, HistoryId>? = when {
-        (event is StatechartHostInvokerEvent.Done.Invoke || event is StatechartHostInvokerEvent.Done.Invoke.Gate || event is StatechartHostInvokerEvent.Done.Invoke.Job || event is StatechartHostInvokerEvent.Done.Invoke.Perm || event is StatechartHostInvokerEvent.Done.Invoke.Probe || event is StatechartHostInvokerEvent.Done.Invoke.Probe2 || event is StatechartHostInvokerEvent.Done.Invoke.Slow) && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.invokeid == slot.id)", "_event.invokeid === slot.id")) -> TransitionsPart0.transitionLocatingAt0
+        (event is StatechartHostInvokerEvent.Done.Invoke || event is StatechartHostInvokerEvent.Done.Invoke.Gate || event is StatechartHostInvokerEvent.Done.Invoke.Job || event is StatechartHostInvokerEvent.Done.Invoke.Perm || event is StatechartHostInvokerEvent.Done.Invoke.Probe || event is StatechartHostInvokerEvent.Done.Invoke.Probe2 || event is StatechartHostInvokerEvent.Done.Invoke.Slow) && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === slot.id")) -> TransitionsPart0.transitionLocatingAt0
         event is StatechartHostInvokerEvent.Ping -> TransitionsPart0.transitionLocatingAt1
         event is StatechartHostInvokerEvent.Leak -> TransitionsPart0.transitionLocatingAt2
         event is StatechartHostInvokerEvent.Error.Execution -> TransitionsPart0.transitionLocatingAt3
@@ -1539,7 +1539,7 @@ class StatechartHostInvokerStateMachine(
 
     // refusing's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfRefusing(state: StatechartHostInvokerState, event: StatechartHostInvokerEvent?): EnabledTransition<StatechartHostInvokerState, HistoryId>? = when {
-        event is StatechartHostInvokerEvent.Error.Execution && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.data.reason == \"NOT_HERE\")", "_event.data.reason === 'NOT_HERE'")) -> TransitionsPart0.transitionRefusingAt0
+        event is StatechartHostInvokerEvent.Error.Execution && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data.reason === 'NOT_HERE'")) -> TransitionsPart0.transitionRefusingAt0
         event is StatechartHostInvokerEvent.Done.Invoke.Gate -> TransitionsPart0.transitionRefusingAt1
         else -> null
     }
@@ -1550,8 +1550,8 @@ class StatechartHostInvokerStateMachine(
         event is StatechartHostInvokerEvent.Error.Execution -> TransitionsPart0.transitionTimedAt0
         event is StatechartHostInvokerEvent.Forget -> TransitionsPart0.transitionTimedAt1
         event is StatechartHostInvokerEvent.Leave -> TransitionsPart0.transitionTimedAt2
-        event is StatechartHostInvokerEvent.Error.Invoke.Slow && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("((_event.invokeid == \"slow\") and (_event.data == \"deadline\"))", "_event.invokeid === 'slow' && _event.data === 'deadline'")) -> TransitionsPart0.transitionTimedAt3
-        event is StatechartHostInvokerEvent.Done.Invoke.Slow && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(_event.invokeid == \"slow\")", "_event.invokeid === 'slow'")) -> TransitionsPart0.transitionTimedAt4
+        event is StatechartHostInvokerEvent.Error.Invoke.Slow && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === 'slow' && _event.data === 'deadline'")) -> TransitionsPart0.transitionTimedAt3
+        event is StatechartHostInvokerEvent.Done.Invoke.Slow && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.invokeid === 'slow'")) -> TransitionsPart0.transitionTimedAt4
         else -> null
     }
 
@@ -1592,7 +1592,7 @@ class StatechartHostInvokerStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("ended", "ended"), com.sce.runtime.ScriptSource.lua("_scxml_add(ended, 1)", "ended + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("ended"), com.sce.runtime.ScriptSource.ecmascript("ended + 1"))) {
                 return@run
             }
                 }
@@ -1623,7 +1623,7 @@ class StatechartHostInvokerStateMachine(
                         // names, so the document can match on what it stored.
                         // The write is the assignment `<assign>` makes, so a
                         // location that cannot take the id starts nothing.
-                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.lua("doneId", "doneId"), "done._invoke_0", "<invoke>")) return@deferInvoke
+                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.ecmascript("doneId"), "done._invoke_0", "<invoke>")) return@deferInvoke
                         val hostInvokeParams = mutableMapOf<String, List<String>>()
                         // The same pairs as the data model holds them, for the
                         // request's eventData: one evaluation, read as text for
@@ -1674,7 +1674,7 @@ class StatechartHostInvokerStateMachine(
                         val hostEngine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                         val hostSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                         val hostInvokeSrc = try {
-                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("destination", "destination")))
+                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("destination")))
                         } catch (_: Exception) {
                             raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<invoke> srcexpr failed to evaluate")
                             return@deferInvoke
@@ -1703,7 +1703,7 @@ class StatechartHostInvokerStateMachine(
                         try {
                             // The param crosses as text, and `toString()` is the platform's
                             // spelling of the value; this is the document's.
-                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("_scxml_add(n, 1)", "n + 1"))
+                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("n + 1"))
                             hostInvokeParams["twice"] =
                                 (hostInvokeParams["twice"] ?: emptyList()) + valueToWireString(v)
                             putParam(hostInvokePayload, "twice", v)
@@ -1716,7 +1716,7 @@ class StatechartHostInvokerStateMachine(
                         try {
                             // The param crosses as text, and `toString()` is the platform's
                             // spelling of the value; this is the document's.
-                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("n.nope.deeper", "n.nope.deeper"))
+                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("n.nope.deeper"))
                             hostInvokeParams["bad"] =
                                 (hostInvokeParams["bad"] ?: emptyList()) + valueToWireString(v)
                             putParam(hostInvokePayload, "bad", v)
@@ -1767,7 +1767,7 @@ class StatechartHostInvokerStateMachine(
                         val hostEngine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                         val hostSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                         val hostInvokeContent = try {
-                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("(\"body:\" .. _scxml_tostring(n))", "'body:' + n")))
+                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("'body:' + n")))
                         } catch (_: Exception) {
                             raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<invoke> contentexpr failed to evaluate")
                             return@deferInvoke
@@ -1818,7 +1818,7 @@ class StatechartHostInvokerStateMachine(
                         val hostEngine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                         val hostSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                         val hostInvokeSrc = try {
-                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("n.nope.deeper", "n.nope.deeper")))
+                            valueToWireString(hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("n.nope.deeper")))
                         } catch (_: Exception) {
                             raisePlatformError(StatechartHostInvokerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<invoke> srcexpr failed to evaluate")
                             return@deferInvoke
@@ -1896,7 +1896,7 @@ class StatechartHostInvokerStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entered", "entered"), com.sce.runtime.ScriptSource.lua("_scxml_add(entered, 1)", "entered + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entered"), com.sce.runtime.ScriptSource.ecmascript("entered + 1"))) {
                 return@run
             }
                 }
@@ -1997,7 +1997,7 @@ class StatechartHostInvokerStateMachine(
             // through the assignment `<assign>` makes — the location is lowered,
             // so a member path lands. A location that cannot take the id is an
             // argument that cannot be evaluated (W3C SCXML 5.9.2).
-            if (!storeIdInLocation(com.sce.runtime.ScriptSource.lua("slot.sid", "slot.sid"), sendIdGenerated, "<send>")) return@send true
+            if (!storeIdInLocation(com.sce.runtime.ScriptSource.ecmascript("slot.sid"), sendIdGenerated, "<send>")) return@send true
             val sendData = ""
             // W3C SCXML 6.2: send to this session's external queue
             send(StatechartHostInvokerEvent.Ping, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
@@ -2021,7 +2021,7 @@ class StatechartHostInvokerStateMachine(
             // through the assignment `<assign>` makes — the location is lowered,
             // so a member path lands. A location that cannot take the id is an
             // argument that cannot be evaluated (W3C SCXML 5.9.2).
-            if (!storeIdInLocation(com.sce.runtime.ScriptSource.lua("n.nope.deeper", "n.nope.deeper"), sendIdGenerated, "<send>")) return@send true
+            if (!storeIdInLocation(com.sce.runtime.ScriptSource.ecmascript("n.nope.deeper"), sendIdGenerated, "<send>")) return@send true
             val sendData = ""
             // W3C SCXML 6.2: send to this session's external queue
             send(StatechartHostInvokerEvent.Leak, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
@@ -2059,7 +2059,7 @@ class StatechartHostInvokerStateMachine(
                         // names, so the document can match on what it stored.
                         // The write is the assignment `<assign>` makes, so a
                         // location that cannot take the id starts nothing.
-                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.lua("slot.id", "slot.id"), "locating._invoke_1", "<invoke>")) return@deferInvoke
+                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.ecmascript("slot.id"), "locating._invoke_1", "<invoke>")) return@deferInvoke
                         val hostInvokeParams = mutableMapOf<String, List<String>>()
                         // The same pairs as the data model holds them, for the
                         // request's eventData: one evaluation, read as text for
@@ -2111,7 +2111,7 @@ class StatechartHostInvokerStateMachine(
                         // names, so the document can match on what it stored.
                         // The write is the assignment `<assign>` makes, so a
                         // location that cannot take the id starts nothing.
-                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.lua("n.nope.deeper", "n.nope.deeper"), "locating._invoke_2", "<invoke>")) return@deferInvoke
+                        if (!storeIdInLocation(com.sce.runtime.ScriptSource.ecmascript("n.nope.deeper"), "locating._invoke_2", "<invoke>")) return@deferInvoke
                         val hostInvokeParams = mutableMapOf<String, List<String>>()
                         // The same pairs as the data model holds them, for the
                         // request's eventData: one evaluation, read as text for
@@ -2251,7 +2251,7 @@ class StatechartHostInvokerStateMachine(
                         try {
                             // The param crosses as text, and `toString()` is the platform's
                             // spelling of the value; this is the document's.
-                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("50", "50"))
+                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("50"))
                             hostInvokeParams["_sce_deadline_ms"] =
                                 (hostInvokeParams["_sce_deadline_ms"] ?: emptyList()) + valueToWireString(v)
                             putParam(hostInvokePayload, "_sce_deadline_ms", v)
@@ -2355,7 +2355,7 @@ class StatechartHostInvokerStateMachine(
                         // here, where the invocation starts; one that cannot
                         // be evaluated or does not fit starts nothing.
                         try {
-                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("scope", "scope"))
+                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("scope"))
                             hostInvokeParams["scope"] =
                                 (hostInvokeParams["scope"] ?: emptyList()) +
                                     TypedRequest.wire(v, "scope", TypedRequest.FieldType.STRING, ::valueToWireString)
@@ -2365,7 +2365,7 @@ class StatechartHostInvokerStateMachine(
                             return@deferInvoke
                         }
                         try {
-                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.lua("level", "level"))
+                            val v = hostEngine.evaluateExpr(hostSid, com.sce.runtime.ScriptSource.ecmascript("level"))
                             hostInvokeParams["level"] =
                                 (hostInvokeParams["level"] ?: emptyList()) +
                                     TypedRequest.wire(v, "level", TypedRequest.FieldType.UINT8, ::valueToWireString)
@@ -2572,7 +2572,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:226 :: done :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("matched", "matched"), com.sce.runtime.ScriptSource.lua("_scxml_add(matched, 1)", "matched + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("matched"), com.sce.runtime.ScriptSource.ecmascript("matched + 1"))) {
                 return
             }
     }
@@ -2594,7 +2594,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:216 :: evaluating :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("dropped", "dropped"), com.sce.runtime.ScriptSource.lua("_scxml_add(dropped, 1)", "dropped + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("dropped"), com.sce.runtime.ScriptSource.ecmascript("dropped + 1"))) {
                 return
             }
     }
@@ -2617,7 +2617,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:309 :: failing :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("failed", "failed"), com.sce.runtime.ScriptSource.lua("_scxml_add(failed, 1)", "failed + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("failed"), com.sce.runtime.ScriptSource.ecmascript("failed + 1"))) {
                 return
             }
     }
@@ -2626,7 +2626,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:313 :: failing :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("overturned", "overturned"), com.sce.runtime.ScriptSource.lua("_scxml_add(overturned, 1)", "overturned + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("overturned"), com.sce.runtime.ScriptSource.ecmascript("overturned + 1"))) {
                 return
             }
     }
@@ -2650,7 +2650,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:184 :: invoking :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("started", "started"), com.sce.runtime.ScriptSource.lua("_scxml_add(started, 1)", "started + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("started"), com.sce.runtime.ScriptSource.ecmascript("started + 1"))) {
                 return
             }
     }
@@ -2659,7 +2659,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:187 :: invoking :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("started2", "started2"), com.sce.runtime.ScriptSource.lua("_scxml_add(started2, 1)", "started2 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("started2"), com.sce.runtime.ScriptSource.ecmascript("started2 + 1"))) {
                 return
             }
     }
@@ -2668,7 +2668,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:190 :: invoking :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("refused", "refused"), com.sce.runtime.ScriptSource.lua("_scxml_add(refused, 1)", "refused + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("refused"), com.sce.runtime.ScriptSource.ecmascript("refused + 1"))) {
                 return
             }
     }
@@ -2693,7 +2693,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:240 :: locating :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("slotted", "slotted"), com.sce.runtime.ScriptSource.lua("_scxml_add(slotted, 1)", "slotted + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("slotted"), com.sce.runtime.ScriptSource.ecmascript("slotted + 1"))) {
                 return
             }
     }
@@ -2702,7 +2702,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:243 :: locating :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pinged", "pinged"), com.sce.runtime.ScriptSource.lua("_scxml_add(pinged, 1)", "pinged + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pinged"), com.sce.runtime.ScriptSource.ecmascript("pinged + 1"))) {
                 return
             }
     }
@@ -2711,7 +2711,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:246 :: locating :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("leaked", "leaked"), com.sce.runtime.ScriptSource.lua("_scxml_add(leaked, 1)", "leaked + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("leaked"), com.sce.runtime.ScriptSource.ecmascript("leaked + 1"))) {
                 return
             }
     }
@@ -2720,7 +2720,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:249 :: locating :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("lost", "lost"), com.sce.runtime.ScriptSource.lua("_scxml_add(lost, 1)", "lost + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("lost"), com.sce.runtime.ScriptSource.ecmascript("lost + 1"))) {
                 return
             }
     }
@@ -2743,7 +2743,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:320 :: refusing :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("unstarted", "unstarted"), com.sce.runtime.ScriptSource.lua("_scxml_add(unstarted, 1)", "unstarted + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("unstarted"), com.sce.runtime.ScriptSource.ecmascript("unstarted + 1"))) {
                 return
             }
     }
@@ -2752,7 +2752,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:323 :: refusing :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("revived", "revived"), com.sce.runtime.ScriptSource.lua("_scxml_add(revived, 1)", "revived + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("revived"), com.sce.runtime.ScriptSource.ecmascript("revived + 1"))) {
                 return
             }
     }
@@ -2777,7 +2777,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:261 :: timed :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("misdated", "misdated"), com.sce.runtime.ScriptSource.lua("_scxml_add(misdated, 1)", "misdated + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("misdated"), com.sce.runtime.ScriptSource.ecmascript("misdated + 1"))) {
                 return
             }
     }
@@ -2794,7 +2794,7 @@ class StatechartHostInvokerStateMachine(
                 val engineCancel = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sidCancel = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    val v = engineCancel.evaluateExpr(sidCancel, com.sce.runtime.ScriptSource.lua("\"\"", "''"))
+                    val v = engineCancel.evaluateExpr(sidCancel, com.sce.runtime.ScriptSource.ecmascript("''"))
                     val sendidToCancel = v?.toString() ?: ""
                     if (sendidToCancel.isNotEmpty()) cancelSend(sendidToCancel)
                     false
@@ -2811,7 +2811,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:274 :: timed :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("expired", "expired"), com.sce.runtime.ScriptSource.lua("_scxml_add(expired, 1)", "expired + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("expired"), com.sce.runtime.ScriptSource.ecmascript("expired + 1"))) {
                 return
             }
     }
@@ -2820,7 +2820,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:278 :: timed :: _transition_4
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("finished", "finished"), com.sce.runtime.ScriptSource.lua("_scxml_add(finished, 1)", "finished + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("finished"), com.sce.runtime.ScriptSource.ecmascript("finished + 1"))) {
                 return
             }
     }
@@ -2845,7 +2845,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:293 :: typed :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("granted", "granted"), com.sce.runtime.ScriptSource.lua("_scxml_add(granted, 1)", "granted + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("granted"), com.sce.runtime.ScriptSource.ecmascript("granted + 1"))) {
                 return
             }
     }
@@ -2854,7 +2854,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:296 :: typed :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("denied", "denied"), com.sce.runtime.ScriptSource.lua("_scxml_add(denied, 1)", "denied + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("denied"), com.sce.runtime.ScriptSource.ecmascript("denied + 1"))) {
                 return
             }
     }
@@ -2863,7 +2863,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:299 :: typed :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("unreadable", "unreadable"), com.sce.runtime.ScriptSource.lua("_scxml_add(unreadable, 1)", "unreadable + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("unreadable"), com.sce.runtime.ScriptSource.ecmascript("unreadable + 1"))) {
                 return
             }
     }
@@ -2872,7 +2872,7 @@ class StatechartHostInvokerStateMachine(
                 // SCE-MAP: statechart_host_invoker.scxml:302 :: typed :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("level", "level"), com.sce.runtime.ScriptSource.lua("\"high\"", "'high'"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("level"), com.sce.runtime.ScriptSource.ecmascript("'high'"))) {
                 return
             }
     }

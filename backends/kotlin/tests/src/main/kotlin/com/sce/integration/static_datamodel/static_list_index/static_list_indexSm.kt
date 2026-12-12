@@ -709,7 +709,7 @@ class StaticListIndexStateMachine(
     private fun transitionContentOfReadingAt4() {
                 // SCE-MAP: static_list_index.scxml:54 :: reading :: _transition_4
 
-            vRoom = vCursor < vPicked.size.toUInt().toInt()
+            vRoom = vCursor < vPicked.size
     }
 
     private fun transitionContentOfReadingAt5() {

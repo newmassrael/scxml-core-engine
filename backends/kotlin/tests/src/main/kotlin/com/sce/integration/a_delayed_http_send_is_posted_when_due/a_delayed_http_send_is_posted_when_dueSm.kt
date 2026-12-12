@@ -196,7 +196,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
         if (!declareHandedValue(engine, sid, "dynamicUrl", ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'dynamicUrl' with expr
             try {
-                engine.setVariable(sid, "dynamicUrl", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"http://127.0.0.1:18081/dynamic\"", "'http://127.0.0.1:18081/dynamic'")))
+                engine.setVariable(sid, "dynamicUrl", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'http://127.0.0.1:18081/dynamic'")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='dynamicUrl'> expr failed to evaluate")
             }
@@ -461,7 +461,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             // that is not the CSS2 time the clause names (ARCHITECTURE.md,
             // "Durations"): the message is not scheduled under some default wait.
             val sendDelayText = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("\"0ms\"", "'0ms'")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("'0ms'")))
             } catch (_: Exception) {
                 raisePlatformError(ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> delayexpr could not be evaluated", "__send_2")
                 return@send true
@@ -521,7 +521,7 @@ class ADelayedHttpSendIsPostedWhenDueStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("dynamicUrl", "dynamicUrl")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("dynamicUrl")))
             } catch (_: Exception) {
                 raisePlatformError(ADelayedHttpSendIsPostedWhenDueEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "dynamic")
                 return@send true

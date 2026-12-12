@@ -269,7 +269,7 @@ class SessionIdsAreDistinctStateMachine(
         if (!declareHandedValue(engine, sid, "firstSid", SessionIdsAreDistinctEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'firstSid' with expr
             try {
-                engine.setVariable(sid, "firstSid", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "firstSid", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(SessionIdsAreDistinctEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='firstSid'> expr failed to evaluate")
             }
@@ -278,7 +278,7 @@ class SessionIdsAreDistinctStateMachine(
         if (!declareHandedValue(engine, sid, "readBackProbe", SessionIdsAreDistinctEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'readBackProbe' with expr
             try {
-                engine.setVariable(sid, "readBackProbe", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{{[\"name\"] = \"first\", [\"keys\"] = \"Escape\"}, {[\"name\"] = \"second\"}}", "[{ name: 'first', keys: 'Escape' }, { name: 'second' }]")))
+                engine.setVariable(sid, "readBackProbe", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[{ name: 'first', keys: 'Escape' }, { name: 'second' }]")))
             } catch (e: Exception) {
                 raisePlatformError(SessionIdsAreDistinctEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='readBackProbe'> expr failed to evaluate")
             }
@@ -478,7 +478,7 @@ class SessionIdsAreDistinctStateMachine(
 
     // one_seen's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfOneSeen(state: SessionIdsAreDistinctState, event: SessionIdsAreDistinctEvent?): EnabledTransition<SessionIdsAreDistinctState, HistoryId>? = when {
-        event is SessionIdsAreDistinctEvent.FromChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(not _scxml_eq(_event.data.sid, firstSid))", "_event.data.sid != firstSid")) -> TransitionsPart0.transitionOneSeenAt0
+        event is SessionIdsAreDistinctEvent.FromChild && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data.sid != firstSid")) -> TransitionsPart0.transitionOneSeenAt0
         event is SessionIdsAreDistinctEvent.FromChild -> TransitionsPart0.transitionOneSeenAt1
         else -> null
     }
@@ -654,7 +654,7 @@ class SessionIdsAreDistinctStateMachine(
                 // SCE-MAP: session_ids_are_distinct.scxml:101 :: waiting :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("firstSid", "firstSid"), com.sce.runtime.ScriptSource.lua("_event.data.sid", "_event.data.sid"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("firstSid"), com.sce.runtime.ScriptSource.ecmascript("_event.data.sid"))) {
                 return
             }
     }

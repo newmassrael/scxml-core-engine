@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module HistoryChainBelowDomain instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: b135a2c24e23627ca1c48a99351588678106e02e5dcb2e1bf380838b42abc4c9
+\* sce-semantics-sha256: 4eb07fbbf9e332955d00663ef4aa6ca6e909594e5a8f46fd3333bc0a54812a82
 EXTENDS DocumentTables, Effects, HistoryChainBelowDomainAssumptions
 
 (*

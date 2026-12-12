@@ -397,7 +397,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "errors", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -406,7 +406,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "sent", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'sent' with expr
             try {
-                engine.setVariable(sid, "sent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "sent", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='sent'> expr failed to evaluate")
             }
@@ -415,7 +415,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "iters1", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'iters1' with expr
             try {
-                engine.setVariable(sid, "iters1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "iters1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='iters1'> expr failed to evaluate")
             }
@@ -424,7 +424,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "after1", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'after1' with expr
             try {
-                engine.setVariable(sid, "after1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "after1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='after1'> expr failed to evaluate")
             }
@@ -433,7 +433,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "iters2", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'iters2' with expr
             try {
-                engine.setVariable(sid, "iters2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "iters2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='iters2'> expr failed to evaluate")
             }
@@ -442,7 +442,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "after2", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'after2' with expr
             try {
-                engine.setVariable(sid, "after2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "after2", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='after2'> expr failed to evaluate")
             }
@@ -451,7 +451,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "iters3", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'iters3' with expr
             try {
-                engine.setVariable(sid, "iters3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "iters3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='iters3'> expr failed to evaluate")
             }
@@ -460,7 +460,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "after3", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'after3' with expr
             try {
-                engine.setVariable(sid, "after3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "after3", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='after3'> expr failed to evaluate")
             }
@@ -469,7 +469,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "items", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'items' with expr
             try {
-                engine.setVariable(sid, "items", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{1, 2, 3}", "[1, 2, 3]")))
+                engine.setVariable(sid, "items", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[1, 2, 3]")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='items'> expr failed to evaluate")
             }
@@ -478,7 +478,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "item", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'item' with expr
             try {
-                engine.setVariable(sid, "item", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "item", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='item'> expr failed to evaluate")
             }
@@ -487,7 +487,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
         if (!declareHandedValue(engine, sid, "obj", AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'obj' with expr
             try {
-                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "({})")))
+                engine.setVariable(sid, "obj", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("({})")))
             } catch (e: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='obj'> expr failed to evaluate")
             }
@@ -738,10 +738,10 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("items", "items"), "item", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("items"), "item", "") {
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("iters1", "iters1"), com.sce.runtime.ScriptSource.lua("_scxml_add(iters1, 1)", "iters1 + 1"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("iters1"), com.sce.runtime.ScriptSource.ecmascript("iters1 + 1"))
 
 
             if (run send@{
@@ -751,7 +751,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "bad", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep")))
+                putParam(sendPayload, "bad", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep")))
             } catch (_: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='bad'> could not be read")
                 paramFailed = true
@@ -783,7 +783,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
             } // end of run foreach@
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("after1", "after1"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("after1"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -800,13 +800,13 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("items", "items"), "item", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("items"), "item", "") {
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("iters2", "iters2"), com.sce.runtime.ScriptSource.lua("_scxml_add(iters2, 1)", "iters2 + 1"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("iters2"), com.sce.runtime.ScriptSource.ecmascript("iters2 + 1"))
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep"), com.sce.runtime.ScriptSource.lua("1", "1"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep"), com.sce.runtime.ScriptSource.ecmascript("1"))
                     }
                     false
                 } catch (e: com.sce.runtime.ActionBlockAbort) {
@@ -823,7 +823,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
             } // end of run foreach@
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("after2", "after2"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("after2"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return@run
             }
                 }
@@ -888,7 +888,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
                 // SCE-MAP: an_error_inside_a_foreach_ends_its_block.scxml:57 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -897,7 +897,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
                 // SCE-MAP: an_error_inside_a_foreach_ends_its_block.scxml:60 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("sent", "sent"), com.sce.runtime.ScriptSource.lua("_scxml_add(sent, 1)", "sent + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("sent"), com.sce.runtime.ScriptSource.ecmascript("sent + 1"))) {
                 return
             }
     }
@@ -911,10 +911,10 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
                 val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
                 val sid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
                 try {
-                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.lua("items", "items"), "item", "") {
+                    engine.executeForeach(sid, com.sce.runtime.ScriptSource.ecmascript("items"), "item", "") {
 
 
-            engine.assign(sid, com.sce.runtime.ScriptSource.lua("iters3", "iters3"), com.sce.runtime.ScriptSource.lua("_scxml_add(iters3, 1)", "iters3 + 1"))
+            engine.assign(sid, com.sce.runtime.ScriptSource.ecmascript("iters3"), com.sce.runtime.ScriptSource.ecmascript("iters3 + 1"))
 
 
             if (run send@{
@@ -924,7 +924,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "bad", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("obj.missing.deep", "obj.missing.deep")))
+                putParam(sendPayload, "bad", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("obj.missing.deep")))
             } catch (_: Exception) {
                 raisePlatformError(AnErrorInsideAForeachEndsItsBlockEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='bad'> could not be read")
                 paramFailed = true
@@ -956,7 +956,7 @@ class AnErrorInsideAForeachEndsItsBlockStateMachine(
             } // end of run foreach@
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("after3", "after3"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("after3"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
                 return
             }
     }

@@ -260,7 +260,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "effects", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'effects' with expr
             try {
-                engine.setVariable(sid, "effects", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("{}", "[]")))
+                engine.setVariable(sid, "effects", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("[]")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='effects'> expr failed to evaluate")
             }
@@ -269,7 +269,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "raising", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'raising' with expr
             try {
-                engine.setVariable(sid, "raising", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("nil.invalidProperty", "undefined.invalidProperty")))
+                engine.setVariable(sid, "raising", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("undefined.invalidProperty")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='raising'> expr failed to evaluate")
             }
@@ -278,7 +278,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "effectful", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'effectful' with expr
             try {
-                engine.setVariable(sid, "effectful", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(function() local __t = effects _sce_engine.table.insert(__t, \"own effectful ran\") return #__t end)()", "effects.push('own effectful ran')")))
+                engine.setVariable(sid, "effectful", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("effects.push('own effectful ran')")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='effectful'> expr failed to evaluate")
             }
@@ -287,7 +287,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "refusable", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'refusable' with expr
             try {
-                engine.setVariable(sid, "refusable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own refusable\"", "'own refusable'")))
+                engine.setVariable(sid, "refusable", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own refusable'")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='refusable'> expr failed to evaluate")
             }
@@ -296,7 +296,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "payload", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'payload' with expr
             try {
-                engine.setVariable(sid, "payload", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("nil", "null")))
+                engine.setVariable(sid, "payload", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("null")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='payload'> expr failed to evaluate")
             }
@@ -305,7 +305,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "script_saw", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'script_saw' with expr
             try {
-                engine.setVariable(sid, "script_saw", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "script_saw", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='script_saw'> expr failed to evaluate")
             }
@@ -314,7 +314,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "entry_saw", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'entry_saw' with expr
             try {
-                engine.setVariable(sid, "entry_saw", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
+                engine.setVariable(sid, "entry_saw", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='entry_saw'> expr failed to evaluate")
             }
@@ -323,7 +323,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "errors", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'errors' with expr
             try {
-                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "errors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='errors'> expr failed to evaluate")
             }
@@ -333,7 +333,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
     private fun declareStateVariablesPart0(engine: ScxmlScriptEngine, sid: String) {
         // State 'collect' variable 'kept'
         try {
-            val initResult_kept = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"own kept\"", "'own kept'"))
+            val initResult_kept = engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'own kept'"))
             engine.setVariable(sid, "kept", initResult_kept)
         } catch (e: Exception) {
             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='kept'> expr failed to evaluate")
@@ -342,7 +342,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
 
     private fun runDocumentScriptsPart0(engine: ScxmlScriptEngine, sid: String) {
         try {
-            engine.executeScript(sid, com.sce.runtime.ScriptSource.lua("script_saw = _scxml_add((_scxml_tostring(_scxml_add((_scxml_tostring(raising) .. \"|\"), effectful)) .. \"|\"), payload.name)", "script_saw = raising + '|' + effectful + '|' + payload.name;"))
+            engine.executeScript(sid, com.sce.runtime.ScriptSource.ecmascript("script_saw = raising + '|' + effectful + '|' + payload.name;"))
         } catch (e: Exception) {
             raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.SCRIPT_FAILED, "a top-level <script> failed to execute")
         }
@@ -565,7 +565,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
                 run {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("entry_saw", "entry_saw"), com.sce.runtime.ScriptSource.lua("_scxml_add((_scxml_tostring(_scxml_add((_scxml_tostring(raising) .. \"|\"), effectful)) .. \"|\"), payload.inner.label)", "raising + '|' + effectful + '|' + payload.inner.label"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("entry_saw"), com.sce.runtime.ScriptSource.ecmascript("raising + '|' + effectful + '|' + payload.inner.label"))) {
                 return@run
             }
 
@@ -627,7 +627,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
                 // SCE-MAP: a_child_takes_a_handed_value_in_place_of_its_data.scxml:122 :: collect :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("errors", "errors"), com.sce.runtime.ScriptSource.lua("_scxml_add(errors, 1)", "errors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("errors"), com.sce.runtime.ScriptSource.ecmascript("errors + 1"))) {
                 return
             }
     }
@@ -643,70 +643,70 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "raising", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("raising", "raising")))
+                putParam(sendPayload, "raising", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("raising")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='raising'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "effectful", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("effectful", "effectful")))
+                putParam(sendPayload, "effectful", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("effectful")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='effectful'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "effects", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("#effects", "effects.length")))
+                putParam(sendPayload, "effects", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("effects.length")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='effects'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "refusable", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("(function() if (_typeof(refusable) == \"undefined\") then return \"unbound\" end return refusable end)()", "typeof refusable === 'undefined' ? 'unbound' : refusable")))
+                putParam(sendPayload, "refusable", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof refusable === 'undefined' ? 'unbound' : refusable")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='refusable'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "kept", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("kept", "kept")))
+                putParam(sendPayload, "kept", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("kept")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='kept'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "stranger", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("_typeof(stranger)", "typeof stranger")))
+                putParam(sendPayload, "stranger", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof stranger")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='stranger'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "payload", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("(function() if ((((((((_typeof(payload) == \"object\") and (payload ~= nil)) and (payload.name == \"whole\")) and (payload.inner.label == \"inner\")) and (payload.inner.depth == 2)) and (#payload.list == 3)) and (payload.list[1] == 1)) and (payload.list[3] == 3)) then return \"whole\" end return \"broken\" end)()", "typeof payload === 'object' && payload !== null && payload.name === 'whole' && payload.inner.label === 'inner' && payload.inner.depth === 2 && payload.list.length === 3 && payload.list[0] === 1 && payload.list[2] === 3 ? 'whole' : 'broken'")))
+                putParam(sendPayload, "payload", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("typeof payload === 'object' && payload !== null && payload.name === 'whole' && payload.inner.label === 'inner' && payload.inner.depth === 2 && payload.list.length === 3 && payload.list[0] === 1 && payload.list[2] === 3 ? 'whole' : 'broken'")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='payload'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "script", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("script_saw", "script_saw")))
+                putParam(sendPayload, "script", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("script_saw")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='script'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "entry", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("entry_saw", "entry_saw")))
+                putParam(sendPayload, "entry", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("entry_saw")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='entry'> could not be read")
                 paramFailed = true
             }
 
             try {
-                putParam(sendPayload, "errors", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("errors", "errors")))
+                putParam(sendPayload, "errors", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("errors")))
             } catch (_: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='errors'> could not be read")
                 paramFailed = true
@@ -730,7 +730,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.lua("payload.name", "payload.name"), com.sce.runtime.ScriptSource.lua("\"written by the child\"", "'written by the child'"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("payload.name"), com.sce.runtime.ScriptSource.ecmascript("'written by the child'"))) {
                 return
             }
     }

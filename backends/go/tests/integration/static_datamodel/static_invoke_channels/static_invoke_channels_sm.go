@@ -1307,7 +1307,7 @@ func (p *StaticInvokeChannelsPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticChannelInvokeParams
 				{
-					sceValue := 0
+					var sceValue uint8 = 0
 					seed.VCamera = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1397,7 +1397,7 @@ func (p *StaticInvokeChannelsPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticChannelInvokeParams
 				{
-					sceValue := 1
+					var sceValue uint8 = 1
 					seed.VCamera = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1487,7 +1487,7 @@ func (p *StaticInvokeChannelsPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticChannelInvokeParams
 				{
-					sceValue := 2
+					var sceValue uint8 = 2
 					seed.VCamera = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}
@@ -1577,7 +1577,7 @@ func (p *StaticInvokeChannelsPolicy) ExecutePendingInvokes(engine *sce.Engine[St
 			{
 				var seed StaticChannelInvokeParams
 				{
-					sceValue := 3
+					var sceValue uint8 = 3
 					seed.VCamera = &sceValue				}
 				childPolicy.AcceptParams(seed)
 			}

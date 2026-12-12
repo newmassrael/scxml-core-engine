@@ -302,7 +302,7 @@ class Test294StateMachine(
         if (!declareHandedValue(engine, sid, "Var1", Test294Event.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'Var1' with expr
             try {
-                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
+                engine.setVariable(sid, "Var1", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
             } catch (e: Exception) {
                 raisePlatformError(Test294Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='Var1'> expr failed to evaluate")
             }
@@ -504,7 +504,7 @@ class Test294StateMachine(
 
     // s0's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS0(state: Test294State, event: Test294Event?): EnabledTransition<Test294State, HistoryId>? = when {
-        event is Test294Event.Done.State.S0 && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.data.Var1, 1)", "_event.data.Var1 == 1")) -> TransitionsPart0.transitionS0At0
+        event is Test294Event.Done.State.S0 && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data.Var1 == 1")) -> TransitionsPart0.transitionS0At0
         event is Test294Event.Done.State.S0 -> TransitionsPart0.transitionS0At1
         else -> null
     }
@@ -519,7 +519,7 @@ class Test294StateMachine(
 
     // s1's own transitions, in document order.
     @Suppress("UNUSED_PARAMETER") private fun firstEnabledTransitionOfS1(state: Test294State, event: Test294Event?): EnabledTransition<Test294State, HistoryId>? = when {
-        event is Test294Event.Done.State.S1 && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("_scxml_eq(_event.data, \"foo\")", "_event.data == 'foo'")) -> TransitionsPart0.transitionS1At0
+        event is Test294Event.Done.State.S1 && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("_event.data == 'foo'")) -> TransitionsPart0.transitionS1At0
         event is Test294Event.Done.State.S1 -> TransitionsPart0.transitionS1At1
         else -> null
     }
@@ -582,7 +582,7 @@ class Test294StateMachine(
                     // W3C SCXML 5.5: Evaluate <param> elements (C++ DoneDataHelper::evaluateParams pattern)
                     val doneParams = mutableMapOf<String, Any?>()
                     try {
-                        doneParams["Var1"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.lua("1", "1"))
+                        doneParams["Var1"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.ecmascript("1"))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError(Test294Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='Var1'> failed to evaluate")

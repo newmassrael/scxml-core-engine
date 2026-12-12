@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a1ea85b9e17eb9e32fcdcf65d38b8fcdb468c7f8a1b3a5e9d8bf92d0fae8aba1
+// source-hash: 4aae7c55e364b668f1b12da8fefe3415f172408e9731ffface536210106a34f3
 // source: static_lift_list.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_lift_list.scxml:27 :: _machine
+// SCE-MAP: static_lift_list.scxml:29 :: _machine
 
 package static_lift_list
 
@@ -142,15 +142,18 @@ var transitionTargetsOfStaticLiftList = [1][][]StaticLiftListTarget{
 type StaticLiftListEvent int
 
 const (
-	StaticLiftListEventAnswerRead StaticLiftListEvent = 0
-	StaticLiftListEventErrorExecution StaticLiftListEvent = 1
-	StaticLiftListEventTextGiven StaticLiftListEvent = 2
+	StaticLiftListEventAnswerRanked StaticLiftListEvent = 0
+	StaticLiftListEventAnswerRead StaticLiftListEvent = 1
+	StaticLiftListEventErrorExecution StaticLiftListEvent = 2
+	StaticLiftListEventTextGiven StaticLiftListEvent = 3
 	// W3C SCXML 3.13: Sentinel for eventless transition dispatch
-	StaticLiftListEventNull StaticLiftListEvent = 3
+	StaticLiftListEventNull StaticLiftListEvent = 4
 )
 
 func (e StaticLiftListEvent) String() string {
 	switch e {
+	case StaticLiftListEventAnswerRanked:
+		return "answer.ranked"
 	case StaticLiftListEventAnswerRead:
 		return "answer.read"
 	case StaticLiftListEventErrorExecution:
@@ -1199,6 +1202,8 @@ func (p *StaticLiftListPolicy) GetEventName(event StaticLiftListEvent) string {
 // GetEventFromName looks up an event by name (W3C SCXML 3.12).
 func (p *StaticLiftListPolicy) GetEventFromName(name string) (StaticLiftListEvent, bool) {
 	switch name {
+	case "answer.ranked":
+		return StaticLiftListEventAnswerRanked, true
 	case "answer.read":
 		return StaticLiftListEventAnswerRead, true
 	case "error.execution":
@@ -1348,7 +1353,7 @@ func (p *StaticLiftListPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) ExecuteEntryActions(state StaticLiftListState, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -1361,7 +1366,7 @@ func (p *StaticLiftListPolicy) ExecuteEntryActions(state StaticLiftListState, en
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -1369,7 +1374,7 @@ func (p *StaticLiftListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryI
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) ExecuteExitActions(state StaticLiftListState, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent], configurationBeforeExit []StaticLiftListState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -1386,7 +1391,7 @@ func (p *StaticLiftListPolicy) ExecuteExitActions(state StaticLiftListState, eng
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) BindCurrentEvent(event StaticLiftListEvent, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -1396,7 +1401,7 @@ func (p *StaticLiftListPolicy) BindCurrentEvent(event StaticLiftListEvent, engin
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) FirstEnabledTransition(state StaticLiftListState, event StaticLiftListEvent, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent]) (sce.EnabledTransition[StaticLiftListState, sce.HistoryID], bool) {
 	switch state {
 	case StaticLiftListStateLifting:
@@ -1433,11 +1438,21 @@ func (p *StaticLiftListPolicy) FirstEnabledTransition(state StaticLiftListState,
 				}, true
 			}
 		}
-		if event == StaticLiftListEventErrorExecution {
+		if event == StaticLiftListEventAnswerRanked {
 			{
 				return sce.EnabledTransition[StaticLiftListState, sce.HistoryID]{
 					Source:          state,
 					TransitionIndex: 3,
+					HasActions:      true,
+					IsInternal:      true,
+				}, true
+			}
+		}
+		if event == StaticLiftListEventErrorExecution {
+			{
+				return sce.EnabledTransition[StaticLiftListState, sce.HistoryID]{
+					Source:          state,
+					TransitionIndex: 4,
 					HasActions:      true,
 					IsInternal:      true,
 				}, true
@@ -1449,13 +1464,13 @@ func (p *StaticLiftListPolicy) FirstEnabledTransition(state StaticLiftListState,
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_lift_list.scxml:27
+//line static_lift_list.scxml:29
 func (p *StaticLiftListPolicy) ExecuteTransitionContent(source StaticLiftListState, transitionIndex int, engine *sce.Engine[StaticLiftListState, StaticLiftListEvent]) {
 	switch source {
 	case StaticLiftListStateLifting:
 		switch transitionIndex {
 		case 0:
-//line static_lift_list.scxml:44
+//line static_lift_list.scxml:46
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != StaticLiftListPayloadTagTextGiven {
@@ -1486,7 +1501,7 @@ func (p *StaticLiftListPolicy) ExecuteTransitionContent(source StaticLiftListSta
 
 			}()
 		case 1:
-//line static_lift_list.scxml:52
+//line static_lift_list.scxml:54
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1497,7 +1512,7 @@ func (p *StaticLiftListPolicy) ExecuteTransitionContent(source StaticLiftListSta
 
 			}()
 		case 2:
-//line static_lift_list.scxml:56
+//line static_lift_list.scxml:58
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1508,7 +1523,24 @@ func (p *StaticLiftListPolicy) ExecuteTransitionContent(source StaticLiftListSta
 
 			}()
 		case 3:
-//line static_lift_list.scxml:59
+//line static_lift_list.scxml:62
+			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
+			func() {
+
+	if p.vAnswer.IsPresent() {
+
+
+	{ sceRecord := p.vAnswer.Proven(); sceRecord.title = "Ranked"; p.vAnswer = optional.Some(sceRecord) }
+
+
+
+	{ sceRecord := p.vAnswer.Proven(); sceRecord.priority = 9; p.vAnswer = optional.Some(sceRecord) }
+
+	}
+
+			}()
+		case 4:
+//line static_lift_list.scxml:68
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

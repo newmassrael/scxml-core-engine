@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0f15cdb1a00241380bca5f73a23d83b5841b1f31eabe5d43102080970751df91
+// source-hash: 71dc73eaf3f0c4476a21cda37972ac500d2697498ce6aadd0fcca201504562c5
 // source: todo_peer.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -1263,7 +1263,7 @@ class TodoPeerStateMachine(
 
 
     private fun onEntryOfOpen() {
-                // SCE-MAP: todo_peer.scxml:271 :: open :: _state_body
+                // SCE-MAP: todo_peer.scxml:272 :: open :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
@@ -1276,7 +1276,7 @@ class TodoPeerStateMachine(
 
 
     private fun onExitOfOpen() {
-                // SCE-MAP: todo_peer.scxml:271 :: open :: _state_body
+                // SCE-MAP: todo_peer.scxml:272 :: open :: _state_body
     }
 
 
@@ -1314,7 +1314,7 @@ class TodoPeerStateMachine(
 
 
     private fun transitionContentOfOpenAt0() {
-                // SCE-MAP: todo_peer.scxml:272 :: open :: _transition_0
+                // SCE-MAP: todo_peer.scxml:273 :: open :: _transition_0
                 if (pendingTodoJoinPayload == null) {
                     return
                 }
@@ -1323,7 +1323,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt1() {
-                // SCE-MAP: todo_peer.scxml:277 :: open :: _transition_1
+                // SCE-MAP: todo_peer.scxml:278 :: open :: _transition_1
                 if (pendingTodoRoomPayload == null) {
                     return
                 }
@@ -1332,7 +1332,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt2() {
-                // SCE-MAP: todo_peer.scxml:284 :: open :: _transition_2
+                // SCE-MAP: todo_peer.scxml:285 :: open :: _transition_2
                 if (pendingTodoRolePayload == null) {
                     return
                 }
@@ -1343,7 +1343,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt3() {
-                // SCE-MAP: todo_peer.scxml:305 :: open :: _transition_3
+                // SCE-MAP: todo_peer.scxml:306 :: open :: _transition_3
                 if (pendingTodoEditPayload == null) {
                     return
                 }
@@ -1502,7 +1502,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt4() {
-                // SCE-MAP: todo_peer.scxml:376 :: open :: _transition_4
+                // SCE-MAP: todo_peer.scxml:377 :: open :: _transition_4
                 if (pendingRecordListChangePayload == null) {
                     return
                 }
@@ -1582,7 +1582,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt5() {
-                // SCE-MAP: todo_peer.scxml:415 :: open :: _transition_5
+                // SCE-MAP: todo_peer.scxml:416 :: open :: _transition_5
 
             if (try { vOp = com.sce.forge.runtime.SceChecked.at(vTaking, (vTook).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(TodoPeerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='op'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -1680,7 +1680,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt6() {
-                // SCE-MAP: todo_peer.scxml:463 :: open :: _transition_6
+                // SCE-MAP: todo_peer.scxml:464 :: open :: _transition_6
 
 
             if (run send@{
@@ -1743,7 +1743,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt7() {
-                // SCE-MAP: todo_peer.scxml:476 :: open :: _transition_7
+                // SCE-MAP: todo_peer.scxml:477 :: open :: _transition_7
                 if (pendingTodoAgendaPayload == null) {
                     return
                 }
@@ -2028,7 +2028,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt8() {
-                // SCE-MAP: todo_peer.scxml:596 :: open :: _transition_8
+                // SCE-MAP: todo_peer.scxml:597 :: open :: _transition_8
                 if (pendingTodoZonePayload == null) {
                     return
                 }
@@ -2083,7 +2083,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt9() {
-                // SCE-MAP: todo_peer.scxml:615 :: open :: _transition_9
+                // SCE-MAP: todo_peer.scxml:616 :: open :: _transition_9
 
             vZoneStarts1 = emptyList()
 
@@ -2103,7 +2103,7 @@ class TodoPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt10() {
-                // SCE-MAP: todo_peer.scxml:629 :: open :: _transition_10
+                // SCE-MAP: todo_peer.scxml:630 :: open :: _transition_10
 
             vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }

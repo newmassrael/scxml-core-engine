@@ -41,7 +41,7 @@ fun rgaInsert(nodes: List<RgaNodePayload>, node: RgaNodePayload): com.sce.forge.
             }
             return com.sce.forge.runtime.AlgorithmResult.Ok(out)
         }
-        var phase: UByte = (if (node.after == 0.toULong()) 1 else 0).toUByte()
+        var phase: UByte = if (node.after == 0.toULong()) 1.toUByte() else 0.toUByte()
         for (n in nodes) {
             if (phase == 0.toUByte()) {
                 out.add(com.sce.forge.runtime.SceChecked.roomFor<RgaNodePayload>(out.size, 256, n))
