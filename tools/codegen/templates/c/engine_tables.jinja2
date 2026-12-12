@@ -129,8 +129,15 @@ static const sce_document_tables_t k_engine_tables = {
 };
 
 /* The child states of `s`, as a set of the configuration's bits: the states of
-   its subtree whose parent it is. */
+   its subtree whose parent it is. A document none of whose states has a parent
+   state has no child state and no subtree to walk: in a document of one state
+   the walk would name a row past its last, which a compiler that checks an
+   array's bounds refuses though the walk never reaches it. */
 SCE_SM_FN static SCE_C_UNUSED uint32_t state_children({{ _t }}_state_t s) {
+{% if not engine.nests %}
+    (void)s;
+    return 0u;
+{% else %}
     uint32_t children = 0u;
     const uint32_t last = (uint32_t)sce_tables_last_descendant(&k_engine_tables, (sce_state_id_t)s);
     for (uint32_t c = (uint32_t)s + 1u; c <= last; ++c) {
@@ -139,4 +146,5 @@ SCE_SM_FN static SCE_C_UNUSED uint32_t state_children({{ _t }}_state_t s) {
         }
     }
     return children;
+{% endif %}
 }
