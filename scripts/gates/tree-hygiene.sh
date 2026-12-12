@@ -124,6 +124,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # same reason: a pair that folds can arrive in a document in any directory, and
 # the lane that would judge it must start on that commit.
 #
+# `a_machine_whose_state_has_no_bound_is_refused` parses every committed
+# `sce-static` `*.scxml` and fails if a loop grows its internal queue without
+# end (docs/adr/0169, D2 item 4). It is here for the same reason: the handler
+# that raises what it takes can arrive in a document in any directory.
+#
 # `an_sce_attribute_nothing_reads_is_refused_not_ignored` parses every
 # committed `*.scxml` against the rule that an `sce:` attribute on a W3C
 # element must have a reader, and writes an invented one on each W3C element
@@ -290,6 +295,7 @@ hygiene_part cargo test -p sce-build --features cli,ffi \
     --test an_identifier_is_checked_against_the_grammar_w3c_gives_it \
     --test a_name_the_generated_code_spells_is_a_code_identifier \
     --test a_forge_document_never_declares_one_name_twice \
+    --test a_machine_whose_state_has_no_bound_is_refused \
     --test an_sce_attribute_nothing_reads_is_refused_not_ignored \
     --test an_scxml_attribute_outside_the_standard_is_refused \
     --test an_scxml_child_outside_its_content_model_is_refused \

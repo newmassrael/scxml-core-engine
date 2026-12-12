@@ -79,6 +79,13 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // written over today's fixture trees names the documents already known to
     // pass and by construction cannot start on the arrival.
     "a_forge_document_never_declares_one_name_twice",
+    // Parses every committed `sce-static` `*.scxml` and refuses one whose
+    // internal queue a loop grows without end: a handler that raises what it
+    // takes, or a chain of raised events back to itself with no condition.
+    // The document that holds such a loop next is one an author writes in any
+    // directory, so a filter over today's fixture trees names the documents
+    // already known to pass.
+    "a_machine_whose_state_has_no_bound_is_refused",
     // Parses every committed `*.scxml` and refuses one carrying an `sce:`
     // attribute nothing reads, then writes an invented one on each W3C
     // element name the documents use. The attribute that proves a reader
