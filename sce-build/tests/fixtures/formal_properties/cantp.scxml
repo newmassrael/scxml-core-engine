@@ -58,7 +58,7 @@
     <transition event="request.answered" type="internal">
       <assign location="pending" expr="0"/>
     </transition>
-    <state id="idle">
+    <state id="idle" sce:unhandled="nbs ncr">
       <transition event="cantp.frame"
                   cond="listening &amp;&amp; _event.data.can_id === config.rx_id &amp;&amp; TesterPresent(_event.data.frame)"
                   type="internal"/>
@@ -82,7 +82,7 @@
       <transition event="cantp.send" target="sending"/>
       <transition event="cantp.close" target="closed"/>
     </state>
-    <state id="receiving">
+    <state id="receiving" sce:unhandled="cantp.close cantp.send nbs">
       <onentry>
         <send event="ncr" id="ncr" delay="1s"/>
       </onentry>
@@ -111,7 +111,7 @@
         <assign location="since_fc" expr="0"/>
       </transition>
     </state>
-    <state id="sending">
+    <state id="sending" sce:unhandled="cantp.close cantp.send ncr">
       <onentry>
         <send event="nbs" id="nbs" delay="1s"/>
       </onentry>

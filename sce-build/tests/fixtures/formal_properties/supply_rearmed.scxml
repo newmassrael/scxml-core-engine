@@ -22,7 +22,7 @@
       <assign location="high" expr="true"/>
       <raise event="supply.judge"/>
     </transition>
-    <state id="ok">
+    <state id="ok" sce:unhandled="supply.timeout">
       <transition event="supply.judge" cond="!high" target="dipping"/>
     </state>
     <state id="dipping">

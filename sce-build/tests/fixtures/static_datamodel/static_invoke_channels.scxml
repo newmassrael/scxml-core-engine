@@ -103,7 +103,7 @@
       <assign location="retired" expr="retired + 8"/>
     </transition>
     <transition event="park" target="parked"/>
-    <state id="steady">
+    <state id="steady" sce:unhandled="channel.restored">
       <transition event="channel.lost" target="repairing">
         <assign location="mending" expr="_event.data.camera"/>
       </transition>
