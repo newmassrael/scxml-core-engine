@@ -5087,7 +5087,7 @@ fn read_explored_values(
                         attr: "(text)".into(),
                         value: text,
                         rule: format!(
-                            "a JSON value (RFC 8259), a byte string written {{\"hex\": \"...\"}}: \
+                            "a JSON value, a byte string written {{\"hex\": \"...\"}}: \
                              {why}"
                         ),
                     },
