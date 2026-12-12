@@ -43,6 +43,14 @@ part_codegen() {
     command -v wasm-pack >/dev/null 2>&1 \
         || sce_gate_fail "wasm-pack is not on PATH (cargo install wasm-pack). This gate was selected because the codegen WASM's inputs changed, so a skip would report green on the artifact the browser runs."
 
+    # The generator compiled for the target the browser runs it on, under the
+    # lints the native workspace is held to: a path compiled only on wasm32
+    # (a `cfg(target_arch)` the native build never sees) is linted nowhere
+    # else, and wasm-pack's own build reports no lint.
+    sce_gate_step "linting the codegen WASM (clippy, wasm32-unknown-unknown)"
+    cargo clippy -p sce-build-wasm --target wasm32-unknown-unknown -- -D warnings \
+        || sce_gate_fail "codegen WASM clippy — the generator the browser runs does not compile, or warns, on wasm32"
+
     sce_gate_step "building the codegen WASM (wasm-pack)"
     wasm-pack build sce-build-wasm \
         --target web \
