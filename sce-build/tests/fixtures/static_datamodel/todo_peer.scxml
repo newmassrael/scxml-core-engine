@@ -104,14 +104,15 @@
   <sce:import kind="event-schema" src="event_member.scxml" as="Member"/>
   <sce:import kind="algorithm" src="event_roster.scxml" as="EventRoster"/>
   <!-- The most a macrostep costs (docs/adr/0169, D2 item 5), a term of the limits the
-       lists are named by: at most 280 microsteps, the most the bound of the internal
-       queue admits (the operations of a change, `shared_parts`, each queued as an event
-       of its own, and the error.execution each can raise), each at most the agenda's
-       work, two runs of event_agenda and the read of every field of a schedule, a
-       square of `merge_values`, or a merge of an operation, a walk of `merge_entries`.
-       A number would hold the limits the document is written with and refuse a build
-       that gives a list more room. -->
-  <sce:budget ticks="280 * (137438953472 + 512 * merge_values=512 * merge_values=512 + 2048 * merge_values=512 + 128 * merge_entries=1024 + 1048576)"/>
+       lists are named by, made as the cost is: the microstep that starts it, at most
+       the agenda's work an external event runs, past 2^36 and a square of
+       `merge_values`, and each of the at most 270 after it, the most the bound of the
+       internal queue admits (the operations of a change, `shared_parts`, each queued
+       as an event of its own, and the error.execution each can raise), at most a
+       merge of an operation, a walk of `merge_entries` and of `merge_values` texts
+       of `merge_text`. A number would hold the limits the document is written with
+       and refuse a build that gives a list more room. -->
+  <sce:budget ticks="73014444032 + 256 * merge_values=512 * merge_values=512 + 4096 * merge_values=512 + 2 * merge_text=96 * merge_values=512 + merge_text=96 * merge_entries=1024 + 128 * merge_entries=1024 + 270 * (2 * merge_text=96 * merge_values=512 + 128 * merge_entries=1024 + 4 * merge_text=96 + 256 * merge_values=512 + 256)"/>
   <datamodel>
     <data id="node" sce:type="uint64" expr="0" sce:direction="out"/>
     <data id="clock" sce:type="record:Hlc" sce:direction="out">

@@ -9,9 +9,9 @@
 //!
 //! Each peer declares the budget its macrostep needs (`<sce:budget ticks>`),
 //! and its cost is within it at the limits it is written with and at the 65536
-//! values and entries of a team: `todo_peer` as a term of `merge_values` and
-//! `merge_entries`, which a number would not hold at a team's limits, and
-//! `sheet_peer`, whose lists name no limit, as a number.
+//! values and entries of a team: `todo_peer` as a term of `merge_values`,
+//! `merge_entries` and `merge_text`, which a number would not hold at a team's
+//! limits, and `sheet_peer`, whose lists name no limit, as a number.
 
 use std::path::{Path, PathBuf};
 
@@ -65,10 +65,12 @@ fn team() -> Limits {
 }
 
 /// A macrostep of a peer judged under some limits: what it costs at most, the
-/// term's value there and the budget the peer declares there.
+/// term's value there, the microsteps it is made of and the budget the peer
+/// declares there.
 struct Judged {
     term: String,
     value: u128,
+    parts: String,
     budget: u64,
 }
 
@@ -96,15 +98,17 @@ fn judged_under(name: &str, limits: &Limits) -> Judged {
         .as_ref()
         .map(|budget| budget.ticks)
         .unwrap_or_else(|| panic!("{name} declares the budget of a macrostep"));
+    let parts = cost.parts();
     assert!(
         value <= u128::from(budget),
-        "{name} at [{}]: a macrostep costs at most {term}, {value} ticks, past its budget \
-         {budget}",
+        "{name} at [{}]: a macrostep costs at most {term}, {value} ticks{parts}, past its \
+         budget {budget}",
         limits.canonical()
     );
     Judged {
         term: term.to_string(),
         value,
+        parts,
         budget,
     }
 }
@@ -118,10 +122,11 @@ fn a_peers_macrostep_grown_by_a_teams_limits_is_within_its_budget() {
     let teams = judged_under("todo_peer", &team());
     assert!(
         teams.value > u128::from(own.budget),
-        "todo_peer: {} is {} ticks at a team's limits, within {}, the budget at its own, \
+        "todo_peer: {} is {} ticks at a team's limits{}, within {}, the budget at its own, \
          so its budget need not move",
         teams.term,
         teams.value,
+        teams.parts,
         own.budget
     );
     assert!(teams.budget > own.budget, "todo_peer: the budget moves");
