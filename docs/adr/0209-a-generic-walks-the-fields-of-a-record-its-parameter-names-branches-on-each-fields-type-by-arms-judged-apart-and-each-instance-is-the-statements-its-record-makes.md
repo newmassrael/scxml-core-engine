@@ -384,7 +384,10 @@ Step 3, the declaration:
    of a text or a byte string only (`SCE_FORGE.md` §4.12). In the form of an arm whose pattern states the bound
    of a list, or of what an optional value holds, the item is a parameter of the pattern with that bound left out:
    the bound chooses the arm and names its variable (`_x.limits.$B`), and the item is read as a parameter reads
-   its argument.
+   its argument. Amended 2026-12-12, after ADR 0169 D2.4 made every parameter of a text, a byte string or a
+   collection state the most its argument holds (`algorithm/param-unbounded`): that rule holds the signature a
+   call is held to, judged where the generic itself is read, and a form does not judge it. The item is passed by
+   no call; it stands for a field whose bound the record's schema states, and each instance is judged at it.
 8. **A form is read under a mark of the parse, not of the document.** `type-param/parameter-unused` is judged of
    the whole generic, so a form's read does not judge it; the mark is the reader's state while it reads a form
    and no attribute of a document, since a mark a document may write is one an author may write (Considered and

@@ -6203,7 +6203,8 @@ pub struct AlgorithmParam {
     /// passed as it always was. Every parameter of a list, a map, a set, a
     /// text or a byte string states one (docs/adr/0169, D2.4), which the
     /// document's reader holds; `None` for a parameter of a type with no
-    /// length.
+    /// length, and for a walk's item in a form of a generic, which stands for
+    /// a field whose record states its bound (docs/adr/0209, D5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound: Option<crate::forge::value_type::Bound>,
 }
