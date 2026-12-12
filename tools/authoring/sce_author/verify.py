@@ -37,6 +37,7 @@ import pathlib
 import re
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -942,6 +943,44 @@ def _with_open_matters(report: str) -> str:
     return json.dumps(answer, indent=2, ensure_ascii=False) + "\n"
 
 
+# The `sce:kind` values the product reads as a statechart
+# (`ForgeKind::reads_as_statechart`); a document of any other kind is a forge
+# document. Held to the product's own reading of every kind its catalog lists by
+# tests/test_a_set_answer_says_what_a_member_leaves_open.py.
+KINDS_READ_AS_STATECHART = frozenset({"statechart", "test-component"})
+
+
+def holds_a_statechart(documents: list[pathlib.Path],
+                       cwd: pathlib.Path | None = None) -> bool:
+    """Whether the product reads one of `documents` as a statechart, which is
+    what `--lint` judges: over a set that holds none the product refuses the
+    flag as `cli/usage`, since it would judge nothing.
+
+    Read as the product's `classify_document` reads a document: a root with no
+    `sce:kind`, or with a kind the product reads as a statechart, is one, and
+    so is a text that is not XML, which the product hands to the statechart
+    parse to report. Every other kind is a forge document, an unknown one too.
+    A document that cannot be read counts as a statechart: the product refuses
+    reading it before any lint is asked. A relative path is read from `cwd`,
+    where the product is run.
+
+    ⚠ Not a filing. Each document still goes to the product as `--document`,
+    and the product decides which pipeline reads it; this answers only whether
+    the lints have a statechart to judge.
+    """
+    for document in documents:
+        path = pathlib.Path(document)
+        if cwd is not None and not path.is_absolute():
+            path = pathlib.Path(cwd) / path
+        try:
+            root = ET.parse(path).getroot()
+        except (OSError, ET.ParseError):
+            return True
+        if root.get(f"{SCE_NS}kind", "statechart") in KINDS_READ_AS_STATECHART:
+            return True
+    return False
+
+
 def validate_scxml_set(documents: list[pathlib.Path],
                        deploy: pathlib.Path | None = None,
                        codegen: pathlib.Path | None = None, *,
@@ -960,9 +999,16 @@ def validate_scxml_set(documents: list[pathlib.Path],
     copy of that rule. The manifest describes the set, so it carries no single
     `document_kind`.
 
-    The design-time lints run on every statechart of the set without being
-    asked (the product's library entry point refuses on the first finding),
-    and only the first is reported; there is no flag to add here.
+    `--lint` whenever the set holds a statechart, as `validate_scxml` asks it
+    of one document and for its reason: a caller of this tool is an author.
+    The product holds a set's statecharts to the design-time lints only under
+    the flag, as it holds one document, and reports every finding of the first
+    statechart that has any. ⚠ Until 2026-12-06 its set compile linted every
+    statechart whatever the flag said, and this function relied on that and
+    asked nothing; from then on an orphan state in a set came back `accepted`.
+    Over a set that holds no statechart the product refuses the flag
+    (`cli/usage`), since it would judge nothing, so a link and its codec are
+    checked without it (`holds_a_statechart`).
 
     `profile` is the owner's authoring profile, judged against every
     statechart of the set: each departure is a `profile/*` record, all of them
@@ -973,6 +1019,8 @@ def validate_scxml_set(documents: list[pathlib.Path],
     args = ["check"]
     for document in documents:
         args += ["--document", str(document)]
+    if holds_a_statechart(documents, cwd):
+        args.append("--lint")
     if deploy is not None:
         args += ["--deploy", str(deploy)]
     args += _profile_args(profile)
