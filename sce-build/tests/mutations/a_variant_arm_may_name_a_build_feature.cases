@@ -68,10 +68,16 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endif %}
             {{ arm.value_literal }} => {
 {% if gated_ns.gated %}
-                #[allow(unreachable_patterns)]''',
+                #[allow(unreachable_patterns)]
+{% endif %}
+                if !matches!(_out.body, {{ decode_variant_enum }}::{{ arm.variant_name }}(_)) {
+                    _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.stored_body }}::default());''',
      r'''            {{ arm.value_literal }} => {
 {% if gated_ns.gated %}
-                #[allow(unreachable_patterns)]''')
+                #[allow(unreachable_patterns)]
+{% endif %}
+                if !matches!(_out.body, {{ decode_variant_enum }}::{{ arm.variant_name }}(_)) {
+                    _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.stored_body }}::default());''')
 PY
 
 mutation_case "the owned variant enum drops the cfg of a gated arm" <<'PY'

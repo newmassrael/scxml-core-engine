@@ -12,13 +12,15 @@
 //! deep it nests.
 //!
 //! A frame is read into place without a whole default written first where the
-//! form allows it: a view is a value of a few words built once from what its
-//! reads return, so no arm of a view is made holding a default body; the eager
-//! form installs an arm, or makes an optional list present, only where its
-//! destination does not hold it already. A view a caller reads into a place it
-//! names is read where that place stands (docs/adr/0227): each body it holds is
-//! read in place where the place holds it, and as a value moved in once where
-//! it holds another arm or none.
+//! form allows it: a view that holds no body is a value of a few words built
+//! once from what its reads return; the eager form installs an arm, or makes an
+//! optional list present, only where its destination does not hold it already.
+//! A view a caller reads into a place it names is read where that place stands
+//! (docs/adr/0227): each body it holds is read in place by one call, an arm the
+//! place does not hold, or a gated body it holds none of, first made holding
+//! the body's default, as the eager form installs it. A view that holds a body
+//! is read by that read into place alone, and its value read is the read into
+//! a place made of its default (docs/adr/0227, amendment of 2026-12-13).
 //!
 //! What the decode does, frame by frame, is held by the round trips the
 //! conformance crate runs over the committed goldens.
@@ -138,10 +140,11 @@ fn a_decode_answers_its_frames_verdict_once() {
     }
 }
 
-/// No arm of a view is made holding a default body: each arm is its body's view
-/// as the read returns it. No optional list or body is made present with a
-/// whole default written over what the destination holds, and an eager arm is
-/// installed holding a default only where the destination holds another arm.
+/// No optional list or body is made present with a whole default written over
+/// what the destination holds, and an arm, of a view or of the eager form, is
+/// installed holding its body's default only where the destination holds
+/// another arm (docs/adr/0227, amendment of 2026-12-13). A view's value read
+/// makes no arm of a default body but the one the reader's verdict discards.
 #[test]
 fn a_frame_is_read_into_place_without_a_default_written_first() {
     for name in CODECS {
@@ -162,15 +165,17 @@ fn a_frame_is_read_into_place_without_a_default_written_first() {
                 if !installs_default {
                     continue;
                 }
-                assert!(
-                    !line.contains("ViewVariant::") || line.ends_with("ViewVariant::default()"),
-                    "{name}'s view makes an arm of a default body:\n{body}"
-                );
                 if line.starts_with("_out.body = ") {
                     let before = at.checked_sub(1).map(|b| lines[b]).unwrap_or_default();
                     assert!(
                         before.starts_with("if !matches!(_out.body, ") || before == "} else {",
                         "{name} installs an arm whatever the destination holds:\n{body}"
+                    );
+                } else {
+                    assert!(
+                        line.ends_with("ViewVariant::default()"),
+                        "{name}'s view makes an arm of a default body outside an \
+                         install:\n{body}"
                     );
                 }
             }
@@ -254,30 +259,26 @@ fn a_views_decode_into_a_place_reads_where_the_place_stands() {
 }
 
 /// Each arm of a view's variant, and its default arm, is read where `_out.body`
-/// stands (docs/adr/0227): in place where it holds that arm, and as a value
-/// moved in once where it holds another, never holding a default body
-/// (docs/adr/0128). The view is not built elsewhere and copied over.
+/// stands, by one call of its body's read into place (docs/adr/0227, amendment
+/// of 2026-12-13): where the place holds another arm, the arm is first made
+/// holding its body's default, as the eager form installs it, so no value read
+/// of the body is reached from the read into place. The view is not built
+/// elsewhere and copied over.
 #[test]
 fn a_views_arm_is_read_where_its_place_holds_it() {
     let code = rust_of("codec_zenoh_push");
     let body = view_read_into("codec_zenoh_push", &code, "CodecZenohPushViewVariant::");
     let lines: Vec<&str> = body.lines().map(str::trim).collect();
-    let tests = lines
-        .iter()
-        .filter(|line| {
-            line.starts_with("if let CodecZenohPushViewVariant::")
-                && line.ends_with("= &mut _out.body {")
-        })
-        .count();
-    assert_eq!(
-        tests, 2,
-        "codec_zenoh_push does not test its arm and its default arm where they stand:\n{body}"
-    );
     assert_eq!(
         body.matches("CodecZenohPushBodyView::read_into_with(cursor, _b")
             .count(),
         2,
-        "codec_zenoh_push does not read each arm's body in place:\n{body}"
+        "codec_zenoh_push does not read the body of its arm and of its default arm \
+         each by one call in place:\n{body}"
+    );
+    assert!(
+        !body.contains("CodecZenohPushBodyView::read_with("),
+        "codec_zenoh_push's read into place reaches its body's value read:\n{body}"
     );
     let installs: Vec<usize> = lines
         .iter()
@@ -288,23 +289,37 @@ fn a_views_arm_is_read_where_its_place_holds_it() {
     assert_eq!(
         installs.len(),
         2,
-        "codec_zenoh_push does not move a body read as a value into an arm it does not \
-         hold:\n{body}"
+        "codec_zenoh_push does not install the arm and the default arm its place does \
+         not hold:\n{body}"
     );
     for at in installs {
-        assert_eq!(
-            lines[at - 1],
-            "} else {",
+        assert!(
+            lines[at - 1].starts_with("if !matches!(_out.body, CodecZenohPushViewVariant::")
+                || lines[at - 1] == "} else {",
             "codec_zenoh_push installs an arm whatever its place holds:\n{body}"
         );
         assert!(
             lines[at..lines.len().min(at + 4)]
                 .iter()
-                .any(|line| line.contains("CodecZenohPushBodyView::read_with(cursor")),
-            "codec_zenoh_push installs an arm of no body it read:\n{body}"
+                .any(|line| line.contains("CodecZenohPushBodyView::default()")),
+            "codec_zenoh_push installs an arm of another body than its default:\n{body}"
         );
     }
-    for copied in ["let body = match", "*_out = ", "::default()"] {
+    // The tag of the default arm is written where the place holds that arm, and
+    // its body is then read where the place holds it.
+    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "if let CodecZenohPushViewVariant::Default { tag: _t, .. } = &mut _out.body { \
+         *_t = CodecZenohPushUnknownTag(other); } else {",
+        "if let CodecZenohPushViewVariant::Default { body: _b, .. } = &mut _out.body { \
+         CodecZenohPushBodyView::read_into_with(cursor, _b, _hook); }",
+    ] {
+        assert!(
+            flat.contains(said),
+            "codec_zenoh_push does not read its default arm where it stands (`{said}`):\n{body}"
+        );
+    }
+    for copied in ["let body = match", "*_out = "] {
         assert!(
             !body.contains(copied),
             "codec_zenoh_push's read into place builds its view elsewhere (`{copied}`):\n{body}"
@@ -312,10 +327,11 @@ fn a_views_arm_is_read_where_its_place_holds_it() {
     }
 }
 
-/// An embedded body is read where it stands in the view's place
-/// (docs/adr/0227): an ungated one in place, through a length or not, and a
-/// gated one in place where the place holds a body, read as a value and made
-/// present once where it holds none.
+/// An embedded body is read where it stands in the view's place, by one call
+/// of its read into place (docs/adr/0227, amendment of 2026-12-13): an
+/// ungated one in place, through a length or not, and a gated one in place
+/// where the place holds a body and made present holding the body's default
+/// where it holds none.
 #[test]
 fn a_views_embedded_body_is_read_where_its_place_holds_it() {
     let code = rust_of("codec_nested_parent");
@@ -323,10 +339,8 @@ fn a_views_embedded_body_is_read_where_its_place_holds_it() {
     let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
     for read in [
         "CodecNestedBodyView::read_into_with(cursor, &mut _out.required_body, _hook);",
-        "if let Some(_b) = _out.optional_body.as_option_mut() { \
-         CodecNestedBodyView::read_into_with(cursor, _b, _hook); \
-         } else { \
-         _out.optional_body.set(CodecNestedBodyView::read_with(cursor, _hook)); }",
+        "CodecNestedBodyView::read_into_with(cursor, \
+         _out.optional_body.get_or_insert_with(CodecNestedBodyView::default), _hook);",
         "_out.optional_body = Default::default();",
     ] {
         assert!(
@@ -335,7 +349,12 @@ fn a_views_embedded_body_is_read_where_its_place_holds_it() {
              (`{read}`):\n{body}"
         );
     }
-    for stored in ["_out.required_body = ", "let required_body"] {
+    for stored in [
+        "_out.required_body = ",
+        "let required_body",
+        "_out.optional_body.set(",
+        "as_option_mut()",
+    ] {
         assert!(
             !body.contains(stored),
             "codec_nested_parent stores an embedded body it read elsewhere (`{stored}`):\n{body}"
@@ -349,6 +368,156 @@ fn a_views_embedded_body_is_read_where_its_place_holds_it() {
              CodecZenohDeclExtKeyexprInnerView::read_into_with(_inner, &mut _out.inner, _hook));"
         ),
         "the view does not read its bounded body where it stands:\n{code}"
+    );
+}
+
+/// The inherent methods of the view of the codec whose type is `ty`: every
+/// `impl` block of `{ty}View` that implements no trait, joined.
+fn view_impls(code: &str, ty: &str) -> String {
+    let view = format!("{ty}View");
+    let mut blocks = Vec::new();
+    for (at, _) in code.match_indices("\nimpl") {
+        let rest = &code[at + 1..];
+        let head = rest.lines().next().unwrap_or_default();
+        let names_view = head
+            .split_whitespace()
+            .any(|word| word == view || word.starts_with(&format!("{view}<")));
+        if !names_view || head.contains(" for ") {
+            continue;
+        }
+        let end = rest.find("\n}\n").unwrap_or(rest.len());
+        blocks.push(&rest[..end]);
+    }
+    assert!(
+        !blocks.is_empty(),
+        "the code declares no impl of {view}:\n{code}"
+    );
+    blocks.join("\n")
+}
+
+/// Whether `body` reads the frame, and is no call of another of the view's
+/// reads.
+fn reads_the_frame(body: &str) -> bool {
+    ![
+        "Self::read(cursor",
+        "Self::read_with(cursor",
+        "Self::read_into(cursor",
+        "Self::read_into_with(cursor",
+    ]
+    .iter()
+    .any(|forward| body.contains(forward))
+}
+
+/// The statements of `body` after its signature.
+fn statements_of(body: &str) -> Vec<&str> {
+    body.lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Codecs whose view holds a body it reads where it stands, each with the
+/// codec's type: a variant with a default arm, a variant whose arms are codecs
+/// that are their own views, and two embedded bodies beside a list.
+const HOLDS_A_BODY: [(&str, &str); 3] = [
+    ("codec_zenoh_push", "CodecZenohPush"),
+    ("codec_zenoh_ext_entry", "CodecZenohExtEntry"),
+    ("codec_nested_parent", "CodecNestedParent"),
+];
+
+/// A view is read by one body (docs/adr/0227, amendment of 2026-12-13). A view
+/// that holds a body it reads where it stands is read by its read into place,
+/// and its value read is that read into a place made of the view's default; a
+/// view that holds none, a value of a few words, is read by its value read,
+/// and its read into place stores that value whole. A second body would be
+/// linked beside the first in every image that reads the view both ways, which
+/// a read into place that reaches a body's value read on an arm change does.
+#[test]
+fn a_view_is_read_by_one_body() {
+    for (name, ty) in HOLDS_A_BODY {
+        let code = rust_of(name);
+        let view = view_impls(&code, ty);
+        let reads: Vec<(&str, &str)> = ["read", "read_with", "read_into", "read_into_with"]
+            .into_iter()
+            .flat_map(|fun| bodies(&view, fun).into_iter().map(move |body| (fun, body)))
+            .collect();
+        let read_bodies: Vec<&(&str, &str)> = reads
+            .iter()
+            .filter(|(_, body)| reads_the_frame(body))
+            .collect();
+        assert_eq!(
+            read_bodies.len(),
+            1,
+            "{name}'s view is read by other than one body: {:?}",
+            read_bodies.iter().map(|(fun, _)| *fun).collect::<Vec<_>>()
+        );
+        let (one, _) = read_bodies[0];
+        assert!(
+            *one == "read_into" || *one == "read_into_with",
+            "{name}'s view holds a body and its one body is its `{one}`, not its read into \
+             place"
+        );
+        // The value read is the read into place of the view's default.
+        let value = if *one == "read_into_with" {
+            "read_with"
+        } else {
+            "read"
+        };
+        let (_, value_body) = reads
+            .iter()
+            .find(|(fun, body)| *fun == value && !body.contains("&mut ())"))
+            .unwrap_or_else(|| panic!("{name}'s view has no `{value}`:\n{view}"));
+        let said = statements_of(value_body);
+        assert_eq!(
+            said.len(),
+            3,
+            "{name}'s `{value}` is more than its read into a default:\n{value_body}"
+        );
+        assert_eq!(said[0], "let mut _out = Self::default();", "{value_body}");
+        assert!(
+            said[1].starts_with(&format!("Self::{one}(cursor, &mut _out")),
+            "{name}'s `{value}` does not read into its default by `{one}`:\n{value_body}"
+        );
+        assert_eq!(said[2], "_out", "{value_body}");
+    }
+
+    // A view that holds no body, its chain a list of a few words: its value
+    // read is its one body, and its read into place stores that value whole,
+    // held in place.
+    let code = rust_of("codec_tlv_chain_basic");
+    let view = view_impls(&code, "CodecTlvChainBasic");
+    let with = bodies(&view, "read_with");
+    let read_bodies: Vec<&&str> = with.iter().filter(|body| reads_the_frame(body)).collect();
+    assert_eq!(
+        read_bodies.len(),
+        1,
+        "codec_tlv_chain_basic's view value read is not its one body:\n{view}"
+    );
+    for fun in ["read", "read_into"] {
+        assert!(
+            bodies(&view, fun).iter().all(|body| !reads_the_frame(body)),
+            "codec_tlv_chain_basic's view reads its frame in `{fun}` too:\n{view}"
+        );
+    }
+    let stores = bodies(&view, "read_into_with");
+    assert_eq!(
+        stores
+            .iter()
+            .map(|body| statements_of(body))
+            .collect::<Vec<_>>(),
+        [["*_out = Self::read_with(cursor, _hook);"]],
+        "codec_tlv_chain_basic's view read into place is not its value read stored \
+         whole:\n{view}"
+    );
+    let at = view
+        .find("    pub fn read_into_with")
+        .expect("the view reads into its place");
+    assert_eq!(
+        view[..at].lines().last().map(str::trim),
+        Some("#[inline(always)]"),
+        "codec_tlv_chain_basic's view read into place, a store of its value read, is \
+         not held in place:\n{view}"
     );
 }
 
@@ -440,12 +609,13 @@ fn a_contradiction_of_the_gates_is_recorded_in_the_reader() {
             );
         }
     }
-    // A view of a variant reads its arm as a value, so where the tag is outside
-    // the arms it records the refusal and is the arm the verdict discards. The
-    // view's body is its `read_with`, which `read` hands no hook (docs/adr/0136),
-    // or its `read` where no read of the view reaches a chain (docs/adr/0195).
+    // A view of a variant is read by its read into place, so where the tag is
+    // outside the arms it records the refusal and `_out` is not to be read
+    // (docs/adr/0227, amendment of 2026-12-13). The view's body is its
+    // `read_into_with`, or its `read_into` where no read of the view reaches a
+    // chain (docs/adr/0195).
     let code = rust_of("codec_variant_peek_basic");
-    let recorded = ["read", "read_into", "read_with"]
+    let recorded = ["read", "read_into", "read_with", "read_into_with"]
         .into_iter()
         .flat_map(|fun| bodies(&code, fun))
         .filter(|body| body.contains("cursor.fail(CodecError::UndeclaredEnumValue)"))
@@ -544,18 +714,19 @@ fn a_scan_counts_the_entries_it_read_whole() {
 }
 
 /// A body a length bounds is read from those bytes, through the frame's
-/// reader, by the read every other site of it makes: a view's body with the
-/// view's chain hook (docs/adr/0130), the eager body into its destination. The
-/// read is a closure over the reader of those bytes that adds what the site
-/// hands the body, never one that only passes the reader on, which Clippy
-/// refuses (`redundant_closure`).
+/// reader, by the read every other site of it makes: a view's body where it
+/// stands, with the view's chain hook (docs/adr/0130; docs/adr/0227, amendment
+/// of 2026-12-13), the eager body into its destination. The read is a closure
+/// over the reader of those bytes that adds what the site hands the body, never
+/// one that only passes the reader on, which Clippy refuses
+/// (`redundant_closure`).
 #[test]
 fn a_body_a_length_bounds_is_read_with_what_its_site_hands_it() {
     let code = rust_of("codec_zenoh_decl_ext_keyexpr");
     assert!(
         code.contains(
             "cursor.within(total_length, |_inner| \
-             CodecZenohDeclExtKeyexprInnerView::read_with(_inner, _hook));"
+             CodecZenohDeclExtKeyexprInnerView::read_into_with(_inner, &mut _out.inner, _hook));"
         ),
         "the view does not read its bounded body with its hook:\n{code}"
     );

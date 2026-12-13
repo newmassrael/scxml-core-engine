@@ -233,21 +233,22 @@ fn eager_body_read<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
         .unwrap_or_else(|| panic!("{name} has an eager body read:\n{code}"))
 }
 
-/// The line before the view's body read of `code`, and its body.
+/// The line before the view's one body read of `code`, and its body: its
+/// read into the place its caller names where the view holds a body it reads
+/// where it stands, and its value read where it holds none (docs/adr/0227,
+/// amendment of 2026-12-13). A view is read by one body, so a second is
+/// refused.
 fn view_body_read<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
-    reads(code)
+    let found: Vec<(&str, &str)> = reads(code)
         .into_iter()
-        .find(|(_, body)| reads_the_body(body) && is_view_read(body) && !is_view_read_into(body))
-        .unwrap_or_else(|| panic!("{name} has a view body read:\n{code}"))
-}
-
-/// The line before the view's body read into the place its caller names of
-/// `code` (docs/adr/0227), and its body.
-fn view_body_read_into<'c>(name: &str, code: &'c str) -> (&'c str, &'c str) {
-    reads(code)
-        .into_iter()
-        .find(|(_, body)| reads_the_body(body) && is_view_read_into(body))
-        .unwrap_or_else(|| panic!("{name} has a view body read into place:\n{code}"))
+        .filter(|(_, body)| reads_the_body(body) && is_view_read(body))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{name}'s view is read by other than one body:\n{code}"
+    );
+    found[0]
 }
 
 /// Each form held in place the code declares (docs/adr/0140).
@@ -466,18 +467,18 @@ fn the_eager_read_and_the_views_are_judged_by_their_own_sites() {
         !before.starts_with("#[inline"),
         "codec_zenoh_ext_entry's eager read of one site carries `{before}`:\n{body}"
     );
+    // The view holds a body, an arm of its variant, so its one body is its read
+    // into the place its caller names, placed by the sites of the view's read
+    // (docs/adr/0227, amendment of 2026-12-13).
     let (before, body) = view_body_read("codec_zenoh_ext_entry", &code);
     assert_eq!(
         before, "#[inline(never)]",
         "codec_zenoh_ext_entry's view, scanned and walked, is not out of line:\n{body}"
     );
-    // The view's read into the place its caller names is placed by the sites
-    // of the view's read (docs/adr/0227).
-    let (before, body) = view_body_read_into("codec_zenoh_ext_entry", &code);
-    assert_eq!(
-        before, "#[inline(never)]",
-        "codec_zenoh_ext_entry's view read into place is not placed as its view read \
-         is:\n{body}"
+    assert!(
+        is_view_read_into(body),
+        "codec_zenoh_ext_entry's view holds a body and is not read by its read into \
+         place:\n{body}"
     );
 }
 
@@ -575,17 +576,12 @@ fn a_hot_body_is_held_in_place_and_its_entry_points_keep_the_rule_of_its_cold_si
         held_calls(body).is_empty(),
         "codec_zenoh_ext_entry's view entry point calls a form held in place:\n{body}"
     );
-    // The read into the place its caller names is an entry point: placed as the
-    // view's read is, and calling no form held in place (docs/adr/0227).
-    let (before, body) = view_body_read_into("codec_zenoh_ext_entry", &code);
-    assert_eq!(
-        before, "#[inline(never)]",
-        "codec_zenoh_ext_entry's view read into place is not placed as its entry point \
-         is:\n{body}"
-    );
+    // That entry point is the read into the place its caller names, the one
+    // body of a view that holds a body (docs/adr/0227, amendment of
+    // 2026-12-13).
     assert!(
-        held_calls(body).is_empty(),
-        "codec_zenoh_ext_entry's view read into place calls a form held in place:\n{body}"
+        is_view_read_into(body),
+        "codec_zenoh_ext_entry's view entry point is not its read into place:\n{body}"
     );
 
     // The arm codec is read from four sites of the cold frame and four of the

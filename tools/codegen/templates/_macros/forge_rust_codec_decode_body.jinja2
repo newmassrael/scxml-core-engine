@@ -28,8 +28,10 @@
     (`read_into`, `read_into_with`, docs/adr/0227): its fields are stored
     into `_out` where the value form builds a struct literal of them, and each
     body the view holds, an arm of its variant and an embedded body, is read
-    where it stands in `_out`. It is an entry point, so `site_suffix` is
-    empty wherever it is set. -#}
+    where it stands in `_out` by one call of its read into place. It is the
+    one body of a view that holds a body (docs/adr/0227, amendment of
+    2026-12-13), and an entry point, so `site_suffix` is empty wherever it is
+    set. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -260,12 +262,14 @@
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}{% endfor %}
 {% if view_decode and view_in_place %}
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match {{ variant.tag_match_expr }} {
 {% for arm in variant.arms %}
 {% if arm.rust_cfg %}
@@ -273,12 +277,16 @@
 {% endif %}
             {{ arm.value_literal }} => {
 {% if gated_ns.gated %}
+                #[allow(unreachable_patterns)]
+{% endif %}
+                if !matches!(_out.body, {{ decode_variant_enum }}::{{ arm.variant_name }}(_)) {
+                    _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::default());
+                }
+{% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
                 if let {{ decode_variant_enum }}::{{ arm.variant_name }}(_b) = &mut _out.body {
                     {{ arm.view_body_type }}::read_into_with(cursor, _b{{ arm.body_decode_args_after_cursor }}, _hook);
-                } else {
-                    _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with(cursor{{ arm.body_decode_args_after_cursor }}, _hook));
                 }
             }
 {% if arm.rust_cfg_off %}
@@ -291,14 +299,19 @@
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
-                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag: _t, body: _b {{ variant.dclose }} = &mut _out.body {
+                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag: _t, .. {{ variant.dclose }} = &mut _out.body {
                     *_t = {{ variant.unknown_tag.type_name }}(other);
-                    {{ variant.default_arm.view_body_type }}::read_into_with(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
                 } else {
                     _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                         tag: {{ variant.unknown_tag.type_name }}(other),
-                        body: {{ variant.default_arm.view_body_type }}::read_with(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
+                        body: {{ variant.default_arm.view_body_type }}::default(),
                     {{ variant.dclose }};
+                }
+{% if gated_ns.gated %}
+                #[allow(irrefutable_let_patterns)]
+{% endif %}
+                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _b, .. {{ variant.dclose }} = &mut _out.body {
+                    {{ variant.default_arm.view_body_type }}::read_into_with(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
                 }
             }
 {% else %}

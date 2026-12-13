@@ -1133,6 +1133,20 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
 }
 {% endif %}
 
+{#- docs/adr/0227, amendment of 2026-12-13: a view is read by one body. A
+    view that holds a body it reads where it stands, an arm of its variant or an
+    embedded body, is read by its read into place, and its value read is that
+    read into a place made of the view's default; any other view, a value of a
+    few words, is read by its value read, and its read into place stores that
+    value whole. A view read by its table or by the one body of its shape stores
+    the value it builds (docs/adr/0180, D4; docs/adr/0225, D4). #}
+{% set view_holds_ns = namespace(holds=(has_variant and not has_no_fields)) %}
+{% for field in wire_fields %}
+{% if field.view_embed_in_place_stmt is defined %}
+{% set view_holds_ns.holds = true %}
+{% endif %}
+{% endfor %}
+{% set view_read_in_place = view_holds_ns.holds and not view_table_route and not (view_shape is defined) %}
 #[allow(dead_code)]
 impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -1158,10 +1172,17 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
     }
 
+{% if view_read_in_place %}
     /// [`Self::decode`] into a destination the caller owns, read where it
     /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
     /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
     /// frame and is not to be read.
+{% else %}
+    /// [`Self::decode`] into a destination the caller owns: the view its one
+    /// read builds, stored there ([`Self::read_into`], docs/adr/0227). On
+    /// `Err`, `_out` holds what the reads made of the frame and is not to be
+    /// read.
+{% endif %}
 {% if frame_read_cold %}
     #[cold]
     #[inline(never)]
@@ -1170,15 +1191,30 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out{{ decode_forward_args_with_comma }}))
     }
 
+{% if view_read_in_place %}
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
+{% else %}
     /// Read the frame through `cursor`, the frame's reader, as a view built
     /// once from what its reads return (docs/adr/0128): a view is a value of a
     /// few words, so no field of it is written first with a default and then
     /// with what the frame says, and no arm's body is installed before it is
     /// read. Every read is total, each refusal is recorded in the reader and the
     /// first of them is the frame's verdict.
+{% endif %}
 {% if view_body_hooked %}
     pub fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
         Self::read_with(cursor{{ decode_forward_args_with_comma }}, &mut ())
+    }
+{% elif view_read_in_place %}
+    pub fn read(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) -> Self {
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out{{ decode_forward_args_with_comma }});
+        _out
     }
 {% else %}
 {# docs/adr/0195: no read of this printed view reaches a chain, so no hook is
@@ -1253,6 +1289,22 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
         Self::read(cursor{{ decode_forward_args_with_comma }})
     }
+{% elif not form and view_read_in_place %}
+    /// [`Self::read`], each entry of every chain the frame holds, this view's
+    /// and those of every body it reads, shown to `_hook` right after the entry
+    /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
+    /// The view's default is read into by [`Self::read_into_with`], the one
+    /// body of a view that holds a body (docs/adr/0227, amendment of
+    /// 2026-12-13), so no second copy of the body is printed here.
+{% if hot_body %}
+    /// A body on the build's hot path reads the same body by
+    /// [`Self::read_with{{ held_suffix }}`], held in place (docs/adr/0140).
+{% endif %}
+    pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+        let mut _out = Self::default();
+        Self::read_into_with(cursor, &mut _out{{ decode_forward_args_with_comma }}, _hook);
+        _out
+    }
 {% else %}
 {% if form %}
     /// [`Self::read_with`] held in place where it is called: the same body,
@@ -1297,12 +1349,14 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endfor %}
 {# docs/adr/0227: the view read into the place its caller names. Safe Rust
    promises no value a function returns is built where its caller puts it, so
-   a view read as a value and stored, and an arm made of a body read as a
-   value, are each a copy the optimiser may or may not remove. The read into
-   place is handed the place and writes each field there once, and reads each
-   body the view holds where it stands. It is an entry point: what it holds it
-   reads by entry points (docs/adr/0140), and it is placed by the sites of the
-   view's read (docs/adr/0137). #}
+   a view read as a value and stored is a copy the optimiser may or may not
+   remove. A view that holds a body is handed the place: its read into place
+   writes each field there once and reads each body the view holds where it
+   stands, each by one call, and is the view's one body (amendment of
+   2026-12-13). It is an entry point: what it holds it reads by entry points
+   (docs/adr/0140), and it is placed by the sites of the view's read
+   (docs/adr/0137). A view that holds no body is a value of a few words, read
+   by its value read and stored whole. #}
 {% if view_body_hooked %}
     /// [`Self::read_into_with`] with `()` for the hook, which is shown
     /// nothing.
@@ -1310,46 +1364,60 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
         Self::read_into_with(cursor, _out{{ decode_forward_args_with_comma }}, &mut ());
     }
 
+{% if view_read_in_place %}
     /// [`Self::read_with`] into `_out`, the place the caller names
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
-{% if view_table_route %}
-    ///
-    /// The view is read by its table, which builds it as a value
-    /// (docs/adr/0180, D4); the value is stored whole.
-    #[inline(always)]
-{% elif view_shape is defined %}
-    ///
-    /// The view is read by the one body of the views of its set read alike
-    /// with it (docs/adr/0225, D4), which builds it as a value; the value is
-    /// stored whole.
-    #[inline(always)]
-{% elif view_read_attr %}
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
+{% if view_read_attr %}
     {{ view_read_attr }}
 {% endif %}
-    pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
-{% if view_table_route or view_shape is defined %}
-        *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, _hook);
 {% else %}
+    /// [`Self::read_with`] into `_out`, the place the caller names
+    /// (docs/adr/0227): the view its one read builds, stored whole. On a
+    /// refusal `_out` holds what the reads made of the frame and is not to
+    /// be read.
+    ///
+{% if view_table_route %}
+    /// The view is read by its table, which builds it as a value
+    /// (docs/adr/0180, D4).
+{% elif view_shape is defined %}
+    /// The view is read by the one body of the views of its set read alike
+    /// with it (docs/adr/0225, D4), which builds it as a value.
+{% else %}
+    /// The view holds no body: it is a value of a few words, and its value read
+    /// is its one body (docs/adr/0128; docs/adr/0227, amendment of
+    /// 2026-12-13).
+{% endif %}
+    #[inline(always)]
+{% endif %}
+    pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
+{% if view_read_in_place %}
 {% with view_decode = true, view_in_place = true, site_suffix = "" %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
+{% else %}
+        *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, _hook);
 {% endif %}
     }
 {% else %}
+{% if view_read_in_place %}
     /// [`Self::read`] into `_out`, the place the caller names
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -1363,6 +1431,17 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
     }
+{% else %}
+    /// [`Self::read`] into `_out`, the place the caller names
+    /// (docs/adr/0227): the view holds no body, so it is a value of a few
+    /// words, and its value read is its one body, stored whole here
+    /// (docs/adr/0128; docs/adr/0227, amendment of 2026-12-13). On a refusal
+    /// `_out` holds what the reads made of the frame and is not to be read.
+    #[inline(always)]
+    pub fn read_into(cursor: &mut SceReader<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
+        *_out = Self::read(cursor{{ decode_forward_args_with_comma }});
+    }
+{% endif %}
 
     /// [`Self::read_into`], under the name every view reads into its place
     /// with a chain hook: no read of this view reaches a chain, so `_hook` is

@@ -24947,8 +24947,9 @@ enum EmbedDecodeInto {
     View,
     /// Where it stands in the view a caller names the place of (`_out`, the
     /// view's read into place, docs/adr/0227): in place where the place holds
-    /// a body already, and otherwise read as a value and moved in once. A view
-    /// stores nothing and cannot run out.
+    /// a body already, and otherwise made present holding the body's default
+    /// and read in place, one call either way (docs/adr/0227, amendment of
+    /// 2026-12-13). A view stores nothing and cannot run out.
     ViewInPlace,
 }
 
@@ -25030,8 +25031,10 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             // (docs/adr/0140). A view read into the place its caller names
             // reads the body where it stands there (docs/adr/0227): in place
             // where the place holds a body already, as a destination read into
-            // frame after frame does, and as a value moved in once where it
-            // holds none, so no default is written first; that read is an entry
+            // frame after frame does, and made present holding the body's
+            // default where it holds none, so the body is read by one call of
+            // its read into place and no value read of it is reached from here
+            // (docs/adr/0227, amendment of 2026-12-13); that read is an entry
             // point, which reads by entry points.
             let in_place = matches!(into, EmbedDecodeInto::ViewInPlace);
             let form = if in_place { "" } else { site.suffix() };
@@ -25053,15 +25056,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             let into_field = |from: &str, gated: bool| {
                 match (in_place, stores, gated) {
                     (true, _, false) => format!("{};", read_in_place(from, &held)),
-                    (true, _, true) => format!(
-                        "if let Some(_b) = {place}.as_option_mut() {{\n                \
-                             {};\n            \
-                         }} else {{\n                \
-                             {place}.set({});\n            \
-                         }}",
-                        read_in_place(from, "_b"),
-                        read(from, "")
-                    ),
+                    (true, _, true) => format!("{};", read_in_place(from, &inserted)),
                     (false, true, false) => format!("{};", read(from, &held)),
                     (false, true, true) => format!("{};", read(from, &inserted)),
                     (false, false, false) => format!("{place} = {};", read(from, "")),

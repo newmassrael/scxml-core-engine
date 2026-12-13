@@ -122,28 +122,40 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
         "codec_present_if_length_from",
     ] {
         let code = rust_of(name);
-        // A view no read of which reaches a chain reads its body in `read`,
-        // with `()` as its hook (docs/adr/0195), and hands that on alike.
-        let unhooked = bodies(&code, "read")
+        // A view no read of which reaches a chain reads its body in `read`, or
+        // in `read_into` where it holds a body it reads where it stands, with
+        // `()` as its hook (docs/adr/0195; docs/adr/0227, amendment of
+        // 2026-12-13), and hands that on alike.
+        let unhooked = ["read", "read_into"]
             .into_iter()
+            .flat_map(|fun| bodies(&code, fun))
             .filter(|b| b.contains("let _hook = &mut ();"));
-        for body in bodies(&code, "read_with").into_iter().chain(unhooked) {
+        let hooked = ["read_with", "read_into_with"]
+            .into_iter()
+            .flat_map(|fun| bodies(&code, fun));
+        for body in hooked.chain(unhooked) {
             for (at, read) in body.match_indices("View::read") {
+                let rest = &body[at + read.len()..];
                 assert!(
-                    body[at + read.len()..].starts_with("_with"),
+                    rest.starts_with("_with") || rest.starts_with("_into_with"),
                     "{name} reads a body without its hook:\n{body}"
                 );
             }
         }
     }
+    // The envelope holds the OAM as an arm, and the keyexpr extension a body a
+    // length bounds: each is read where it stands, with the hook.
     let envelope = rust_of("codec_zenoh_network_envelope");
     assert!(
-        envelope.contains("CodecZenohOamView::read_with(cursor, _hook)"),
+        envelope.contains("CodecZenohOamView::read_into_with(cursor, _b, _hook)"),
         "the envelope's arm reads its body without the hook"
     );
     let bounded = rust_of("codec_zenoh_decl_ext_keyexpr");
     assert!(
-        bounded.contains("|_inner| CodecZenohDeclExtKeyexprInnerView::read_with(_inner, _hook)"),
+        bounded.contains(
+            "|_inner| CodecZenohDeclExtKeyexprInnerView::read_into_with(_inner, &mut _out.inner, \
+             _hook)"
+        ),
         "the body a length bounds is read without the hook:\n{bounded}"
     );
 }
@@ -395,14 +407,18 @@ fn a_codecs_hook_trait_asks_for_each_chain_its_read_reaches() {
 /// whatever the hook (docs/adr/0195): the entry of a chain, read with the
 /// consumer's hook by the chain's scan and with `()` by every walk of the list,
 /// is one body. A view whose read reaches a chain, its own or one a body it
-/// holds reaches, reads its body in `read_with`, and its `read` is that read
-/// with `()`.
+/// holds reaches, reads its body with its hook, and its `read` is that read
+/// with `()`. A view that holds a body reads it in its read into place, its
+/// one body (docs/adr/0227, amendment of 2026-12-13).
 #[test]
 fn a_view_whose_read_reaches_no_chain_reads_one_body_whatever_its_hook() {
-    // The entry of the OAM's chain: a variant whose arms hold no chain.
+    // The entry of the OAM's chain: a variant whose arms hold no chain. It holds
+    // a body, an arm, so its one body is its read into place (docs/adr/0227,
+    // amendment of 2026-12-13), with `()` for its hook.
     let entry = rust_with("codec_zenoh_ext_entry", ColdCodecs::Printed);
-    let unhooked: Vec<&str> = bodies(&entry, "read")
+    let unhooked: Vec<&str> = ["read", "read_into"]
         .into_iter()
+        .flat_map(|fun| bodies(&entry, fun))
         .filter(|b| b.contains("let _hook = &mut ();"))
         .collect();
     assert_eq!(
@@ -411,7 +427,7 @@ fn a_view_whose_read_reaches_no_chain_reads_one_body_whatever_its_hook() {
         "the entry's view does not read its body in one read with `()`:\n{entry}"
     );
     assert!(
-        unhooked[0].contains("View::read_with(cursor") && unhooked[0].contains(", _hook)"),
+        unhooked[0].contains("View::read_into_with(cursor, _b") && unhooked[0].contains(", _hook)"),
         "the entry's read does not read its arms with the `()` it holds:\n{}",
         unhooked[0]
     );
@@ -430,13 +446,14 @@ fn a_view_whose_read_reaches_no_chain_reads_one_body_whatever_its_hook() {
     }
 
     // The OAM reads a chain of its own, and the envelope one through the OAM,
-    // its arm: each reads its body in `read_with`, and its `read` hands that
-    // read `()`.
+    // its arm: each reads its body with a hook, in `read_into_with` since each
+    // holds a body, an arm (docs/adr/0227, amendment of 2026-12-13), and its
+    // `read` hands its read with a hook `()`.
     for (name, reads) in [
         ("codec_zenoh_oam", "walk_chain_with::<"),
         (
             "codec_zenoh_network_envelope",
-            "CodecZenohOamView::read_with(cursor, _hook)",
+            "CodecZenohOamView::read_into_with(cursor, _b, _hook)",
         ),
     ] {
         let code = rust_with(name, ColdCodecs::Printed);
@@ -448,10 +465,11 @@ fn a_view_whose_read_reaches_no_chain_reads_one_body_whatever_its_hook() {
              hook `()`:\n{code}"
         );
         assert!(
-            bodies(&code, "read_with")
+            bodies(&code, "read_into_with")
                 .iter()
-                .any(|b| b.contains("_hook: &mut H) -> Self {") && b.contains(reads)),
-            "{name} does not read its body in its read with a hook (`{reads}`):\n{code}"
+                .any(|b| b.contains("_hook: &mut H) {") && b.contains(reads)),
+            "{name} does not read its body in its read into place with a hook \
+             (`{reads}`):\n{code}"
         );
     }
 }
