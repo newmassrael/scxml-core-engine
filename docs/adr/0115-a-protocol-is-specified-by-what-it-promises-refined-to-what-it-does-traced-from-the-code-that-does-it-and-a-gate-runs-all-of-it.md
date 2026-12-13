@@ -1034,11 +1034,14 @@ Lamport 1994), and no host makes it.
     violated may be broken only on a behaviour the form by mark rules out. No machine of the fixture is so. Fairness
     stated of the machine's own action, without the prophecy, which a prophecy leaves as it was (Lamport and Merz 2022,
     "Prophecy Made Simple"), is the form owed there.
-  - Held to the form by mark: `formal::verdicts::tests::the_first_of_each_kind_is_owed_as_each_send_is` judges each
-    machine of the properties fixture that makes a send with a delay, under each exploration the gate judges it by, at
-    a capacity of 3 delayed sends, under both forms, and requires the same report of every check; the gate
-    formal-models runs it. `time_goes_on_is_written_alike_at_every_capacity` holds the text the same at a capacity
-    of 2 and of 32.
+  - Held to the form by mark: a test of `formal::verdicts::tests` for each pair of a properties document of the fixture
+    whose machine makes a send with a delay and an exploration the gate judges it by (`owed_by_kind_as_by_mark_<pair>`)
+    judges it under both forms and requires the same report of every check; the gate formal-models runs each by name.
+    Each pair is judged with as many slots for its delayed sends as the machine holds pending at once there (1 to 3,
+    each declared with its reason beside the pair): at that peak the marks of the form by mark are every mark a send can
+    take, and each slot more adds two conjuncts, each of which doubles the normal form TLC checks. The 23 pairs judged
+    at 3 slots in one test, on one worker, did not end in four hours (2026-12-14).
+    `time_goes_on_is_written_alike_at_every_capacity` holds the text the same at a capacity of 2 and of 32.
   - The timed module's `DueFair` and `SendsComeDue` are still written by mark. The same rule holds there over
     `DueNowEnabled` and `DueEnabled`, with a send whose ticks have run out a kind of its own, since a tick passes
     none; it is owed with the generated modules it moves.
