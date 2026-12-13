@@ -236,10 +236,12 @@ fn every_kind_of_step_is_opened_and_each_step_opened_is_closed() {
             "the printed walk's loop takes its events through the hooks above: `{hook}`"
         );
     }
+    // The engine exits a state through the one hook of the machine, a
+    // microstep's exit and the interpreter's alike (docs/adr/0224).
     assert_eq!(
         lines_with(tables, "sce_trace_exited("),
-        2,
-        "a state is told exited where a microstep exits it and where the interpreter's exit does"
+        1,
+        "a state is told exited where every exit exits it"
     );
     assert_eq!(
         lines_with(tables, "sce_trace_entered("),

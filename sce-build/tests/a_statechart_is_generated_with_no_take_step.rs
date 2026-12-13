@@ -9,8 +9,10 @@
 //!   `take_transition`, the two items only the runtime's `test-component`
 //!   feature declares, so it compiles in a crate that does not ask for the
 //!   feature, whose microstep makes no call for the step;
-//! - on C11 the machine carries its own microstep, which has neither
-//!   `take_transitions` nor a `take_transition` to call;
+//! - on C11 the engine's microstep takes each transition through the
+//!   machine's `take_transition` hook, which only a test component's
+//!   operations name and a statechart's leave empty (docs/adr/0224), so its
+//!   machine has no `take_transition` to call;
 //! - on C++ its policy has no `takeTransition`, so the engine's
 //!   `SCE::Core::HasTakeTransitionTrait` is false and the take compiles to
 //!   nothing.
@@ -45,7 +47,7 @@ const LANGUAGES: [(Language, &[&str]); 3] = [
         Language::Rust,
         &["TAKES_TRANSITIONS", "fn take_transition("],
     ),
-    (Language::C11, &["take_transitions(", "take_transition("]),
+    (Language::C11, &["take_transition("]),
     (Language::Cpp, &["takeTransition("]),
 ];
 

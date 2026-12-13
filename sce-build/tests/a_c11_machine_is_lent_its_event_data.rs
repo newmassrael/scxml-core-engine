@@ -74,11 +74,13 @@ fn every_guard_reads_the_data_of_the_event_being_processed_through_one_value() {
          processed:\n{code}"
     );
     // The payload the machine holds is read as that data where each event is
-    // taken, off either queue.
+    // taken, off either queue: in the hooks the engine's main event loop takes
+    // an event through, a refused delivery settling the take (docs/adr/0224).
     at(
         &code,
-        "        sm->event_data = statechart_cross_state_guard_event_data_of(&sm->pending_payload);\n        \
-         if (_door == STATECHART_CROSS_STATE_GUARD_DOOR_REFUSED) {\n            continue;",
+        "    sm->event_data = statechart_cross_state_guard_event_data_of(&sm->pending_payload);\n    \
+         if (_door == STATECHART_CROSS_STATE_GUARD_DOOR_REFUSED) {\n        \
+         return SCE_LOOP_TAKE_SETTLED;",
     );
     at(
         &code,
@@ -197,9 +199,11 @@ fn an_event_handed_on_carries_a_view_of_its_payload_and_its_holder_the_struct() 
         &code,
         "    statechart_minimal_payload_keep(&dst->payload, &src->payload);\n",
     );
+    // Each queue's event is taken in a hook of the engine's main event loop
+    // (docs/adr/0224), one per queue.
     assert_eq!(
         code.matches(
-            "        statechart_minimal_payload_keep(&sm->pending_payload, &evt.payload);\n"
+            "\n    statechart_minimal_payload_keep(&sm->pending_payload, &evt.payload);\n"
         )
         .count(),
         2,

@@ -92,10 +92,45 @@ fn switch_of(header: &str) -> String {
         .to_string()
 }
 
-/// The lines of `text` that name the hook, each with whether it lies inside the
-/// branch the preprocessor keeps when `switch` is on, and only then.
-fn hook_lines(text: &str, switch: &str) -> Vec<(String, bool)> {
-    let wanted = format!("#if {switch}");
+/// The switches the header defines to `switch` unless the build defined them:
+/// a form printed beside the tables' machine (docs/adr/0168) observes under a
+/// switch of its own whose default is the machine's, so a build that asks for
+/// nothing observes neither form, and one may observe either alone.
+fn defaulting_to(header: &str, switch: &str) -> Vec<String> {
+    header
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("#define "))
+        .filter_map(|definition| definition.split_once(' '))
+        .filter(|(name, value)| name.ends_with("_TRANSITION_OBSERVER") && value.trim() == switch)
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// Whether `line` only renames the hook: a `#define` of one name as another
+/// (`#define observed_machine_observe_transition observed_observe_transition`,
+/// the name the facade of the machine's forms gives it, docs/adr/0168). It is
+/// expanded only where the build writes the facade's name, so it declares and
+/// calls nothing, and a build that never asks never meets it.
+fn renames(line: &str) -> bool {
+    line.strip_prefix("#define ")
+        .and_then(|definition| definition.split_once(' '))
+        .is_some_and(|(name, value)| {
+            let value = value.trim();
+            !name.contains('(')
+                && !value.is_empty()
+                && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// The lines of `text` that name the hook, each with whether it lies inside a
+/// branch the preprocessor keeps when one of `switches` is on, and only then.
+/// A line that only renames it ([`renames`]) is none.
+fn hook_lines(text: &str, switches: &[String]) -> Vec<(String, bool)> {
+    let wanted: Vec<String> = switches
+        .iter()
+        .map(|switch| format!("#if {switch}"))
+        .collect();
     // One entry per open conditional: whether its live branch is the one `switch`
     // turns on. An `#else` or `#elif` of it opens a branch that is not.
     let mut open: Vec<bool> = Vec::new();
@@ -103,14 +138,14 @@ fn hook_lines(text: &str, switch: &str) -> Vec<(String, bool)> {
     for raw in text.lines() {
         let line = raw.trim();
         if line.starts_with("#if") {
-            open.push(line == wanted);
+            open.push(wanted.iter().any(|kept| line == kept));
         } else if line.starts_with("#else") || line.starts_with("#elif") {
             if let Some(top) = open.last_mut() {
                 *top = false;
             }
         } else if line.starts_with("#endif") {
             open.pop();
-        } else if line.contains(HOOK) {
+        } else if line.contains(HOOK) && !renames(line) {
             found.push((line.to_string(), open.contains(&true)));
         }
     }
@@ -131,8 +166,17 @@ fn every_line_naming_the_hook_is_kept_only_when_the_build_asks() {
         "a build that sets nothing for the machine takes the build's switch"
     );
 
-    let declared = hook_lines(&header, &switch);
-    let called = hook_lines(&source, &switch);
+    // The printed form's switch is the machine's unless the build set it.
+    let printed = defaulting_to(&header, &switch);
+    for form in &printed {
+        assert!(
+            header.contains(&format!("#ifndef {form}\n#define {form} {switch}\n#endif")),
+            "`{form}` is the machine's switch where the build did not set it"
+        );
+    }
+    let switches: Vec<String> = std::iter::once(switch.clone()).chain(printed).collect();
+    let declared = hook_lines(&header, &switches);
+    let called = hook_lines(&source, &switches);
     assert!(
         !declared.is_empty() && !called.is_empty(),
         "the header declares the hook and the microstep calls it: {declared:?} {called:?}"
@@ -140,8 +184,8 @@ fn every_line_naming_the_hook_is_kept_only_when_the_build_asks() {
     for (line, kept_only_when_on) in declared.iter().chain(&called) {
         assert!(
             *kept_only_when_on,
-            "`{line}` names the hook outside `#if {switch}`, so a build that did not ask for \
-             the observer would carry it"
+            "`{line}` names the hook outside `#if` of {switches:?}, so a build that did not \
+             ask for the observer would carry it"
         );
     }
 }
