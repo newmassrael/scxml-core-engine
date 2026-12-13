@@ -457,8 +457,10 @@ fn rust_prints_an_entry_of_every_type_of_the_language() {
             "record:Customer",
             false,
             &[
-                "pub v: order_customer::OrderCustomerPayload,",
-                "fn decode_record_order_customer(c: &mut SceCursor<'_>) -> Result<order_customer::OrderCustomerPayload, CodecError> {",
+                // The record holds a text, so its payload type is generic over
+                // the storage its collections are held in, the codec's own.
+                "pub v: order_customer::OrderCustomerPayload::<::sce_forge_runtime::portable::Inline>,",
+                "fn decode_record_order_customer(c: &mut SceCursor<'_>) -> Result<order_customer::OrderCustomerPayload::<::sce_forge_runtime::portable::Inline>, CodecError> {",
                 "encode_record_order_customer(w, v)?;",
             ],
         ),
@@ -488,7 +490,8 @@ fn rust_prints_an_entry_of_every_type_of_the_language() {
         (
             "optional<union:Payment>",
             true,
-            &["pub v: Option<order_payment::OrderPayment>,"],
+            // The union's cases hold a text, so it is generic over storage too.
+            &["pub v: Option<order_payment::OrderPayment::<::sce_forge_runtime::portable::Inline>>,"],
         ),
     ];
     for &(ty, may_fail, expected) in cases {
