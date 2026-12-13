@@ -24,6 +24,14 @@
 //! case split is stated, never assumed: `QED BY .. DEF Next` is an obligation,
 //! so actions that are not `Next` prove nothing.
 //!
+//! A proof opens the definitions it names and no other, as TLAPS keeps hidden
+//! every definition a proof does not name: an obligation holds what its step
+//! asks for, and a definition no hint names never moves it past z3's budget.
+//! An entry that declares `"opens": "reached"` (a flat module's, whose steps
+//! no hint names) has each proof open besides what those definitions reach,
+//! and cite by its lemmas each one it leaves closed ([`Opens`],
+//! docs/adr/0179, "Amended 2026-12-14").
+//!
 //! - `<T>Constants`, for a theorem that rests on a Houdini record, extends
 //!   the model and assumes the constants of the configuration the record is
 //!   of, as one named fact every proof cites: the theorem is stated at them;
@@ -32,9 +40,10 @@
 //!   for a theorem that rests on a Houdini record it defines the type
 //!   invariant as the conjunction of its parts the record holds, each a cell
 //!   (docs/adr/0221, D2), and the invariant as it and the record's other
-//!   candidates, the parts; and it states, as lemmas, each definition the
-//!   proofs leave closed and cite in place of opening it ([`Definitions`]):
-//!   a stage of an operator, a table, and a definition too long written out;
+//!   candidates, the parts; and, for an entry that opens what its proofs
+//!   reach, it states, as lemmas, each definition the proofs leave closed and
+//!   cite in place of opening it ([`Definitions`]): a stage of an operator, a
+//!   table, and a definition too long written out;
 //! - `<T>Step<A>` holds the theorem `Step<A>` that the action `A` keeps the
 //!   invariant;
 //! - `<T>RefStep<A>`, for a refinement, the theorem `RefStep<A>` that a step
@@ -59,7 +68,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use super::theorems::{groups, Action, CellHints, Hint, Library, Param, Part, Theorem};
+use super::theorems::{groups, Action, CellHints, Hint, Library, Opens, Param, Part, Theorem};
 use super::tla_lex::{self, Body, Lexeme, Token};
 use super::tla_print::{bullets, unchanged, Junction};
 
@@ -96,12 +105,13 @@ impl Skeleton {
 /// (docs/adr/0179, "Amended 2026-12-07").
 pub const WRITTEN_OUT: usize = 1000;
 
-/// What a proof of a model opens and what it leaves closed (docs/adr/0179,
-/// "Amended 2026-12-07"): the definitions of the model's module and of the
+/// What a proof of a model opens and what it leaves closed, where its entry
+/// declares that it opens what it reaches (docs/adr/0179, "Amended 2026-12-07"
+/// and "Amended 2026-12-14"): the definitions of the model's module and of the
 /// modules it extends, each with the definitions it reads, and the lemmas of
-/// each definition a proof leaves closed. A proof opens every definition the
-/// definitions it opens reach, but those it leaves closed, which are of three
-/// kinds:
+/// each definition a proof leaves closed. Such a proof opens every definition
+/// the definitions it opens reach, but those it leaves closed, which are of
+/// three kinds:
 ///
 /// - a stage of an operator, a definition `<O>_<s>` of the model's module
 ///   that its definition `<O>` reads, as the flat writer lifts a stage of the
@@ -1698,9 +1708,14 @@ impl<'a> Printer<'a> {
         Skeleton { modules }
     }
 
-    /// What a proof that opens `defs` opens besides and the lemmas it cites
-    /// ([`Definitions::opened`]), each lemma kept for the base to state.
+    /// What a proof that opens `defs` opens besides and the lemmas it cites,
+    /// each lemma kept for the base to state: nothing, where the theorem opens
+    /// what its proofs name ([`Opens::Named`]), else what `defs` reach
+    /// ([`Definitions::opened`]).
     fn opening(&self, defs: &[&str]) -> (Vec<&'a str>, Vec<&'a str>) {
+        if self.theorem.opens == Opens::Named {
+            return (Vec::new(), Vec::new());
+        }
         let (lemmas, opened) = self.definitions.opened(defs);
         self.cited
             .borrow_mut()
@@ -2840,14 +2855,15 @@ mod tests {
 
     /// docs/adr/0179, "Amended 2026-12-07": the base states the definition of
     /// each stage of an operator of the model as a lemma proved by that
-    /// definition alone, and a proof opens every definition of the model and
-    /// of what it extends that the definitions it opens reach, each stage by
-    /// its lemma and never by its definition. Turns red if a stage's lemma is
-    /// lost or states another definition, a cell leaves closed a definition
-    /// its action or `Init` reaches (where tlapm finds the goal false), opens
-    /// a stage by its definition, cites a lemma of a stage it does not reach
-    /// or opens a definition it does not reach, or a definition another one
-    /// does not read is taken for a stage.
+    /// definition alone, and a proof of an entry that opens what it reaches
+    /// opens every definition of the model and of what it extends that the
+    /// definitions it opens reach, each stage by its lemma and never by its
+    /// definition. Turns red if a stage's lemma is lost or states another
+    /// definition, a cell leaves closed a definition its action or `Init`
+    /// reaches (where tlapm finds the goal false), opens a stage by its
+    /// definition, cites a lemma of a stage it does not reach or opens a
+    /// definition it does not reach, a definition another one does not read is
+    /// taken for a stage, or the entry's `"opens": "reached"` is not read.
     #[test]
     fn a_proof_opens_what_it_reaches_and_each_stage_by_its_lemma() {
         let theorem: Theorem = serde_json::from_value(json!({
@@ -2859,7 +2875,8 @@ mod tests {
             "assumptions": {"module": "FlatAssumptions", "facts": ["Assumptions"]},
             "implies": ["Exclusion"],
             "without": "Positive",
-            "obligations": 0
+            "obligations": 0,
+            "opens": "reached"
         }))
         .expect("a theorem");
         let definitions = Definitions::read(&[FLAT, LIB]);
@@ -2918,7 +2935,7 @@ mod tests {
         ====\n";
 
     /// The theorem of a model with the actions `actions` and the one part
-    /// `Positive`.
+    /// `Positive`, whose proofs open what they reach.
     fn theorem_of(module: &str, actions: &[&str]) -> Theorem {
         let actions: Vec<serde_json::Value> =
             actions.iter().map(|name| json!({ "name": name })).collect();
@@ -2931,7 +2948,8 @@ mod tests {
             "assumptions": {"module": "TableAssumptions", "facts": ["Assumptions"]},
             "implies": [],
             "without": "Positive",
-            "obligations": 0
+            "obligations": 0,
+            "opens": "reached"
         }))
         .expect("a theorem")
     }
@@ -3053,6 +3071,134 @@ mod tests {
         assert!(
             !base.contains("GrownDef") && !base.contains("LeafDef"),
             "{base}"
+        );
+    }
+
+    const SEAT: &str = "---- MODULE Seat ----\n\
+        EXTENDS Naturals\n\
+        CONSTANTS N\n\
+        VARIABLES holder, side\n\
+        Aggs == 1..N\n\
+        Nobody == 0\n\
+        Sides == {\"none\", \"held\"}\n\
+        Init == holder = Nobody /\\ side = [a \\in Aggs |-> \"none\"]\n\
+        Take(a) == holder = Nobody /\\ holder' = a /\\ side' = [side EXCEPT ![a] = \"held\"]\n\
+        Next == \\E a \\in Aggs : Take(a)\n\
+        TypeOK == holder \\in 0..N /\\ side \\in [Aggs -> Sides]\n\
+        HeldIsHolder == \\A a \\in Aggs : side[a] = \"held\" => holder = a\n\
+        OneHolder == \\A a, b \\in Aggs : side[a] = \"held\" /\\ side[b] = \"held\" => a = b\n\
+        ====\n";
+
+    const SEAT_OPENING: &str = "(* Generated by sce-codegen formal theorems from the theorem SeatProof of the\n   model Seat (docs/adr/0179, D2). Generated again, never edited:\n   a cell that needs more is given a lemma and a hint in the manifest. *)\n";
+
+    /// A theorem of `Seat` whose entry names, as a person writes them, the
+    /// definitions of its initial predicate, its stuttering step, its action
+    /// and its property; `opens` is the entry's `opens`, where it has one.
+    fn seat(opens: Option<&str>) -> Theorem {
+        let mut declared = json!({
+            "module": "SeatProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "SeatInductive", "parts": ["HeldIsHolder"]},
+            "type_invariant": "TypeOK",
+            "actions": [{"name": "Take", "params": [{"name": "a", "set": "Aggs"}]}],
+            "assumptions": {"module": "SeatAssumptions", "facts": ["Assumptions"]},
+            "implies": ["OneHolder"],
+            "hints": {
+                "init": {"defs": ["Aggs", "Nobody", "Sides"]},
+                "stuttering": {"defs": ["Aggs", "Nobody", "Sides"]},
+                "actions": {"Take": {"defs": ["Aggs", "Nobody", "Sides", "HeldIsHolder"]}},
+                "implies": {"OneHolder": {"defs": ["Aggs"]}}
+            },
+            "without": "HeldIsHolder",
+            "obligations": 0
+        });
+        if let Some(opens) = opens {
+            declared["opens"] = json!(opens);
+        }
+        serde_json::from_value(declared).expect("a theorem")
+    }
+
+    /// docs/adr/0179, "Amended 2026-12-14": a proof opens what its step names
+    /// (the action or `Init`, the part, the type invariant and the entry's
+    /// hints) and nothing more, though the model's definitions are read, a
+    /// table among them; the hints of `Init` and of the stuttering step are
+    /// used by their proofs and reach no other. Turns red if a cell, `Init`'s,
+    /// the stuttering step's or a property's proof opens a definition the
+    /// entry does not name or cites a lemma of one, or the base states a lemma
+    /// no proof of the entry asks for: each moves the obligation's context
+    /// past what the entry declares, and with it past z3's budget.
+    #[test]
+    fn a_proof_opens_what_its_entry_names_and_nothing_it_reaches() {
+        let definitions = Definitions::read(&[SEAT]);
+        let variables = ["holder".to_string(), "side".to_string()];
+        let skeleton = print("Seat", &seat(None), &variables, &definitions);
+        let step = format!(
+            "---- MODULE SeatProofStepTake ----\n{SEAT_OPENING}EXTENDS SeatProofBase\n\n\
+             THEOREM StepTake == ASSUME SeatInductive, NEW a \\in Aggs, Take(a) PROVE SeatInductive'\n\
+             <1> USE Assumptions DEF TypeOK, SeatInductive, Aggs, Nobody, Sides, HeldIsHolder\n\
+             <1>1. TypeOK'\n  BY DEF Take, TypeOK\n\
+             <1>2. HeldIsHolder'\n  BY DEF Take, HeldIsHolder, TypeOK\n\
+             <1>3. QED\n  BY <1>1, <1>2 DEF SeatInductive\n\
+             ====\n"
+        );
+        assert_eq!(skeleton.text("SeatProofStepTake"), Some(step.as_str()));
+        let top = format!(
+            "---- MODULE SeatProof ----\n{SEAT_OPENING}EXTENDS SeatProofStepTake\n\n\
+             THEOREM InitInv == Init => SeatInductive\n\
+             <1> SUFFICES ASSUME Init PROVE SeatInductive\n  OBVIOUS\n\
+             <1> USE Assumptions DEF TypeOK, Aggs, Nobody, Sides\n\
+             <1>1. TypeOK\n  BY DEF Init, TypeOK\n\
+             <1>2. HeldIsHolder\n  BY DEF Init, HeldIsHolder, TypeOK\n\
+             <1>3. QED\n  BY <1>1, <1>2 DEF SeatInductive\n\n\
+             THEOREM StepInv == SeatInductive /\\ [Next]_vars => SeatInductive'\n\
+             <1> SUFFICES ASSUME SeatInductive, [Next]_vars PROVE SeatInductive'\n  OBVIOUS\n\
+             <1>1. ASSUME NEW a \\in Aggs, Take(a) PROVE SeatInductive'\n  BY <1>1, StepTake\n\
+             <1>2. CASE UNCHANGED <<holder, side>>\n  \
+             BY <1>2, Assumptions DEF SeatInductive, TypeOK, HeldIsHolder, Aggs, Nobody, Sides\n\
+             <1>3. QED\n  BY <1>1, <1>2 DEF Next, vars\n\n\
+             THEOREM InvImpliesOneHolder == SeatInductive => OneHolder\n  \
+             BY Assumptions DEF SeatInductive, TypeOK, HeldIsHolder, OneHolder, Aggs\n\n\
+             THEOREM SpecInv == Spec => []SeatInductive\n  BY InitInv, StepInv, PTL DEF Spec\n\n\
+             THEOREM SpecOneHolder == Spec => []OneHolder\n  BY SpecInv, InvImpliesOneHolder, PTL\n\
+             ====\n"
+        );
+        assert_eq!(skeleton.text("SeatProof"), Some(top.as_str()));
+        let base = format!(
+            "---- MODULE SeatProofBase ----\n{SEAT_OPENING}EXTENDS Seat, SeatAssumptions, TLAPS\n====\n"
+        );
+        assert_eq!(skeleton.text("SeatProofBase"), Some(base.as_str()));
+    }
+    /// docs/adr/0179, "Amended 2026-12-14": the entry of
+    /// `a_proof_opens_what_its_entry_names_and_nothing_it_reaches` that
+    /// declares `"opens": "reached"` has a cell open besides what its named
+    /// definitions reach and cite the table it reaches by its lemmas, which
+    /// the base states; its proofs of `Init` and of the stuttering step keep
+    /// the hints they are given. Turns red if the declaration is not read, so
+    /// a flat module's cells, which no hint names, lose what they reach.
+    #[test]
+    fn an_entry_that_opens_what_it_reaches_cites_the_tables_it_reaches() {
+        let definitions = Definitions::read(&[SEAT]);
+        let variables = ["holder".to_string(), "side".to_string()];
+        let theorem = seat(Some("reached"));
+        assert_eq!(theorem.opens, Opens::Reached);
+        assert_eq!(seat(None).opens, Opens::Named);
+        let skeleton = print("Seat", &theorem, &variables, &definitions);
+        let step = skeleton
+            .text("SeatProofStepTake")
+            .expect("the step of Take");
+        let typed = step
+            .split("<1>1. TypeOK'\n  ")
+            .nth(1)
+            .and_then(|rest| rest.lines().next())
+            .expect("the cell of the type invariant");
+        assert!(typed.starts_with("BY SidesShape"), "{step}");
+        assert!(typed.contains(" DEF Take, TypeOK, Aggs"), "{step}");
+        let base = skeleton.text("SeatProofBase").expect("the base");
+        assert!(base.contains("LEMMA SidesShape =="), "{base}");
+        let top = skeleton.text("SeatProof").expect("the top module");
+        assert!(
+            top.contains("<1> USE Assumptions DEF TypeOK, Aggs, Nobody, Sides\n"),
+            "{top}"
         );
     }
 }

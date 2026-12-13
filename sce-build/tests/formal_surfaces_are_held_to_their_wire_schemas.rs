@@ -225,6 +225,25 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
         v["models"][0]["theorems"][0]["hints"]["stuttering"] =
             serde_json::json!({"facts": ["L1, L2"]});
     });
+    // docs/adr/0179, "Amended 2026-12-14": what each proof opens.
+    for opens in ["named", "reached"] {
+        let mut declared = whole.clone();
+        declared["models"][0]["theorems"] = theorem.clone();
+        declared["models"][0]["theorems"][0]["opens"] = serde_json::json!(opens);
+        let found = errors(&schema, &declared);
+        assert!(
+            found.is_empty(),
+            "the schema refuses a theorem that opens {opens}:\n{}",
+            found.join("\n")
+        );
+    }
+    refused(
+        "a theorem that opens what is neither named nor reached",
+        &|v| {
+            v["models"][0]["theorems"] = theorem.clone();
+            v["models"][0]["theorems"][0]["opens"] = serde_json::json!("everything");
+        },
+    );
     // docs/adr/0221: parts over a set, a type invariant by its parts and a
     // budget of z3's work.
     let mut by_parts = theorem.clone();

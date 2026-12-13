@@ -815,6 +815,13 @@
             }
           },
           "description": "The bound of z3's work the skeleton USEs in every module it writes, a part of each module's text and so of its discharge key; with none, the judge's default (docs/adr/0217, D2; docs/adr/0221, D3)."
+        },
+        "opens": {
+          "enum": [
+            "named",
+            "reached"
+          ],
+          "description": "What each proof of the skeleton opens: named (the default), the definitions its step names and no other (the action or Init, the part, the type invariant and the hints' definitions), as TLAPS keeps every other hidden; reached, those and every definition of the model's module and the modules it extends that they reach, each stage, table or definition too long written out cited by the lemmas the base states of it, for a flat module, whose steps no hint names (docs/adr/0179, Amended 2026-12-14)."
         }
       }
     }

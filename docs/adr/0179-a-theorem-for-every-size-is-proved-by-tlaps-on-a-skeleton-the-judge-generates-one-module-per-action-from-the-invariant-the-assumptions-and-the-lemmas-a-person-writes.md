@@ -805,6 +805,57 @@ written again (the semantics' digest moved, a stage of each chain is an operator
 no count: the next run of `formal theorems --only DoorFlatProof` on this judge is the sixth, and its lines name each
 back end of each cell not proved.
 
+## Amended 2026-12-14: a proof opens what its entry names
+
+**What a repository that pins SCE showed.** Its theorems, each of a model a person writes with hints that name what
+each step needs, were proved at SCE `dfb7d9fd1b` with the counts its manifest records. At `cee5b00236` two obligations
+went past z3's bound (an `rlimit` of 30,000,000): the cell `<1>1` of one action's step, and one theorem's
+`InvImplies<P>`. Five theorems proved more obligations than recorded, from about twice to three times as many (121 to
+395 the smallest), and three proved the counts they record.
+
+**What moved them.** The amendments of 2026-12-07 ("a stage of a chain is an operator of its own", item 3 as amended by
+its first run, and "a proof opens small definitions and cites a table by its lemmas") were made for `DoorFlatProof`, a
+flat module's theorem whose entry names no hint, and were written for every theorem. Since `f492f637135` every proof
+of every skeleton opens, besides what it names, every definition of the model and the modules it extends that those
+reach; since `46dbc32b35b` it cites, in place of each table, stage or long definition it reaches, that one's lemmas,
+which the base states. A cell is given the action, the part, the type invariant and the part's hints, and the action's
+hints are a `USE .. DEF` of the step module, so a table an entry's hints name for the action was reached again from
+the type invariant in each cell, its shape and rows cited there beside its definition, and each definition the cell
+reached and no hint named was opened. Each obligation carried definitions no step asked for, past z3's bound where it
+was near it, and the base's lemmas were obligations of their own. The folds of the semantics took no part: the judge
+reads what a proof opens from the model's module and the modules it extends that it holds, and a model that extends
+none of the semantics' modules reaches no `Iteration`.
+
+**The decision: TLAPS's rule.** A definition is hidden from a proof until the proof names it after `DEF`, and a
+hierarchical proof gives each step the facts and the definitions it needs (Lamport, "How to Write a 21st-Century
+Proof"; the TLAPS tutorial): what an obligation holds is the proof's author's to say, here the entry's.
+
+1. **A proof opens what its step names, and no other definition.** Each cell opens the action or `Init`, its part,
+   the type invariant and the definitions the entry's hints name for it; the proofs of the stuttering step, of each
+   `InvImplies<P>` and of a refinement open what they open by default and what their hints name; the base states no
+   lemma. That is the skeleton as it was printed before 2026-12-07, so a theorem proved then proves the same
+   obligations, and the count it records holds.
+2. **An entry may declare `"opens": "reached"`.** Its proofs then open what their named definitions reach, and leave
+   closed and cite by their lemmas the definitions of the three kinds above, as the amendments of 2026-12-07 say: for a
+   model a person does not write, a flat module, whose definitions the generator names and whose steps no hint names.
+   `DoorFlatProof` declares it. `EventJournalProof`, whose hints a person wrote and which records no count, declares
+   none, and its next run is judged on what its hints name.
+3. **The models manifest gains `opens`**, `named` (the default) or `reached`, on a theorem: a key added to its
+   `pre-release` surface without a `v` bump (`schemas/sce-formal-models.v1.schema.json`), and another word is refused
+   as the manifest is read.
+4. **What a repository records.** Nothing: an entry that declares no `opens` is printed the skeleton it was printed
+   at `dfb7d9fd1b`, and proves the obligations it recorded there.
+
+**What is tested.** `sce-build/src/formal/tlaps_skeleton.rs`: a model with a table whose entry names, for `Init`, the
+stuttering step, its action and its property, the table among the definitions of each, is printed each proof with what
+it names and nothing it reaches, and a base of no lemma
+(`a_proof_opens_what_its_entry_names_and_nothing_it_reaches`), and the same entry declaring `reached` cites the
+table's shape from the cell that reaches it and has the base state it
+(`an_entry_that_opens_what_it_reaches_cites_the_tables_it_reaches`); the tests of 2026-12-07 declare `reached`.
+`sce-build/src/formal/theorems.rs`: an entry that declares either word, or none, is read so, and another word is
+refused (`a_theorem_opens_what_it_names_unless_its_entry_declares_reached`); and the schema takes both words and
+refuses a third (`the_models_schema_rejects_what_the_judge_refuses`).
+
 ## Sources
 
 Lamport, *The Temporal Logic of Actions*, TOPLAS 16(3), 1994; Lamport, *Specifying Systems*, 2002; Abadi and Lamport,

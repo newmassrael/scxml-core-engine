@@ -2180,6 +2180,7 @@
             "OneChildOfScxml"
           ],
           "without": "InactiveBeforeAndAfter",
+          "opens": "reached",
           "obligations": 0
         }
       ]

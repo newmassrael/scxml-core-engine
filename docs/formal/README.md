@@ -960,14 +960,20 @@ first, and the Houdini fixture's `CounterProof` the small one.
 A flat module writes each stage of a chain its operators build (the machine after one state is exited or entered, or
 one row's content has run) as an operator of its own, which the operator's `LET` applies to the stage before it once:
 tlapm writes out every `LET` of every definition before a back end runs, and a stage the `LET` held itself would be
-written out as often as it is read (ADR 0179, "What tlapm does with a chain of stages"). The skeleton's base states the
-definition of each such stage as a lemma proved by that definition alone. A proof opens only small definitions (ADR
-0179, "a proof opens small definitions and cites a table by its lemmas"): of what its action or `Init` reaches in the
-model's module and the modules it extends, it leaves closed each stage, each table written out in the module (a set, a
-tuple, a record, a set of records, a function or an operator by `CASE` on a key) and each definition written out in more
-than 1,000 words, and cites each by the lemmas the base states of it: a stage and a long definition by its definition,
-a table by its shape and by each row whose key the proof reads. `--emit-skeleton <dir>` and tlapm run in `<dir>` on one
-module (`DoorFlatProofStepStart.tla`) judge one step alone.
+written out as often as it is read (ADR 0179, "What tlapm does with a chain of stages").
+
+A proof of the skeleton opens what its step names and no other definition: the action or `Init`, the part, the type
+invariant and the definitions the entry's hints name for it, as TLAPS keeps hidden every definition a proof does not
+name (ADR 0179, "Amended 2026-12-14: a proof opens what its entry names"). What an obligation holds is the entry's to
+say, so a definition no hint names never moves an obligation past z3's budget. An entry that declares
+`"opens": "reached"`, as `DoorFlatProof` does for a flat module whose steps no hint names, has each proof open besides
+what those definitions reach in the model's module and the modules it extends, but only small definitions (ADR 0179, "a
+proof opens small definitions and cites a table by its lemmas"): it leaves closed each stage, each table written out in
+the module (a set, a tuple, a record, a set of records, a function or an operator by `CASE` on a key) and each
+definition written out in more than 1,000 words, and cites each by the lemmas the skeleton's base states of it, each
+proved by that definition alone: a stage and a long definition by its definition, a table by its shape and by each row
+whose key the proof reads. `--emit-skeleton <dir>` and tlapm run in `<dir>` on one module
+(`DoorFlatProofStepStart.tla`) judge one step alone.
 
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.

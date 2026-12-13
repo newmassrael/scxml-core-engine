@@ -67,6 +67,7 @@ const THEOREM_KEYS: &[&str] = &[
     "without",
     "obligations",
     "budget",
+    "opens",
 ];
 
 /// One theorem of a model: its invariant holds of every behaviour of its
@@ -105,6 +106,11 @@ pub struct Theorem {
     /// judge's default where none is declared (docs/adr/0217, D2).
     #[serde(default)]
     pub budget: Option<Budget>,
+    /// What each proof of the skeleton opens: what it names, unless the entry
+    /// declares that it opens what that reaches (docs/adr/0179, "Amended
+    /// 2026-12-14").
+    #[serde(default)]
+    pub opens: Opens,
     /// The constants of the configuration a theorem that rests on a Houdini
     /// record is stated at, each a name and the value the configuration gives
     /// it, in its order: read by [`resolve`], never by the manifest.
@@ -295,6 +301,27 @@ impl Budget {
         let units: u64 = digits.parse().ok()?;
         (units.checked_mul(RLIMIT_UNIT)? <= RLIMIT_MAX).then_some(units)
     }
+}
+
+/// What each proof of a theorem's skeleton opens (docs/adr/0179, "Amended
+/// 2026-12-14"). TLAPS keeps every definition hidden that a proof does not
+/// name after `DEF`, so what a proof names is all its obligation holds of the
+/// modules; a proof that opens more carries more, and an obligation within
+/// z3's budget can be moved past it by a definition no step asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Opens {
+    /// The definitions its step names and no other: the action or the initial
+    /// predicate, the part, the type invariant, and the definitions the
+    /// entry's hints name for it.
+    #[default]
+    Named,
+    /// Those, and every definition of the model's module and of the modules
+    /// it extends that they reach, each one a proof leaves closed (a stage, a
+    /// table, a definition too long written out) cited by its lemmas, which
+    /// the base states ([`super::tlaps_skeleton::Definitions`]): for a model
+    /// a person does not write, a flat module, whose steps no hint names.
+    Reached,
 }
 
 /// An action of `Next` and the sets its parameters range over, as `Next`
@@ -1986,6 +2013,32 @@ mod tests {
         let mut no_parts = links_theorem();
         no_parts["type_invariant"]["parts"] = json!([]);
         assert!(serde_json::from_value::<Theorem>(no_parts).is_err());
+    }
+
+    /// docs/adr/0179, "Amended 2026-12-14": a theorem's proofs open what they
+    /// name unless its entry declares `"opens": "reached"`. Turns red if an
+    /// entry that declares either word is refused, one that declares none is
+    /// read as opening what its proofs reach, or another word is let through.
+    #[test]
+    fn a_theorem_opens_what_it_names_unless_its_entry_declares_reached() {
+        let dir = links(LINKS);
+        let read = |opens: Option<&str>| {
+            let mut declared = links_theorem();
+            if let Some(opens) = opens {
+                declared["opens"] = json!(opens);
+            }
+            let opened = serde_json::from_value::<Theorem>(declared.clone())
+                .map(|theorem| theorem.opens)
+                .ok();
+            (links_problems(&dir, declared), opened)
+        };
+        let none = Vec::<String>::new();
+        assert_eq!(read(None), (none.clone(), Some(Opens::Named)));
+        assert_eq!(read(Some("named")), (none.clone(), Some(Opens::Named)));
+        assert_eq!(read(Some("reached")), (none, Some(Opens::Reached)));
+        let mut other = links_theorem();
+        other["opens"] = json!("everything");
+        assert!(serde_json::from_value::<Theorem>(other).is_err());
     }
 
     /// Turns red if an invariant or a type invariant whose definition is not
