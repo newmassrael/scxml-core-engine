@@ -37,6 +37,26 @@ const ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
   </datamodel>
 </scxml>"#;
 
+/// The record without its byte string, which every backend's unit of the schema
+/// holds (docs/adr/0055; `algorithm_optional_spelled` in
+/// `sce-build/src/forge/generator.rs`).
+const ANSWER_WITHOUT_BYTES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       name="answer" sce:kind="event-schema" sce:event-name="answer.record">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="due" sce:type="optional&lt;int64&gt;" sce:direction="in"/>
+    <data id="done" sce:type="optional&lt;bool&gt;" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;string&gt;" sce:max-size="16" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
+/// The backends whose unit of an event schema holds a field of `optional<bytes>`:
+/// the unit's struct is the record an algorithm holds, which carries an optional
+/// byte string on these alone. Every other refuses the field by name where the
+/// schema's unit is generated.
+const HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA: [&str; 3] = ["go", "kotlin", "python"];
+
 /// The same record with a text that declares no bound.
 const UNBOUNDED_ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -166,15 +186,38 @@ fn names(written: &[(String, String)]) -> Vec<&str> {
     written.iter().map(|(name, _)| name.as_str()).collect()
 }
 
+/// `check` judges the schema a machine imports as the set's build does
+/// (`generate --with-imports`): every backend checks a result whose number, `bool`
+/// and text may be absent, and a byte string that may be absent is checked where
+/// the schema's unit holds one and refused by name, at the field, where it does not.
 #[test]
 fn every_backend_checks_a_result_whose_fields_may_be_absent() {
     for datamodel in ["ecmascript", "sce-static"] {
         for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-            let (ok, said, _) = run("check", language, &machine(datamodel), ANSWER);
+            let (ok, said, _) = run("check", language, &machine(datamodel), ANSWER_WITHOUT_BYTES);
             assert!(
                 ok,
                 "{language} refused a result whose fields may be absent ({datamodel}): {said}"
             );
+            let (ok, said, _) = run("check", language, &machine(datamodel), ANSWER);
+            if HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA.contains(&language) {
+                assert!(
+                    ok,
+                    "{language} refused a result whose byte string may be absent ({datamodel}): \
+                     {said}"
+                );
+            } else {
+                assert!(
+                    !ok,
+                    "{language} holds no optional byte string in a schema's unit"
+                );
+                assert!(
+                    said.contains(r#"<data id=\"blob\" sce:type=\"optional<bytes>\">"#)
+                        && said
+                            .contains(&format!("an optional value has no {language} lowering yet")),
+                    "{language} refuses the field by name ({datamodel}): {said}"
+                );
+            }
         }
     }
 }
