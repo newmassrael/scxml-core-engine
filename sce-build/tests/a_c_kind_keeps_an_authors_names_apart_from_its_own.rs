@@ -242,10 +242,26 @@ fn every_library_name_the_generated_c_uses_is_one_the_generator_escapes() {
     for pattern in [
         r"(?m)^#define ([A-Za-z_][A-Za-z0-9_]*)",
         r"typedef[^;]*?\b([A-Za-z_][A-Za-z0-9_]*_t)\s*;",
-        r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(",
     ] {
         let found = Regex::new(pattern).expect("regex");
         declared.extend(found.captures_iter(&text).map(|c| c[1].to_string()));
+    }
+    // A function is read where it is called or declared. A parameter of a macro
+    // that its body calls (`SCE_OPTIONAL_SAME(a, b, same)`) names nothing past
+    // the macro's own line, so no local of the generated C can meet it.
+    let call = Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(").expect("regex");
+    let parameters = Regex::new(r"^#define [A-Za-z_][A-Za-z0-9_]*\(([^)]*)\)").expect("regex");
+    for line in text.lines() {
+        let own: BTreeSet<&str> = parameters
+            .captures(line)
+            .and_then(|c| c.get(1))
+            .map(|list| list.as_str().split(',').map(str::trim).collect())
+            .unwrap_or_default();
+        declared.extend(
+            call.captures_iter(line)
+                .map(|c| c[1].to_string())
+                .filter(|name| !own.contains(name.as_str())),
+        );
     }
 
     // The committed outputs are a subset of the corpus: what the generator writes
