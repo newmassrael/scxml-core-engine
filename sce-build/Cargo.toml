@@ -862,11 +862,19 @@ path = "tests/no_std_doc_preservation.rs"
 required-features = ["cli"]
 
 # Spawns sce-codegen to generate the standard shared list for bare metal, which
-# it refuses for its internal queue (docs/adr/0076, the amendment of 2026-12-09,
-# sixth).
+# it refuses for its computed targets (docs/adr/0005, decision 3; docs/adr/0076,
+# the amendment of 2026-12-09, sixth).
 [[test]]
 name = "a_bare_metal_build_of_the_shared_list_is_refused"
 path = "tests/a_bare_metal_build_of_the_shared_list_is_refused.rs"
+required-features = ["cli"]
+
+# Spawns sce-codegen to generate for bare metal a document whose one fault there
+# is an internal queue with no proven depth (docs/adr/0076, the amendment of
+# 2026-12-09, fourth).
+[[test]]
+name = "a_bare_metal_build_with_no_proven_queue_depth_is_refused"
+path = "tests/a_bare_metal_build_with_no_proven_queue_depth_is_refused.rs"
 required-features = ["cli"]
 
 # SCE Protocol-Synthesis RFC §5.O — full sourcemap + symbol mangling
