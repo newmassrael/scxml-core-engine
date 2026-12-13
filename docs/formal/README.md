@@ -140,9 +140,12 @@ observer calls no host: an `<sce:action>` of one is refused.
 
 - `<sce:always>` and `<sce:step>` are invariants of the machine with its observations; `<sce:recurs>` and
   `<sce:leads-to>` temporal properties under the interpreter's fairness and time's (a delayed send that is due comes,
-  however often the steps between take its turn away: the environment is strongly fair to each send pending, by its
-  mark, `TimeGoesOn`, docs/adr/0115, the amendment of 2026-12-11; a machine that makes no send with a delay is
-  owed nothing, its `TimeGoesOn` `TRUE`, the amendment of 2026-12-14);
+  however often the steps between take its turn away: the environment is strongly fair to each send pending,
+  `TimeGoesOn`, docs/adr/0115, the amendment of 2026-12-11, written as strong fairness to the first send pending of
+  each kind, those to the internal queue and the rest, and, where the machine reads the instant, those whose instant
+  the turn's has reached and those a moment named reaches: one conjunct by kind and none by send, so TLC's normal
+  form of a progress property is as large at every capacity, the amendment of 2026-12-14; a machine that makes no
+  send with a delay is owed nothing, its `TimeGoesOn` `TRUE`, the same amendment);
   `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`, and with `from` `AG (from => EF cond)`: only
   the states where `from` holds are asked to reach one where `cond` does (docs/adr/0115, D9, the amendment of
   2026-12-11; `beacon_properties.scxml`).

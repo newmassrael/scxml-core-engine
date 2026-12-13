@@ -39,7 +39,7 @@ use super::super::document_model::{
 };
 use super::super::text_forms::{self, Party, Sender, SentTo};
 use super::super::FormalError;
-use super::{beside, read_statechart, Read, Unread};
+use super::{beside, read_statechart, Pending, Read, Unread};
 
 /// The target a child names its parent by.
 const PARENT_TARGET: &str = "#_parent";
@@ -55,10 +55,6 @@ pub(crate) const CALL_ACTION: &str = "PCall";
 pub(crate) const HAND_ACTION: &str = "PHand";
 pub(crate) const CHILD_ACTION: &str = "PChild";
 pub(crate) const CHILD_DUE_ACTION: &str = "PChildDue";
-
-/// The operator that a mark is held by a delayed send of a copy, which its
-/// fairness reads (docs/adr/0115, the amendment of 2026-12-11).
-const CHILD_MARK_HELD: &str = "PChildMarkHeld";
 
 /// The action of the properties module that takes a step inside the
 /// machine, of a child or between it and a child (S27): a product takes it
@@ -1100,16 +1096,10 @@ impl Composition<'_> {
             text.push_str(&format!(
                 "\\* A delayed send of the child `{}` comes due.\n\
                  {CHILD_DUE_ACTION}{n}(i) == {gate} /\\ C{n}!Due(i) /\\ Answered{n}(TRUE)\n\n\
-                 {CHILD_DUE_ACTION}Any{n} == \\E i \\in 1..{slots} : {CHILD_DUE_ACTION}{n}(i)\n\n\
-                 \\* A delayed send of the child `{0}` holds the mark cm.\n\
-                 {CHILD_MARK_HELD}{n}(cm) ==\n    \
-                 \\E ci \\in 1..{slots} : ci <= c{n}_delayed.len /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm\n\n\
-                 \\* The delayed send of the child `{0}` of the mark cm comes due.\n\
-                 {CHILD_DUE_ACTION}Marked{n}(cm) ==\n    \
-                 \\E ci \\in 1..{slots} :\n        \
-                 ci <= c{n}_delayed.len /\\ C{n}!DelayedAt(c{n}_delayed, ci).mark = cm /\\ {CHILD_DUE_ACTION}{n}(ci)\n\n",
+                 {CHILD_DUE_ACTION}Any{n} == \\E i \\in 1..{slots} : {CHILD_DUE_ACTION}{n}(i)\n\n",
                 child.invoke.id
             ));
+            text.push_str(&owed_of(child).0);
             inside.push(format!("{CHILD_DUE_ACTION}Any{n}"));
         }
         text
@@ -1172,11 +1162,7 @@ impl Composition<'_> {
                 fair.push(format!("WF_pvars({CHILD_ACTION}{n}Call)"));
             }
             if child.model.tables.delays {
-                let slots = child.model.tables.capacities.delayed.slots;
-                fair.push(format!(
-                    "\\A cm \\in 1..(2 * {slots}) :\n           \
-                     []<>(~{CHILD_MARK_HELD}{n}(cm)) \\/ <>[](~ENABLED <<{CHILD_DUE_ACTION}Marked{n}(cm)>>_pvars)"
-                ));
+                fair.extend(owed_of(child).1);
             }
         }
         format!(
@@ -1191,6 +1177,28 @@ impl Composition<'_> {
                 .join("\n")
         )
     }
+}
+
+/// The delayed sends pending of the copy `child`, owed their coming due as
+/// the machine's are (docs/adr/0115, the amendments of 2026-12-11 and
+/// 2026-12-14): the definitions of the first send pending of each kind, and
+/// the strong fairness to the coming due of each, one conjunct by kind and
+/// none by send ([`Pending`]).
+fn owed_of(child: &ChildModel) -> (String, Vec<String>) {
+    let n = child.number.to_string();
+    let module = format!("C{n}!");
+    let variable = format!("c{n}_delayed");
+    let places = child.model.tables.capacities.delayed.slots.to_string();
+    let due = format!("{CHILD_DUE_ACTION}{n}");
+    let pending = Pending {
+        prefix: CHILD_ACTION,
+        suffix: &n,
+        module: &module,
+        variable: &variable,
+        places: &places,
+        due: &due,
+    };
+    pending.written(&pending.by_queue())
 }
 
 /// What names an operator of the flat module of `session`: nothing for the
@@ -1588,6 +1596,63 @@ mod tests {
             "PHand1Start ==\n    /\\ handing # <<>>\n    /\\ handing[1].to = 1\n    /\\ ~(Works1 \\/ Works2)\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0115, the amendments of 2026-12-11 and 2026-12-14: a copy's
+    /// delayed sends are owed their coming due as the machine's are, the
+    /// environment strongly fair to the first send pending of each kind of
+    /// the copy's, one conjunct by kind and none by mark. Turns red if
+    /// `ChildrenFair` owes a copy's sends by their marks, leaves a kind of
+    /// them out, or reads another copy's sends or the machine's.
+    #[test]
+    fn a_childs_delayed_sends_are_owed_by_the_first_of_each_kind() {
+        let ticking = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                version="1.0" datamodel="sce-static" initial="run">
+            <state id="run">
+                <onentry><send event="tock" delay="1s"/></onentry>
+                <transition event="tock" target="over"/>
+            </state>
+            <final id="over"/>
+        </scxml>"##;
+        let mut refusals = Vec::new();
+        let written = write(
+            &machine(),
+            &[child("kid", None, ticking, "kid.scxml")],
+            false,
+            None,
+            &mut refusals,
+        )
+        .expect("written");
+        assert!(refusals.is_empty(), "{refusals:#?}");
+        assert!(written[0].model.tables.delays);
+        let slots = written[0].model.tables.capacities.delayed.slots;
+        let text = composed(&written, &["taking".to_string()]).definitions;
+        let owed = |first: &str| {
+            format!(
+                "    /\\ ([]<><<PChildMarkAt1({first})' # PChildMarkAt1({first})>>_pvars \\/ \
+                 <>[](~ENABLED <<PChildDueAt1({first})>>_pvars))\n"
+            )
+        };
+        for expected in [
+            "PChildMarkAt1(fp_i) == IF fp_i = 0 THEN 0 ELSE C1!DelayedAt(c1_delayed, fp_i).mark\n"
+                .to_string(),
+            "PChildDueAt1(fp_i) == fp_i # 0 /\\ PChildDue1(fp_i)\n".to_string(),
+            format!(
+                "PChildFirstInternal1 ==\n    LET fp_at == {{fp_i \\in 1..{slots} : \
+                 fp_i <= c1_delayed.len /\\ C1!DelayedAt(c1_delayed, fp_i).internal}}\n"
+            ),
+            format!(
+                "PChildFirstOther1 ==\n    LET fp_at == {{fp_i \\in 1..{slots} : \
+                 fp_i <= c1_delayed.len /\\ ~C1!DelayedAt(c1_delayed, fp_i).internal}}\n"
+            ),
+            owed("PChildFirstInternal1"),
+            owed("PChildFirstOther1"),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for absent in ["PChildMarkHeld", "Marked1", "\\A cm"] {
+            assert!(!text.contains(absent), "{absent:?} written in\n{text}");
         }
     }
 

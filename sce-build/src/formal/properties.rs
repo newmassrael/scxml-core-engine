@@ -2613,40 +2613,201 @@ fn viewers(
 /// which its live specification conjoins, and a product's for each member
 /// (docs/adr/0115, the amendments of 2026-12-11 and 2026-12-14). Where the
 /// machine makes a send with a delay, each send pending comes due, the
-/// environment strongly fair to each by its mark. Where it makes none, no send
-/// is ever pending and nothing is owed, so the obligation is `TRUE`. Each
-/// mark's is a disjunction of a `[]<>` and a `<>[]`, which TLC cannot join
-/// into one as it joins the two `[]<>` of a weak fairness, so the disjunctive
-/// normal form TLC takes of a temporal property judged under it doubles by
-/// each mark: at the 64 marks of a document that declares no
-/// `sce:scheduler-capacity` it passes what TLC counts, and the run ends with
-/// no verdict.
-fn time_goes_on(delays: bool) -> &'static str {
-    if delays {
-        "\\* The send pending of the mark n comes due (Effects.tla's Timed): a mark\n\
-         \\* a send holds in two states in a row is that send's alone.\n\
-         PDueMarked(n) ==\n    \
-         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
-         \\* A send pending holds the mark n.\n\
-         PMarkHeld(n) ==\n    \
-         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n\n\n\
-         \\* Time goes on: each send pending comes due, the environment strongly fair\n\
-         \\* to each by its mark, so no send is passed over for ever while it can come\n\
-         \\* due again and again, though the steps between take that away each time:\n\
-         \\* a send held for ever is from some point never one that can come due\n\
-         \\* (docs/adr/0156, D17; docs/adr/0115, the amendment of 2026-12-11). A step\n\
-         \\* marks a send with the least mark free of the sends pending as it began\n\
-         \\* and as it runs, at most twice the capacity, so a mark held for ever is\n\
-         \\* one send's, and a send cancelled and made again is a new one, owed\n\
-         \\* nothing of the one before.\n\
-         TimeGoesOn ==\n    \
-         \\A n \\in 1..(2 * DelayedCapacity) :\n        \
-         []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n\n"
+/// environment strongly fair to the first send pending of each kind
+/// ([`Pending`]): as many conjuncts at every capacity, each a `[]<>` and
+/// a `<>[]`, by which TLC's disjunctive normal form doubles, so the normal
+/// form does not grow with the capacity. Where the machine reads the turn's
+/// instant (`clock`), its sends are of the kinds the clock tells apart too
+/// ([`Pending::by_queue_and_clock`]). Where it makes none, no send is ever
+/// pending and nothing is owed, so the obligation is `TRUE`.
+fn time_goes_on(delays: bool, clock: Option<Clock>) -> String {
+    if !delays {
+        return "\\* Time goes on: the machine makes no send with a delay, so no send is ever\n\
+                \\* pending and none is owed its coming due (docs/adr/0115, the amendment of\n\
+                \\* 2026-12-14).\n\
+                TimeGoesOn == TRUE\n\n"
+            .to_string();
+    }
+    let pending = Pending {
+        prefix: "P",
+        suffix: "",
+        module: "",
+        variable: "delayed",
+        places: super::document_flat::DELAYED_CAPACITY,
+        due: "PDue",
+    };
+    let kinds = if clock.is_some() {
+        pending.by_queue_and_clock(static_terms::INSTANT_DATA)
     } else {
-        "\\* Time goes on: the machine makes no send with a delay, so no send is ever\n\
-         \\* pending and none is owed its coming due (docs/adr/0115, the amendment of\n\
-         \\* 2026-12-14).\n\
-         TimeGoesOn == TRUE\n\n"
+        pending.by_queue()
+    };
+    let (mut text, owed) = pending.written(&kinds);
+    text.push_str(&format!(
+        "\\* Time goes on: the environment is strongly fair to the first send pending\n\
+         \\* of each kind, whose sends are ready to come due in the same states, or\n\
+         \\* the first's in more: the first of a kind changes again and again, or from\n\
+         \\* some point it can never come due. A send held for ever and ready again\n\
+         \\* and again has, from some point, one first of its kind held for ever and\n\
+         \\* ready wherever it is, which comes due; so each send comes due as strong\n\
+         \\* fairness to each by its mark would make it, and a send a step cancels\n\
+         \\* and makes again is a new one, owed nothing of the one before\n\
+         \\* (docs/adr/0156, D17; docs/adr/0115, the amendments of 2026-12-11 and\n\
+         \\* 2026-12-14). One conjunct by kind and none by send, so the disjunctive\n\
+         \\* normal form TLC takes of a temporal property judged under it is as\n\
+         \\* large at every capacity.\n\
+         TimeGoesOn ==\n{}\n\n",
+        owed.iter()
+            .map(|conjunct| format!("    /\\ {conjunct}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    ));
+    text
+}
+
+/// The sends pending of one session, as the fairness of their coming due
+/// reads them (docs/adr/0115, the amendment of 2026-12-14): the machine's,
+/// or a copy's of a child it composes.
+///
+/// A step makes a send at the end of those pending, under the least mark
+/// free of the sends pending as it began and as it runs (Effects.tla's
+/// `Timed` and `FreeMark`), and a send that comes due or is cancelled
+/// leaves the rest in their order: so the first send pending of a kind is
+/// the oldest of that kind, and a mark held in two states in a row is one
+/// send's. Strong fairness to the first of each kind, among kinds whose
+/// sends are ready to come due in the same states, is strong fairness to
+/// each send: of the sends of a kind held for ever, the oldest is from some
+/// point the first of its kind for ever, since no send made later is older.
+pub(super) struct Pending<'a> {
+    /// What the name of each operator written of them begins with and ends
+    /// with: `P` and nothing for the machine's, `PChild` and the copy's
+    /// number for a child's.
+    pub(super) prefix: &'a str,
+    pub(super) suffix: &'a str,
+    /// The module that defines `DelayedAt`: none for the machine's, the
+    /// copy's instance (`C1!`) for a child's.
+    pub(super) module: &'a str,
+    /// The variable that holds them, and the places it has.
+    pub(super) variable: &'a str,
+    pub(super) places: &'a str,
+    /// The action of the send at a place coming due.
+    pub(super) due: &'a str,
+}
+
+/// A kind of send pending: what names it, what its sends are, and the
+/// predicate a send pending at the place `fp_i` is of it by.
+pub(super) struct Kind {
+    name: &'static str,
+    what: &'static str,
+    holds: String,
+}
+
+impl Pending<'_> {
+    /// The send pending at the place `fp_i`.
+    fn send(&self) -> String {
+        format!("{}DelayedAt({}, fp_i)", self.module, self.variable)
+    }
+
+    /// The kinds of the sends pending of a session with no clock: those to
+    /// the internal queue, which come due only between macrosteps once the
+    /// calls a macrostep left are made, and the rest (the flat module's
+    /// `DueReady`). The sends of each are ready to come due in the same
+    /// states, since nothing else of a send pending is read where it may
+    /// come due.
+    pub(super) fn by_queue(&self) -> Vec<Kind> {
+        let send = self.send();
+        vec![
+            Kind {
+                name: "Internal",
+                what: "to the internal queue",
+                holds: format!("{send}.internal"),
+            },
+            Kind {
+                name: "Other",
+                what: "to the external queue or out of the session",
+                holds: format!("~{send}.internal"),
+            },
+        ]
+    }
+
+    /// The kinds of the sends pending of a machine whose sends come due
+    /// against the turn's instant, held under the field `instant` of its
+    /// data, by the clock's `dueAt` (docs/adr/0172, D3): of each queue's,
+    /// those whose instant the turn's has reached, which may come due
+    /// wherever a send of their queue may, and those a moment the
+    /// exploration names reaches and that open a turn, which may come due
+    /// wherever a send of their queue may and the machine is settled, since
+    /// the turn a send opens may open at any later moment named. The instant
+    /// never goes back and a send keeps its own while it is held, so a send
+    /// of the first kind is of it for as long as it is held once it is, and
+    /// one of the second for as long as it is held; the first of either kind
+    /// is ready wherever another of it is.
+    pub(super) fn by_queue_and_clock(&self, instant: &str) -> Vec<Kind> {
+        let send = self.send();
+        let reached = format!("datamodel.{instant} >= dueAt[{send}.mark]");
+        let reachable = format!("{send}.out = <<>> /\\ dueAt[{send}.mark] <= LastMoment");
+        vec![
+            Kind {
+                name: "InternalReached",
+                what: "to the internal queue whose instant the turn's has reached",
+                holds: format!("{send}.internal /\\ {reached}"),
+            },
+            Kind {
+                name: "OtherReached",
+                what: "elsewhere whose instant the turn's has reached",
+                holds: format!("~{send}.internal /\\ {reached}"),
+            },
+            Kind {
+                name: "InternalReachable",
+                what: "to the internal queue whose instant a moment named reaches",
+                holds: format!("{send}.internal /\\ {reachable}"),
+            },
+            Kind {
+                name: "OtherReachable",
+                what: "to the external queue whose instant a moment named reaches",
+                holds: format!("~{send}.internal /\\ {reachable}"),
+            },
+        ]
+    }
+
+    /// The definitions of the first send pending of each of `kinds`, and,
+    /// for each, the strong fairness to its coming due: the first changes
+    /// again and again, or from some point it can never come due.
+    pub(super) fn written(&self, kinds: &[Kind]) -> (String, Vec<String>) {
+        let Pending {
+            prefix,
+            suffix,
+            variable,
+            places,
+            due,
+            ..
+        } = self;
+        let send = self.send();
+        let mark_at = format!("{prefix}MarkAt{suffix}");
+        let due_at = format!("{prefix}DueAt{suffix}");
+        let mut text = format!(
+            "\\* The mark of the send pending at the place fp_i, or 0 at none: a mark held\n\
+             \\* in two states in a row is one send's (Effects.tla's FreeMark).\n\
+             {mark_at}(fp_i) == IF fp_i = 0 THEN 0 ELSE {send}.mark\n\n\
+             \\* The send pending at the place fp_i comes due.\n\
+             {due_at}(fp_i) == fp_i # 0 /\\ {due}(fp_i)\n\n"
+        );
+        let mut owed = Vec::with_capacity(kinds.len());
+        for kind in kinds {
+            let first = format!("{prefix}First{}{suffix}", kind.name);
+            text.push_str(&format!(
+                "\\* The place of the first send pending {}, the oldest of them,\n\
+                 \\* or 0 where none is.\n\
+                 {first} ==\n    \
+                 LET fp_at == {{fp_i \\in 1..{places} : fp_i <= {variable}.len /\\ {}}}\n    \
+                 IN  IF fp_at = {{}} THEN 0 ELSE CHOOSE fp_i \\in fp_at : \\A fp_j \\in fp_at : fp_i <= fp_j\n\n",
+                kind.what, kind.holds
+            ));
+            owed.push(format!(
+                "([]<><<{mark_at}({first})' # {mark_at}({first})>>_pvars \\/ \
+                 <>[](~ENABLED <<{due_at}({first})>>_pvars))"
+            ));
+        }
+        (text, owed)
     }
 }
 
@@ -2985,7 +3146,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\/ \\E e \\in Outside : PArrive(e){inside}\n\n\
          PSpec == PInit /\\ [][PNext]_pvars\n\n"
     ));
-    text.push_str(time_goes_on(parts.delays));
+    text.push_str(&time_goes_on(parts.delays, parts.clock));
     // docs/adr/0214, the amendment of 2026-12-09, S26: with children, the
     // machine is owed a step only where nothing below it works or waits for
     // a hand-off, and the steps inside it are owed theirs.
@@ -8893,32 +9054,53 @@ mod tests {
         );
     }
 
+    /// The conjuncts `TimeGoesOn` is written as in a module, where it owes
+    /// the first send pending of each kind of the machine's (`by_kind`
+    /// names each kind's first).
+    fn owed_by_kind(by_kind: &[&str]) -> String {
+        let conjuncts: Vec<String> = by_kind
+            .iter()
+            .map(|first| {
+                format!(
+                    "    /\\ ([]<><<PMarkAt({first})' # PMarkAt({first})>>_pvars \\/ \
+                     <>[](~ENABLED <<PDueAt({first})>>_pvars))"
+                )
+            })
+            .collect();
+        format!("TimeGoesOn ==\n{}\n\n", conjuncts.join("\n"))
+    }
+
     /// docs/adr/0115, the amendments of 2026-12-11 and 2026-12-14: a machine
     /// that makes a send with a delay owes each send pending its coming due,
-    /// strongly fair to each by its mark, and one that makes none owes
-    /// nothing: its `TimeGoesOn` is true, and its live specification conjoins
-    /// it as every machine's does. Turns red if `time_goes_on` quantifies
-    /// over the marks of a machine that makes no delayed send, whose every
-    /// mark doubles the disjunctive normal form TLC takes of a temporal
-    /// property until, at 64 marks, TLC ends the run with no verdict; if a
-    /// machine that makes one is owed less, or its live specification leaves
-    /// the obligation out; or if the tables of a document of another data
-    /// model than `sce-static` forget the send with a delay it makes, so that
-    /// it is owed nothing.
+    /// strongly fair to the first send pending of each kind, those to the
+    /// internal queue and the rest, and one that makes none owes nothing: its
+    /// `TimeGoesOn` is true, and its live specification conjoins it as every
+    /// machine's does. Turns red if `time_goes_on` writes anything of sends
+    /// for a machine that makes no delayed send; if a machine that makes one
+    /// is owed less, a kind of its sends is left out, or its sends are owed
+    /// by their marks, whose every one doubles the disjunctive normal form
+    /// TLC takes of a temporal property until, at 64 marks, TLC ends the run
+    /// with no verdict; if its live specification leaves the obligation out;
+    /// or if the tables of a document of another data model than
+    /// `sce-static` forget the send with a delay it makes, so that it is
+    /// owed nothing.
     #[test]
     fn a_send_is_owed_its_coming_due_only_where_one_can_wait() {
-        let quantified = "TimeGoesOn ==\n    \\A n \\in 1..(2 * DelayedCapacity) :\n        \
-                          []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n";
-        let held = "PMarkHeld(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
-                    DelayedAt(delayed, i).mark = n\n";
-        let marked = "PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
-                      DelayedAt(delayed, i).mark = n /\\ PDue(i)\n";
+        let owed = owed_by_kind(&["PFirstInternal", "PFirstOther"]);
+        let mark_at = "PMarkAt(fp_i) == IF fp_i = 0 THEN 0 ELSE DelayedAt(delayed, fp_i).mark\n";
+        let due_at = "PDueAt(fp_i) == fp_i # 0 /\\ PDue(fp_i)\n";
+        let internal = "PFirstInternal ==\n    LET fp_at == {fp_i \\in 1..DelayedCapacity : \
+                        fp_i <= delayed.len /\\ DelayedAt(delayed, fp_i).internal}\n    \
+                        IN  IF fp_at = {} THEN 0 ELSE CHOOSE fp_i \\in fp_at : \
+                        \\A fp_j \\in fp_at : fp_i <= fp_j\n";
+        let other = "PFirstOther ==\n    LET fp_at == {fp_i \\in 1..DelayedCapacity : \
+                     fp_i <= delayed.len /\\ ~DelayedAt(delayed, fp_i).internal}\n";
         let nothing_owed = "\nTimeGoesOn == TRUE\n";
         let turnstile = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
         assert!(!turnstile.machine.tables.delays);
         let text = &turnstile.text;
         assert!(text.contains(nothing_owed), "{text}");
-        for absent in [quantified, "PMarkHeld(", "PDueMarked("] {
+        for absent in ["PFirst", "PMarkAt(", "PDueAt(", "PMarkHeld(", "PDueMarked("] {
             assert!(!text.contains(absent), "{absent:?} written in\n{text}");
         }
         assert_eq!(
@@ -8935,10 +9117,17 @@ mod tests {
         );
         assert!(timer.machine.tables.delays);
         let text = &timer.text;
-        for expected in [quantified, held, marked] {
+        for expected in [owed.as_str(), mark_at, due_at, internal, other] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
-        assert!(!text.contains(nothing_owed), "{text}");
+        for absent in [
+            nothing_owed,
+            "PMarkHeld(",
+            "PDueMarked(",
+            "2 * DelayedCapacity",
+        ] {
+            assert!(!text.contains(absent), "{absent:?} written in\n{text}");
+        }
         let live = timer
             .statement("PLiveSpec")
             .expect("the live specification");
@@ -8949,8 +9138,130 @@ mod tests {
         let relocking = written_of("turnstile_properties.scxml", "turnstile_exploration.scxml");
         assert!(relocking.machine.tables.delays);
         let text = &relocking.text;
-        for expected in [quantified, held, marked] {
+        for expected in [owed.as_str(), mark_at, due_at, internal, other] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0115, the amendment of 2026-12-14: what a machine that makes
+    /// a send with a delay owes its sends is written alike at every capacity
+    /// of them, one conjunct by kind of send and none by send or mark, so the
+    /// disjunctive normal form TLC takes of a temporal property judged under
+    /// it, which each strong fairness doubles, is as large at every capacity:
+    /// the same text at a capacity of 2 and of 32, and the same live
+    /// specification, the run given its capacity as a constant alone. Turns
+    /// red if `time_goes_on` or `Pending::written` writes a conjunct by
+    /// send or by mark, a number of the capacity into what is owed, or any
+    /// number of conjuncts but one by kind.
+    #[test]
+    fn time_goes_on_is_written_alike_at_every_capacity() {
+        let at = |capacity: u32| {
+            let mut read = documents(EVERY_FORM, true, EXPLORATION);
+            read.machine = statechart(
+                &TURNSTILE
+                    .replace(
+                        r#"name="turnstile""#,
+                        &format!(
+                            r#"name="turnstile" xmlns:sce="http://sce.dev/ext" sce:scheduler-capacity="{capacity}""#
+                        ),
+                    )
+                    .replace(
+                        r#"<state id="unlocked">"#,
+                        r#"<state id="unlocked"><onentry><send event="push" delay="5s"/></onentry>"#,
+                    ),
+                "turnstile",
+            );
+            write(&read).expect("a module")
+        };
+        // From the first definition of what the sends are owed to the end of
+        // TimeGoesOn.
+        let owed = |written: &PropertiesModule| -> String {
+            let text = &written.text;
+            let from = text
+                .find("\\* The mark of the send pending at the place fp_i")
+                .unwrap_or_else(|| panic!("no send is owed in\n{text}"));
+            let definition = text
+                .find("\nTimeGoesOn ==\n")
+                .unwrap_or_else(|| panic!("no TimeGoesOn in\n{text}"));
+            let end = text[definition + 1..]
+                .find("\n\n")
+                .map(|at| definition + 1 + at)
+                .unwrap_or_else(|| panic!("TimeGoesOn does not end in\n{text}"));
+            text[from..end].to_string()
+        };
+        let (two, many) = (at(2), at(32));
+        assert!(two.machine.tables.delays);
+        assert_eq!(two.machine.tables.capacities.delayed.slots, 2);
+        assert_eq!(many.machine.tables.capacities.delayed.slots, 32);
+        let written = owed(&two);
+        assert_eq!(written, owed(&many));
+        assert!(
+            written.ends_with(owed_by_kind(&["PFirstInternal", "PFirstOther"]).trim_end()),
+            "{written}"
+        );
+        assert_eq!(two.statement("PLiveSpec"), many.statement("PLiveSpec"));
+        let config =
+            |module: &PropertiesModule| module.config(Spec::Live, Check::Property(MACROSTEPS_END));
+        let (two, many) = (config(&two), config(&many));
+        assert!(two.contains("    DelayedCapacity = 2\n"), "{two}");
+        assert_eq!(
+            two.replace("    DelayedCapacity = 2\n", "    DelayedCapacity = 32\n"),
+            many
+        );
+    }
+
+    /// docs/adr/0115, the amendment of 2026-12-14; docs/adr/0172, D3: a
+    /// machine whose sends come due against the turn's instant owes the first
+    /// send pending of each kind the clock tells apart too, of each queue's:
+    /// those whose instant the turn's has reached, and those a moment the
+    /// exploration names reaches that open a turn. Turns red if
+    /// `Pending::by_queue_and_clock` leaves a kind out, reads a send's
+    /// instant otherwise than `DueOnClock` does, or the clocked machine is
+    /// owed its sends as one with no clock is.
+    #[test]
+    fn a_send_on_the_clock_is_owed_by_the_first_of_each_kind_the_clock_tells_apart() {
+        let watch = written_of("watch_properties.scxml", "watch_exploration.scxml");
+        assert!(watch.machine.tables.delays);
+        let text = &watch.text;
+        assert!(text.contains("\nDueOnClock(i) ==\n"), "{text}");
+        let instant = static_terms::INSTANT_DATA;
+        let send = "DelayedAt(delayed, fp_i)";
+        let first = |name: &str, holds: &str| {
+            format!(
+                "{name} ==\n    LET fp_at == {{fp_i \\in 1..DelayedCapacity : \
+                 fp_i <= delayed.len /\\ {holds}}}\n"
+            )
+        };
+        let reached = format!("datamodel.{instant} >= dueAt[{send}.mark]");
+        let reachable = format!("{send}.out = <<>> /\\ dueAt[{send}.mark] <= LastMoment");
+        for expected in [
+            first(
+                "PFirstInternalReached",
+                &format!("{send}.internal /\\ {reached}"),
+            ),
+            first(
+                "PFirstOtherReached",
+                &format!("~{send}.internal /\\ {reached}"),
+            ),
+            first(
+                "PFirstInternalReachable",
+                &format!("{send}.internal /\\ {reachable}"),
+            ),
+            first(
+                "PFirstOtherReachable",
+                &format!("~{send}.internal /\\ {reachable}"),
+            ),
+            owed_by_kind(&[
+                "PFirstInternalReached",
+                "PFirstOtherReached",
+                "PFirstInternalReachable",
+                "PFirstOtherReachable",
+            ]),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for absent in ["PFirstInternal ==", "PFirstOther ==", "PMarkHeld("] {
+            assert!(!text.contains(absent), "{absent:?} written in\n{text}");
         }
     }
 
