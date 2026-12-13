@@ -17,11 +17,11 @@
 #      pulls in), held to backends/c/mcu/footprint.budget in both directions; the
 #      one engine every machine runs on (docs/adr/0224), compiled once into an
 #      archive the image takes only the units its tables reach from, is weighed
-#      once and held to the same budget, and one machine's share of an image,
-#      its objects and the engine's units it links, to the figure it cost when
-#      it carried its engine inline, within the growth the budget states; the
-#      linked image's sections and the libgcc members its map file names are
-#      reported beside.
+#      once and held to the same budget, and so is what one machine's image
+#      links of it: the units its map file names, which must be the ones the
+#      budget names, and their bytes (docs/adr/0224, section 11); the linked
+#      image's sections, the libgcc members its map file names and what each
+#      figure is made of, section by section, are reported beside.
 #   3. RUN. The machine's replay scenario, turned into a C table when the machine
 #      is generated (`sce-codegen scenario-table`), so the program reads no file,
 #      run under QEMU with semihosting; a unit generated alone runs the program
@@ -334,24 +334,27 @@ for entry in "${C11_MCU_SET[@]}"; do
         section_sizes "${machine_objects[@]}" ${members[@]+"${members[@]}"} |
             awk '{ printf "| %d | `%s` | %s |\n", $1, $2, $3 }'
     } >"$dir/attribution.md"
-    # docs/adr/0224: one machine's share of its image, its objects and the
-    # engine's units it links, against what it cost when it carried its engine
-    # inline, within the growth the budget states.
-    inline_var="$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_INLINE_CODE"
-    inline="${!inline_var:-}"
-    share=$(( text + rodata + etext + erodata ))
-    if [[ -n "$inline" ]]; then
-        if (( share > inline + ONE_MACHINE_GROWTH_BYTES )); then
-            OUT_OF_BAND+=("$name's share of its image (.text and .rodata of its objects and of the engine's units $units) is $share, more than $inline_var $inline plus ONE_MACHINE_GROWTH_BYTES $ONE_MACHINE_GROWTH_BYTES")
-        fi
-    fi
     libgcc="$(grep -o 'libgcc\.a([^)]*)' "$dir/$name.map" | sed 's/^libgcc\.a(//; s/)$//' | sort -u | tr '\n' ' ' || true)"
     key="$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
     hold_figure "${key}_TEXT" "$text"
     hold_figure "${key}_RODATA" "$rodata"
     hold_figure "${key}_DATA" "$data"
     hold_figure "${key}_BSS" "$bss"
-    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; engine units: ${units:-none} ($etext/$erodata); share $share (inline ${inline:-none}); image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
+    # docs/adr/0224, section 11: what a program of this machine alone pays for
+    # the engine, the units its image links, each of them a unit its tables or
+    # its doors name, and their .text and .rodata. Its share of the image is
+    # these and its own objects, both held.
+    units_var="${key}_ENGINE_UNITS"
+    want_units="${!units_var:-}"
+    MEASURED+=("${units_var}='${units:-none}'")
+    if [[ -z "$want_units" ]]; then
+        UNMEASURED=$(( UNMEASURED + 1 ))
+    elif [[ "$want_units" != "${units:-none}" ]]; then
+        OUT_OF_BAND+=("$name's image links the engine units ${units:-none}; $units_var names $want_units: an image links a unit only its tables or its doors name (docs/adr/0224, sections 3 and 11)")
+    fi
+    hold_figure "${key}_ENGINE_CODE" $(( etext + erodata ))
+    share=$(( text + rodata + etext + erodata ))
+    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; engine units: ${units:-none} ($etext/$erodata); share $share; image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
 
     # 4. Run.
     rc=0
@@ -436,11 +439,10 @@ fi
 sce_gate_step "report: $REPORT"
 
 # Every verdict is said before the gate fails on any one of them. A figure the
-# budget does not hold yet must not hide one that moved out of its band, or a
-# share past its rule: from 2026-12-05, when the lent map joined the set
-# unmeasured, a figure missing ended the gate before any other was judged,
-# and four machines' figures moved past their bands unseen (docs/adr/0224,
-# section 7).
+# budget does not hold yet must not hide one that moved out of its band: from
+# 2026-12-05, when the lent map joined the set unmeasured, a figure missing
+# ended the gate before any other was judged, and four machines' figures moved
+# past their bands unseen (docs/adr/0224, section 11).
 if (( ${#OUT_OF_BAND[@]} > 0 )); then
     printf '  [c11-mcu] %s\n' "${OUT_OF_BAND[@]}" >&2
     printf '  [c11-mcu] running %s; the budget was measured with %s\n' "$GCC_VERSION" "$MEASURED_WITH" >&2

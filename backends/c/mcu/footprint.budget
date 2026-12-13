@@ -33,14 +33,19 @@
 # Each machine's figures are `<MACHINE>_TEXT`, `<MACHINE>_RODATA`,
 # `<MACHINE>_DATA` and `<MACHINE>_BSS`, `<MACHINE>` its name in upper case.
 #
-# ONE MACHINE ALONE (docs/adr/0224). A machine that carried its engine inline
-# keeps the code its last inline figures measured, `.text` and `.rodata`, as
-# `<MACHINE>_INLINE_CODE`, and its share of an image now — its objects and the
-# engine's units its image links — is held to at most that plus
-# ONE_MACHINE_GROWTH_BYTES: what a program of one machine may pay for an engine
-# a second machine shares. The pair of the gate (`PAIR`) holds the other half:
-# a second machine adds its own objects and no unit of the engine.
-#
+# WHAT ONE MACHINE PAYS FOR THE ENGINE (docs/adr/0224, section 11). For each
+# unit of the set, `<MACHINE>_ENGINE_UNITS` names the engine's units its image
+# links, in name order (`none` for a unit that links none), which the gate
+# reads from the image's map file and refuses on any difference: an image links
+# a unit only its tables or its doors name. `<MACHINE>_ENGINE_CODE` is the
+# .text and .rodata of those units, held within TOLERANCE_BYTES as every figure
+# is: what a program of that machine alone pays for the engine. The pair of the
+# gate (`PAIR`) holds the other half: a second machine adds its own objects and
+# no unit of the engine. The bound of docs/adr/0224's first landing, a machine's
+# share against the code it had when it carried its engine inline plus 1,024
+# bytes, is withdrawn by that section, not widened: its first measurement and
+# the reasons are there.
+
 # MEASURED 2026-11-21, by the gate's first run on a build machine, with
 # the compiler MEASURED_WITH names and the flags of D3, at 95ca0544d03, the
 # parent of the commit that pins them. Every machine of the set linked with no C library and ran its scenario
@@ -56,6 +61,16 @@
 # one decoder, sce_payload_utf8_at; the other three units did not move.
 # STATIC_MAP_TEXT (-24) and STATIC_MAP_TAKE_TEXT (+4) had moved within their
 # bands with b4d2c58f418..c000b78e394, which write a C11 map's value in place.
+#
+# PINNED 2026-12-14: every `<MACHINE>_ENGINE_UNITS`, and the ENGINE_CODE of
+# codec_cbor_map and lent_map_any_above (0), as the hosted C11 MCU job measured
+# them at c49449a2f25 and again at 1f801ecc33a (CI runs 48980518083 and
+# 49122366954, with the compiler MEASURED_WITH names). The units a machine's
+# image links did not move after: what moved out of engine/microstep.c then
+# went to units no image of the row walk links, which
+# sce-build/tests/a_c11_image_links_no_engine_procedure_its_machine_never_calls.rs
+# derives from the sources and holds to these lines. The five machines'
+# ENGINE_CODE is unmeasured, since that move changed microstep.c's bytes.
 
 # The toolchain the figures are measured with, as `arm-none-eabi-gcc --version`
 # prints its first line: Arm's build of the release the install script pins,
@@ -74,21 +89,6 @@ MEASURED_WITH='arm-none-eabi-gcc (Arm GNU Toolchain 13.2.rel1 (Build arm-13.7)) 
 # one instantiation the Rust lane's budget is tuned to catch.
 TOLERANCE_BYTES=64
 
-# What one machine alone may pay for the shared engine beyond its inline code:
-# a judgement of docs/adr/0224, set before the engine was measured on the
-# target. A first measurement past it is a decision for the commit that pins
-# the figures, never a re-pin of this line alone.
-ONE_MACHINE_GROWTH_BYTES=1024
-
-# The inline code of each machine (.text plus .rodata), as the figures pinned
-# 2026-11-21 and re-pinned 2026-12-02 measured it, the last before docs/adr/0224
-# moved the engine out of the machine's objects.
-STATIC_COUNTER_INLINE_CODE=5697
-PLAIN_FOOTPRINT_PROBE_INLINE_CODE=7714
-STATIC_MAP_INLINE_CODE=11881
-STATIC_MAP_TAKE_INLINE_CODE=11423
-STATIC_STATE_ALGORITHM_INLINE_CODE=10213
-
 # Unmeasured: the five machines' objects no longer hold their engine
 # (docs/adr/0224), which was written where no ARM compiler could run, and the
 # engine is a figure of its own. The gate's first run reports these and fails
@@ -102,31 +102,43 @@ STATIC_COUNTER_TEXT=
 STATIC_COUNTER_RODATA=
 STATIC_COUNTER_DATA=
 STATIC_COUNTER_BSS=
+STATIC_COUNTER_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_COUNTER_ENGINE_CODE=
 
 PLAIN_FOOTPRINT_PROBE_TEXT=
 PLAIN_FOOTPRINT_PROBE_RODATA=
 PLAIN_FOOTPRINT_PROBE_DATA=
 PLAIN_FOOTPRINT_PROBE_BSS=
+PLAIN_FOOTPRINT_PROBE_ENGINE_UNITS='main_loop microstep row_walk texts tick'
+PLAIN_FOOTPRINT_PROBE_ENGINE_CODE=
 
 STATIC_MAP_TEXT=
 STATIC_MAP_RODATA=
 STATIC_MAP_DATA=
 STATIC_MAP_BSS=
+STATIC_MAP_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_MAP_ENGINE_CODE=
 
 STATIC_MAP_TAKE_TEXT=
 STATIC_MAP_TAKE_RODATA=
 STATIC_MAP_TAKE_DATA=
 STATIC_MAP_TAKE_BSS=
+STATIC_MAP_TAKE_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_MAP_TAKE_ENGINE_CODE=
 
 STATIC_STATE_ALGORITHM_TEXT=
 STATIC_STATE_ALGORITHM_RODATA=
 STATIC_STATE_ALGORITHM_DATA=
 STATIC_STATE_ALGORITHM_BSS=
+STATIC_STATE_ALGORITHM_ENGINE_UNITS='main_loop microstep row_walk texts'
+STATIC_STATE_ALGORITHM_ENGINE_CODE=
 
 CODEC_CBOR_MAP_TEXT=2334
 CODEC_CBOR_MAP_RODATA=144
 CODEC_CBOR_MAP_DATA=0
 CODEC_CBOR_MAP_BSS=1113
+CODEC_CBOR_MAP_ENGINE_UNITS='none'
+CODEC_CBOR_MAP_ENGINE_CODE=0
 
 # Unmeasured: the unit joined the set with ADR 0154 (2026-12-05), written where
 # no ARM compiler could run. The gate's first run reports its figures and fails
@@ -135,3 +147,5 @@ LENT_MAP_ANY_ABOVE_TEXT=
 LENT_MAP_ANY_ABOVE_RODATA=
 LENT_MAP_ANY_ABOVE_DATA=
 LENT_MAP_ANY_ABOVE_BSS=
+LENT_MAP_ANY_ABOVE_ENGINE_UNITS='none'
+LENT_MAP_ANY_ABOVE_ENGINE_CODE=0

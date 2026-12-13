@@ -168,11 +168,38 @@ fn the_gate_the_budget_and_the_record_name_one_set() {
     }
 }
 
-/// docs/adr/0224: the budget weighs the shared engine once, with every figure a
-/// machine has; each machine it holds an inline figure for is one the gate
-/// weighs, and the gate's pair is two distinct machines of its set.
+/// The value the budget gives `name`, its quotes taken off.
+fn budget_value(name: &str) -> Option<String> {
+    BUDGET
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.trim().trim_matches('\'').to_string())
+}
+
+/// The engine's units, by their file stems: the C sources of
+/// backends/c/runtime/engine.
+fn engine_units() -> BTreeSet<String> {
+    let directory = repo_root().join("backends/c/runtime/engine");
+    std::fs::read_dir(&directory)
+        .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
+        .map(|entry| entry.expect("an entry of the engine's directory").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
+        .filter_map(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// docs/adr/0224, sections 7 and 11: the budget weighs the shared engine once,
+/// with every figure a machine has, and holds what each unit of the set links
+/// of it, the units by name and their code, in place of the one-machine bound
+/// that section withdrew; the gate's pair is two distinct machines of its set.
 #[test]
-fn the_budget_weighs_the_shared_engine_once_and_the_pair_is_of_the_set() {
+fn the_budget_weighs_the_engine_once_and_what_each_unit_links_of_it() {
     let engine: BTreeSet<String> = budget_figures()
         .into_iter()
         .filter(|(machine, _)| machine == SHARED_ENGINE)
@@ -183,28 +210,53 @@ fn the_budget_weighs_the_shared_engine_once_and_the_pair_is_of_the_set() {
         engine, all,
         "backends/c/mcu/footprint.budget holds every figure of the shared engine, SHARED_ENGINE_<FIGURE>"
     );
-    assert!(
-        BUDGET
-            .lines()
-            .any(|line| line.starts_with("ONE_MACHINE_GROWTH_BYTES=")),
-        "the budget states what one machine alone may pay for the shared engine"
-    );
+    for withdrawn in ["ONE_MACHINE_GROWTH_BYTES", "_INLINE_CODE"] {
+        assert!(
+            !BUDGET
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .any(|line| line.split_once('=').is_some_and(|(name, _)| name.ends_with(withdrawn))),
+            "docs/adr/0224, section 11 withdrew the one-machine bound, and the budget holds {withdrawn} again"
+        );
+    }
 
     let machines: BTreeMap<String, String> = gate_entries()
         .iter()
         .map(|entry| (entry[0].clone(), entry[1].clone()))
         .collect();
-    let inline = budget_names_ending("_INLINE_CODE");
-    assert!(
-        !inline.is_empty(),
-        "the budget keeps the inline code of the machines it weighed"
-    );
-    for machine in &inline {
+    let names: BTreeSet<String> = machines.keys().cloned().collect();
+    for suffix in ["_ENGINE_UNITS", "_ENGINE_CODE"] {
         assert_eq!(
-            machines.get(machine).map(String::as_str),
-            Some("machine"),
-            "{machine}'s inline code is held, and it is no machine the gate weighs"
+            budget_names_ending(suffix),
+            names,
+            "the budget holds <UNIT>{suffix} for each unit the gate weighs and for no other"
         );
+    }
+    let units = engine_units();
+    for (name, kind) in &machines {
+        let key = format!("{}_ENGINE_UNITS", name.to_uppercase());
+        let value = budget_value(&key).expect("each unit's engine units are named");
+        if kind != "machine" {
+            assert_eq!(
+                value, "none",
+                "{name} is generated alone and driven by a program that runs no machine, so it links no engine unit"
+            );
+            continue;
+        }
+        let named: Vec<&str> = value.split(' ').collect();
+        let mut ordered = named.clone();
+        ordered.sort_unstable();
+        ordered.dedup();
+        assert_eq!(
+            named, ordered,
+            "{key} names each unit once, in name order, as the gate reads them off the map: {value}"
+        );
+        for unit in named {
+            assert!(
+                units.contains(unit),
+                "{key} names {unit}, which is no unit of backends/c/runtime/engine"
+            );
+        }
     }
 
     let pair = gate_pair();
@@ -232,7 +284,7 @@ fn gate_offset(needle: &str) -> usize {
 /// does not hold yet must not hide a figure out of its band. From 2026-12-05,
 /// when the lent map joined the set unmeasured, the gate ended on the missing
 /// figure before it printed what was out of band, and four machines' figures
-/// moved past their bands with no run saying so (docs/adr/0224, section 7).
+/// moved past their bands with no run saying so (docs/adr/0224, section 11).
 #[test]
 fn the_gate_says_every_verdict_before_it_fails_on_one() {
     let out_of_band = gate_offset(r#"printf '  [c11-mcu] %s\n' "${OUT_OF_BAND[@]}""#);
@@ -261,7 +313,7 @@ fn the_gate_says_every_verdict_before_it_fails_on_one() {
 /// A figure is reported with what it is made of: the sections of a unit's own
 /// objects and of the engine's units its image links, one function or object
 /// each under D3's flags, so the decision a figure asks for reads its
-/// attribution from the run that measured it (docs/adr/0224, section 7).
+/// attribution from the run that measured it (docs/adr/0224, section 11).
 #[test]
 fn the_gate_reports_what_each_figure_is_made_of() {
     let sizes = gate_offset("section_sizes() {");

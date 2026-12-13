@@ -4,6 +4,9 @@
   long-term correct structure, textbook in its foundations, cost ignored; decided, not asked. The four steps of the
   landing order below land with this record, each a change of its own.
 - Date: 2026-12-11
+- Amended: 2026-12-14, by the first measurement of the engine on the target (section 11): section 3 states that a
+  unit holds nothing an image that links it never calls, and the one-machine bound of section 7 gives way to the
+  units an image links and their bytes.
 - Requested by: a downstream consumer, 2026-12-11, measuring C11 images on a microcontroller: one machine 3,174 B, two
   6,358 B, of which 1,618 B of the first machine were the second's again.
 - Carries out: ADR 0064 decision 8 for the C11 backend, with what ADRs 0068, 0074, 0125, 0127, 0135 and 0142 later gave
@@ -79,6 +82,11 @@ takes no unit no machine of it names; the units are compiled with `-ffunction-se
 compiler has them, so a deployment that collects sections drops what no call reaches within a unit too. No feature is
 a build flag: there is no form of the engine an image chooses.
 
+(Amended 2026-12-14.) A procedure is defined in a unit every image that links the unit reaches it from, so a unit
+holds nothing a machine linking it never calls, whether or not the deployment collects sections: what only the general
+walk and the procedures it reaches use is `general_walk.c`'s, and isInFinalState, which a machine asks only of a
+`<parallel>`, is a unit of its own, `final_state.c` (section 11).
+
 ### 4. A machine brings its tables, its behaviour and its run store
 
 A machine reaches the engine as a `sce_behaviour_t`: a table of hooks (`sce_behaviour_ops_t`), the machine pointer
@@ -124,6 +132,9 @@ The C11 machine keeps its configuration in one 32-bit word, so the configuration
 (`words` = 1); the engine itself takes any number of words.
 
 ### 7. What a second machine costs, and how it is measured
+
+(Amended 2026-12-14.) Section 11 records what the first run showed, withdraws the bound of the third item below and
+puts the engine units an image links and their bytes in its place; the rest of this section stands.
 
 The gate `c11-mcu` (ADR 0110 D3) compiles the engine once with D3's flags into an archive and links every image
 against it. It weighs:
@@ -244,6 +255,78 @@ The trace port and a saved state name states through `_state_name`, so they read
 names a saved state writes (`c/saved.c.jinja2`) keep their own `switch`: a saved state is a translation unit of its
 own, compiled only for a machine whose host saves it, and reading the machine's packed event names would make the
 names of every machine with a trace port or a saved state one array where today each has its own reader.
+
+### 11. What the first measurement showed, and what holds a machine's share (amended 2026-12-14)
+
+**Measured.** The hosted C11 MCU job weighed every unit of the set at c49449a2f25 and again at 1f801ecc33a (CI runs
+48980518083 and 49122366954, with the compiler the budget's `MEASURED_WITH` names); the two runs agree to the byte.
+The engine, every unit: .text 5,712, .rodata 767, no .data or .bss. Each machine, in .text/.rodata, with the
+inline figure of section 7:
+
+| Machine | its objects | engine units its image links | their bytes | share | inline figure | share less inline |
+|---|---|---|---|---|---|---|
+| `static_counter` | 4,688/426 | `main_loop microstep row_walk texts` | 1,950/532 | 7,596 | 5,697 | +1,899 |
+| `plain_footprint_probe` | 6,134/960 | the same and `tick` | 2,160/727 | 9,981 | 7,714 | +2,267 |
+| `static_map` | 11,150/1,461 | as `static_counter` | 1,950/532 | 15,093 | 11,881 | +3,212 |
+| `static_map_take` | 10,546/1,319 | as `static_counter` | 1,950/532 | 14,347 | 11,423 | +2,924 |
+| `static_state_algorithm` | 8,982/1,491 | as `static_counter` | 1,950/532 | 12,955 | 10,213 | +2,742 |
+
+The codec and the lent map link no engine unit. The pair passes: `static_counter` beside `plain_footprint_probe`
+adds 5,076 bytes, its own objects are 5,118, and it adds no engine unit. Every share is past the bound of section 7.
+The gate did not say so: it ended on the figures the budget did not hold yet before it said which were out of band,
+as it had since 2026-12-05, when the lent map joined the set unmeasured. It now says every verdict, then fails, and
+reports each unit of the engine and each section a figure is made of.
+
+**Attribution.**
+
+1. **The inline figures are not what the machines carried when the engine moved.** They are the figures pinned
+   2026-11-21 and 2026-12-02. From 2026-12-05 the gate judged no band, and the machines grew with features of their
+   own before the engine moved. The last runs before it measured (CI runs 48591802195 at 79f43ab829e and 48718632628
+   at dfb7d9fd1b6; `static_map_take` did not compile for the target at the second, so the first is the last for it
+   and for `static_state_algorithm`): `static_counter` 4,986/721 (5,707, +10 on its inline figure),
+   `plain_footprint_probe` 8,622/1,498 (10,120, +2,406), `static_map` 11,212/1,687 (12,899, +1,018),
+   `static_map_take` 10,574/1,601 (12,175, +752), `static_state_algorithm` 8,924/1,831 (10,755, +542). Against
+   those, the engine moved `plain_footprint_probe`'s share by -139 bytes and `static_counter`'s by +1,889. The
+   map machines' own objects moved again with changes to maps after it, which the runs cannot separate from it.
+2. **What an image links of the engine is the fixed cost of its walk, paid once per program.** It is the same for
+   every machine the walk serves: 2,482 bytes for the row walk (`microstep`, `row_walk`, `main_loop`, `texts`),
+   2,887 with the polling of delayed sends (`tick`). What the engine took out of a machine's own objects is what
+   its inline code held, which the generator had specialised to its document: `static_counter`, one atomic state
+   beside a `<final>`, went from 5,707 to 5,114 bytes (-593); `plain_footprint_probe`, with nested states, a raised
+   event and a delayed send, from 10,120 to 7,094 (-3,026). A machine whose document leaves the walk little to do
+   pays the fixed cost nearly whole. Section 7 expected a few hundred bytes because it took every machine's inline
+   code to hold the general procedures, and a flat document's did not.
+3. **A defect: a unit every image links held what only some reach.** `microstep.c` defined the sets read upward
+   (`sce_set_first_from`, `sce_set_meets`) and the walk stack (`sce_walk_push`), which only the general walk and
+   the `<history>` and `<parallel>` procedures use, and isInFinalState (`sce_engine_is_in_final_state`,
+   `sce_engine_in_final_child`), which a machine asks only of a `<parallel>`. Every image of the row walk linked
+   them, and the share counts the whole of each unit an image links, as an image linked without `--gc-sections`
+   holds it. The first three are now in `general_walk.c`, the last two in `final_state.c`, a unit of their own.
+   Section 3 states the rule this broke, and
+   `sce-build/tests/a_c11_image_links_no_engine_procedure_its_machine_never_calls.rs` holds it for every machine of
+   the gate. What they weighed in `microstep.c` is the next run's to say.
+
+**Decision.**
+
+- **The bound of section 7 is withdrawn, not widened.** `<MACHINE>_INLINE_CODE` and `ONE_MACHINE_GROWTH_BYTES`
+  leave the budget. Their baseline cannot be measured again, since no machine carries its engine inline, and it was
+  already not the machines' when the engine moved. What they bounded is the fixed cost of a walk, paid once per
+  program, which no allowance per machine describes. A program of one flat machine pays about two kilobytes more
+  than its inline code did, and each further machine of the row walk pays its own objects alone (the pair):
+  `static_counter`'s 5,076 bytes where its inline code was 5,707, so a program of several such machines pays the
+  2,482 bytes once where it paid each machine's specialisation. A program of the probe's kind pays less from the first
+  machine.
+- **In its place the budget holds what an image links of the engine, for each unit of the set.**
+  `<MACHINE>_ENGINE_UNITS` names the engine units its image links, read off the image's map file; any other set
+  fails the gate, since an image links a unit only its tables or its doors name (section 3). `<MACHINE>_ENGINE_CODE`
+  is their .text and .rodata, within `TOLERANCE_BYTES` as every figure is: what a program of that machine alone
+  pays for the engine. A machine's share of its image is its own figures and these, each held; the pair holds the
+  second machine of a program to its own objects.
+- **What is pinned now, and what is not.** The units are pinned as the runs above read them (`main_loop microstep
+  row_walk texts`, with `tick` for `plain_footprint_probe`; `none` for the codec and the lent map, whose
+  `ENGINE_CODE` is 0), and the test above derives the same units from the sources. Every byte figure the move of
+  item 3 changed (each machine's `ENGINE_CODE`, `SHARED_ENGINE_*`) and the machines' own figures are pinned by
+  the commit that measures them after this amendment, which changes none of these rules.
 
 ## Landing order
 

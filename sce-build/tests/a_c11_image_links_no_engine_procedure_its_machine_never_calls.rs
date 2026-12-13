@@ -21,8 +21,9 @@
 //! that names a procedure each count, and both branches of a preprocessor
 //! conditional are read, so what is found reached is at least what a compiler
 //! keeps. A unit is linked when a definition of it with external linkage is
-//! reached, as an archive's member is. That the units an image links on the
-//! target are these is the gate's own reading of each image's map file.
+//! reached, as an archive's member is. The units each image links are the
+//! ones the budget names (`<MACHINE>_ENGINE_UNITS`, docs/adr/0224, section
+//! 11), which the gate holds on the target by reading each image's map file.
 
 mod common;
 
@@ -34,6 +35,7 @@ use common::c_engine::engine_sources;
 use common::source_lexing::{structure_mask, Lang};
 
 const GATE: &str = include_str!("../../scripts/gates/c11-mcu.sh");
+const BUDGET: &str = include_str!("../../backends/c/mcu/footprint.budget");
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -531,6 +533,17 @@ fn gate_machines() -> Vec<(String, String)> {
     machines
 }
 
+/// The engine units the budget says the image of the machine `name` links
+/// (docs/adr/0224, section 11), as the gate reads them off the image's map.
+fn budgeted_units(name: &str) -> String {
+    let key = format!("{}_ENGINE_UNITS=", name.to_uppercase());
+    BUDGET
+        .lines()
+        .find_map(|line| line.strip_prefix(&key))
+        .map(|value| value.trim().trim_matches('\'').to_string())
+        .unwrap_or_else(|| panic!("backends/c/mcu/footprint.budget names no {key}"))
+}
+
 /// The C sources the generator writes for `document` as the gate generates it
 /// (`--with-imports --no-format`), but the saved-state unit, which the gate
 /// does not link (docs/adr/0110, D2): each file's name and text.
@@ -603,6 +616,11 @@ fn every_engine_procedure_an_image_links_is_one_its_machine_reaches() {
                 "{name}'s image links engine/{every}.c, as every machine's does; it links {linked:?}"
             );
         }
+        assert_eq!(
+            linked.iter().map(String::as_str).collect::<Vec<_>>().join(" "),
+            budgeted_units(name),
+            "the engine units {name}'s image links are not the ones backends/c/mcu/footprint.budget names"
+        );
         let unreached = image.unreached_in_linked_units(&reached);
         assert!(
             unreached.is_empty(),
