@@ -470,7 +470,9 @@ Where a body is placed is all that moves.
 
 `sce-build/tests/a_body_write_is_out_of_line_where_its_set_writes_it_twice.rs` generates a set of two parents, one
 body both write, one body one writes, and one both write that is no larger than its call: the first is out of line,
-the others carry no attribute, and the first generated alone carries none.
+the others carry no attribute, and the first generated alone carries none. The unit test
+`a_body_write_is_placed_by_its_sites_and_its_size` of `sce-build/src/forge/generator/rust_source.rs` holds each
+branch of the placement, `--inline-encode` among them, which inlines a write whatever its sites.
 
 ### Rejected
 

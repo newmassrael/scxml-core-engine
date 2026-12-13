@@ -9278,7 +9278,25 @@ fn list_walk_type(entry_trait: &str, bound: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{domain_runs, list_walk_type, mentions};
+    use super::{body_write_attribute, domain_runs, list_walk_type, mentions};
+
+    /// A codec's printed write is out of line where two sites or more of its
+    /// set write it and its body is larger than its call; it carries no
+    /// attribute where one site writes it, or where its body is no larger than
+    /// its call; and a build that asks every write inlined inlines it whatever
+    /// its sites (docs/adr/0219, amendment of 2026-12-13).
+    #[test]
+    fn a_body_write_is_placed_by_its_sites_and_its_size() {
+        let never = "\x20   #[inline(never)]\n";
+        let always = "\x20   #[inline(always)]\n";
+        assert_eq!(body_write_attribute(false, 2, false), never);
+        assert_eq!(body_write_attribute(false, 5, false), never);
+        assert_eq!(body_write_attribute(false, 1, false), "");
+        assert_eq!(body_write_attribute(false, 0, false), "");
+        assert_eq!(body_write_attribute(false, 2, true), "");
+        assert_eq!(body_write_attribute(true, 2, false), always);
+        assert_eq!(body_write_attribute(true, 1, true), always);
+    }
 
     /// A list's walk is typed as one that counts its own entries, so the
     /// length a codec writes before the entries is read from the walk it
