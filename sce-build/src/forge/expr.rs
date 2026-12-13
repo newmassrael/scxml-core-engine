@@ -10138,9 +10138,11 @@ fn right_operand_type(op: BinOp, operand_ty: InferredType) -> InferredType {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // C++ has implicit numeric conversions covering every case we care about:
-// integer ↔ float, narrower ↔ wider, signed ↔ unsigned. The emitter does
-// not insert `static_cast` — the compiler warns on narrowing conversions
-// but accepts them. Untyped float literals are emitted verbatim.
+// integer ↔ float, narrower ↔ wider, signed ↔ unsigned. The emitter leaves
+// them implicit but for an integer that lands in a place whose type cannot
+// hold every value of its own, which it converts by `static_cast` as Rust and
+// Go convert it ([`cpp_coerce`]): a list-initialization refuses that
+// conversion where it is implicit. Untyped float literals are emitted verbatim.
 //
 // Untyped decimal integer literals in a float context get a `.0` suffix to
 // prevent C++ integer division: `9 / 5` yields 1 without promotion.  The
@@ -13477,6 +13479,19 @@ fn cpp_coerce(raw: CppExpr, from: InferredType, to: InferredType, node: &TypedEx
     // An unsigned operand where the join of the two is signed.
     if let Some(bits) = c_family_unsigned_to_signed(from, to) {
         return raw.static_cast(cpp_int_type(true, bits));
+    }
+    // An integer that lands where its place declares a type that cannot hold
+    // every value of its own: a store the integer arithmetic contract proved
+    // fits (SCE_FORGE.md §3.4.1), the checked narrowing having been turned back
+    // into the value where the interval analysis proves it
+    // ([`discharge_proven_reads`]), or a body that cannot fail. Rust and Go
+    // convert it by its place's type; C++ would convert it implicitly, which a
+    // list-initialization refuses as narrowing (`Node{pd, ...}` with a `uint32`
+    // `pd` in a `uint8` member), so the conversion is spelled.
+    if integer_can_leave(from, to) {
+        if let Int { signed, bits } = to.strip_quantity() {
+            return raw.static_cast(cpp_int_type(signed, bits));
+        }
     }
     raw
 }
@@ -21476,6 +21491,32 @@ mod tests {
             landed("(m << 4) === 16", ExprTarget::Python, InferredType::Bool),
             "m << 4 & 0xFF == 16"
         );
+    }
+
+    /// An integer that lands in a place whose type cannot hold every value of
+    /// its own is converted to the place's type in C++, as Rust and Go convert
+    /// it: a list-initialization refuses the narrowing an implicit conversion
+    /// makes (`Node{pd, ...}` with a `uint32` `pd` in a `uint8` member). One
+    /// that lands in a place that holds every value of its own is written as it
+    /// is.
+    ///
+    /// Turns red where `cpp_coerce` leaves a narrowing integer implicit.
+    #[test]
+    fn a_cpp_integer_is_converted_to_a_narrower_place() {
+        assert_eq!(
+            landed("prev", ExprTarget::Cpp, int(false, 8)),
+            "static_cast<std::uint8_t>(prev)"
+        );
+        assert_eq!(
+            landed("s", ExprTarget::Cpp, int(false, 32)),
+            "static_cast<std::uint32_t>(s)"
+        );
+        assert_eq!(
+            landed("h", ExprTarget::Cpp, int(true, 8)),
+            "static_cast<std::int8_t>(h)"
+        );
+        assert_eq!(landed("m", ExprTarget::Cpp, int(false, 32)), "m");
+        assert_eq!(landed("h", ExprTarget::Cpp, int(true, 64)), "h");
     }
 
     /// A shift of an operand narrower than `int` wraps at its own width in C,

@@ -49,7 +49,7 @@ inline SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>> algorithm_cobs_enc
             run = run + 1;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         }
-        uint8_t code = run + 1;
+        uint8_t code = static_cast<std::uint8_t>(run + 1);
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         out.push_back(static_cast<std::uint8_t>(code));
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());

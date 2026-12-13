@@ -117,6 +117,25 @@ fn c11_prints_the_proven_operations_as_written_and_checks_the_rest() {
     );
 }
 
+/// C++ converts the proven store of a `uint32` into a `uint8` by the place's
+/// type, as Rust converts it, since a list-initialization refuses the narrowing
+/// an implicit conversion makes, and narrows the store it could not prove
+/// through the runtime's checked narrowing, which answers the place's type.
+///
+/// Turns red where `expr::cpp_coerce` leaves a narrowing integer implicit.
+#[test]
+fn cpp_converts_the_proven_narrowing_store_and_checks_the_rest() {
+    let code = compact_unit(Language::Cpp);
+    holds(
+        &code,
+        &[
+            "static_cast<std::uint8_t>(i&",
+            "SCE::Forge::Checked::narrow<std::uint8_t,std::uint32_t>(sce_failure_,n)",
+        ],
+        &["static_cast<std::uint8_t>(n)"],
+    );
+}
+
 /// Python reads and adds a proven operation as a body that declares no
 /// failure does, and goes through `sce_algorithm` for each one it could not
 /// prove.
