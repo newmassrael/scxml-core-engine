@@ -886,13 +886,18 @@ fn the_enum_a_codec_reads_gives_each_variant_a_text_a_line_can_carry() {
         said.contains("needs_action") && said.contains("sce:text"),
         "{said}"
     );
-    // Two variants whose texts are one under case folding.
+    // Two variants whose texts are one under case folding: a text, and the
+    // name another variant is called by. Two names that fold to one are
+    // refused before either is a text, as names of one kind are.
     let said = generated_against(
         "python",
-        &status_document(&[("done", 0, None), ("Done", 1, None)]),
+        &status_document(&[("finished", 0, Some("DONE")), ("done", 1, None)]),
         entry,
     );
-    assert!(said.contains("`done`") && said.contains("`Done`"), "{said}");
+    assert!(
+        said.contains("sce:text") && said.contains("`done`"),
+        "{said}"
+    );
     // A vocabulary that is sound is generated, and says nothing of either rule.
     let sound = status_document(&[("needsAction", 0, Some("NEEDS-ACTION")), ("done", 1, None)]);
     let said = generated_against("python", &sound, entry);

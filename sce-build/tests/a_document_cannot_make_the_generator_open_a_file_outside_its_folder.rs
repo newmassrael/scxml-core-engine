@@ -436,7 +436,9 @@ fn a_folder_that_cannot_be_used_lets_nothing_through() {
     // A confinement that is lost when its folder is mistyped is none.
     let Folders { work, outside } = folders();
     let named = outside.path().join("outside.sce-template.xml");
-    fs::write(&named, "not read").unwrap();
+    // A text no message of the generator holds, so finding it in what the run
+    // said means the file outside was read.
+    fs::write(&named, "the text of a file outside the folder").unwrap();
     let document = work.path().join("host.scxml");
     fs::write(
         &document,
@@ -457,6 +459,15 @@ fn a_folder_that_cannot_be_used_lets_nothing_through() {
         &[work.path(), outside.path()],
     );
 
-    assert!(said.said.contains("file not found"), "{}", said.said);
-    assert!(!said.said.contains("not read"), "{}", said.said);
+    // The folder holds nothing, the document named on the command line
+    // included: it is read through the one place every document is opened
+    // (`crate::confine`), so the run is refused before the document can name
+    // anything, and the file outside is opened by none of it.
+    assert_ne!(said.code, Some(0), "{}", said.said);
+    assert!(said.said.contains("\"cli/read-input\""), "{}", said.said);
+    assert!(
+        !said.said.contains("the text of a file outside the folder"),
+        "{}",
+        said.said
+    );
 }

@@ -314,7 +314,8 @@ fn a_record_that_holds_a_list_sent_as_an_event_of_no_schema_is_refused() {
     );
 }
 
-/// A send carries its data as `<content>` or as params, never as both.
+/// A send carries its data as `<content>` or as params, never as both: the
+/// content model of `<send>` refuses the pair before any datamodel reads it.
 #[test]
 fn a_content_record_beside_a_param_is_refused() {
     let transition = r#"<transition event="pair.sent" type="internal">
@@ -325,7 +326,11 @@ fn a_content_record_beside_a_param_is_refused() {
     </transition>"#;
     let (ok, out) = check(&statechart(HELD, transition));
     assert!(!ok, "a param beside the content:\n{out}");
-    assert!(refused_saying(&out, "never as both"), "{out}");
+    assert!(
+        out.contains("\"code\":\"validation/unexpected-child-element\"")
+            && out.contains("<send> takes <content> or <param> but not both"),
+        "{out}"
+    );
 }
 
 /// A `namelist` name is a pair the send carries as a `<param>` is, so a name

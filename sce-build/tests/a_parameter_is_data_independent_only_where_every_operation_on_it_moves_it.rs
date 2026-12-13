@@ -167,7 +167,7 @@ fn a_parameter_the_order_of_a_set_compares_meets_neither() {
         witness.sentence.contains("`before`")
             && witness
                 .sentence
-                .contains("the order of `set<$T, order:before>`"),
+                .contains("the order of `set<$T, order:before>[64]`"),
         "{}",
         witness.sentence
     );
