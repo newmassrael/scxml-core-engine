@@ -2606,6 +2606,12 @@
           "without": "InOrder"
         },
         {
+          "config": "IterationLaws_seqof_backwards.cfg",
+          "expect": "violates",
+          "invariant": "SeqOfAgree",
+          "without": "InOrder"
+        },
+        {
           "config": "IterationLaws_from_zero.cfg",
           "expect": "violates",
           "invariant": "UpToFoldsAgree",

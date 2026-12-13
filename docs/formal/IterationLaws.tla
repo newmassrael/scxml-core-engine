@@ -17,8 +17,8 @@
 (*                                                                         *)
 (* The parts, constants that are TRUE in what the two texts say, and that  *)
 (* a run of this module takes out:                                         *)
-(*   InOrder   the defined fold is given the sequence as it is, else       *)
-(*             backwards, as a fold from the right would read it           *)
+(*   InOrder   the defined fold and SeqOf are given the sequence as it     *)
+(*             is, else backwards, as a fold from the right would read it  *)
 (*   FromOne   the defined fold applies its operator at each count, else   *)
 (*             at each count less one, as a count from zero would          *)
 (***************************************************************************)
@@ -88,7 +88,7 @@ SeqFoldsAgree ==
 SeqOfAgree ==
     LET valued == [i \in 1..Len(s) |-> s[i]]
     IN /\ SeqOf(valued, Len(s)) = s
-       /\ Defined!SeqOf(valued, Len(s)) = s
+       /\ Defined!SeqOf(Given(valued), Len(s)) = s
 
 \* The two texts apply an operator up to a count alike.
 UpToFoldsAgree ==
