@@ -65,6 +65,10 @@
         "sce-build/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",
             "each_verdict_of_a_judgement_is_tlcs_of_its_check_alone",
+            # The fairness to the first send pending of each kind, judged
+            # against the fairness to each send by its mark (docs/adr/0115,
+            # the amendment of 2026-12-14).
+            "the_first_of_each_kind_is_owed_as_each_send_is",
         ],
         "sce-build/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",

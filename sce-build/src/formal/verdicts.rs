@@ -4430,6 +4430,184 @@ mod tests {
         }
     }
 
+    /// The machines of the properties fixture that make a send with a delay
+    /// and compose no child, each by its properties document and every
+    /// exploration the gate formal-models judges it under.
+    const SENDS_WITH_A_DELAY: &[(&str, &str)] = &[
+        ("turnstile_properties.scxml", "turnstile_exploration.scxml"),
+        (
+            "turnstile_broken_properties.scxml",
+            "turnstile_exploration.scxml",
+        ),
+        (
+            "turnstile_vacuous_properties.scxml",
+            "turnstile_exploration.scxml",
+        ),
+        (
+            "turnstile_unreachable_properties.scxml",
+            "turnstile_quiet_exploration.scxml",
+        ),
+        (
+            "turnstile_refines_properties.scxml",
+            "turnstile_exploration.scxml",
+        ),
+        (
+            "turnstile_still_refines_properties.scxml",
+            "turnstile_exploration.scxml",
+        ),
+        (
+            "turnstile_unpaid_refines_properties.scxml",
+            "turnstile_unpaid_exploration.scxml",
+        ),
+        (
+            "bounded_wait_properties.scxml",
+            "bounded_wait_exploration.scxml",
+        ),
+        (
+            "bounded_wait_properties.scxml",
+            "bounded_wait_open_exploration.scxml",
+        ),
+        ("supply_properties.scxml", "supply_exploration.scxml"),
+        (
+            "supply_rearmed_properties.scxml",
+            "supply_rearmed_exploration.scxml",
+        ),
+        ("pulse_properties.scxml", "pulse_exploration.scxml"),
+        (
+            "timer_errors_properties.scxml",
+            "timer_errors_exploration.scxml",
+        ),
+        (
+            "internal_timer_properties.scxml",
+            "internal_timer_exploration.scxml",
+        ),
+        (
+            "internal_timer_external_properties.scxml",
+            "internal_timer_external_exploration.scxml",
+        ),
+        (
+            "deployed_delay_properties.scxml",
+            "deployed_delay_exploration.scxml",
+        ),
+        ("beacon_properties.scxml", "beacon_exploration.scxml"),
+        (
+            "deployed_reads_properties.scxml",
+            "deployed_reads_exploration.scxml",
+        ),
+        ("cantp_properties.scxml", "cantp_exploration.scxml"),
+        ("cantp_properties.scxml", "cantp_relay_exploration.scxml"),
+        ("watch_properties.scxml", "watch_exploration.scxml"),
+        ("watch_properties.scxml", "watch_unarmed_exploration.scxml"),
+        ("watch_properties.scxml", "watch_stale_exploration.scxml"),
+    ];
+
+    /// The capacity of the delayed sends the two forms are judged at: one a
+    /// block of the fixture fills (`pulse.scxml` makes three sends in one),
+    /// and small enough that TLC takes the normal form of the form by mark,
+    /// a disjunct for each of its 2^(2 * 3) choices.
+    const SMALL_CAPACITY: usize = 3;
+
+    /// The module `text` with `TimeGoesOn` as it was written before the
+    /// amendment of 2026-12-14 to docs/adr/0115: the environment strongly
+    /// fair to each send pending by its mark, one conjunct by mark.
+    fn owed_by_mark(text: &str) -> String {
+        let from = text.find("\nTimeGoesOn ==\n").expect("TimeGoesOn") + 1;
+        let to = from + text[from..].find("\n\n").expect("its end");
+        format!(
+            "{}PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : \
+             i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
+             PMarkHeld(n) ==\n    \\E i \\in 1..DelayedCapacity : \
+             i <= delayed.len /\\ DelayedAt(delayed, i).mark = n\n\n\
+             TimeGoesOn ==\n    \\A n \\in 1..(2 * DelayedCapacity) :\n        \
+             []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars){}",
+            &text[..from],
+            &text[to..]
+        )
+    }
+
+    /// What the judgement of `written` says, line by line, as the judge
+    /// reports it: every macrostep ending, the machine settling again, its
+    /// capacities, the assumptions not discharged and each property's
+    /// verdict, vacuity among them.
+    fn said_of(
+        documents: &Documents,
+        written: &PropertiesModule,
+        resources: tlc::Resources,
+    ) -> Vec<String> {
+        let mut progress = |_: &str| {};
+        let mut runs = |_: &str| {};
+        let judged = judge_written(
+            documents,
+            written,
+            resources,
+            Asked::default(),
+            &mut Report {
+                out: &mut progress,
+                detail: &mut runs,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}: {error:?}", written.module));
+        let mut lines = Vec::new();
+        {
+            let mut out = |line: &str| lines.push(line.to_string());
+            let mut detail = |_: &str| {};
+            report(
+                &judged,
+                &mut Report {
+                    out: &mut out,
+                    detail: &mut detail,
+                },
+            );
+        }
+        lines
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-14: the environment
+    /// strongly fair to the first send pending of each kind is the
+    /// environment strongly fair to each send by its mark, the form it
+    /// replaces. Each machine of the fixture that makes a send with a delay,
+    /// judged at a small capacity of its delayed sends under each exploration
+    /// the gate judges it by, is said the same under either form: every
+    /// macrostep ending, the machine settling again, and each property's
+    /// verdict, a vacuous one, a violated one and a refinement among them.
+    /// Turns red if the form by kind admits a behaviour the form by mark
+    /// rules out, or rules out one it admits, wherever a verdict reads it.
+    /// The gate formal-models runs it by name with `--ignored`, where the
+    /// pinned tools are (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn the_first_of_each_kind_is_owed_as_each_send_is() {
+        let resources = tlc::Resources {
+            workers: std::num::NonZeroUsize::MIN,
+            memory: tlc::Memory::of_total(4096),
+        };
+        let fixture = |name: &str| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/formal_properties")
+                .join(name)
+        };
+        for (properties, exploration) in SENDS_WITH_A_DELAY {
+            let documents = crate::formal::properties::read(
+                &fixture(properties),
+                &fixture(exploration),
+                crate::formal::document_model::Reading::default(),
+            )
+            .expect("the fixture's documents");
+            let mut by_kind = crate::formal::properties::write(&documents).expect("a module");
+            assert!(by_kind.machine.tables.delays, "{properties}");
+            assert!(by_kind.children.is_empty(), "{properties}");
+            by_kind.machine.tables.capacities.delayed.slots = SMALL_CAPACITY;
+            let mut by_mark = by_kind.clone();
+            by_mark.text = owed_by_mark(&by_kind.text);
+            assert!(by_mark.text.contains("PMarkHeld(n)"), "{}", by_mark.text);
+            assert_eq!(
+                said_of(&documents, &by_kind, resources),
+                said_of(&documents, &by_mark, resources),
+                "{properties} under {exploration}"
+            );
+        }
+    }
+
     /// Turns red if a judgement of the modules alone leaves out a root a run
     /// of the judge names: the properties module, or the module that carries
     /// every check of the states the one graph decides, staged for its run
