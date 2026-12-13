@@ -222,6 +222,77 @@ fn the_budget_weighs_the_shared_engine_once_and_the_pair_is_of_the_set() {
     }
 }
 
+/// Where `needle` stands in the gate, which holds it.
+fn gate_offset(needle: &str) -> usize {
+    GATE.find(needle)
+        .unwrap_or_else(|| panic!("scripts/gates/c11-mcu.sh holds no `{needle}`"))
+}
+
+/// Every verdict is said before the gate fails on one: a figure the budget
+/// does not hold yet must not hide a figure out of its band. From 2026-12-05,
+/// when the lent map joined the set unmeasured, the gate ended on the missing
+/// figure before it printed what was out of band, and four machines' figures
+/// moved past their bands with no run saying so (docs/adr/0224, section 7).
+#[test]
+fn the_gate_says_every_verdict_before_it_fails_on_one() {
+    let out_of_band = gate_offset(r#"printf '  [c11-mcu] %s\n' "${OUT_OF_BAND[@]}""#);
+    let unmeasured = gate_offset(r#"printf '    %s\n' "${MEASURED[@]}""#);
+    // The verdicts are judged once every unit is weighed, the pair linked and
+    // the report written.
+    let judged = gate_offset(r#"sce_gate_step "report: $REPORT""#);
+    let fails: Vec<usize> = GATE
+        .match_indices("sce_gate_fail")
+        .map(|(at, _)| at)
+        .filter(|at| *at > judged)
+        .collect();
+    assert!(
+        !fails.is_empty(),
+        "the gate fails on no verdict after it writes its report"
+    );
+    for at in fails {
+        let line = GATE[at..].lines().next().unwrap_or_default();
+        assert!(
+            at > out_of_band && at > unmeasured,
+            "the gate fails ({line}) before it says which figures are out of band and which unmeasured"
+        );
+    }
+}
+
+/// A figure is reported with what it is made of: the sections of a unit's own
+/// objects and of the engine's units its image links, one function or object
+/// each under D3's flags, so the decision a figure asks for reads its
+/// attribution from the run that measured it (docs/adr/0224, section 7).
+#[test]
+fn the_gate_reports_what_each_figure_is_made_of() {
+    let sizes = gate_offset("section_sizes() {");
+    assert!(
+        GATE[sizes..].contains("arm-none-eabi-size -A -d"),
+        "section_sizes reads every section of an object, as `sections` sums them"
+    );
+    let flags_at = gate_offset("CFLAGS=(");
+    let flags = &GATE[flags_at
+        ..flags_at
+            + GATE[flags_at..]
+                .find(')')
+                .expect("the gate's CFLAGS=( ... ) closes")];
+    for flag in ["-ffunction-sections", "-fdata-sections"] {
+        assert!(
+            flags.contains(flag),
+            "a section is one function or one object only under {flag}: {flags}"
+        );
+    }
+    let attributed =
+        gate_offset(r#"section_sizes "${machine_objects[@]}" ${members[@]+"${members[@]}"}"#);
+    assert!(
+        GATE[attributed..].contains(r#"cat "$OUT/$name/attribution.md""#),
+        "each unit's attribution is written into the report"
+    );
+    assert!(
+        GATE.contains(r#"cat "$OUT/engine/units.md""#),
+        "the engine's units are reported one by one"
+    );
+}
+
 #[test]
 fn every_document_and_scenario_the_gate_names_is_in_the_tree() {
     let entries = gate_entries();

@@ -140,6 +140,21 @@ sections() {
              END { printf "%d %d %d %d\n", t, r, d, b }'
 }
 
+# Every section of the objects given with its size, largest first, as
+# `<bytes> <section> <unit>`, sections of no byte left out. Under
+# `-ffunction-sections` and `-fdata-sections` a section is one function or
+# one object, and the strings GCC merges are the `.rodata.str1.*` of their
+# unit, so the lines of a figure's objects sum to the figure `sections` gives:
+# what a decision about a figure reads (docs/adr/0224, section 7).
+section_sizes() {
+    local object
+    for object in "$@"; do
+        arm-none-eabi-size -A -d "$object" |
+            awk -v unit="$(basename "${object%.o}")" \
+                '$1 ~ /^\.(text|rodata|data|bss)/ && $2 + 0 > 0 { printf "%d %s %s\n", $2, $1, unit }'
+    done | sort -k1,1nr -k2,2
+}
+
 # The board's objects, once for every image.
 BOARD_OBJECTS=()
 mkdir -p "$OUT/board"
@@ -204,6 +219,14 @@ link_image() {
 
 # The engine, weighed once: every unit of the archive, whichever images link it.
 read -r engine_text engine_rodata engine_data engine_bss < <(sections "${ENGINE_OBJECTS[@]}")
+# And by unit, for the report: a machine's share names the units it links.
+{
+    printf '\n## The engine, by unit\n\n| unit | .text | .rodata | .data | .bss |\n|---|---|---|---|---|\n'
+    for object in "${ENGINE_OBJECTS[@]}"; do
+        read -r unit_text unit_rodata unit_data unit_bss < <(sections "$object")
+        printf '| %s | %d | %d | %d | %d |\n' "$(basename "${object%.o}")" "$unit_text" "$unit_rodata" "$unit_data" "$unit_bss"
+    done
+} >"$OUT/engine/units.md"
 
 MEASURED=()
 OUT_OF_BAND=()
@@ -300,6 +323,17 @@ for entry in "${C11_MCU_SET[@]}"; do
         read -r etext erodata _ _ < <(sections "${members[@]}")
     fi
     units="$(for member in ${members[@]+"${members[@]}"}; do basename "${member%.o}"; done | tr '\n' ' ')"
+    units="${units% }"
+    # What its share is made of, section by section, for the report: its own
+    # objects and the engine's units its image links.
+    {
+        printf '\n### `%s`\n\n' "$name"
+        printf 'Its own objects: %d bytes of .text and .rodata. The engine'"'"'s units its image links (%s): %d.\n\n' \
+            $(( text + rodata )) "${units:-none}" $(( etext + erodata ))
+        printf '| bytes | section | unit |\n|---|---|---|\n'
+        section_sizes "${machine_objects[@]}" ${members[@]+"${members[@]}"} |
+            awk '{ printf "| %d | `%s` | %s |\n", $1, $2, $3 }'
+    } >"$dir/attribution.md"
     # docs/adr/0224: one machine's share of its image, its objects and the
     # engine's units it links, against what it cost when it carried its engine
     # inline, within the growth the budget states.
@@ -317,7 +351,7 @@ for entry in "${C11_MCU_SET[@]}"; do
     hold_figure "${key}_RODATA" "$rodata"
     hold_figure "${key}_DATA" "$data"
     hold_figure "${key}_BSS" "$bss"
-    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; engine units: ${units:-none} ($etext/$erodata); image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
+    sce_gate_step "$name: .text $text .rodata $rodata .data $data .bss $bss; engine units: ${units:-none} ($etext/$erodata); share $share (inline ${inline:-none}); image $itext/$irodata/$idata/$ibss; libgcc: ${libgcc:-none}"
 
     # 4. Run.
     rc=0
@@ -392,24 +426,44 @@ fi
         IFS='|' read -r name _ <<<"$entry"
         printf -- '- `%s`: %s\n' "$name" "$(tr '\n' ' ' <"$OUT/$name/run.log")"
     done
+    cat "$OUT/engine/units.md"
+    printf '\n## What each unit of the set is made of\n'
+    for entry in "${C11_MCU_SET[@]}"; do
+        IFS='|' read -r name _ <<<"$entry"
+        cat "$OUT/$name/attribution.md"
+    done
 } >>"$REPORT"
 sce_gate_step "report: $REPORT"
 
-if [[ -n "$PAIR_FAILED" ]]; then
-    sce_gate_fail "the pair: $PAIR_FAILED"
-fi
-if (( ${#RUN_FAILED[@]} > 0 )); then
-    sce_gate_fail "on the target: ${RUN_FAILED[*]}"
-fi
-if (( UNMEASURED > 0 )); then
-    printf '  [c11-mcu] the budget holds %d unmeasured figure(s); measured with %s:\n' "$UNMEASURED" "$GCC_VERSION" >&2
-    printf '    %s\n' "${MEASURED[@]}" >&2
-    sce_gate_fail "$BUDGET is unmeasured: pin the figures above, MEASURED_WITH and TOLERANCE_BYTES, and say in the commit what was measured"
-fi
+# Every verdict is said before the gate fails on any one of them. A figure the
+# budget does not hold yet must not hide one that moved out of its band, or a
+# share past its rule: from 2026-12-05, when the lent map joined the set
+# unmeasured, a figure missing ended the gate before any other was judged,
+# and four machines' figures moved past their bands unseen (docs/adr/0224,
+# section 7).
 if (( ${#OUT_OF_BAND[@]} > 0 )); then
     printf '  [c11-mcu] %s\n' "${OUT_OF_BAND[@]}" >&2
     printf '  [c11-mcu] running %s; the budget was measured with %s\n' "$GCC_VERSION" "$MEASURED_WITH" >&2
     printf '  [c11-mcu] re-pin the budget in %s if the change is meant, and say in the commit message what the bytes bought.\n' "$BUDGET" >&2
-    sce_gate_fail "a C11 machine's cost on the target is outside its budget"
+fi
+if (( UNMEASURED > 0 )); then
+    printf '  [c11-mcu] the budget holds %d unmeasured figure(s); measured with %s:\n' "$UNMEASURED" "$GCC_VERSION" >&2
+    printf '    %s\n' "${MEASURED[@]}" >&2
+fi
+FAILED=()
+if [[ -n "$PAIR_FAILED" ]]; then
+    FAILED+=("the pair: $PAIR_FAILED")
+fi
+if (( ${#RUN_FAILED[@]} > 0 )); then
+    FAILED+=("on the target: ${RUN_FAILED[*]}")
+fi
+if (( ${#OUT_OF_BAND[@]} > 0 )); then
+    FAILED+=("${#OUT_OF_BAND[@]} figure(s) of a C11 machine's cost on the target outside the budget")
+fi
+if (( UNMEASURED > 0 )); then
+    FAILED+=("$BUDGET is unmeasured: pin the figures above, MEASURED_WITH and TOLERANCE_BYTES, and say in the commit what was measured")
+fi
+if (( ${#FAILED[@]} > 0 )); then
+    sce_gate_fail "$(printf '%s; ' "${FAILED[@]}")"
 fi
 echo "c11-mcu: ${#C11_MCU_SET[@]} unit(s) linked with no C library, weighed within budget and run on $BOARD; a second machine costs its own objects"
