@@ -1986,6 +1986,40 @@ impl CNames {
         }
     }
 
+    /// The statements that write `literal`, a value of `ty`, where `place`
+    /// stands in a value whose bytes were zeroed first: a number, a `bool` and
+    /// a variant assigned; each element of a list at its index, and the count
+    /// of a list of a count after them; the value of one that may be absent and
+    /// then its `present`. An absent value, an empty text and an empty byte
+    /// string are the zeroed bytes as they stand. No initializer list is
+    /// written, so a header that holds them reads alike in C11 and in C++17,
+    /// which takes no designated initializer.
+    pub(super) fn initial_writes(
+        &self,
+        l: &LangCtx,
+        place: &str,
+        literal: &SeamLiteral,
+        ty: &ValueType,
+        writes: &mut Vec<String>,
+    ) {
+        match (literal, ty) {
+            (SeamLiteral::Null | SeamLiteral::EmptyBytes | SeamLiteral::EmptyText, _) => {}
+            (present, TypeOf::Optional { elem }) => {
+                self.initial_writes(l, &format!("{place}.value"), present, elem, writes);
+                writes.push(format!("{place}.present = true;"));
+            }
+            (SeamLiteral::Array(items), TypeOf::List { elem, max }) => {
+                for (at, item) in items.iter().enumerate() {
+                    self.initial_writes(l, &format!("{place}.items[{at}]"), item, elem, writes);
+                }
+                if !fixed(max) {
+                    writes.push(format!("{place}.len = {};", items.len()));
+                }
+            }
+            (literal, ty) => writes.push(format!("{place} = {};", self.literal(l, literal, ty))),
+        }
+    }
+
     /// A literal of `ty`, as an initializer writes it.
     pub(super) fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
         match (literal, ty) {
@@ -2294,15 +2328,18 @@ pub(super) fn render_seam_c11(
 
     let mut fields = Scope::new(m, Language::C11);
     let mut state_fields = Vec::with_capacity(m.state.len());
-    let mut initial = Vec::with_capacity(m.state.len());
+    let mut initial = Vec::new();
     for field in &m.state {
         let ident = snake(&field.name);
         fields.take(&ident, format!("the field `{}`", field.name))?;
         state_fields.push(format!("{} {ident};", names.value(&l, &field.sce_type)));
-        initial.push(format!(
-            ".{ident} = {}",
-            names.literal(&l, &field.initial, &field.sce_type)
-        ));
+        names.initial_writes(
+            &l,
+            &format!("state.{ident}"),
+            &field.initial,
+            &field.sce_type,
+            &mut initial,
+        );
     }
 
     let caller_type = names.caller_type();
@@ -2359,10 +2396,7 @@ pub(super) fn render_seam_c11(
         serde_json::json!(m.state.iter().map(field_line).collect::<Vec<_>>()),
     );
     ctx.insert("state_fields".into(), serde_json::json!(state_fields));
-    ctx.insert(
-        "initial_state".into(),
-        format!("{{ {} }}", initial.join(", ")).into(),
-    );
+    ctx.insert("initial_state".into(), serde_json::json!(initial));
     ctx.insert("caller_type".into(), caller_type.into());
     ctx.insert("seam_literal".into(), c_string(&m.name).into());
     ctx.insert(

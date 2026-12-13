@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "sce/c/forge/bytes.h"
 #include "sce/seam_call.h"
 #include "tx_result.h"
@@ -122,7 +123,14 @@ typedef struct every_form_state {
 
 /* The abstract state before the first operation, each field's `initial`. */
 static inline every_form_state_t every_form_initial_state(void) {
-    every_form_state_t state = { .open = false, .count = -3, .last = TX_RESULT_DROPPED, .marks = { { 1, 2, 3 } } };
+    every_form_state_t state;
+    memset(&state, 0, sizeof(state));
+    state.open = false;
+    state.count = -3;
+    state.last = TX_RESULT_DROPPED;
+    state.marks.items[0] = 1;
+    state.marks.items[1] = 2;
+    state.marks.items[2] = 3;
     return state;
 }
 

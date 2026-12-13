@@ -385,7 +385,8 @@ fn a_text_is_held_in_place_and_passed_by_reference_in_both_languages() {
         "sce_static_string_16_t probe_tag(probe_t *self, probe_world_t *world, \
          const sce_static_string_8_t *name, const sce_static_bytes_4_t *frame);",
         "sce_static_string_8_t note;",
-        ".note = { { 0 } }",
+        // An empty text is the zeroed bytes the initial state starts from.
+        "    probe_state_t state;\n    memset(&state, 0, sizeof(state));\n    return state;\n}",
     ] {
         assert!(
             header.contains(expected),
@@ -1463,8 +1464,14 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
         "sce_optional_enum_tx_result_t last;",
         "sce_optional_uint8_t limit;",
         "inquiry_uint16_list_4_t marks;",
-        ".last = { .present = false }, .limit = { .present = true, .value = 3 }, \
-         .marks = { .items = { 1, 2 }, .len = 2 }",
+        // The initial state is written over zeroed bytes, field by field: an
+        // absent value is the zeroed bytes, a present one its value and then
+        // its flag, a list of a count its elements and then its count.
+        "    inquiry_state_t state;\n    memset(&state, 0, sizeof(state));\n",
+        "    state.limit.value = 3;\n    state.limit.present = true;\n    \
+         state.marks.items[0] = 1;\n    state.marks.items[1] = 2;\n    \
+         state.marks.len = 2;\n",
+        "#include <stdint.h>\n#include <string.h>\n",
         // A text and a byte string that may be absent: the struct over the
         // buffer of the bound, under its own guard, taken by a pointer.
         "#ifndef SCE_OPTIONAL_STRING_8\n#define SCE_OPTIONAL_STRING_8\n",
@@ -1482,6 +1489,13 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
             "the header lacks `{expected}`:\n{header}"
         );
     }
+    // No field of the initial state is written by a designated initializer,
+    // which C++17, a reader of the header too, does not take.
+    let initial = &header[header
+        .find("inquiry_initial_state(void) {")
+        .expect("the initial state is defined")..];
+    let initial = &initial[..initial.find("\n}").expect("the initial state is closed")];
+    assert!(!initial.contains("{ ."), "{initial}");
     // Each list type is declared once, whatever number of places writes it.
     assert_eq!(
         header.matches("} inquiry_string_8_list_2_t;").count(),

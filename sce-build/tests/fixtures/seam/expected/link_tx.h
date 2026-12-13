@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "sce/c/forge/bytes.h"
 #include "sce/seam_call.h"
 #include "tx_result.h"
@@ -98,7 +99,9 @@ typedef struct link_tx_state {
 
 /* The abstract state before the first operation, each field's `initial`. */
 static inline link_tx_state_t link_tx_initial_state(void) {
-    link_tx_state_t state = { .open = true };
+    link_tx_state_t state;
+    memset(&state, 0, sizeof(state));
+    state.open = true;
     return state;
 }
 

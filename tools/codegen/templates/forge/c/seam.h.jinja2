@@ -14,6 +14,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+{% if has_state %}
+{# memset, which zeroes the initial state before its fields are written. #}#include <string.h>
+{% endif %}
 {# docs/adr/0170, D2, the C11 row (forge::generator::seam_interface). A byte
    string is held in the buffer of its bound a `sce-static` machine holds one
    in, whose fill function reads the runtime's view (`sce/c/forge/bytes.h`); each
@@ -139,8 +142,14 @@ typedef struct {{ prefix }}_state {
 } {{ state_type }};
 
 /* The abstract state before the first operation, each field's `initial`. */
-static inline {{ state_type }} {{ prefix }}_initial_state(void) {
-    {{ state_type }} state = {{ initial_state }};
+{# Its bytes zeroed and each field written where it stands, with no initializer
+   list: the header is read by C++ as well, and C++17 takes no designated
+   initializer (forge::generator::seam_interface, CNames::initial_writes). #}static inline {{ state_type }} {{ prefix }}_initial_state(void) {
+    {{ state_type }} state;
+    memset(&state, 0, sizeof(state));
+{% for line in initial_state %}
+    {{ line }}
+{% endfor %}
     return state;
 }
 
