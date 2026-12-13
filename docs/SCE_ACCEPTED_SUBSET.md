@@ -9520,9 +9520,10 @@ transition's guard in `native_guard`, an `<if>`'s condition in
 `native_cond`, a whole statement in `native_code`. A condition that reads the
 payload is the typed guard's own shape, `matches!(sce_event_data,
 <Machine>EventData::<Event>(ev) if …)` over the data the hook is handed
-(docs/adr/0124), and content that reads it binds `ev` once or does not run,
-as Kotlin's does. A record is a plain `Copy` struct,
-`<Machine><Alias>Record`, updated in place; a list is a `BoundedList<T, N>`
+(docs/adr/0124), and content that reads it runs only for a delivery that
+carries it, as Kotlin's does, and binds `ev` once where the code it is written
+as reads it (docs/adr/0124, amendment of 2026-12-13). A record is a plain
+`Copy` struct, `<Machine><Alias>Record`, updated in place; a list is a `BoundedList<T, N>`
 (docs/adr/0086, section 7.4), whose own `push` refuses past `N`, and its append
 lowers to `if picked.len() < N && picked.push(…).is_ok() { … } else {
 <error.execution> }`.

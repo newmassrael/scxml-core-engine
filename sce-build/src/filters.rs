@@ -153,6 +153,7 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
     env.add_filter("callback_lang", filter_callback_lang);
     env.add_filter("reads_name", reads_name);
     env.add_filter("named_if_read", named_if_read);
+    env.add_filter("reads_local", filter_reads_local);
 }
 
 /// Whether the Rust expression `text` reads the local `name`: the name as a
@@ -186,6 +187,17 @@ fn named_if_read(name: String, body: String) -> String {
     } else {
         format!("_{name}")
     }
+}
+
+/// Whether the Rust text `body` a template has written reads the local
+/// `name` ([`reads_local`]), for a binding the template writes before that
+/// text only where the text reads it: a transition's content binds its event's
+/// data as `ev` where its block, as this target wrote it, reads `ev`, and an
+/// element that read the payload in the document may be one the target
+/// refused and wrote as the error it raises (docs/adr/0124, amendment of
+/// 2026-12-13).
+fn filter_reads_local(body: String, name: String) -> bool {
+    reads_local(&body, &name)
 }
 
 /// Whether the Rust text `body` reads the local `name`: names it bare
@@ -3660,6 +3672,42 @@ mod reads_name_tests {
             assert!(!reads_name(text.to_string(), "one".to_string()), "{text}");
         }
         assert!(!reads_name("a".to_string(), String::new()));
+    }
+}
+
+#[cfg(test)]
+mod reads_local_tests {
+    use super::filter_reads_local;
+
+    fn reads_ev(body: &str) -> bool {
+        filter_reads_local(body.to_string(), "ev".to_string())
+    }
+
+    #[test]
+    fn a_block_that_names_the_binding_reads_it() {
+        for body in [
+            "                self.v_seat = ev.seat;\n",
+            "                let content = ev;\n",
+            "                f(&ev.items[0]);\n",
+        ] {
+            assert!(reads_ev(body), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_block_a_refusal_replaced_does_not_read_the_binding() {
+        for body in [
+            "",
+            "                // W3C SCXML 6.2: Unsupported send type raises error.execution\n\
+             engine.raise_platform_error(AdminEvent::ErrorExecution, \
+             ::sce_rust_runtime::ErrorReason::SendTypeUnsupported, \"refused\");\n\
+             break 'action_block;\n",
+            "                // reads ev\n",
+            "                let prev = sce_event_data;\n",
+            "                self.ev.tick();\n",
+        ] {
+            assert!(!reads_ev(body), "{body}");
+        }
     }
 }
 

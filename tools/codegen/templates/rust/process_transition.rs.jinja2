@@ -218,34 +218,15 @@
 {% for trans in state.transitions %}
 {% if trans.actions %}
 {% if bodies %}
-{% set transition_body %}
-{% if trans.source_location %}
-                {{ sce_map.source_marker(trans.source_location, "rust", stmt_level=true, symbol_state=trans.symbol_state_path, symbol_artifact=trans.symbol_artifact) | trim }}
-{% endif %}
-                // W3C SCXML 3.13: Transition {{ trans.transition_index }} actions
-{#  docs/SCE_TEST_PROFILE.md §12.3: a branch of a test component took its
-    message before the microstep exited anything (`take_transition`), and
-    held it in `taken_message`; content that reads it binds it as `ev`, its
-    `_event.data` (`Transition::native_prelude`). #}
-{% if trans.native_prelude %}
-{{ trans.native_prelude }}
-{% endif %}
-{#  SCE Accepted Subset §2.15: content that reads the event's typed payload
-    cannot run for a delivery that did not carry one, so it binds the payload
-    once, before any of it runs, or does not run. A delivery of this event
-    whose data does not fit is refused whole at the door and never reaches it
-    (docs/adr/0086, section 4.2); the binding fails here only for an event of
-    another name the transition's descriptor also matches, which carries no
-    payload of this event, or, on a `no_std` build, which lifts no wire, for
-    one sent without its typed payload; nothing is raised. The binding borrows
-    the event's data, an argument of this hook and no field of the machine,
-    so the statements after it may write the machine's fields (docs/adr/0124). #}
-{% if trans.content_reads_payload %}
-                let ev = match sce_event_data {
-                    {{ machine_name }}EventData::{{ trans.event | to_event_variant }}(ev) => ev,
-                    _ => return,
-                };
-{% endif %}
+{#  The content's block is written before what opens it, because whether the
+    opening binds the event's data as `ev` is what the block reads: an element
+    that read the payload in the document may have been replaced by the
+    target's refusal of it (an unsupported `<send type>` raises its error and
+    ends the block), and then nothing reads the binding. Whether the content
+    runs at all is the document's, read before any refusal
+    (`content_reads_payload`), so every target runs the same transitions
+    (docs/adr/0124, amendment of 2026-12-13). #}
+{% set action_block %}
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
 {# `block_flow`: an element that ends the block unconditionally sets it, and
@@ -263,6 +244,46 @@
 {% endwith %}
                 }
 {% endset %}
+{% set block_reads_ev = action_block | reads_local("ev") %}
+{% set transition_body %}
+{% if trans.source_location %}
+                {{ sce_map.source_marker(trans.source_location, "rust", stmt_level=true, symbol_state=trans.symbol_state_path, symbol_artifact=trans.symbol_artifact) | trim }}
+{% endif %}
+                // W3C SCXML 3.13: Transition {{ trans.transition_index }} actions
+{#  docs/SCE_TEST_PROFILE.md §12.3: a branch of a test component took its
+    message before the microstep exited anything (`take_transition`), and
+    held it in `taken_message`; content that reads it binds it as `ev`, its
+    `_event.data` (`Transition::native_prelude`). The binding decides
+    nothing (the member holds the message), so a block that reads no `ev`
+    is written without it. #}
+{% if trans.native_prelude and block_reads_ev %}
+{{ trans.native_prelude }}
+{% endif %}
+{#  SCE Accepted Subset §2.15: content that reads the event's typed payload
+    cannot run for a delivery that did not carry one, so it binds the payload
+    once, before any of it runs, or does not run. A delivery of this event
+    whose data does not fit is refused whole at the door and never reaches it
+    (docs/adr/0086, section 4.2); the binding fails here only for an event of
+    another name the transition's descriptor also matches, which carries no
+    payload of this event, or, on a `no_std` build, which lifts no wire, for
+    one sent without its typed payload; nothing is raised. The binding borrows
+    the event's data, an argument of this hook and no field of the machine,
+    so the statements after it may write the machine's fields (docs/adr/0124).
+    A block that reads no `ev`, every element that read the payload refused
+    by this target, keeps the test and binds nothing. #}
+{% if trans.content_reads_payload %}
+{% if block_reads_ev %}
+                let ev = match sce_event_data {
+                    {{ machine_name }}EventData::{{ trans.event | to_event_variant }}(ev) => ev,
+                    _ => return,
+                };
+{% else %}
+                if !matches!(sce_event_data, {{ machine_name }}EventData::{{ trans.event | to_event_variant }}(_)) {
+                    return;
+                }
+{% endif %}
+{% endif %}
+{{ action_block }}{% endset %}
     // {{ state_id }}, transition {{ trans.transition_index }}: its content, a
     // function of its own (docs/adr/0175, D8).
     #[cfg_attr(debug_assertions, inline(never))]

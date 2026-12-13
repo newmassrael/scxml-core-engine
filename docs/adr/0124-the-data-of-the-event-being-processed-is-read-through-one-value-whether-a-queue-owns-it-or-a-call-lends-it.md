@@ -428,3 +428,30 @@ typed by two answers. Each decision is recorded here.
   row is lent to a C11 machine as a view of the slot now, and what remains of that lend, the slot of `_event.data`
   still sized for the text of every row's record, is recorded where it was written (docs/adr/0111, the amendment
   "a C11 machine is lent a row's byte string").
+
+## Amendment, 2026-12-13: content binds the data where the code it was written as reads it
+
+Measured on 2026-12-13: a relay that hands each answer of its aggregates whole to its host's console, by a
+`<send type>` of a processor no build of SCE has, gave its consumer one `unused variable: ev` warning for every such
+transition once the Rust machine's file stopped allowing unused variables. The Consequences say the content of a
+transition binds `ev` as a borrow of the data its hook is handed; it bound it wherever the document's content read
+`_event.data`, and Rust had written every element that read it as the refusal it is (the `error.execution` of an
+unsupported type and the end of the block), which reads nothing.
+
+- **Whether the content runs is the document's.** Content that reads the payload in the document runs only for a
+  delivery that carries this event's data (docs/SCE_ACCEPTED_SUBSET.md section 2.15), on every target, whatever a
+  target refuses of it: `Transition::content_reads_payload` stays the walk's answer, read before any refusal. A
+  refused element raises its error only where the content runs, so a target that dropped the test would raise it for
+  a delivery of another name the descriptor matches, where every other target runs nothing.
+- **Whether it binds `ev` is the written content's.** The Rust template writes the content's block first and binds
+  `ev` where the block reads it (the `reads_local` filter, the rule `named_if_read` applies to a hook's
+  parameters). A block that reads none keeps the test, written
+  `if !matches!(sce_event_data, <Machine>EventData::<Event>(_)) { return; }`, and binds nothing. A test
+  component's branch binds `taken_message` as `ev` on the same answer; that binding decides nothing (the take
+  already holds the message), so a block that reads none is written without it.
+- **The other targets bind nothing.** C++, Go, Kotlin, Python, Swift and C11 test the payload's tag, or its absence,
+  and read the payload where it is held, so a block that reads none of it leaves nothing unread.
+- **Verification.** `sce-build/tests/a_transition_whose_payload_reads_are_refused_binds_no_event_data.rs` generates
+  a relay whose one transition's content is refused whole on Rust beside one whose content reads a field, holds the
+  first to the test without a binding and the second to its binding, and compiles the machine in a crate that denies
+  every warning.
