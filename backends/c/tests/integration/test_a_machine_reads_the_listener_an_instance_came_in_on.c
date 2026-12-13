@@ -18,8 +18,9 @@
 // Fixture: tests/forge/conformance/link_events/link_events_server.scxml, beside
 // the link it imports and the codec that carries, generated at build time by
 // `sce_generate_static_integration_c_test(link_events_server ...)` in
-// `backends/c/tests/CMakeLists.txt`. Driven entirely on the machine's manual
-// clock.
+// `backends/c/tests/CMakeLists.txt`. The machine delays no send and arms no
+// deadline, so it holds no clock: it is started by its plain `_init`, which is
+// the one start its header declares.
 
 // `snprintf` is C99; the build asks for strict C11.
 #define _POSIX_C_SOURCE 200809L
@@ -78,11 +79,11 @@ static void served_dialer(void *user_data, const sce_link_dialer_event_t *event)
 
 static sm_t machine;
 
-/* The machine on a manual clock, with a dialer of its link. */
+/* The machine, started, with a dialer of its link. */
 static sm_t *started(void) {
     memset(reports, 0, sizeof(reports));
     memset(&dial, 0, sizeof(dial));
-    REQUIRE_STARTED(link_events_server_init_with_clock(&machine, sce_clock_manual(0u)), LINK_EVENTS_SERVER_START_OK);
+    REQUIRE_STARTED(link_events_server_init(&machine), LINK_EVENTS_SERVER_START_OK);
     link_events_server_register_link_dialer_served(&machine, served_dialer, NULL);
     link_events_server_run(&machine);
     return &machine;

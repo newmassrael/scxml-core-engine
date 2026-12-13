@@ -4813,8 +4813,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # with the Rust arm
     # (backends/rust/forge-conformance/tests/forge_link_dials.rs), in
     # tests/forge/conformance/link_events/, beside the link it imports and the
-    # codec that carries. It runs on a manual clock, so it links
-    # `integration/no_wall_clock.c` in place of the runtime's clock.
+    # codec that carries. The machine delays no send and arms no deadline, so it
+    # holds no clock and is started by its plain `_init`: it links no clock.
     sce_generate_static_integration_c_test(link_events_server "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/link_events_server.scxml"
         STAGE_ALSO link_events_served.scxml link_events_frame.scxml
@@ -4823,12 +4823,10 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         integration/test_a_machine_reads_the_listener_an_instance_came_in_on.c
         ${INTEGRATION_C_TEST_link_events_server_SOURCES}
     )
-    target_link_libraries(sce_c_integration_a_machine_reads_the_listener_an_instance_came_in_on
-        PRIVATE sce_c_test_no_wall_clock)
     # No script engine: the link excludes `lua` and `dom`, so the configure
     # refuses the target the day the generator states either.
     sce_c_link_runtime(sce_c_integration_a_machine_reads_the_listener_an_instance_came_in_on
-        PROVIDES clock EXCLUDES lua dom)
+        EXCLUDES lua dom)
     target_include_directories(sce_c_integration_a_machine_reads_the_listener_an_instance_came_in_on PRIVATE
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
