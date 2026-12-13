@@ -10162,17 +10162,25 @@ fn validate_and_enrich_imports(
                 // lifetime, which its parent's parts hold them by. An arm's
                 // parts are held in place, so the answer reads each arm's, as
                 // the import is generated, its own imports resolved.
+                // The amendment of 2026-12-13 of docs/adr/0180: the least value
+                // of the import's parts, read in the same pass, which a parent's
+                // own least value holds where it holds the import's parts.
                 if matches!(language, generator::Language::Rust) {
-                    ctx.codec_parts_lifetime = read_codec_file_as(
+                    let (lifetime, vacant) = read_codec_file_as(
                         &source.path,
                         &[],
                         options,
                         generator::Language::Rust,
                         |model, imports, _| {
-                            forge::generator::source_parts_have_lifetime(&model, imports)
+                            (
+                                forge::generator::source_parts_have_lifetime(&model, imports),
+                                forge::generator::source_parts_vacant(&model, imports),
+                            )
                         },
                     )?
-                    .unwrap_or(false);
+                    .unwrap_or((false, None));
+                    ctx.codec_parts_lifetime = lifetime;
+                    ctx.codec_parts_vacant = vacant;
                 }
                 ctx.codec_parts_of = forge::generator::source_parts_of(cm);
                 // Owned→borrowed projection round: capture this import's

@@ -7886,3 +7886,22 @@ table states, moves when it is regenerated.
 - **`table::Form::Chain` gains `site: &'static ChainSite`**, the site its entries are shown at, which a table's
   row names where the scan table named it before. A consumer that matches the form by its fields adds `..` or the
   field.
+
+## A codec's parts hold a least value the build decides (ADR 0180, amendment of 2026-12-13)
+
+Landing: the commit that adds this section. Every generated Rust codec whose encode cannot refuse and whose parts
+the build can state as a constant gains an item when it is regenerated. No item moves.
+
+- **`{Codec}Parts::VACANT`** is the least value of the parts, an associated constant: every number zero, every
+  gated element absent, every list, byte string and text empty, each body its own `VACANT`, and an arm whose body
+  has one (the arm a value made by default holds first; a default arm with the least tag it admits last). A writer
+  that stages a chain's entries in an array fills the slots no entry is stored in with it, with no call and no clone:
+  `[ExtEntryParts::VACANT; N]`. A consumer that wrote a slot value of its own, or built one through
+  `{Codec}UnknownTag::new` and `{Codec}DefaultArm::new` at run time, uses the constant.
+- **Where there is none.** A codec whose encode can refuse, or whose parts hold an enumerated number, a group, a list
+  or a byte string of a fewest above none, a list held to a law, a chain placed by identity, or a body or arm with no
+  least value, prints none.
+- **`Bounded::empty()`** is one constant for each run a codec's parts lend: entries (`FrameSlice`), bytes
+  (`FrameRun`) and text (`FrameText`), through the runtime's `EmptyRun`. It was a run of entries alone.
+- **A list held to its law** (ADR 0065 §6 R8) is still made by `Lawful::new`, which checks it: what its entries say
+  is read off their values (ADR 0065, amendment of 2026-12-13).

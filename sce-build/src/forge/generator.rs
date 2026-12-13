@@ -208,6 +208,27 @@ pub(crate) fn source_parts_of(m: &CodecModel) -> bool {
     rust_source::parts_of_source(m)
 }
 
+/// The least value of a codec's parts as a parent that holds them reads it
+/// (`{Codec}Parts::VACANT`, docs/adr/0180, amendment of 2026-12-13): that the
+/// codec's generation prints one, and the tag of the arm of its variant it
+/// holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VacantParts {
+    /// The tag of the arm the value holds, where the codec has a variant.
+    pub arm_tag: Option<u64>,
+}
+
+/// Whether a codec's parts have a least value, and of which arm. See
+/// [`rust_source::vacant`].
+pub(crate) fn source_parts_vacant(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<VacantParts> {
+    rust_source::vacant(m, imports).map(|vacant| VacantParts {
+        arm_tag: vacant.arm_tag(),
+    })
+}
+
 /// A test suite's selection (ADR 0057's grammar) as the condition of a TTCN-3
 /// `if` (docs/SCE_TEST_PROFILE.md §9.5, rule E15): `enabled` spells the test
 /// that a world enables a feature, a conjunction is `and` and a disjunction
@@ -985,6 +1006,13 @@ pub struct ImportContext {
     /// variant arm lowers its source with. `false` for non-codec imports.
     #[serde(skip)]
     pub codec_parts_of: bool,
+
+    /// docs/adr/0180, amendment of 2026-12-13: the least value of the
+    /// imported codec's parts (`{Codec}Parts::VACANT`), where its generation
+    /// prints one, which a parent's own least value holds where it holds the
+    /// codec's parts. `None` where it prints none, and for non-codec imports.
+    #[serde(skip)]
+    pub codec_parts_vacant: Option<VacantParts>,
 
     /// Owned→borrowed projection round: this import's *contribution* to a
     /// parent codec's `as_borrowed` fallibility — `true` only when the
@@ -2381,6 +2409,7 @@ fn resolve_single_import(
         codec_partly_says_inputs: Vec::new(),
         codec_parts_lifetime: false,
         codec_parts_of: false,
+        codec_parts_vacant: None,
         codec_as_borrowed_fallible: false,
         buffer_pool_slot_size: None,
         buffer_pool_cache_policy: None,
@@ -64196,6 +64225,7 @@ mod tests {
             codec_partly_says_inputs: Vec::new(),
             codec_parts_lifetime: false,
             codec_parts_of: false,
+            codec_parts_vacant: None,
             codec_as_borrowed_fallible: false,
             buffer_pool_slot_size: None,
             buffer_pool_cache_policy: None,
@@ -65167,6 +65197,7 @@ mod tests {
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
                 codec_parts_of: false,
+                codec_parts_vacant: None,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,
                 buffer_pool_cache_policy: None,
@@ -65267,6 +65298,7 @@ mod tests {
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
                 codec_parts_of: false,
+                codec_parts_vacant: None,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,
                 buffer_pool_cache_policy: None,

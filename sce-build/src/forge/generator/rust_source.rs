@@ -264,6 +264,183 @@ pub(super) fn default_pair_item(
     ))
 }
 
+/// The least value of a codec's parts, `{Codec}Parts::VACANT`, as the build
+/// decides it (docs/adr/0180, amendment of 2026-12-13): every number zero,
+/// every element a gate decides absent, every list, byte string and text
+/// empty, each body its own least value, and an arm whose body has one. A
+/// constant, made with no check left to run: the build decided each fact a
+/// constructor would check, so a writer that stages its parts in places no
+/// read reads fills them with no call. `None` where the codec's encode can
+/// refuse a value, or where a member of its parts has no value the build can
+/// state as a constant: an enumerated number, a group of fields, a list or a
+/// byte string of a fewest above none, a list its entries say an input of
+/// by a law, a chain placed by identity, or a body or an arm whose own parts
+/// have none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Vacant {
+    /// Each member of the parts, by the place of its field in the model, and
+    /// what it holds.
+    members: Vec<(usize, VacantMember)>,
+    /// The arm of the variant the value holds, where the codec has one.
+    arm: Option<VacantArm>,
+}
+
+/// What a member of [`Vacant`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VacantMember {
+    /// A number or a flag: the literal of its zero.
+    Zero(&'static str),
+    /// No value: an element a gate decides, or a number the value states only
+    /// while its content is absent.
+    Absent,
+    /// A list, a byte string or a text of nothing.
+    Empty,
+    /// The embedded body's own least value.
+    Body,
+}
+
+/// The arm of the variant [`Vacant`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VacantArm {
+    /// Its place among the arms of the codec's encode plan.
+    index: usize,
+    /// Its tag: a known arm's own, or the one the default arm holds.
+    tag: u64,
+}
+
+impl Vacant {
+    /// The tag of the arm the value holds, where the codec has a variant: what
+    /// a parent whose default arm holds this codec's parts matches the bits
+    /// of its own tag against.
+    pub(super) fn arm_tag(&self) -> Option<u64> {
+        self.arm.as_ref().map(|arm| arm.tag)
+    }
+}
+
+/// [`Vacant`] of `m`, whose imports are `imports`.
+pub(super) fn vacant(m: &CodecModel, imports: &[ImportContext]) -> Option<Vacant> {
+    if m.encoding != CodecEncoding::Positional {
+        return None;
+    }
+    vacant_of(m, imports, &EncodePlan::of(m, imports))
+}
+
+/// The least value of the parts of the codec imported as `alias`, as its own
+/// generation decides it.
+fn import_vacant(imports: &[ImportContext], alias: &str) -> Option<VacantParts> {
+    imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")
+        .and_then(|i| i.codec_parts_vacant)
+}
+
+/// [`vacant`] by the codec's encode plan `encode`.
+fn vacant_of(m: &CodecModel, imports: &[ImportContext], encode: &EncodePlan<'_>) -> Option<Vacant> {
+    if !encode.totality.is_total() || !encode.roles.groups.is_empty() {
+        return None;
+    }
+    let mut members = Vec::new();
+    for (place, field) in m.fields.iter().enumerate() {
+        if !encode.presents_alone(field) {
+            continue;
+        }
+        if placed_admission(field).is_some() {
+            return None;
+        }
+        let member = if field.present_if.is_some()
+            || codec_totality::stated(m, &encode.roles, field)
+        {
+            VacantMember::Absent
+        } else {
+            match encode.value(field) {
+                Value::Scalar(SceType::Bool) => VacantMember::Zero("false"),
+                Value::Scalar(SceType::Float32 | SceType::Float64) => VacantMember::Zero("0.0"),
+                Value::Scalar(
+                    SceType::Uint8
+                    | SceType::Uint16
+                    | SceType::Uint32
+                    | SceType::Uint64
+                    | SceType::Int8
+                    | SceType::Int16
+                    | SceType::Int32
+                    | SceType::Int64,
+                ) => VacantMember::Zero("0"),
+                Value::Bytes(bound) | Value::Text(bound) if bound.least == 0 => VacantMember::Empty,
+                Value::List { bound, law, .. } if bound.least == 0 && law.is_none() => {
+                    VacantMember::Empty
+                }
+                Value::Body { codec } => {
+                    import_vacant(imports, codec)?;
+                    VacantMember::Body
+                }
+                _ => return None,
+            }
+        };
+        members.push((place, member));
+    }
+    let arm = match m.variant {
+        Some(_) => Some(vacant_arm(m, imports, encode)?),
+        None => None,
+    };
+    Some(Vacant { members, arm })
+}
+
+/// The arm [`Vacant`] of `m` holds: the arm a value made by default holds,
+/// where its body has a least value; else the first known arm whose body has
+/// one; else the default arm, holding the least tag it admits, and where the
+/// bits of its tag choose its body's arm (docs/adr/0100 §1.2), the least of
+/// those whose bits name the arm the body's least value holds. An arm a build
+/// feature compiles in is never it, so the value is one in every build.
+fn vacant_arm(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    encode: &EncodePlan<'_>,
+) -> Option<VacantArm> {
+    let known: Vec<(usize, u64, bool)> = encode
+        .arms
+        .iter()
+        .enumerate()
+        .filter(|(_, arm)| arm.feature.is_none())
+        .filter(|(_, arm)| import_vacant(imports, arm.held()).is_some())
+        .filter_map(|(index, arm)| arm.tag.map(|tag| (index, tag, arm.by_default)))
+        .collect();
+    if let Some(&(index, tag, _)) = known
+        .iter()
+        .find(|(_, _, by_default)| *by_default)
+        .or_else(|| known.first())
+    {
+        return Some(VacantArm { index, tag });
+    }
+    let index = encode.arms.iter().position(|arm| arm.tag.is_none())?;
+    let body = import_vacant(imports, encode.arms[index].held())?;
+    let unknown = codec_totality::unknown_tag(m)?;
+    let except = crate::forge::codec_constraints::TagPartition::of(m)
+        .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+        .map_or(0, |partition| partition.excepted_bits());
+    let named = match held_default(encode) {
+        Some(dispatch) => {
+            let flag = dispatch.flag;
+            let mask = if flag.width >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << flag.width) - 1
+            };
+            Some((flag.bit, mask, body.arm_tag?))
+        }
+        None => None,
+    };
+    let tag = (0..=unknown.max().min(VACANT_TAGS_SEARCHED)).find(|&tag| {
+        unknown.admits(tag)
+            && tag & except == 0
+            && named.is_none_or(|(bit, mask, arm)| (tag >> bit) & mask == arm)
+    })?;
+    Some(VacantArm { index, tag })
+}
+
+/// The tags [`vacant_arm`] tries for a default arm, from none up: a tag of a
+/// default arm whose least admitted tag lies past them holds no least value.
+const VACANT_TAGS_SEARCHED: u64 = 0xFFFF;
+
 pub(super) fn unknown_tag_type(struct_name: &str) -> String {
     format!("{struct_name}UnknownTag")
 }
@@ -5525,6 +5702,61 @@ impl<'a> Plan<'a> {
         out
     }
 
+    /// `{Codec}Parts::VACANT`, the least value of the parts ([`Vacant`]),
+    /// where the build decides one; nothing otherwise.
+    fn vacant_definition(&self) -> String {
+        let Some(vacant) = vacant_of(self.m(), self.input.imports, &self.encode) else {
+            return String::new();
+        };
+        let mut members = String::new();
+        for (place, member) in &vacant.members {
+            let field = &self.m().fields[*place];
+            let value = match member {
+                VacantMember::Zero(literal) => (*literal).to_string(),
+                VacantMember::Absent => format!("{RUNTIME_CODEC}::Maybe::none()"),
+                VacantMember::Empty => format!("<{}>::empty()", self.parts_value_type(field)),
+                VacantMember::Body => format!("<{}>::VACANT", self.parts_value_type(field)),
+            };
+            members.push_str(&format!("\x20       {}: {value},\n", self.accessor(field)));
+        }
+        if let Some(chosen) = &vacant.arm {
+            let arms = self.arms();
+            let arm = &arms[chosen.index];
+            let body = format!("<{}>::VACANT", arm.child.parts_type);
+            let parts_body = self.parts_body_name();
+            let value = if arm.value.is_some() {
+                format!("{parts_body}::{}({body})", arm.variant_name)
+            } else {
+                // The tag is made by the check every tag of the arm is made
+                // by, run where the constant is: a tag the arm does not admit
+                // stops the build, never a run.
+                let tag = format!(
+                    "match {unknown}::new({tag}) {{ Some(_t) => _t, None => panic!(\"a tag no arm names\") }}",
+                    unknown = self.unknown_tag_type(),
+                    tag = chosen.tag,
+                );
+                self.default_of(&parts_body, &format!("tag: {tag}, body: {body}"))
+            };
+            members.push_str(&format!("\x20       body: {value},\n"));
+        }
+        let lt = self.parts_lt();
+        format!(
+            "#[allow(dead_code)]\n\
+             impl{lt} {parts}{lt} {{\n\
+             \x20   /// The least value of `{name}`'s parts: every number zero, every\n\
+             \x20   /// element a gate decides absent, every list, byte string and text\n\
+             \x20   /// empty, each body its own least value and the arm of the variant\n\
+             \x20   /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A\n\
+             \x20   /// constant, which a writer fills a place no read reads with, as a\n\
+             \x20   /// slot of a list it stages: the build decided each fact a\n\
+             \x20   /// constructor of it would check.\n\
+             \x20   pub const VACANT: Self = Self {{\n{members}\x20   }};\n\
+             }}\n\n",
+            name = self.name(),
+            parts = self.parts_name(),
+        )
+    }
+
     fn text(&self) -> Result<String, Unsupported> {
         let mut out = String::new();
         out.push_str(&self.law_definitions());
@@ -5537,6 +5769,7 @@ impl<'a> Plan<'a> {
         out.push_str(&self.parts_definition());
         out.push_str(&self.parts_impl());
         out.push_str(&self.parts_of_definition());
+        out.push_str(&self.vacant_definition());
         out.push_str(&self.impls());
         out.push_str(&self.encode_impl()?);
         Ok(out)

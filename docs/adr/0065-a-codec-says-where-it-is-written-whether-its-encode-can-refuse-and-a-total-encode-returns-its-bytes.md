@@ -5,6 +5,8 @@
   amendment comes from the measurement in §0 and is marked "Amended" in §3. Totality is a property of the codec's
   abstract syntax, its source trait. It is not a property of the builder alone, as the recommendation assumed.
 - Date: 2026-10-30
+- Amended 2026-12-13 (section "Amendment of 2026-12-13"): a fact the generator decides is not checked again at run
+  time (ADR 0180's `{Codec}Parts::VACANT`); a list's law (R8) reads values, so `Lawful::new` keeps its check.
 - Amended by: ADR 0204, amendment of 2026-12-09: the walk a source returns for a list counts its own entries
   (`BoundedIter` over an `ExactSizeIterator`) and tests no count; entries whose walk does not count them are held
   to their count by `CountedEntries`, which keeps the stop of R2.
@@ -772,3 +774,36 @@ R8; a default list that breaks its law) stay where they are and stop what they s
 (ADR 0219, D2). Each goes through the runtime's one stop, which panics with its message only where debug assertions
 are on. A release build aborts the process with `std` and halts in place without it. "Panics" in this ADR reads as
 that stop. A total encode still returns its sink's error and nothing else (ADR 0219, D3).
+
+## Amendment of 2026-12-13: a fact the generator decides is not checked again; a list's law is not such a fact
+
+A consumer measured its writer and asked for two things: a constant for a slot of a chain no read reads, and a
+construction of a lawful list (R8) with no check where the generator has proved the law. The first is ADR 0180's
+amendment of the same day: `{Codec}Parts::VACANT`. It is made with no check left to run, because the facts a
+constructor of it would check (a default arm's tag is no arm's, and the pair's body is of the arm the tag's bits
+name) are the build's own decisions. The rule it follows is this record's: a fact the generator decides is not checked
+again at run time.
+
+A list's law is not such a fact, and `Lawful::new` stays the one constructor of a list held to its law, beside
+`Judging::lawful` for a scan.
+
+- **The law reads values, not kinds.** What an entry says is read off its value. In the tree and in the consumer, each
+  input an entry says is set exactly when a field of the entry is present or an arm of a group of the entry is held
+  (R4a, R4e): the query value's `after_shm` is which of two arms, each holding other fields, the value holds. The
+  entry before is of the kind `K` by its identifier, a number of the value, which a default arm holds as any tag no
+  arm names, the kind `K`'s among them. Every one of the tree's laws (`chain_prev_*`, `chain_flag_*`,
+  `repeat_flag_*`, `zenoh_query_value`) and the consumer's one (the query's extensions, `AfterKey` over the
+  query entry) admits both a list that follows it and one that does not, in the types of the parts. No arm of their
+  entries follows the law by its kind alone, so a generator's proof has no list to prove it of.
+- **A construction with no check would be a hole.** A safe `Lawful` constructor that skips the walk would let safe
+  code hold a list that breaks the law, and the encode would then write a frame whose flags disagree with its entries.
+  The refusal `Lawful::new` makes today would go, and law 5 (Refinement, section "Laws") would no longer hold.
+- **Deriving the input on the write side does not remove the check.** The write could take entries without the
+  input and derive it from the entry before as it walks, so every list it writes follows the law. That holds where the
+  input is a bit of its own. Here it is the shape of the entry (which arm of a group it holds, whether a field is
+  present). An entry given without it is not an entry, and an entry given with it has the shape the caller chose. The
+  write would refuse a shape the derived input disagrees with, which is the same check at another place, or choose
+  the shape itself, which needs a body of each shape from the caller. Neither is a construction that cannot fail.
+
+The check stays where the value is: `Lawful::new` runs the automaton once over the list a writer builds, and a
+view's scan judges each entry as it counts it (`Judging`).

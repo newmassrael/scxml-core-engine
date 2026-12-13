@@ -227,13 +227,34 @@ impl<L: Entries, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     }
 }
 
-impl<'a, T, const MAX: usize> Bounded<crate::table::FrameSlice<'a, T>, MAX> {
-    /// The run of no entry, inside every bound whose fewest is none: what the
+impl<L: EmptyRun, const MAX: usize> Bounded<L, MAX> {
+    /// The run of nothing, inside every bound whose fewest is none: what the
     /// parts of a chain placed by identity forward where they forward nothing
-    /// (docs/adr/0199, D7).
+    /// (docs/adr/0199, D7), and what the least value of a codec's parts holds
+    /// where a list, a byte string or a text may be empty (`{Codec}Parts::VACANT`,
+    /// docs/adr/0180, D5). A constant, so a value made of it is one.
     pub const fn empty() -> Self {
-        Self(crate::table::FrameSlice::empty())
+        Self(L::EMPTY)
     }
+}
+
+/// A run of entries, of bytes or of text a codec's parts lend, made empty in a
+/// constant: what [`Bounded::empty`] holds.
+pub trait EmptyRun: Sized {
+    /// The run of nothing.
+    const EMPTY: Self;
+}
+
+impl<T> EmptyRun for crate::table::FrameSlice<'_, T> {
+    const EMPTY: Self = crate::table::FrameSlice::empty();
+}
+
+impl EmptyRun for crate::table::FrameRun<'_> {
+    const EMPTY: Self = crate::table::FrameRun::empty();
+}
+
+impl EmptyRun for crate::table::FrameText<'_> {
+    const EMPTY: Self = crate::table::FrameText::new("");
 }
 
 impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
@@ -1931,6 +1952,20 @@ mod tests {
         // The default holds two empty lists, whose counts agree.
         let empty = Aligned::<List<u8, 4>, List<u16, 8>>::default();
         assert!(empty.is_empty());
+    }
+
+    /// A run of no entry, of no byte and of no text is each a constant
+    /// (`Bounded::empty`), which a constant of a codec's parts holds.
+    ///
+    /// Turns red where an `EmptyRun` of a form holds anything.
+    #[test]
+    fn an_empty_run_of_each_form_is_a_constant_that_holds_nothing() {
+        const ENTRIES: Bounded<crate::table::FrameSlice<'static, u16>, 4> = Bounded::empty();
+        const BYTES: Bounded<FrameRun<'static>, 4> = Bounded::empty();
+        const TEXT: Bounded<crate::table::FrameText<'static>, 4> = Bounded::empty();
+        assert!(ENTRIES.inner().as_slice().is_empty());
+        assert!(BYTES.inner().is_empty());
+        assert_eq!(TEXT.inner().as_str(), "");
     }
 
     type Pair = Aligned<Bounded<List<u8, 4>, 4>, Bounded<List<u16, 4>, 2>>;

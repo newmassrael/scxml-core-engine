@@ -151,6 +151,8 @@
   but one. A build that asks for `ColdCodecs::Smaller` has the generator choose each cold codec's form by a stated
   model of its bytes (a table only where it is smaller than the printed body in every type and the set pays the
   walker), and each codec's unit says the figures; hotness and `--printed` stay the build's declarations.
+- Amended 2026-12-13 (section "Amendment of 2026-12-13"): D5's parts hold a least value the build decides,
+  `{Codec}Parts::VACANT`, a constant a writer fills a place of a staged list with.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
@@ -590,6 +592,40 @@ it as follows.
 
 The printed form reads the same run by the same methods, and a cold printed body writes it by one call out of line,
 `cold::put_run` (ADR 0204, decision 2), so the two forms of a codec write one frame for a run of either form.
+
+## Amendment of 2026-12-13: the parts hold a least value the build decides
+
+A sender that lays a message out from D5's parts often stages a chain's entries in an array of the chain's longest
+length and lends the run its entries fill. Each slot needs a value before an entry is stored in it, which no read
+reads. A consumer wrote that value by hand, and for an entry whose default arm holds the pair of a tag and a body
+(ADR 0100 §1.2) it had to build it through the pair's checked constructor at run time, and then clone it into each slot.
+That check and those copies were the largest items of a measured writer, and the check tested facts the build had
+already decided.
+
+- **The value.** `{Codec}Parts::VACANT` is the least value of the parts, an associated constant: every number zero,
+  every element a gate decides absent (`Maybe::none()`), every list, byte string and text of no entry
+  (`Bounded::empty()`, a constant of the runtime's `EmptyRun` forms), each embedded body its own `VACANT`, and an
+  arm of the variant. The arm is the one a value made by default holds, where its body has a least value; otherwise
+  the first known arm whose body has one; otherwise the default arm, holding the least tag it admits, and where the
+  bits of its tag choose its body's arm, the least tag whose bits name the arm its body's least value holds. An arm a
+  build feature compiles in is never chosen, so the value is the same in every build.
+- **Where there is none.** The build prints no `VACANT` where the codec's encode can refuse a value (ADR 0065), since
+  the least value must be one the encode writes. It also prints none where a member of the parts has no value the
+  build can state as a constant: an enumerated number, a group of fields, a list or a byte string whose fewest is
+  above none, a list its entries say an input of by a law (ADR 0065 §6 R8), a chain placed by identity, or a body or
+  arm whose own parts have none. A parent reads whether an import's parts have one, and which arm it holds, as the
+  import is generated (`ImportContext::codec_parts_vacant`).
+- **No check left to run.** A constructor of the parts checks two facts: a default arm's tag is no arm's
+  (`{Codec}UnknownTag::new`), and the arm of the pair's body is the one the tag's bits name
+  (`{Codec}DefaultArm::new`). The build decides both. The tag is still made by its constructor, but where the constant
+  is evaluated, so a tag the arm does not admit stops the build and never a run. The pair is written as its fields,
+  in the module that owns them, with the tag the build chose. A fact the generator decides is not checked again at
+  run time.
+- **Tests.** `sce-build/tests/a_codecs_parts_hold_the_least_value_the_build_decides.rs` holds the printed constant
+  of the extension entry and of an entry whose least value is its default arm's, and the absence of one for a body
+  of a chain of one entry or more. It also compiles the set with `rustc` and holds that each least value equals the
+  value its checked constructors build, and encodes the same bytes. The runtime's
+  `an_empty_run_of_each_form_is_a_constant_that_holds_nothing` holds `Bounded::empty` for each form.
 
 ## Order of the changes
 
