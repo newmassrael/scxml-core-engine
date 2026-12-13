@@ -48,17 +48,24 @@ CONSTANTS
 \* for it. A fold of the semantics is one of these, never FoldUpTo or
 \* FoldSeqLeft given a step that reads its accumulator more than once
 \* (document_model's every_fold_step_reads_its_accumulator_once).
+\* The step is an operator of its own, defined by LET with its type, and no
+\* LAMBDA: Apalache's type checker types a definition by itself, and in the
+\* step nothing but its annotation says whether what EXCEPT replaces a field
+\* of is a record or a function, which the type checker refuses to choose
+\* ("Annotation required", a status of 120 for every run that reads it).
 \* @type: ((a, Int) => a, Int, a) => a;
 RepeatStrict(StrictStep(_, _), n, start) ==
-    FoldUpTo(LAMBDA strictHeld, strictPass:
-                 [strictHeld EXCEPT !.value = StrictStep(@, strictPass)],
-             n, [value |-> start]).value
+    LET \* @type: ({value: a}, Int) => {value: a};
+        StrictPassed(strictHeld, strictPass) ==
+            [strictHeld EXCEPT !.value = StrictStep(@, strictPass)]
+    IN FoldUpTo(StrictPassed, n, [value |-> start]).value
 
 \* @type: ((a, b) => a, a, Seq(b)) => a;
 FoldSeqLeftStrict(StrictStep(_, _), start, items) ==
-    FoldSeqLeft(LAMBDA strictHeld, strictItem:
-                    [strictHeld EXCEPT !.value = StrictStep(@, strictItem)],
-                [value |-> start], items).value
+    LET \* @type: ({value: a}, b) => {value: a};
+        StrictFed(strictHeld, strictItem) ==
+            [strictHeld EXCEPT !.value = StrictStep(@, strictItem)]
+    IN FoldSeqLeft(StrictFed, [value |-> start], items).value
 
 \* The integers TLC holds, a signed 32-bit integer's range. The least is no
 \* literal TLC can read, so it is formed from one it can.
