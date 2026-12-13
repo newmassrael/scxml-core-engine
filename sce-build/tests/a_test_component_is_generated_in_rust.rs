@@ -635,7 +635,7 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
     let code = text("param_asker");
     for needle in [
         "/// docs/SCE_TEST_PROFILE.md §11.5: the module parameter `job`, which",
-        &format!("{}Default::default());", put_of("job")),
+        &format!("{}Default::default());", put_of("v_job")),
         "fn accept_module_parameters(",
         "given: &::sce_rust_runtime::test::ModuleParameters,",
         "self.v_job = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"job\")?, \
@@ -660,8 +660,8 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
     );
     // The variable that is no module parameter starts at its `expr`.
     assert!(
-        code.contains(&put_of("answered"))
-            && !code.contains(&format!("{}Default::default());", put_of("answered"))),
+        code.contains(&put_of("v_answered"))
+            && !code.contains(&format!("{}Default::default());", put_of("v_answered"))),
         "{code}"
     );
     assert!(
@@ -751,7 +751,7 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
     let code = text_at(&path);
     for needle in [
         "impl ::sce_rust_runtime::saved_state::SavedValue for ColorPickerColorEnum {",
-        &format!("{}ColorPickerColorEnum::Red);", put_of("tint")),
+        &format!("{}ColorPickerColorEnum::Red);", put_of("v_tint")),
         "self.v_tint = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"tint\")?, \
          \"tint\")?;",
     ] {
@@ -760,7 +760,7 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
             "color_picker holds `{needle}`:\n{code}"
         );
     }
-    assert!(!code.contains(&format!("{}Default::default());", put_of("tint"))));
+    assert!(!code.contains(&format!("{}Default::default());", put_of("v_tint"))));
 
     let header = generate(&path, Language::Cpp)
         .unwrap_or_else(|e| panic!("color_picker generates on C++: {e:?}"))
