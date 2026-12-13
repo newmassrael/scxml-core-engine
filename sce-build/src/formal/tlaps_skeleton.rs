@@ -3201,4 +3201,127 @@ mod tests {
             "{top}"
         );
     }
+
+    /// A model of the shape of a token's limit: managers that hold a spend,
+    /// counted by a set the model defines by a filter, and an invariant of
+    /// two parts whose implications a lemma of the count proves.
+    const TOKEN_LIMIT: &str = "---- MODULE TokenLimit ----\n\
+        EXTENDS Naturals, FiniteSets\n\
+        CONSTANTS NMgr, MaxLimit\n\
+        VARIABLES mode, limit, spent, made\n\
+        Mgrs == 1..NMgr\n\
+        Modes == {\"idle\", \"spending\", \"acting\", \"giving_back\"}\n\
+        Held(s) == s \\in {\"acting\", \"giving_back\"}\n\
+        HeldBy(f) == {m \\in Mgrs : Held(f[m])}\n\
+        Holding == HeldBy(mode)\n\
+        Mode(m, to) == mode' = [mode EXCEPT ![m] = to]\n\
+        Start(m) == mode[m] = \"idle\" /\\ Mode(m, \"spending\") /\\ UNCHANGED <<limit, spent, made>>\n\
+        TypeOK == mode \\in [Mgrs -> Modes] /\\ limit \\in 0..MaxLimit /\\ made \\in 0..MaxLimit\n\
+        Exact == spent = made + Cardinality(Holding)\n\
+        Bounded == spent <= limit\n\
+        LimitInductive == TypeOK /\\ Exact /\\ Bounded\n\
+        MadeWithinLimit == made <= limit\n\
+        NoneLost == Holding = {} => spent = made\n\
+        ====\n";
+
+    /// The definitions each implication of [`TOKEN_LIMIT`]'s theorem names.
+    const HELD: [&str; 6] = ["Mgrs", "Modes", "Mode", "Held", "HeldBy", "Holding"];
+
+    /// The theorem of [`TOKEN_LIMIT`] as its entry declares it: two lemma
+    /// modules, and a hint of a fact and the definitions [`HELD`] for each
+    /// property it implies; `opens` is the entry's `opens`, where it has one.
+    fn token_limit(opens: Option<&str>) -> Theorem {
+        let mut declared = json!({
+            "module": "TokenLimitProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "LimitInductive", "parts": ["Exact", "Bounded"]},
+            "type_invariant": "TypeOK",
+            "actions": [{"name": "Start", "params": [{"name": "m", "set": "Mgrs"}]}],
+            "assumptions": {"module": "TokenLimitAssumptions", "facts": ["Assumptions"]},
+            "lemmas": ["TokenLimitLemmas", "Counting"],
+            "implies": ["MadeWithinLimit", "NoneLost"],
+            "hints": {
+                "implies": {
+                    "MadeWithinLimit": {"facts": ["HeldCount"], "defs": HELD},
+                    "NoneLost": {"facts": ["EmptyCount"], "defs": HELD}
+                }
+            },
+            "without": "Exact",
+            "obligations": 0
+        });
+        if let Some(opens) = opens {
+            declared["opens"] = json!(opens);
+        }
+        serde_json::from_value(declared).expect("a theorem")
+    }
+
+    /// The theorem `InvImplies<property>` of the top module `top`, from its
+    /// name to the end of its proof.
+    fn implication<'t>(top: &'t str, property: &str) -> &'t str {
+        let head = format!("THEOREM InvImplies{property} ==");
+        let from = top.find(&head).expect("the implication");
+        let rest = &top[from..];
+        &rest[..rest.find("\n\n").unwrap_or(rest.len())]
+    }
+
+    /// docs/adr/0179, "Amended 2026-12-14": the proof of an implication
+    /// carries the assumptions and its hint's facts, then the invariant, its
+    /// type invariant and parts, the property and its hint's definitions, and
+    /// nothing else; the base extends the model, the assumptions, the lemma
+    /// modules the entry names and `TLAPS`, and no other. An entry whose hint
+    /// names every definition its definitions reach gets the same implication
+    /// under `"opens": "reached"`, so for it no rule of opening moves the
+    /// obligation: what moves its outcome is the bound of z3's work. Turns red
+    /// if an implication opens or cites what its entry does not name, loses a
+    /// fact or a definition its hint names, or the base extends a module the
+    /// entry does not declare.
+    #[test]
+    fn an_implication_carries_its_hint_and_the_invariant_and_nothing_more() {
+        let definitions = Definitions::read(&[TOKEN_LIMIT]);
+        let variables: Vec<String> = ["mode", "limit", "spent", "made"]
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let named = print("TokenLimit", &token_limit(None), &variables, &definitions);
+        let top = named.text("TokenLimitProof").expect("the top module");
+        assert_eq!(
+            implication(top, "MadeWithinLimit"),
+            "THEOREM InvImpliesMadeWithinLimit == LimitInductive => MadeWithinLimit\n  \
+             BY Assumptions, HeldCount DEF LimitInductive, TypeOK, Exact, Bounded, \
+             MadeWithinLimit, Mgrs, Modes, Mode, Held, HeldBy, Holding",
+            "{top}"
+        );
+        assert_eq!(
+            implication(top, "NoneLost"),
+            "THEOREM InvImpliesNoneLost == LimitInductive => NoneLost\n  \
+             BY Assumptions, EmptyCount DEF LimitInductive, TypeOK, Exact, Bounded, NoneLost, \
+             Mgrs, Modes, Mode, Held, HeldBy, Holding",
+            "{top}"
+        );
+        assert!(
+            top.contains("\nEXTENDS TokenLimitProofStepStart\n"),
+            "{top}"
+        );
+        let base = "---- MODULE TokenLimitProofBase ----\n\
+             (* Generated by sce-codegen formal theorems from the theorem TokenLimitProof of the\n   \
+             model TokenLimit (docs/adr/0179, D2). Generated again, never edited:\n   \
+             a cell that needs more is given a lemma and a hint in the manifest. *)\n\
+             EXTENDS TokenLimit, TokenLimitAssumptions, TokenLimitLemmas, Counting, TLAPS\n\
+             ====\n";
+        assert_eq!(named.text("TokenLimitProofBase"), Some(base));
+        let reached = print(
+            "TokenLimit",
+            &token_limit(Some("reached")),
+            &variables,
+            &definitions,
+        );
+        let reached_top = reached.text("TokenLimitProof").expect("the top module");
+        for property in ["MadeWithinLimit", "NoneLost"] {
+            assert_eq!(
+                implication(reached_top, property),
+                implication(top, property),
+                "{reached_top}"
+            );
+        }
+    }
 }
