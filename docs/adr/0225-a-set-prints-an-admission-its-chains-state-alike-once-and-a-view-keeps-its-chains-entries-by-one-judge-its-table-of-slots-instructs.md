@@ -12,7 +12,12 @@
   `sce-build/src/forge/generator/rust_view.rs`), the count of a generated set
   (`sce-build/src/forge/body_reads.rs`, `sce-build/src/forge/shared_admissions.rs`), the Rust codec template
   (`tools/codegen/templates/forge/rust/codec.rs.jinja2`) and the Rust runtime's chain scan
-  (`backends/rust/forge-runtime/src/chain.rs`, `backends/rust/forge-runtime/src/table/walker.rs`).
+  (`backends/rust/forge-runtime/src/chain.rs`, `backends/rust/forge-runtime/src/table/walker.rs`); by D6, the
+  module of a set's shared bodies (`sce-build/src/forge/shared_bodies.rs`, `compile_rust_shared_bodies` of
+  `sce-build/src/lib.rs`, `generate --with-imports` of `sce-build/src/cli/mod.rs`) and the Rust templates
+  `shared_view.rs.jinja2` and `shared_bodies.rs.jinja2`.
+- Amended: 2026-12-14 (D6: a body a set shares is printed in a module of the set no codec's gate covers, its
+  signature names no codec of its group, and a function's name holds its digest in lower case).
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
   chain's admission is printed); docs/adr/0227 (a view a set reads alike with others is stored whole, D4);
   docs/adr/0126 (a head a set writes alike with others is written by one body, D5).
@@ -142,6 +147,9 @@ A shape that differs only in a value its read takes from the frame, such as a wi
 the header in one codec and fixed in another, is another shape: the value is a part of the import's dispatch, and
 reading it as data would make the body read a flag a codec does not have.
 
+Where the body is printed, what its signature names and how it is named are D6's (amendment of 2026-12-14), which
+replaces the first codec's printing of it and its `read_shaped_<digest>` name.
+
 ### D5. The heads of a set written alike are written by one body
 
 Amendment of 2026-12-13, at the same consumer's request, measuring the write side: the envelopes of one wire form
@@ -177,6 +185,58 @@ A head that differs in a field a part of the codec reads by name, such as a leng
 another shape: the field's name is a part of the text that reads it. A head of another field list, such as an
 envelope with no identifier or with a field of another width, is another shape too, however alike its bytes look.
 
+Where the head is printed and how it is named are D6's (amendment of 2026-12-14), which replaces the first codec's
+printing of it and the upper case of its digest.
+
+### D6. A body a set shares is printed in a module of the set no codec's gate covers
+
+Amendment of 2026-12-14, at the same consumer's request, after a build of its regenerated codecs failed in two
+ways, both of D4 and D5 as first written. Its crate denies every warning, and the body's name held its digest in
+upper case (`write_shaped_AB1A50DE3449E6F9`), which `non_snake_case` refuses. And it compiles each codec module
+under a feature of its own (`codec-keep-alive`, `codec-response`, ...), so a build that enables one codec and not
+the first of its group by name, which printed the body, refused the call the codec made into a module the build
+did not compile (E0433).
+
+A body two codecs or more of a set read or write alike (D4, D5) is an item of a module of the set that is no codec's,
+`shared_bodies` (`sce-build/src/forge/shared_bodies.rs`, `MODULE`), beside the codec modules, which each codec
+names it by as it names a sibling (`super::shared_bodies::<item>`). Each codec of a group prints the body in the
+text it hands up (`GeneratedOutput::shared`) and in no file of its own, and calls it from its own module; the
+set's module is every item its codecs hand up, each once by its name, in the order of the names
+(`compile_rust_shared_bodies`; `generate --with-imports` writes it once per directory of the run). No codec
+prints a body another reads, so no codec's build needs another codec's module, whatever feature gates it.
+
+The body's signature names nothing of a codec of the group. A read of views (D4) is a type of the module,
+`ShapedView<DIGEST>`, whose fields are the fields the read reads at the types each view holds them at, and whose
+`read_with` is the read: each view destructures what it answers into its own view. Its hook is bounded by the
+bounds of the view's hook trait (`ChainHook` of each chain's entry and the hook trait of each codec the read hands
+its hook to), each named by its codec's path, which every hook of the view's own trait meets; a view whose trait
+asks for a codec through a trait of its own module, a codec its build compiles under a feature, shares no read. A
+write of heads (D5) is a free function, `write_shaped_<digest>`, handed each field as its value.
+
+A name holds the digest of the item's text in the case its kind is named in: a function's in lower case
+(`write_shaped_ab1a50de3449e6f9`), a type's and a `static`'s in upper case (`ShapedViewAB1A50DE3449E6F9`,
+`CHAIN_SCAN_<DIGEST>`), each the first 64 bits of the SHA-256 of the text, from one helper (`digest`,
+`upper_digest`). A codec whose body would print otherwise names an item of another name, which its own generation
+hands up: no codec reads by another's body, and a body the module holds is the text a codec printed for itself.
+
+An item that names a name of its codec's module (an item the module declares, or a name a `use` line of it brings
+in that the item does not carry) or, as a function, `Self`, does not compile in the shared module. Such a body is
+no body of the set's: the codec is printed again with each of its bodies its own (`SharedItem::foreign_name`), so
+the module never holds an item that does not compile there. Each item carries the `use` lines of the names it
+names bare (the runtime's, and each imported codec's view), which the module keeps where an item names them.
+
+The shared module reads the codecs the bodies read (the entry codec of a chain, a wire expression), which every
+codec of the group imports. A consumer declares the module under no codec's feature, and compiles beside it the
+codecs those bodies read wherever it compiles the module; a codec it gates is never one of them unless every codec
+of a group is gated with it. A set one of whose codecs bears the module's name shares no body (`names_the_module`).
+
+The shared admissions and scan tables (D1, D3) stay in the entry codec's module: every chain that names one imports
+that module already, so no gate of a codec that names them separates them from it.
+
+Only the Rust lane prints a body a set shares: the Go, Kotlin, Swift, C, C++ and Python codecs print each body in
+the codec's own unit, and no item of theirs is named by a digest. Their units are not gated module by module by a
+build feature either, so nothing there takes this rule.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -189,6 +249,16 @@ envelope with no identifier or with a field of another width, is another shape t
   every chain that names one moves with it. A digest moves only with the value.
 - **Keep a closure per view.** Rejected: each closure is a type of its own and its call an instance of its own, the
   cost measured.
+- **Group only the codecs a consumer gates under one feature (D6).** Rejected: which feature gates which module is
+  the consumer's choice, made in its build and not in the documents, so the generation would read the consumer's
+  gates and print one tree per set of gates; a group would then hold only the codecs of one gate, and a family of
+  bodies that spans features, the case measured, would share nothing.
+- **Print the body in the first codec's module and declare that module under every feature of its group (D6).**
+  Rejected: the consumer's gates would follow the generator's choice of a first codec by name, which moves when a
+  codec joins the set, and a build would compile a codec it asked to leave out.
+- **Make the shared body generic over the codecs it reads (D6).** Rejected: the module then names no codec, but
+  each call names the codecs again, the instructions are one copy per codec after monomorphisation, and the cost the
+  sharing removes comes back.
 
 ## Tests
 
@@ -210,7 +280,8 @@ envelope with no identifier or with a field of another width, is another shape t
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`, and `table/walker_tests.rs`: a scan is handed the site
   its hook is shown each entry at, and the table's row names it.
 - `sce-build/src/forge/shared_view_reads.rs`, `tests`: two codecs that differ in their name and a flag's default
-  have one shape, one whose identifier is of another width another; a body is named by the digest of its text.
+  have one shape, one whose identifier is of another width another; a set one of whose codecs bears the name of
+  the module of shared bodies shares no read (D6), and `shared_head_writes.rs` no head.
 - `sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs`: three codecs of one shape are read by the
   one body the first prints, each handing its own site, and a fourth of another shape and every codec generated
   alone by its own; the set compiles with `rustc` and each view reads the frame and shows each entry to its hook
@@ -227,6 +298,15 @@ envelope with no identifier or with a field of another width, is another shape t
   it.
 - `backends/rust/forge-conformance`'s `forge_chain_admission` and `forge_chain_admission_sets` read the views
   that keep, with and without the `gated-known` feature.
+- `sce-build/src/forge/shared_bodies.rs`, `tests` (D6): a function's name takes the digest in lower case and a
+  type's in upper case; the module holds each item once and refuses two texts of one name; an item that names an
+  item or a brought-in name of its codec's module, or `Self` as a function, is named, and one that names only
+  what it carries is not.
+- `sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs` and
+  `sce-build/tests/a_set_writes_the_heads_of_one_shape_by_one_body.rs` (D6): the one body is the one item of
+  the shared module, which names no codec of its group, and each codec calls it there; every function of the set
+  and of the module is named in snake case; each codec of the group compiles, every warning denied, beside the
+  shared module and its own imports alone.
 
 ## Consequences
 
@@ -245,3 +325,8 @@ envelope with no identifier or with a field of another width, is another shape t
   request has a flag a parent sets, and its response another field list.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.
+- A generated Rust tree whose set shares a body (D6) gains one file, `shared_bodies.rs`, beside its codec
+  modules, and its consumer declares `mod shared_bodies` under no codec's feature; the first codec of each group
+  no longer prints the body, and each call names `super::shared_bodies`. A consumer that generates its set one
+  document at a time collects `GeneratedOutput::shared` of each and writes `compile_rust_shared_bodies` of them.
+  No golden of the tree holds such a set.
