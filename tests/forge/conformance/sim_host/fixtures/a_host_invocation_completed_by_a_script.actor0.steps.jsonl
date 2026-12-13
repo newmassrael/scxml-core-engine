@@ -1,4 +1,4 @@
-{"kind": "start", "entered": ["idle"], "configuration": ["idle"]}
-{"kind": "external", "event": "go", "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["working"], "configuration": ["working"]}
-{"kind": "external", "event": "done.invoke.job", "fired": [{"source": "working", "index": 0}], "exited": ["working"], "entered": ["completed"], "configuration": ["completed"]}
-{"kind": "stop", "exited": ["completed"], "outcome": "completed"}
+{"kind": "start", "entered": ["idle"], "configuration": ["idle"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "go", "data": null, "fired": [{"source": "idle", "index": 0}], "exited": ["idle"], "entered": ["working"], "configuration": ["working"], "datamodel": {}, "called": []}
+{"kind": "external", "event": "done.invoke.job", "data": null, "fired": [{"source": "working", "index": 0}], "exited": ["working"], "entered": ["completed"], "configuration": ["completed"], "datamodel": {}, "called": []}
+{"kind": "stop", "exited": ["completed"], "outcome": "completed", "datamodel": {}, "called": []}
