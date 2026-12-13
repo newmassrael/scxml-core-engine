@@ -7841,3 +7841,19 @@ regenerated; every other generated tree is the text it was.
 - **A regenerated Rust codec writes a `quic-varint` field with `write_quic_varint_inner`**, the value widened to
   `u64`, and imports nothing new. A `dyn SceSink` table holds eight methods, where it held eighteen; `SliceSink`
   and `WindowSink` write a fixed-width integer by `write_bytes`, the same bytes.
+
+## A Rust sink object writes a VLE by `write_vle_inner`; the runtime has one ZInt encoding (ADR 0138, 0061)
+
+Landing: the commit that adds this section. No generated tree moves, and no byte a codec writes or reads.
+
+- **`write_vle_u16`, `write_vle_u32` and `write_vle_u64` ask for `Self: Sized`**, so a `dyn SceSink` has none of
+  them. A call of one on a sink object fails with "the `write_vle_u16` method cannot be invoked on a trait object":
+  write `write_vle_inner(u64::from(v), 16)` (32, 64) instead, the same bytes. A call on a sink of a known type, a
+  generic `K: SceSink` among them, is written as before; a generic `K: SceSink + ?Sized` that calls a width drops
+  `?Sized` or calls `write_vle_inner`.
+- **`codec::encode_zint(&mut out, v)`** writes the ZInt of `v` into a `[u8; codec::ZINT_MAX_BYTES]` and answers its
+  length: the one encoding every sink's VLE write runs. A consumer that encoded a ZInt by hand calls it. The width a
+  field is written at does not move its bytes; `vle_len(value, max_bits)` and `vle_width` answer that length.
+- **The feature `optimize-for-size`** of `sce-forge-runtime` builds the smaller form of each runtime body that has a
+  smaller and a faster one: a ZInt decoded by one loop, and a bounded sink storing only a one-byte VLE in line. An
+  image built for its size turns it on; the bytes and refusals are those of the default form.

@@ -66,6 +66,14 @@ ticks = []
 # holds a keyed operation to the cost the build declares for it (docs/adr/0169,
 # R4): a measurement, never a product build's.
 count-steps = ["sce-portable-bytes/count-steps"]
+# Build the smaller form of each runtime body that has a smaller and a faster
+# one, as the standard library's `optimize_for_size` does: a ZInt is decoded by
+# one loop, with no short answer held before the decode in the readers' one
+# read, and a bounded sink stores in line only a VLE of one byte
+# (docs/adr/0138, amendment of 2026-12-13). The bytes written and read, and
+# every refusal, are the same in both forms; an image built for its size asks
+# for it.
+optimize-for-size = []
 
 [dependencies]
 # Fixed-capacity storage, `#![no_std]` and heap-free: the slots of a

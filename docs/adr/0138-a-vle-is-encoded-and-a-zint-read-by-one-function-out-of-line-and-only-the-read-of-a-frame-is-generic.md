@@ -12,6 +12,9 @@
 - Amended by ADR 0140 (2026-11-26): a body on the build's hot path reads a ZInt by the frame reader's read held in
   place (`read_vle_u16_inline` and its widths), the same decode; `read_vle_inner` is one call of that held decode, and
   every other body keeps the call (section 2).
+- Amended (2026-12-13, on the same consumer's census of the VLE bodies in its image): one encoding of a ZInt, which
+  takes no width, and one decode for each form a build asks for, the `optimize-for-size` feature naming the small
+  one (section "Amendment, 2026-12-13").
 - Related: ADR 0061 (a sink's VLE of one or two bytes stored in line, and `CountSink`'s length), ADR 0128 (a frame's
   reads are total and its verdict is read once), ADR 0136 (a chain is read by one routine, dispatched statically).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
@@ -268,3 +271,84 @@ byte and the pair comes back in two registers. `codec::vle_answer`, held where i
 `Result` the cursor's public reads answer; the frame reader matches the pair. No public declaration changes.
 Measured on the reproduction of the consumer's library: the read's one-byte branch is eight instructions with no
 stack traffic, each caller tests the refusal in its register, and `.text` is 292 bytes smaller.
+
+## Amendment, 2026-12-13: one encoding, and one decode for each form a build asks for
+
+### Context
+
+The consumer counted the bodies of its bare-metal image that state the VLE, at its pin:
+`SceCursor::read_vle_inner` 436 bytes (the unrolled decode of the third amendment and the loop over a tail, both held
+there), `encode_vle` 327, `SceReader::read_vle_inner` 111, `SliceSink::write_vle_long` 92, `encode_quic_varint`
+86 and `cold::put_vle` 67; in a build with its `api` feature, `SliceSink`'s `write_vle_inner` and its three widths,
+about 120 bytes each, and `vle_width` 79 besides. Three statements of the one grammar remained:
+the encoding at a width (`encode_vle`, a cap of `ceil((max_bits - 1) / 7)` bytes and an array of ten), the decode
+unrolled over nine bytes, and the decode as a loop over a shorter tail.
+
+### Decision
+
+1. **One encoding, which takes no width.** `codec::encode_zint(out: &mut [u8; 9], v: u64) -> usize` writes the
+   ZInt of `v` into `out` and answers its length: one loop that goes on while `(v > 0x7f) & (len < 8)`, so the ninth
+   byte takes the last eight bits whole. It is public, out of line and generic over nothing. The provided
+   `SceSink::write_vle_inner` and the bounded sinks' `write_vle_long` call it and write what it wrote in one
+   `write_bytes`; `cold::put_vle` is the sink's `write_vle_inner` through its table. `encode_vle` and its array
+   of ten are withdrawn, and `vle_len` is the length `encode_zint` writes.
+
+   The width bounds the value and not the encoding. A width of `w` bits wrote at most `ceil((w - 1) / 7)` bytes, the
+   last carrying what was left. That is the ZInt of the value at every width where `w - 1` is not a multiple of
+   seven, and at sixty-four, whose ninth byte is the ZInt's ninth. It differs only at the widths `7k + 1` below
+   sixty-four (8, 15, ..., 57), whose `k`-th byte held eight bits where a ZInt reader reads seven and a flag, and past
+   sixty-four, whose tenth byte no ZInt has. A codec's VLE is sixteen, thirty-two or sixty-four bits: the parser
+   takes `vle` only on `uint16`, `uint32` and `uint64`, and the table's rows refuse any other width. So no byte any
+   codec writes changes. The runtime's tests hold `encode_zint` to the former encoding, kept in the test, at every
+   boundary of the three widths, and hold the two to agree at every width up to sixty-four but the `7k + 1` ones, on
+   the values of all `7k + 1` bits alone.
+
+   Section 1 refused an encoding that answers a count ("each caller would cut the slice"). It answers one now: a
+   caller outside the runtime encodes into an array it owns, and the runtime's two callers cut the slice by one
+   `get` held where each is called, a comparison and a select with no panic path, in two functions of a program.
+
+2. **One decode for each form, and the form is the build's.** The feature `optimize-for-size` asks for the small
+   form of each runtime body that has a small and a fast one, as the standard library's `optimize_for_size` does.
+   The runtime reads it as one constant, `codec::FOR_SIZE` (`cfg!`), which each such body tests, so both forms are
+   compiled, linted and tested in every build and the optimizer keeps the one asked for.
+
+   - The small form decodes a ZInt by one loop that tests each byte against the input's end and takes the ninth
+     whole (`decode_zint`). The readers' one reads hold nothing before it: `SceCursor::read_vle_inner` is the loop
+     and the width, and `SceReader::read_vle_inner` the call of it and the record of a refusal. A bounded sink stores
+     in line only a VLE of one byte; a longer one is `write_vle_long`, since the two-byte store is larger than the
+     call (ADR 0219, D4).
+   - The fast form decodes by the unrolled body of the third amendment alone (`decode_zint_unrolled`): over the
+     input's nine bytes where it holds them, and otherwise over a copy of the tail into nine zero bytes, where a zero
+     byte ends the chain and a length past the tail is the input ending inside it. The loop over a tail is
+     withdrawn from this form, which holds one decode as the small form does. The short answers of the first two
+     amendments and the two-byte store stay.
+   - In both forms the width is held after the decode, against `max_bits`, and the refusals and the place a read
+     leaves are those of the reference (`VleWidthOverflow` past the width with the ZInt consumed, `NeedMoreBytes`
+     at the end of the input). The forms a hot body holds in place (ADR 0140) are the same in both.
+
+   One loop everywhere was weighed against the record. The fourth amendment measured `read_zint` at 44
+   instructions a message on the consumer's receive path where the loop took 65, about half a percent of that path,
+   for the unrolled body and the loop beside it in the image. The consumer measures both its image and its receive
+   path, and which one an image is built for is the build's choice, so the runtime offers both forms and keeps the
+   fast one by default, where it was.
+
+3. **The widths of a VLE are no slot of a sink's table** (ADR 0061, amendment of 2026-12-13). A sink object writes a
+   VLE through `write_vle_inner`, the one object-safe VLE write.
+
+### Consequences
+
+- No byte written or read changes, and no refusal: the runtime's tests hold each reader to the reference at every
+  length, width, cut and tail, both decodes to the reference whatever the build asks for, and `encode_zint` to the
+  former encoding.
+- The generated code calls what it called: `write_vle_u16` to `write_vle_u64` on a sink of a known type,
+  `cold::put_vle`, `vle_width`. No golden and no committed tree changes; nothing is regenerated.
+- A consumer that calls a width of the VLE write on a `dyn SceSink` writes `write_vle_inner` instead
+  (SCE_CODEC_CONSUMER_MIGRATION.md).
+
+### The rule
+
+One encoding of a ZInt in the runtime, and one decode for each form a build may ask for. A body that states the
+grammar again is a call of one of them, and a short answer held before the decode is the fast form's, never a second
+decode.
+
+To be measured by the consumer at the landing, on the same image and attribution, in each form.

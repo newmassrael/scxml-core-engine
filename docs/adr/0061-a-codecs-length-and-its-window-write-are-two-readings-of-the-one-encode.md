@@ -388,3 +388,16 @@ relocates each slot when it loads; a write that is the same code for every sink 
 them store it in place. A byte and a VLE are still stored in place behind one capacity test. No printed codec wrote
 through the fixed-width writes: a printed encode writes a fixed field byte by byte with `write_u8`, so the Reply path
 measured above is the code it was.
+
+## Amendment of 2026-12-13: the widths of a VLE are no slot of a sink's table
+
+The widths of the VLE write (`write_vle_u16`, `write_vle_u32`, `write_vle_u64`) stay `SceSink`'s, since a sink may
+write them for itself: `CountSink` counts a width by the value's own type, and `SliceSink` and `WindowSink` hold
+them in line. Each now asks for `Self: Sized`, so it is no slot of a `dyn SceSink` table: a width is one call of
+`write_vle_inner`, and a slot of its own was the same call behind one more relocated entry of every table. A sink
+object, as `cold::put_vle` and the table's walk hold one, writes a VLE through `write_vle_inner`, the one VLE write
+of its table, which holds five methods where it held eight. A generated codec writes a width on a sink of a known
+type, so no printed codec changes.
+
+Where a build asks for size (ADR 0138, amendment of 2026-12-13), `SliceSink` and `WindowSink` store only a VLE of
+one byte in line; a VLE of two bytes is their out-of-line write of the runtime's one encoding, as a longer one is.

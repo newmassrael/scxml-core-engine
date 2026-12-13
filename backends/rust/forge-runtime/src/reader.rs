@@ -34,7 +34,7 @@
 //! that starts where the cursor stands and moves the cursor past the frame
 //! only when the frame was read whole.
 
-use crate::codec::{read_zint_short, CodecError, SceCursor};
+use crate::codec::{read_zint_short, CodecError, SceCursor, FOR_SIZE};
 
 /// `N` zero bytes that live for the whole program: what a read of a fixed
 /// count of bytes returns once the frame has failed, so that its length is
@@ -341,10 +341,17 @@ impl<'a> SceReader<'a> {
     /// ([`SceCursor::read_vle_inner`]), the program's one copy of the decode,
     /// so the two readers of a ZInt run one decode (docs/adr/0130, docs/adr/0138
     /// fifth amendment). A field is a call that answers the value, and none
-    /// holds the body's answer or its record.
+    /// holds the body's answer or its record. Where the build asks for size
+    /// (`codec::FOR_SIZE`) every ZInt is the call, and this read holds no
+    /// answer of its own (docs/adr/0138, amendment of 2026-12-13).
     #[inline(never)]
     fn read_vle_inner(&mut self, max_bits: u32) -> u64 {
-        if let Some(value) = read_zint_short(&mut self.place.rest) {
+        let short = if FOR_SIZE {
+            None
+        } else {
+            read_zint_short(&mut self.place.rest)
+        };
+        if let Some(value) = short {
             return value;
         }
         match self.place.read_vle_inner(max_bits) {

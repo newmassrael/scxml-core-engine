@@ -520,13 +520,22 @@ pub const fn widen_usize(n: usize) -> u64 {
 const ZINT_FLAGGED_BYTES: usize = 8;
 
 /// The longest ZInt: the flagged bytes and the ninth that ends a chain of
-/// all of them.
-const ZINT_MAX_BYTES: usize = ZINT_FLAGGED_BYTES + 1;
+/// all of them. The room [`encode_zint`] writes into.
+pub const ZINT_MAX_BYTES: usize = ZINT_FLAGGED_BYTES + 1;
+
+/// Whether the build asks for the smaller form of a runtime body that has a
+/// smaller and a faster one: the `optimize-for-size` feature, as the standard
+/// library's `optimize_for_size` selects its smaller forms. Each such body
+/// tests this constant, so both forms are compiled and checked in every build
+/// and the optimizer keeps the one asked for (docs/adr/0138, amendment of
+/// 2026-12-13).
+pub(crate) const FOR_SIZE: bool = cfg!(feature = "optimize-for-size");
 
 /// The ZInt at the start of `bytes` and the count of bytes it takes, or
-/// `None` when `bytes` ends inside its chain: the iterator tests each byte
-/// once against the end, and the chain may end with the input. The one decode
-/// of [`read_zint`], inlined there once (docs/adr/0137).
+/// `None` when `bytes` ends inside its chain: one loop, which tests each byte
+/// once against the end, so the chain may end with the input, and takes the
+/// ninth byte whole. The one decode of the size form ([`FOR_SIZE`]), held in
+/// [`read_zint`] (docs/adr/0138, amendment of 2026-12-13).
 #[inline(always)]
 fn decode_zint(bytes: &[u8]) -> Option<(u64, usize)> {
     let mut value: u64 = 0;
@@ -546,7 +555,8 @@ fn decode_zint(bytes: &[u8]) -> Option<(u64, usize)> {
 /// The ZInt at the start of nine bytes, which hold it whole, and its length:
 /// each byte's test is a branch out with the value so far, and every index is
 /// a constant below the array's length, so there is no loop, no bounds check
-/// and no panic path. The same answer as [`decode_zint`] over the same bytes.
+/// and no panic path. The same answer as [`decode_zint`] over the same bytes;
+/// the body of [`decode_zint_unrolled`].
 #[inline(always)]
 fn decode_zint_whole(b: &[u8; ZINT_MAX_BYTES]) -> (u64, usize) {
     let mut v = u64::from(b[0] & 0x7F);
@@ -584,16 +594,48 @@ fn decode_zint_whole(b: &[u8; ZINT_MAX_BYTES]) -> (u64, usize) {
     (v | (u64::from(b[8]) << 56), ZINT_MAX_BYTES)
 }
 
+/// The ZInt at the start of `bytes` and the count of bytes it takes, or
+/// `None` when `bytes` ends inside its chain: the one decode of the fast form,
+/// [`decode_zint_whole`] with no loop and no test of the input's end
+/// (docs/adr/0138, third amendment: the consumer's sequence number, a ZInt of
+/// four or five bytes in every frame, cost 65 instructions through the loop).
+///
+/// Where nine bytes remain, the longest a ZInt is, it reads them in place, as a
+/// varint is read where the buffer is known to hold it. A shorter tail, the end
+/// of a frame, is copied into nine zero bytes first: a zero byte ends a chain,
+/// so a chain the tail ends inside is read one byte past the tail, and a
+/// length past the tail is the input ending inside the chain. One copy of the
+/// decode serves both, so the fast form holds one decode as the small one does
+/// (docs/adr/0138, amendment of 2026-12-13).
+#[inline(always)]
+fn decode_zint_unrolled(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut padded = [0u8; ZINT_MAX_BYTES];
+    let whole = match bytes.first_chunk::<ZINT_MAX_BYTES>() {
+        Some(whole) => whole,
+        None => {
+            for (slot, &b) in padded.iter_mut().zip(bytes) {
+                *slot = b;
+            }
+            &padded
+        }
+    };
+    let (value, len) = decode_zint_whole(whole);
+    if len <= bytes.len() {
+        Some((value, len))
+    } else {
+        None
+    }
+}
+
 /// The ZInt at `pos` of `buf` held to `max_bits`, and where the read ends: past
 /// the ZInt when it is whole (a value past `2^max_bits - 1` refused with
 /// `VleWidthOverflow` there), and at the end of `buf` with `NeedMoreBytes`
 /// when `buf` ends inside its chain.
 ///
-/// A ZInt with nine bytes after its start, every one but a frame's last few, is
-/// read without a loop by [`decode_zint_whole`]; a shorter tail by the loop,
-/// [`decode_zint`] (docs/adr/0138, third amendment: the consumer's sequence
-/// number, a ZInt of four or five bytes in every frame, cost 65 instructions
-/// through the loop).
+/// The ZInt is decoded first, at sixty-four bits whatever the width, by the one
+/// decode of the build's form: the loop [`decode_zint`] where the build asks
+/// for size ([`FOR_SIZE`]), [`decode_zint_unrolled`] otherwise. The width is
+/// held after the decode, against `max_bits`.
 ///
 /// The one decode of every ZInt, of every length and width, for the cursor's
 /// and the frame reader's reads alike (docs/adr/0130), written once and held
@@ -603,13 +645,10 @@ fn decode_zint_whole(b: &[u8; ZINT_MAX_BYTES]) -> (u64, usize) {
 #[inline(always)]
 pub(crate) fn read_zint(buf: &[u8], pos: usize, max_bits: u32) -> (Result<u64, CodecError>, usize) {
     let tail = buf.get(pos..).unwrap_or_default();
-    // Where nine bytes remain, the longest a ZInt is, it is read straight from
-    // them with no test of the input's end and no loop (`decode_zint_whole`), as
-    // a varint is read where the buffer is known to hold it; only a tail shorter
-    // than that, the end of a frame, is read by the loop that tests each byte.
-    let decoded = match tail.first_chunk::<ZINT_MAX_BYTES>() {
-        Some(bytes) => Some(decode_zint_whole(bytes)),
-        None => decode_zint(tail),
+    let decoded = if FOR_SIZE {
+        decode_zint(tail)
+    } else {
+        decode_zint_unrolled(tail)
     };
     match decoded {
         Some((value, len)) if max_bits < u64::BITS && value >> max_bits != 0 => {
@@ -627,8 +666,10 @@ pub(crate) fn read_zint(buf: &[u8], pos: usize, max_bits: u32) -> (Result<u64, C
 /// below the limit of every width a field is read at (`vle_u16` the
 /// narrowest), so neither branch tests the width.
 ///
-/// Written once, held in the two places that answer a short ZInt before the
-/// decode: the cursor's one ZInt read and the frame reader's.
+/// Written once, held in the places that answer a short ZInt before the
+/// decode: the cursor's one ZInt read and the frame reader's, in the fast form
+/// only ([`FOR_SIZE`]: in the small one the decode answers it), and the reads
+/// a body on the build's hot path holds in place, in both (docs/adr/0140).
 #[inline(always)]
 pub(crate) fn read_zint_short(rest: &mut &[u8]) -> Option<u64> {
     let (&first, after_first) = rest.split_first()?;
@@ -792,7 +833,9 @@ impl<'a> SceCursor<'a> {
     /// A ZInt of one or two bytes is answered by [`read_zint_short`]; a longer
     /// one by [`read_zint`], held here, so the program holds one copy of the
     /// decode and the frame's sequence number, the ZInt of four or five bytes
-    /// the cursor reads in every frame, is one call.
+    /// the cursor reads in every frame, is one call. Where the build asks for
+    /// size ([`FOR_SIZE`]) the decode answers every length, the short ones in
+    /// its first two turns, and the read holds nothing before it.
     ///
     /// The answer is the value and the refusal as a pair, which the calling
     /// convention hands back in two registers; a `Result<u64, CodecError>` is
@@ -801,7 +844,12 @@ impl<'a> SceCursor<'a> {
     /// makes the pair a `Result` where it is called.
     #[inline(never)]
     pub(crate) fn read_vle_inner(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
-        if let Some(value) = read_zint_short(&mut self.rest) {
+        let short = if FOR_SIZE {
+            None
+        } else {
+            read_zint_short(&mut self.rest)
+        };
+        if let Some(value) = short {
             return (value, None);
         }
         let (value, read) = read_zint(self.rest, 0, max_bits);
@@ -908,7 +956,9 @@ impl<'a> SceCursor<'a> {
 /// The trait holds only the methods a sink may write for itself. The writes made
 /// of them alone, which no sink writes for itself (the fixed-width integers and
 /// a QUIC variable-length integer of each width), are [`SceSinkExt`]'s, which
-/// every sink has: each method here is a slot of every `dyn SceSink` table.
+/// every sink has: each method here is a slot of every `dyn SceSink` table but
+/// the widths of a VLE, which a sink may write for itself and which ask for
+/// `Self: Sized`, so a sink object writes a VLE through `write_vle_inner`.
 ///
 /// The sink states what a write can refuse with (docs/adr/0065 §4): a sink of
 /// bounded room refuses with `CodecError::BufferOverflow`, and a sink that
@@ -946,37 +996,57 @@ pub trait SceSink {
     /// a one-byte slice is a general copy for each (docs/adr/0061).
     fn write_u8(&mut self, b: u8) -> Result<(), Self::Error>;
 
-    /// Append `value` as a base-128 VLE of `max_bits` payload width.
-    /// The write-side counterpart of `SceCursor::read_vle_inner`: the
-    /// leading bytes carry 7 data bits with bit 7 as the continuation
-    /// flag, and the final byte (after at most `VLE_LEN - 1`
-    /// continuation bytes) carries a full 8 data bits with no flag, so a
-    /// u64 caps at 9 bytes — the canonical Zenoh ZInt form (RFC
-    /// §synth-5-B Appendix B). `VLE_LEN = ceil((max_bits - 1) / 7)`.
+    /// Append `value`, a value of a field of `max_bits` payload width, as a
+    /// ZInt, the canonical Zenoh form (RFC §synth-5-B Appendix B). The
+    /// write-side counterpart of `SceCursor::read_vle_inner`: each byte but the
+    /// last carries 7 data bits with bit 7 as the continuation flag, and the
+    /// last what is left, a full 8 data bits in a ninth, so no ZInt is longer
+    /// than nine bytes.
+    ///
+    /// The width bounds the value and not the encoding: a value the width holds
+    /// is written as the same bytes at every width, the ZInt of the value
+    /// (docs/adr/0138, amendment of 2026-12-13). The caller hands a value the
+    /// width holds, as a generated encode and the table's walk do.
     ///
     /// The encoding, [`vle_len`] bytes, is made whole by the runtime's one
-    /// encoding of a VLE (`codec::encode_vle`, out of line and generic over
+    /// encoding of a ZInt ([`encode_zint`], out of line and generic over
     /// nothing, so no sink and no call site holds a copy of its loop) and handed
     /// to `write_bytes` in one call: a sink sees one write of the exact length,
     /// and a sink of bounded room that refuses a write past its room writes
     /// none of the VLE (docs/adr/0138).
-    fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), Self::Error> {
-        let mut encoding = [0u8; VLE_MAX_BYTES];
-        self.write_bytes(encode_vle(value, max_bits, &mut encoding))
+    fn write_vle_inner(&mut self, value: u64, _max_bits: u32) -> Result<(), Self::Error> {
+        let mut encoding = [0u8; ZINT_MAX_BYTES];
+        self.write_bytes(zint_bytes(&mut encoding, value))
     }
 
     /// Append a `vle_u16` field (1-3 wire bytes).
-    fn write_vle_u16(&mut self, v: u16) -> Result<(), Self::Error> {
+    ///
+    /// Not a slot of a `dyn SceSink` table (`Self: Sized`), as each width
+    /// below: a width is one call of [`Self::write_vle_inner`], the one VLE
+    /// write a sink object is called through, and a slot of its own would be the
+    /// same call behind one more entry of every table (docs/adr/0061, amendment
+    /// of 2026-12-13). A caller that holds a sink object writes
+    /// `write_vle_inner(u64::from(v), 16)`.
+    fn write_vle_u16(&mut self, v: u16) -> Result<(), Self::Error>
+    where
+        Self: Sized,
+    {
         self.write_vle_inner(v as u64, 16)
     }
 
     /// Append a `vle_u32` field (1-5 wire bytes).
-    fn write_vle_u32(&mut self, v: u32) -> Result<(), Self::Error> {
+    fn write_vle_u32(&mut self, v: u32) -> Result<(), Self::Error>
+    where
+        Self: Sized,
+    {
         self.write_vle_inner(v as u64, 32)
     }
 
     /// Append a `vle_u64` field (1-9 wire bytes). Canonical Zenoh ZInt.
-    fn write_vle_u64(&mut self, v: u64) -> Result<(), Self::Error> {
+    fn write_vle_u64(&mut self, v: u64) -> Result<(), Self::Error>
+    where
+        Self: Sized,
+    {
         self.write_vle_inner(v, 64)
     }
 
@@ -1171,7 +1241,7 @@ impl<'a> SceSink for $name<'a> {
     /// are those of the provided method (seven bits each with the continuation
     /// bit set, the last of a full-width value a full eight).
     #[$inline]
-    fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
+    fn write_vle_inner(&mut self, value: u64, _max_bits: u32) -> Result<(), CodecError> {
         // A value of seven bits or fewer is one byte of itself, which is most
         // of the fields a frame holds: stored in line, with the general case a
         // call.
@@ -1180,11 +1250,14 @@ impl<'a> SceSink for $name<'a> {
         }
         // Fourteen bits or fewer are two bytes at every width (a VLE of the
         // narrowest field is allowed three): a request id or a length of a few
-        // hundred is stored in line too.
-        if value < 0x4000 {
+        // hundred is stored in line too, in the fast form. Where the build asks
+        // for size the two bytes are the one encoding's, and the store in line,
+        // larger than the call, is not made (docs/adr/0138, amendment of
+        // 2026-12-13).
+        if !FOR_SIZE && value < 0x4000 {
             return self.put([(value as u8 & 0x7F) | 0x80, (value >> 7) as u8]);
         }
-        self.write_vle_long(value, max_bits)
+        self.write_vle_long(value)
     }
 
     #[$inline]
@@ -1209,15 +1282,16 @@ impl<'a> SceSink for $name<'a> {
 }
 
 impl<'a> $name<'a> {
-    /// A VLE of three bytes or more: the runtime's one encoding of a VLE
-    /// ([`encode_vle`]) written with the one capacity test of `write_bytes`, as
-    /// the provided method writes it. Out of line, so the VLE write inlined at
-    /// each field stays the one- and two-byte stores and a call; no sink has a
-    /// copy of the encoding's loop (docs/adr/0138).
+    /// A VLE of three bytes or more (of two or more where the build asks for
+    /// size): the runtime's one encoding of a ZInt ([`encode_zint`]) written
+    /// with the one capacity test of `write_bytes`, as the provided method
+    /// writes it. Out of line, so the VLE write inlined at each field stays the
+    /// stores in line and a call; no sink has a copy of the encoding's loop
+    /// (docs/adr/0138).
     #[inline(never)]
-    fn write_vle_long(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
-        let mut encoding = [0u8; VLE_MAX_BYTES];
-        self.write_bytes(encode_vle(value, max_bits, &mut encoding))
+    fn write_vle_long(&mut self, value: u64) -> Result<(), CodecError> {
+        let mut encoding = [0u8; ZINT_MAX_BYTES];
+        self.write_bytes(zint_bytes(&mut encoding, value))
     }
 }
     };
@@ -1302,8 +1376,9 @@ impl SceSink for CountSink {
         Ok(())
     }
 
-    // The three widths state their cap as a constant, so the length of a VLE is
-    // computed with nothing left to find out at run time.
+    // The three widths take the value at its own type, so the compiler knows
+    // how many groups of seven it can have, and the length of a VLE is computed
+    // with nothing left to find out at run time.
     #[inline]
     fn write_vle_u16(&mut self, v: u16) -> Result<(), Self::Error> {
         self.written += vle_len_u16(v);
@@ -1337,65 +1412,81 @@ impl SceSink for CountSink {
 
 // ── Length without a buffer (docs/adr/0061) ──────────────────────
 
-/// The longest VLE [`SceSink::write_vle_inner`] writes at any width: ten, the
-/// seven-bit groups a `u64` has. A width of up to 64 bits writes at most nine,
-/// the ZInt's longest, whose last byte carries eight bits; only a width past 64
-/// leaves the tenth group a byte of its own.
-const VLE_MAX_BYTES: usize = 10;
-
-// The widest value at the widest width is the longest VLE: a write sized by
-// `vle_len` always fits an array of `VLE_MAX_BYTES`.
-const _: () = assert!(vle_len(u64::MAX, u32::MAX) == VLE_MAX_BYTES);
-
-/// The VLE of `value` at `max_bits`, written into `out` and answered as the
-/// bytes it occupies there, [`vle_len`] of them: each byte but the last carries
-/// the next seven data bits with the continuation flag set, and the last
-/// carries what is left, a full eight bits in a ZInt's ninth.
+/// The ZInt of `v`, written into the first bytes of `out`, and the count of
+/// them: each byte but the last carries the next seven data bits with the
+/// continuation flag set, and the last what is left, a full eight bits in a
+/// ninth. One loop with one condition to go on, a value past seven bits and
+/// fewer than eight bytes written, so a chain of eight flagged bytes is ended
+/// by a ninth that takes the rest whole.
 ///
 /// The one statement of the encoding, and one function, out of line, for every
 /// sink of a program (docs/adr/0138): the provided
 /// [`SceSink::write_vle_inner`] and the bounded sinks' longer VLE call it and
-/// hand what it answers to `write_bytes` in one write. It is generic over
-/// nothing, so no sink and no call site holds a copy of its loop, and it
-/// answers the bytes rather than their count, so the slice is cut once, here,
-/// under the bound this function states, and no caller holds a check of it.
+/// hand what it wrote to `write_bytes` in one write, and a cold body's VLE
+/// (`cold::put_vle`) is one of those writes. It is generic over nothing, so
+/// no sink and no call site holds a copy of its loop.
+///
+/// It takes no width. At every width a generated codec has, sixteen,
+/// thirty-two and sixty-four bits, a value the field holds is written as the
+/// bytes the write at that width wrote. A width wrote bytes of its own only
+/// where it is `7k + 1` bits, whose `k`-th byte held eight bits where a
+/// ZInt's holds seven; sixty-four is the one such width a codec has, and its
+/// `k`-th byte is the ninth, as here (docs/adr/0138, amendment of 2026-12-13).
 #[inline(never)]
-pub(crate) fn encode_vle(value: u64, max_bits: u32, out: &mut [u8; VLE_MAX_BYTES]) -> &[u8] {
-    // `vle_len` is at most `VLE_MAX_BYTES` at every width (asserted where the
-    // constant is defined), so the bound only states that.
-    let (encoding, _) = out.split_at_mut(vle_len(value, max_bits).min(VLE_MAX_BYTES));
-    if let Some((last, lead)) = encoding.split_last_mut() {
-        let mut v = value;
-        for slot in lead {
-            *slot = (v as u8 & 0x7F) | 0x80;
-            v >>= 7;
+pub fn encode_zint(out: &mut [u8; ZINT_MAX_BYTES], v: u64) -> usize {
+    let mut v = v;
+    let mut len = 0;
+    for slot in out.iter_mut() {
+        let more = (v > 0x7F) & (len < ZINT_FLAGGED_BYTES);
+        *slot = v as u8 | (u8::from(more) << 7);
+        len += 1;
+        if !more {
+            break;
         }
-        *last = v as u8;
+        v >>= 7;
     }
-    encoding
+    len
 }
 
-/// The bytes [`SceSink::write_vle_inner`] writes for `value` at `max_bits`: seven
-/// data bits per byte, and at most `ceil((max_bits - 1) / 7)` bytes, the last of
-/// them carrying a full eight. No loop: the highest set bit says how many
-/// groups of seven the value has.
+/// The bytes [`encode_zint`] writes for `value`, as a slice of `out`: held
+/// where it is called, the count it answers cut from the array it wrote.
+#[inline(always)]
+fn zint_bytes(out: &mut [u8; ZINT_MAX_BYTES], value: u64) -> &[u8] {
+    let len = encode_zint(out, value);
+    // `encode_zint` writes at most the array; the empty slice stands where the
+    // type admits a count that is not.
+    out.get(..len).unwrap_or_default()
+}
+
+// The widest value is the longest ZInt: a write sized by `vle_len` always fits
+// the room `encode_zint` writes into.
+const _: () = assert!(vle_len(u64::MAX, 64) == ZINT_MAX_BYTES);
+
+/// The bytes [`SceSink::write_vle_inner`] writes for `value`, a value of a
+/// field of `max_bits` width: seven data bits per byte, and at most nine
+/// bytes, the ninth carrying a full eight. No loop: the highest set bit says how
+/// many groups of seven the value has. The width bounds the value and not the
+/// encoding, so it does not move the length of a value it holds
+/// ([`encode_zint`]).
 ///
 /// The length of the minimal encoding an encode writes, and so an encode
 /// bound only: a decode reads a ZInt of up to nine bytes at every width
 /// ([`SceCursor::read_vle_u16`]), so this is no bound on what a peer sends.
 ///
-/// Always inlined: with a width the caller states as a constant the cap is a
-/// constant too, and a field that is a single byte (the common case) is a
-/// compare and an add. As a call it was a division and a count of leading zeros
-/// per field, on every pass.
+/// Always inlined: a field that is a single byte (the common case) is a compare
+/// and an add. As a call it was a division and a count of leading zeros per
+/// field, on every pass.
 #[inline(always)]
-pub const fn vle_len(value: u64, max_bits: u32) -> usize {
+pub const fn vle_len(value: u64, _max_bits: u32) -> usize {
     if value < 0x80 {
         return 1;
     }
-    let groups = (64 - value.leading_zeros()).div_ceil(7);
-    let cap = (max_bits - 1).div_ceil(7);
-    (if groups < cap { groups } else { cap }) as usize
+    let groups = (64 - value.leading_zeros()).div_ceil(7) as usize;
+    if groups < ZINT_MAX_BYTES {
+        groups
+    } else {
+        ZINT_MAX_BYTES
+    }
 }
 
 /// The bytes [`SceSink::write_vle_inner`] writes for `value` at `max_bits`, as
@@ -1432,7 +1523,7 @@ pub const fn vle_len_u64(v: u64) -> usize {
 /// bits of the first byte, and the value in the rest, most significant first.
 ///
 /// The one statement of the encoding, out of line and generic over nothing,
-/// for every sink of a program, as [`encode_vle`] is for a VLE
+/// for every sink of a program, as [`encode_zint`] is for a VLE
 /// (docs/adr/0138, docs/adr/0198). A value past [`QUIC_VARINT_MAX`] is written
 /// as its low sixty-two bits: the encode that hands one here has refused it
 /// first, so the mask drops no bit of a value that arrives.
@@ -2084,6 +2175,58 @@ mod tests {
         }
     }
 
+    /// What [`reference_read`] reads at the start of `input`, as a decode
+    /// answers it: the value and the bytes it took, or `None` where the input
+    /// ends inside the chain.
+    fn reference_decode(input: &[u8]) -> Option<(u64, usize)> {
+        match reference_read(input, 64) {
+            (Ok(value), left) => Some((value, input.len() - left)),
+            (Err(_), _) => None,
+        }
+    }
+
+    /// Both forms of the decode, the loop of the small form and the unrolled
+    /// one of the fast form, whichever the build asks for, answer as the
+    /// reference on every input: every ZInt of every length cut at every byte
+    /// and followed by nothing, a byte, or nine flagged bytes, and every input of
+    /// one or two bytes alone and before nine flagged ones.
+    #[test]
+    fn both_forms_of_the_decode_answer_as_the_reference() {
+        let mut inputs: Vec<Vec<u8>> = Vec::new();
+        for value in zint_values() {
+            for len in shortest_zint_len(value)..=9 {
+                let wire = zint_of_len(value, len);
+                for cut in 0..=len {
+                    inputs.push(wire[..cut].to_vec());
+                }
+                for trailer in [&[0x00u8][..], &[0xFF; 9][..]] {
+                    let mut input = wire[..len].to_vec();
+                    input.extend_from_slice(trailer);
+                    inputs.push(input);
+                }
+            }
+        }
+        for first in 0..=u8::MAX {
+            inputs.push(std::vec![first]);
+            for second in 0..=u8::MAX {
+                inputs.push(std::vec![first, second]);
+                let mut long = std::vec![0xFFu8; 11];
+                long[0] = first;
+                long[1] = second;
+                inputs.push(long);
+            }
+        }
+        for input in &inputs {
+            let want = reference_decode(input);
+            assert_eq!(decode_zint(input), want, "loop on {input:02x?}");
+            assert_eq!(
+                decode_zint_unrolled(input),
+                want,
+                "unrolled on {input:02x?}"
+            );
+        }
+    }
+
     #[test]
     fn empty_cursor_reports_zero_remaining() {
         let c = SceCursor::new(&[]);
@@ -2623,11 +2766,30 @@ mod tests {
         // out-of-line ZInt read of the program, so no tuple is answered through
         // memory and the program holds one copy of it (docs/adr/0138, fourth
         // and fifth amendments).
-        let (attrs, _) = function(codec, "read_zint");
+        let (attrs, body) = function(codec, "read_zint");
         assert!(
             attrs.contains("#[inline(always)]") && !attrs.contains("#[cold]"),
             "read_zint is held inside the one ZInt read: {attrs}"
         );
+        // One decode for each form the build may ask for, chosen by the one
+        // constant, and the width held after it (docs/adr/0138, amendment of
+        // 2026-12-13).
+        assert!(
+            body.contains("if FOR_SIZE {\n        decode_zint(tail)\n    } else {\n        decode_zint_unrolled(tail)\n    };"),
+            "read_zint decodes by the one decode of the build's form:\n{body}"
+        );
+        assert_eq!(
+            codec.matches("decode_zint_whole(").count(),
+            2,
+            "the unrolled decode is declared and called once"
+        );
+        for decode in ["decode_zint", "decode_zint_unrolled", "decode_zint_whole"] {
+            let (attrs, _) = function(codec, decode);
+            assert!(
+                attrs.contains("#[inline(always)]"),
+                "{decode} is held in read_zint: {attrs}"
+            );
+        }
         let (attrs, _) = function(codec, "read_zint_short");
         assert!(
             attrs.contains("#[inline(always)]"),
@@ -2644,9 +2806,9 @@ mod tests {
             "the one ZInt read is out of line and not cold: {attrs}"
         );
         assert!(
-            shared.contains("read_zint_short(&mut self.rest)")
+            shared.contains("if FOR_SIZE {\n            None\n        } else {\n            read_zint_short(&mut self.rest)\n        };")
                 && shared.contains("read_zint(self.rest, 0, max_bits)"),
-            "the one ZInt read answers a short ZInt and runs the decode:\n{shared}"
+            "the one ZInt read answers a short ZInt in the fast form and runs the decode:\n{shared}"
         );
         // The frame reader answers a short ZInt in its own read, out of line,
         // and calls the one read for a longer one; it holds no decode.
@@ -2656,10 +2818,10 @@ mod tests {
             "the reader's ZInt read is out of line and not cold: {attrs}"
         );
         assert!(
-            body.contains("read_zint_short(&mut self.place.rest)")
+            body.contains("if FOR_SIZE {\n            None\n        } else {\n            read_zint_short(&mut self.place.rest)\n        };")
                 && body.contains("self.place.read_vle_inner(max_bits)")
                 && !body.contains("read_zint("),
-            "the reader's ZInt read answers a short ZInt and calls the one read:\n{body}"
+            "the reader's ZInt read answers a short ZInt in the fast form and calls the one read:\n{body}"
         );
         // The reads a body on the build's hot path holds answer a short ZInt in
         // place and call the reader's read for a longer one (docs/adr/0140).
@@ -2861,8 +3023,8 @@ mod tests {
                 }
                 let len = shortest_zint_len(value);
                 let shortest = zint_of_len(value, len);
-                let mut out = [0xEEu8; VLE_MAX_BYTES];
-                let wire = encode_vle(value, bits, &mut out);
+                let mut out = [0xEEu8; ZINT_MAX_BYTES];
+                let wire = zint_bytes(&mut out, value);
                 assert_eq!(wire, &shortest[..len], "{value:#x} at {bits} bits");
                 assert_eq!(
                     wire.len(),
@@ -2892,31 +3054,114 @@ mod tests {
                 );
             }
         }
-        // Past 64 bits of width the tenth group is a byte of its own: the
-        // longest encoding, which fills the array.
-        let mut out = [0u8; VLE_MAX_BYTES];
-        assert_eq!(
-            encode_vle(u64::MAX, u32::MAX, &mut out),
-            &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]
-        );
+        // The widest value is the longest ZInt: eight flagged bytes and a ninth
+        // that takes the last eight bits whole, which fills the array.
+        let mut out = [0u8; ZINT_MAX_BYTES];
+        assert_eq!(encode_zint(&mut out, u64::MAX), ZINT_MAX_BYTES);
+        assert_eq!(out, [0xFF; ZINT_MAX_BYTES]);
+        // The highest bit alone: eight flagged zero groups and a ninth of 0x80,
+        // whose high bit is data and no flag.
+        assert_eq!(encode_zint(&mut out, 1 << 63), ZINT_MAX_BYTES);
+        assert_eq!(out, [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]);
+    }
+
+    /// The encoding the runtime had before it had one encoding for every
+    /// width, kept here as the reference the one encoding is held to: the VLE of
+    /// `value` at `max_bits`, at most `ceil((max_bits - 1) / 7)` bytes, the last
+    /// of them carrying what is left, eight bits where the cap is reached.
+    fn encode_at_width(value: u64, max_bits: u32) -> ([u8; 10], usize) {
+        let len = if value < 0x80 {
+            1
+        } else {
+            let groups = (64 - value.leading_zeros()).div_ceil(7);
+            let cap = (max_bits - 1).div_ceil(7);
+            groups.min(cap) as usize
+        };
+        let mut out = [0u8; 10];
+        let (encoding, _) = out.split_at_mut(len);
+        if let Some((last, lead)) = encoding.split_last_mut() {
+            let mut v = value;
+            for slot in lead {
+                *slot = (v as u8 & 0x7F) | 0x80;
+                v >>= 7;
+            }
+            *last = v as u8;
+        }
+        (out, len)
+    }
+
+    /// Each value a field of `bits` width holds at a boundary: zero, every
+    /// `2^(7k)` and its neighbours, every `2^s` and its neighbours, and the
+    /// width's largest, which is `u64::MAX` at sixty-four.
+    fn width_boundaries(bits: u32) -> impl Iterator<Item = u64> {
+        let max = u64::MAX >> (64 - bits);
+        let sevens = (1..=9u32).flat_map(|k| {
+            let p = 1u64 << (7 * k);
+            [p - 1, p, p + 1]
+        });
+        let powers = (0..64u32).flat_map(|s| {
+            let p = 1u64 << s;
+            [p - 1, p, p + 1]
+        });
+        [0, 0x7F, 0x80, max, u64::MAX]
+            .into_iter()
+            .chain(sevens)
+            .chain(powers)
+            .filter(move |v| *v <= max)
+    }
+
+    #[test]
+    fn the_one_encoding_writes_what_each_width_wrote_for_a_value_it_holds() {
+        // Every width a generated codec has: the bytes and the length are the
+        // width's own, at every boundary the width holds.
+        for bits in [16u32, 32, 64] {
+            for value in width_boundaries(bits) {
+                let (want, n) = encode_at_width(value, bits);
+                let mut out = [0xEEu8; ZINT_MAX_BYTES];
+                let len = encode_zint(&mut out, value);
+                assert_eq!(len, n, "{value:#x} at {bits} bits");
+                assert_eq!(&out[..len], &want[..n], "{value:#x} at {bits} bits");
+                assert_eq!(vle_len(value, bits), n, "{value:#x} at {bits} bits");
+            }
+        }
+        // Every width up to sixty-four: the two agree but at a width of
+        // `7k + 1` bits below sixty-four, where the width's own last byte held
+        // eight bits, a value no ZInt reader reads back; there they differ only
+        // on a value of all `7k + 1` bits.
+        for bits in 1..=64u32 {
+            // A width of one bit holds no value of two bytes.
+            let own = (bits - 1) % 7 == 0 && (8..64).contains(&bits);
+            for value in width_boundaries(bits) {
+                let (want, n) = encode_at_width(value, bits);
+                let mut out = [0u8; ZINT_MAX_BYTES];
+                let len = encode_zint(&mut out, value);
+                let same = out[..len] == want[..n];
+                let full = 64 - value.leading_zeros() == bits;
+                assert_eq!(same, !(own && full), "{value:#x} at {bits} bits");
+            }
+        }
     }
 
     #[test]
     fn every_provided_vle_write_is_one_write_of_the_one_encoding() {
         let codec = built(include_str!("codec.rs"));
-        // The one encoding: out of line and generic over nothing.
-        let (attrs, head) = function(codec, "encode_vle");
+        // The one encoding: out of line, generic over nothing, and taking no
+        // width.
+        let (attrs, head) = function(codec, "encode_zint");
         assert!(
             attrs.contains("#[inline(never)]"),
-            "encode_vle is out of line: {attrs}"
+            "encode_zint is out of line: {attrs}"
         );
         assert!(
-            !head
-                .lines()
+            head.lines()
                 .next()
                 .unwrap_or_default()
-                .contains("fn encode_vle<"),
-            "encode_vle is generic over nothing:\n{head}"
+                .contains("pub fn encode_zint(out: &mut [u8; ZINT_MAX_BYTES], v: u64) -> usize {"),
+            "encode_zint is generic over nothing and takes no width:\n{head}"
+        );
+        assert!(
+            head.contains("let more = (v > 0x7F) & (len < ZINT_FLAGGED_BYTES);"),
+            "encode_zint goes on by one condition:\n{head}"
         );
         // Its loop is the one statement of the encoding in the library.
         assert_eq!(codec.matches("v >>= 7;").count(), 1, "one encoding loop");
@@ -2929,7 +3174,7 @@ mod tests {
             "the provided VLE write asks for no copy at each call: {attrs}"
         );
         assert!(
-            body.contains("self.write_bytes(encode_vle(value, max_bits, &mut encoding))"),
+            body.contains("self.write_bytes(zint_bytes(&mut encoding, value))"),
             "the provided VLE write is one write of the one encoding:\n{body}"
         );
         for width in ["write_vle_u16", "write_vle_u32", "write_vle_u64"] {
@@ -2955,7 +3200,7 @@ mod tests {
             "the bounded sinks' longer VLE is out of line: {attrs}"
         );
         assert!(
-            body.contains("self.write_bytes(encode_vle(value, max_bits, &mut encoding))"),
+            body.contains("self.write_bytes(zint_bytes(&mut encoding, value))"),
             "the bounded sinks' longer VLE is one write of the one encoding:\n{body}"
         );
     }
@@ -3380,21 +3625,28 @@ mod tests {
 
     #[test]
     fn a_window_sink_refuses_as_a_slice_sink_does() {
-        let mut a = [0xEEu8; 3];
-        let mut b = [0xEEu8; 3];
-        let mut slice = SliceSink::new(&mut a);
-        let mut window = WindowSink::new(&mut b);
-        for k in [
-            &mut slice as &mut dyn SceSink<Error = CodecError>,
-            &mut window as &mut dyn SceSink<Error = CodecError>,
-        ] {
+        fn refuse<K: SceSink<Error = CodecError>>(k: &mut K) {
             k.write_u8(1).unwrap();
             k.write_u8(2).unwrap();
             assert_eq!(k.write_vle_u64(300), Err(CodecError::BufferOverflow));
             assert_eq!(k.write_bytes(&[9, 9]), Err(CodecError::BufferOverflow));
             assert_eq!(k.position(), 2);
         }
+        let mut a = [0xEEu8; 3];
+        let mut b = [0xEEu8; 3];
+        refuse(&mut SliceSink::new(&mut a));
+        refuse(&mut WindowSink::new(&mut b));
         assert_eq!(a, b);
+        // A sink object writes a VLE through the one VLE write of its table, and
+        // refuses it as the sink's width does.
+        let mut c = [0xEEu8; 3];
+        let mut slice = SliceSink::new(&mut c);
+        let d: &mut dyn SceSink<Error = CodecError> = &mut slice;
+        d.write_u8(1).unwrap();
+        d.write_u8(2).unwrap();
+        assert_eq!(d.write_vle_inner(300, 64), Err(CodecError::BufferOverflow));
+        assert_eq!(d.position(), 2);
+        assert_eq!(c, a);
     }
 
     #[test]
@@ -3444,8 +3696,9 @@ mod tests {
     }
 
     /// Write `value` as a VLE of `bits` through the width's own method, or
-    /// through `write_vle_inner` when `inner`.
-    fn write_vle_of<K: SceSink + ?Sized>(
+    /// through `write_vle_inner` when `inner`. A sink of a known type: a
+    /// width's own method is no slot of a sink object's table.
+    fn write_vle_of<K: SceSink>(
         k: &mut K,
         value: u64,
         bits: u32,
@@ -3502,25 +3755,49 @@ mod tests {
     /// buffer as the write left it.
     type BoundedRun = (Result<(), CodecError>, usize, [u8; 16]);
 
+    /// A write run on each sink of bounded room: generic over the sink, as a
+    /// closure cannot be, so it may call a width's own VLE write, which a sink
+    /// object does not have.
+    trait BoundedWriteRun {
+        fn run<K: SceSink<Error = CodecError>>(&self, k: &mut K) -> Result<(), CodecError>;
+    }
+
+    /// The bytes `lead`, each by `write_u8`, then the VLE of `vle` when there
+    /// is one: its value, its width and whether it is written through
+    /// `write_vle_inner` ([`write_vle_of`]).
+    struct LeadThenVle<'l> {
+        lead: &'l [u8],
+        vle: Option<(u64, u32, bool)>,
+    }
+
+    impl BoundedWriteRun for LeadThenVle<'_> {
+        fn run<K: SceSink<Error = CodecError>>(&self, k: &mut K) -> Result<(), CodecError> {
+            for &b in self.lead {
+                k.write_u8(b)?;
+            }
+            match self.vle {
+                Some((value, bits, inner)) => write_vle_of(k, value, bits, inner),
+                None => Ok(()),
+            }
+        }
+    }
+
     /// Run `write` on each sink of bounded room over the first `room` bytes
     /// of a buffer of `0xEE`: the slice sink, the window sink, and a sink
     /// that keeps the provided writes.
-    fn on_each_bounded_sink(
-        room: usize,
-        write: impl Fn(&mut dyn SceSink<Error = CodecError>) -> Result<(), CodecError>,
-    ) -> [BoundedRun; 3] {
+    fn on_each_bounded_sink(room: usize, write: &impl BoundedWriteRun) -> [BoundedRun; 3] {
         core::array::from_fn(|kind| {
             let mut buf = [0xEEu8; 16];
             let region = &mut buf[..room];
             let (answer, position) = match kind {
                 0 => {
                     let mut k = SliceSink::new(region);
-                    let answer = write(&mut k);
+                    let answer = write.run(&mut k);
                     (answer, SceSink::position(&k))
                 }
                 1 => {
                     let mut k = WindowSink::new(region);
-                    let answer = write(&mut k);
+                    let answer = write.run(&mut k);
                     (answer, SceSink::position(&k))
                 }
                 _ => {
@@ -3528,7 +3805,7 @@ mod tests {
                         buf: region,
                         len: 0,
                     };
-                    let answer = write(&mut k);
+                    let answer = write.run(&mut k);
                     (answer, k.position())
                 }
             };
@@ -3542,10 +3819,13 @@ mod tests {
             for value in vle_boundary_values(bits) {
                 let (want, n) = byte_by_byte_vle(value, bits);
                 for inner in [false, true] {
-                    let runs = on_each_bounded_sink(16, |k| {
-                        k.write_u8(0x11)?;
-                        write_vle_of(k, value, bits, inner)
-                    });
+                    let runs = on_each_bounded_sink(
+                        16,
+                        &LeadThenVle {
+                            lead: &[0x11],
+                            vle: Some((value, bits, inner)),
+                        },
+                    );
                     for (kind, (answer, position, buf)) in runs.into_iter().enumerate() {
                         let at = (kind, value, bits, inner);
                         assert_eq!(answer, Ok(()), "{at:x?}");
@@ -3593,11 +3873,13 @@ mod tests {
                     // is not the start; then every room from none left to one
                     // past the VLE.
                     for room in 2..=2 + n + 1 {
-                        let runs = on_each_bounded_sink(room, |k| {
-                            k.write_u8(0x11)?;
-                            k.write_u8(0x22)?;
-                            write_vle_of(k, value, bits, inner)
-                        });
+                        let runs = on_each_bounded_sink(
+                            room,
+                            &LeadThenVle {
+                                lead: &[0x11, 0x22],
+                                vle: Some((value, bits, inner)),
+                            },
+                        );
                         for (kind, (answer, position, buf)) in runs.into_iter().enumerate() {
                             let at = (kind, value, bits, inner, room);
                             assert_eq!(&buf[..2], &[0x11, 0x22], "{at:x?}");
@@ -3621,10 +3903,13 @@ mod tests {
     #[test]
     fn a_bounded_sink_writes_a_byte_or_refuses_it_with_its_position_kept() {
         for room in 0..=3 {
-            let runs = on_each_bounded_sink(room, |k| {
-                k.write_u8(0x11)?;
-                k.write_u8(0x22)
-            });
+            let runs = on_each_bounded_sink(
+                room,
+                &LeadThenVle {
+                    lead: &[0x11, 0x22],
+                    vle: None,
+                },
+            );
             for (kind, (answer, position, buf)) in runs.into_iter().enumerate() {
                 let fits = room.min(2);
                 let want = if room >= 2 {
@@ -3967,10 +4252,11 @@ mod tests {
 
     #[test]
     fn a_sink_table_holds_only_the_writes_a_sink_may_write_for_itself() {
-        // Each method of `SceSink` is a slot of every `dyn SceSink` table, which
-        // a library built position-independent relocates when it loads. The
-        // trait holds the writes a sink may write for itself; the writes made of
-        // them alone are `SceSinkExt`'s, made where they are called.
+        // Each method of `SceSink` but one that asks for `Self: Sized` is a slot
+        // of every `dyn SceSink` table, which a library built
+        // position-independent relocates when it loads. The trait holds the
+        // writes a sink may write for itself; the writes made of them alone are
+        // `SceSinkExt`'s, made where they are called.
         let codec = built(include_str!("codec.rs"));
         let sink = region(codec, "pub trait SceSink {", "\n}\n");
         assert_eq!(
@@ -3985,7 +4271,24 @@ mod tests {
                 "write_vle_u64",
                 "write_quic_varint_inner",
             ],
-            "the slots of a sink's table"
+            "the methods of a sink"
+        );
+        // The widths of a VLE, which a sink may write for itself, are no slot of
+        // a sink object's table: each asks for a sink of a known type, and a sink
+        // object writes a VLE through `write_vle_inner` (docs/adr/0061, amendment
+        // of 2026-12-13).
+        let sized: Vec<&str> = methods(sink)
+            .into_iter()
+            .filter(|name| {
+                let (_, text) = function(sink, name);
+                let head = text.split('{').next().unwrap_or_default();
+                head.contains("where\n        Self: Sized,")
+            })
+            .collect();
+        assert_eq!(
+            sized,
+            ["write_vle_u16", "write_vle_u32", "write_vle_u64"],
+            "the methods of a sink that are no slot of its table"
         );
         let helpers = region(codec, "pub trait SceSinkExt: SceSink {", "\n}\n");
         assert_eq!(
