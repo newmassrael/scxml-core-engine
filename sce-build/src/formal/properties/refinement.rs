@@ -754,7 +754,7 @@ pub(super) fn write(
 mod tests {
     use super::*;
     use crate::forge::model::{RefinementCase, RefinementMap, RefinementProphecy};
-    use crate::formal::properties::{read, write as write_module, Check, Spec};
+    use crate::formal::properties::{read, write as write_module, Check, Spec, MACROSTEPS_END};
     use crate::formal::FormalError;
 
     /// A document of the fixture the properties judge is run on.
@@ -1239,6 +1239,57 @@ mod tests {
             to_holder.contains("\\E sentOut1 \\in obs.sent : "),
             "{to_holder}"
         );
+    }
+
+    /// docs/adr/0115, "Each progress check a search of its own" and the
+    /// amendment of 2026-12-14; docs/adr/0156, D6: the run that judges
+    /// every macrostep ending, of a machine whose refinement maps read what
+    /// it sent by cases, checks that property alone under the live
+    /// specification, whose fairness is the interpreter's and nothing of the
+    /// refinement, and the keeper makes no delayed send, so it owes none its
+    /// coming due. Turns red if the run's formula takes up a map or a case of
+    /// one, if the run checks another property beside it, or if
+    /// `TimeGoesOn` quantifies over the 64 marks of a machine with no delayed
+    /// send, which took TLC past the disjunctive normal form it can count and
+    /// ended the run with no verdict.
+    #[test]
+    fn every_macrostep_ending_is_judged_apart_from_the_refinement() {
+        let written = write_module(&keeping()).expect("a module");
+        let text = &written.text;
+        assert!(!written.machine.tables.delays);
+        assert!(
+            text.contains("\nRefinementMap_answer ==\n    IF "),
+            "the maps are cases:\n{text}"
+        );
+        let config = written.config(Spec::Live, Check::Property(MACROSTEPS_END));
+        assert!(config.starts_with("SPECIFICATION PLiveSpec\n"), "{config}");
+        assert!(
+            config.ends_with("PROPERTY\n    MacrostepsEnd\nCHECK_DEADLOCK FALSE\n"),
+            "{config}"
+        );
+        let live = written
+            .statement("PLiveSpec")
+            .expect("the live specification");
+        assert_eq!(
+            live,
+            "PLiveSpec == /\\ PSpec\n    /\\ ([]<>(~StepEnabled) \\/ []<><<PStep>>_pvars)\n    \
+             /\\ TimeGoesOn",
+            "{text}"
+        );
+        let ends = text
+            .lines()
+            .find(|line| line.starts_with("MacrostepsEnd == "))
+            .unwrap_or_else(|| panic!("no MacrostepsEnd in\n{text}"));
+        assert_eq!(
+            ends,
+            "MacrostepsEnd == []<>(AtRest \\/ phase = \"end\") \\/ <>[]CutHere"
+        );
+        assert!(text.contains("\nTimeGoesOn == TRUE\n"), "{text}");
+        for formula in [live.as_str(), ends] {
+            for absent in ["Refinement", "sentOut", "obs.sent", "PMarkHeld"] {
+                assert!(!formula.contains(absent), "{absent:?} in {formula:?}");
+            }
+        }
     }
 
     /// docs/adr/0214, the amendment of 2026-12-11: a field of what was sent

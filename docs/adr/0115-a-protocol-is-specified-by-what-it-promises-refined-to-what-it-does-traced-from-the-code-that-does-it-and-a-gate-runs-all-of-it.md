@@ -38,6 +38,10 @@
   leads-to was reported violated on a run in which events from outside came one after another, each as the machine
   settled: a send pending is owed its coming due strongly, by the send and not by its mark, and the clock its ticks
   strongly (section D15, "A send is owed its coming due however often its turn is taken away").
+- Amended 2026-12-14 by the main session under the owner's standing rule, at a consumer's account and claim services,
+  whose run of every macrostep ending held under weak fairness to each send and ended with no verdict under strong: a
+  machine that makes no send with a delay is owed nothing of its sends, and its live specification holds no fairness of
+  them (section D15, "A send is owed its coming due however often its turn is taken away", "What TLC can judge of it").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -972,6 +976,27 @@ Lamport 1994), and no host makes it.
   `TimedRefines` checks) is the same form over `DueEnabled`: a send held for ever that may come due again and again is
   given ticks until none is left to it, and then comes due by `DueFair`. A machine that never settles leaves the clock
   stopped under either fairness; the guarantee that the machine settles again is what rules that out under the element.
+- **What TLC can judge of it** (amended 2026-12-14, at a consumer's account and claim services, whose run of every
+  macrostep ending TLC ended with "TLC cannot handle the temporal formula because it exceeds the maximum supported
+  size in disjunctive normal form"). TLC judges a temporal property by searching for a behaviour of the fairness and
+  the property's negation, which it first puts in disjunctive normal form. It joins the `[]<>` of a disjunction into
+  one, so weak fairness adds no disjunct; each mark's strong fairness is a `[]<>` and a `<>[]`, two, and the
+  conjunction over 2 * `DelayedCapacity` marks has 2^(2 * `DelayedCapacity`), which TLC counts in a Java `int`. At
+  the runtime's 32 sends, which a document that declares no `sce:scheduler-capacity` is judged at, the count passes
+  2^31 and TLC ends the run. The services make no send with a delay: the 64 conjuncts were of sends never pending. The
+  refinement they declared in the same change was not the cause; its maps are operators of the module that only the
+  refinement's run reads (`PRefineSpec`), and a run of a progress check holds its property and `PLiveSpec`'s
+  fairness alone.
+  - A machine that makes no send with a delay has none pending in any state, so each mark's conjunct holds of every
+    behaviour and the obligation is `TimeGoesOn == TRUE`: the live specification admits the same behaviours, and
+    its formula holds the interpreter's fairness and nothing of sends. A child or a member of a product that makes
+    none is owed nothing of its sends alike.
+  - Whether a machine makes one is its tables' `delays`, for a document of every data model: a delayed send of an
+    `ecmascript` document sets it as one of a `sce-static` document does, or the fixture's turnstile, which locks
+    itself again after a delay, would be owed nothing.
+  - Open: a machine that makes a send with a delay is owed its sends by mark. Below a declared capacity of 16 TLC
+    counts the normal form, at 2^(2 * capacity) searches; at the runtime's 32 it ends the run as above. A form whose
+    cost does not double by the mark is owed, and not decided here.
 
 **What has no translation is refused by name** (D7): a real number, a text or a byte string the exploration gives no
 finite values to, a host operation whose answers it does not name, an algorithm construct with no operator. A document

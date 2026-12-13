@@ -2710,9 +2710,12 @@ pub struct ModelTables {
     /// a property reads by where it goes and its event, and a product of
     /// machines wires to the machine it names.
     pub sends: BTreeSet<Sent>,
-    /// Whether a `sce-static` document makes a send with a delay, to a
-    /// queue of its session's or out of it, which waits among the delayed
-    /// sends until it comes due.
+    /// Whether the document makes a send with a delay, which waits among the
+    /// delayed sends until it comes due: a `sce-static` document's to a
+    /// queue of its session's or out of it, and a document's of another data
+    /// model to its own external queue. Where it makes none, no send is ever
+    /// pending, and a properties module owes none its coming due
+    /// (docs/adr/0115, the amendment of 2026-12-14).
     pub delays: bool,
     /// The last moment the exploration names for the turn's instant, where
     /// the model holds it under [`INSTANT_DATA`]: where time ends in the
@@ -4947,6 +4950,7 @@ impl<'m> Writer<'m> {
                 "send" => {
                     if let Some((event, delayed)) = self.send(place, action) {
                         if delayed {
+                            self.values.delays = true;
                             let id = literal_id(&action.id);
                             let delay = action.delay.trim();
                             timers.push(delay_timer(

@@ -2164,6 +2164,7 @@ fn write_as(
         met,
         cuts,
         sends: !machine.tables.sends.is_empty(),
+        delays: machine.tables.delays,
         clock,
         children: &children,
         counts: &counts,
@@ -2333,6 +2334,9 @@ struct ModuleParts<'a> {
     /// Whether the machine makes a send out of its session, so that an
     /// observation holds those its macrostep told (docs/adr/0214, D4).
     sends: bool,
+    /// Whether the machine makes a send with a delay, so that a send can be
+    /// pending and is owed its coming due ([`time_goes_on`]).
+    delays: bool,
     /// The clock the machine's delayed sends come due against, where it
     /// reads the turn's instant and makes one (docs/adr/0172, D3).
     clock: Option<Clock>,
@@ -2603,6 +2607,47 @@ fn viewers(
         named.insert(unnamed);
     }
     named.into_iter().collect()
+}
+
+/// What the properties module owes the machine's delayed sends: `TimeGoesOn`,
+/// which its live specification conjoins, and a product's for each member
+/// (docs/adr/0115, the amendments of 2026-12-11 and 2026-12-14). Where the
+/// machine makes a send with a delay, each send pending comes due, the
+/// environment strongly fair to each by its mark. Where it makes none, no send
+/// is ever pending and nothing is owed, so the obligation is `TRUE`. Each
+/// mark's is a disjunction of a `[]<>` and a `<>[]`, which TLC cannot join
+/// into one as it joins the two `[]<>` of a weak fairness, so the disjunctive
+/// normal form TLC takes of a temporal property judged under it doubles by
+/// each mark: at the 64 marks of a document that declares no
+/// `sce:scheduler-capacity` it passes what TLC counts, and the run ends with
+/// no verdict.
+fn time_goes_on(delays: bool) -> &'static str {
+    if delays {
+        "\\* The send pending of the mark n comes due (Effects.tla's Timed): a mark\n\
+         \\* a send holds in two states in a row is that send's alone.\n\
+         PDueMarked(n) ==\n    \
+         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
+         \\* A send pending holds the mark n.\n\
+         PMarkHeld(n) ==\n    \
+         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n\n\n\
+         \\* Time goes on: each send pending comes due, the environment strongly fair\n\
+         \\* to each by its mark, so no send is passed over for ever while it can come\n\
+         \\* due again and again, though the steps between take that away each time:\n\
+         \\* a send held for ever is from some point never one that can come due\n\
+         \\* (docs/adr/0156, D17; docs/adr/0115, the amendment of 2026-12-11). A step\n\
+         \\* marks a send with the least mark free of the sends pending as it began\n\
+         \\* and as it runs, at most twice the capacity, so a mark held for ever is\n\
+         \\* one send's, and a send cancelled and made again is a new one, owed\n\
+         \\* nothing of the one before.\n\
+         TimeGoesOn ==\n    \
+         \\A n \\in 1..(2 * DelayedCapacity) :\n        \
+         []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n\n"
+    } else {
+        "\\* Time goes on: the machine makes no send with a delay, so no send is ever\n\
+         \\* pending and none is owed its coming due (docs/adr/0115, the amendment of\n\
+         \\* 2026-12-14).\n\
+         TimeGoesOn == TRUE\n\n"
+    }
 }
 
 /// The text of the properties module.
@@ -2938,27 +2983,9 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\/ PStep\n    \
          \\/ PDueAny\n    \
          \\/ \\E e \\in Outside : PArrive(e){inside}\n\n\
-         PSpec == PInit /\\ [][PNext]_pvars\n\n\
-         \\* The send pending of the mark n comes due (Effects.tla's Timed): a mark\n\
-         \\* a send holds in two states in a row is that send's alone.\n\
-         PDueMarked(n) ==\n    \
-         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n /\\ PDue(i)\n\n\
-         \\* A send pending holds the mark n.\n\
-         PMarkHeld(n) ==\n    \
-         \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ DelayedAt(delayed, i).mark = n\n\n\
-         \\* Time goes on: each send pending comes due, the environment strongly fair\n\
-         \\* to each by its mark, so no send is passed over for ever while it can come\n\
-         \\* due again and again, though the steps between take that away each time:\n\
-         \\* a send held for ever is from some point never one that can come due\n\
-         \\* (docs/adr/0156, D17; docs/adr/0115, the amendment of 2026-12-11). A step\n\
-         \\* marks a send with the least mark free of the sends pending as it began\n\
-         \\* and as it runs, at most twice the capacity, so a mark held for ever is\n\
-         \\* one send's, and a send cancelled and made again is a new one, owed\n\
-         \\* nothing of the one before.\n\
-         TimeGoesOn ==\n    \
-         \\A n \\in 1..(2 * DelayedCapacity) :\n        \
-         []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n\n"
+         PSpec == PInit /\\ [][PNext]_pvars\n\n"
     ));
+    text.push_str(time_goes_on(parts.delays));
     // docs/adr/0214, the amendment of 2026-12-09, S26: with children, the
     // machine is owed a step only where nothing below it works or waits for
     // a hand-off, and the steps inside it are owed theirs.
@@ -8866,6 +8893,67 @@ mod tests {
         );
     }
 
+    /// docs/adr/0115, the amendments of 2026-12-11 and 2026-12-14: a machine
+    /// that makes a send with a delay owes each send pending its coming due,
+    /// strongly fair to each by its mark, and one that makes none owes
+    /// nothing: its `TimeGoesOn` is true, and its live specification conjoins
+    /// it as every machine's does. Turns red if `time_goes_on` quantifies
+    /// over the marks of a machine that makes no delayed send, whose every
+    /// mark doubles the disjunctive normal form TLC takes of a temporal
+    /// property until, at 64 marks, TLC ends the run with no verdict; if a
+    /// machine that makes one is owed less, or its live specification leaves
+    /// the obligation out; or if the tables of a document of another data
+    /// model than `sce-static` forget the send with a delay it makes, so that
+    /// it is owed nothing.
+    #[test]
+    fn a_send_is_owed_its_coming_due_only_where_one_can_wait() {
+        let quantified = "TimeGoesOn ==\n    \\A n \\in 1..(2 * DelayedCapacity) :\n        \
+                          []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n";
+        let held = "PMarkHeld(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
+                    DelayedAt(delayed, i).mark = n\n";
+        let marked = "PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
+                      DelayedAt(delayed, i).mark = n /\\ PDue(i)\n";
+        let nothing_owed = "\nTimeGoesOn == TRUE\n";
+        let turnstile = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
+        assert!(!turnstile.machine.tables.delays);
+        let text = &turnstile.text;
+        assert!(text.contains(nothing_owed), "{text}");
+        for absent in [quantified, "PMarkHeld(", "PDueMarked("] {
+            assert!(!text.contains(absent), "{absent:?} written in\n{text}");
+        }
+        assert_eq!(
+            turnstile.statement("PLiveSpec").as_deref(),
+            Some(
+                "PLiveSpec == /\\ PSpec\n    /\\ ([]<>(~StepEnabled) \\/ []<><<PStep>>_pvars)\n    \
+                 /\\ TimeGoesOn"
+            ),
+            "{text}"
+        );
+        let timer = written_of(
+            "internal_timer_properties.scxml",
+            "internal_timer_exploration.scxml",
+        );
+        assert!(timer.machine.tables.delays);
+        let text = &timer.text;
+        for expected in [quantified, held, marked] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains(nothing_owed), "{text}");
+        let live = timer
+            .statement("PLiveSpec")
+            .expect("the live specification");
+        assert!(live.contains("\n    /\\ TimeGoesOn"), "{live}");
+        // The turnstile of the fixture, an `ecmascript` document, locks
+        // itself again after a delay: it makes a send with one as surely as a
+        // `sce-static` document does, and is owed its coming due.
+        let relocking = written_of("turnstile_properties.scxml", "turnstile_exploration.scxml");
+        assert!(relocking.machine.tables.delays);
+        let text = &relocking.text;
+        for expected in [quantified, held, marked] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
     /// Turns red if a kind of step loses the name TLC reports it by, or a row
     /// of the transitions is named otherwise than a run trace names it.
     #[test]
@@ -8881,12 +8969,6 @@ mod tests {
             "PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n",
             "PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n",
             "    \\/ PDueAny\n    \\/ \\E e \\in Outside : PArrive(e)\n",
-            "TimeGoesOn ==\n    \\A n \\in 1..(2 * DelayedCapacity) :\n        \
-             []<>(~PMarkHeld(n)) \\/ <>[](~ENABLED <<PDueMarked(n)>>_pvars)\n",
-            "PMarkHeld(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
-             DelayedAt(delayed, i).mark = n\n",
-            "PDueMarked(n) ==\n    \\E i \\in 1..DelayedCapacity : i <= delayed.len /\\ \
-             DelayedAt(delayed, i).mark = n /\\ PDue(i)\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
