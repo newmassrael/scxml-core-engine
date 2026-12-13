@@ -6,3 +6,9 @@ commit = "38bb5ef9dff3515f6a473e138c4141cacf6c26da"
 base = "c49449a2f2545ca187834d08f26efbd2f8835664"
 machine = "mf977c53d872e"
 at = 1797117975
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 1; a unit was stopped at its progress limit, which a judgment again would meet again (docs/rfc/0025, 4.3a): formal-parse was stopped at its idle limit on hkl002: no output and 0s of CPU for 30m; its last line: «the whole gate: scripts/gate formal-parse»; where it waited is in its batch's log (BX_RUN_STALL); formal-isolation was stopped at its idle limit on pc2: no output and 14s of CPU for 30m; its last line: «gate: 1 gate(s) passed.»; where it waited is in its batch's log (BX_RUN_STALL); spec-snapshot was stopped at its idle limit on hkl002: no output and 0s of CPU for 30m; its last line: «gate: 1 gate(s) passed.»; where it waited is in its batch's log (BX_RUN_STALL)"
+report = "mb2af4e1c456c:0000000873-5df5ff5ff9bd/attempt-1.log"
+at = 1797130628
