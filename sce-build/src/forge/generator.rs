@@ -13783,6 +13783,15 @@ pub(crate) fn rust_codec_table_refused(
     rust_table::why_not_a_table(m, imports).map(|why| why.0)
 }
 
+/// Whether the Rust codec `m`, whose imports are `imports`, prints the writes
+/// before its variant's body as a function of their own that names nothing of
+/// it but the fields it is handed ([`rust_source::head_written_apart`]): what
+/// the count of a set reads of each codec before it groups their heads by
+/// shape (docs/adr/0225, D5).
+pub(crate) fn rust_head_written_apart(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    rust_source::head_written_apart(m, imports)
+}
+
 /// The places of a table's rows as the layout macro of the Rust template names
 /// them: each field's name and the type of its place (docs/adr/0180, D3).
 fn table_places(layout: &rust_table::Layout) -> Vec<serde_json::Value> {
@@ -16861,6 +16870,53 @@ struct RustViewShape {
     canonical: bool,
     /// The path of the view that prints the body.
     canon_view: String,
+}
+
+/// Whether the head of `m`, whose bodies are printed as `own` says, is written
+/// by the one body of the heads of its set written alike with it
+/// (docs/adr/0225, D5), and by whose. The codecs of its shape
+/// ([`crate::forge::body_reads::BodyReadSites::head_shape_group`]) that its
+/// build writes alike share the body: none of them a table, each printed in
+/// this unit's crate, its fields written at one site (each cold, or none), and
+/// no write asked inlined (`--inline-encode`), which shares nothing. Each part
+/// is a fact of the set, so every codec of the shape answers it alike. A codec
+/// whose build merges a feature's two texts shares none.
+fn rust_head_shape(
+    m: &CodecModel,
+    options: &crate::ForgeCompileOptions,
+    own: crate::forge::body_reads::BodyReadForms,
+) -> Option<rust_source::HeadShape> {
+    if options.inline_encode || m.group_feature().is_some() || own.table {
+        return None;
+    }
+    let group = options.body_reads.head_shape_group(&m.name)?;
+    let alike = |name: &str| {
+        let other = options
+            .inline_decode
+            .forms(name, &options.body_reads)
+            .with_cold_codecs(options.cold_codecs);
+        !other.table && other.cold_fields == own.cold_fields
+    };
+    let live: Vec<&String> = group
+        .iter()
+        .filter(|name| {
+            crate::forge::extern_unit::path_of(&options.externs, name.as_str()).is_none()
+        })
+        .filter(|name| alike(name.as_str()))
+        .collect();
+    if live.len() < 2 || !live.iter().any(|name| **name == m.name) {
+        return None;
+    }
+    let canon = live[0];
+    let identity = forge_import_identity(canon, &crate::generator::Language::Rust, true, options);
+    Some(rust_source::HeadShape {
+        canonical: *canon == m.name,
+        canon_wire: format!(
+            "{}::{}",
+            identity.module,
+            rust_source::wire_name(&identity.type_name)
+        ),
+    })
 }
 
 /// Whether the view of `m`, whose body reads are printed as `own` says, is
@@ -21248,6 +21304,9 @@ fn render_codec(
                 site: entry_site,
                 table_route,
                 table_refusals,
+                // docs/adr/0225, D5: the one body the heads of the set written
+                // alike with this one's are written by, where it is one.
+                head_shape: rust_head_shape(m, options, body_read),
             })
             .map_err(|rust_source::Unsupported(why)| {
                 ForgeError::from(GenerateError::unsupported_at(

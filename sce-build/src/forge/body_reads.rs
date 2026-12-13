@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
 use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
+use crate::forge::shared_head_writes::SetHeadWrites;
 use crate::forge::shared_scans::{SetScans, SharedScan};
 use crate::forge::shared_view_reads::SetViewReads;
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
@@ -103,6 +104,12 @@ pub struct SetCodec<'a> {
     /// Rust generation answers it (docs/adr/0180, D1), which the size model
     /// reads (docs/adr/0203); `None` where one does.
     pub table_refused: Option<&'a str>,
+    /// Whether the codec's Rust generation prints the writes before its
+    /// variant's body as a function of their own (docs/adr/0126) that names
+    /// nothing of the codec but the fields it is handed, so that the codecs of
+    /// the set whose heads are one shape may write them by one body
+    /// (docs/adr/0225, D5).
+    pub head_apart: bool,
 }
 
 /// The sites of a generated set that read each of its codecs' bodies, by the
@@ -135,6 +142,9 @@ pub struct BodyReadSites {
     /// The codecs of the set whose views are read alike, each shape read by
     /// one body (docs/adr/0225, D4).
     view_reads: SetViewReads,
+    /// The codecs of the set whose heads are written alike, each shape written
+    /// by one body (docs/adr/0225, D5).
+    head_writes: SetHeadWrites,
 }
 
 impl BodyReadSites {
@@ -416,7 +426,15 @@ impl BodyReadSites {
             view_reads: SetViewReads::count(set, &scans),
             scans,
             admissions,
+            head_writes: SetHeadWrites::count(set),
         }
+    }
+
+    /// The codecs of the set whose heads are written alike with `codec`'s,
+    /// itself among them, in the order of their names (docs/adr/0225, D5);
+    /// `None` where no other codec of the set's is.
+    pub(crate) fn head_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
+        self.head_writes.group(codec)
     }
 
     /// The admissions the module of the entry codec `entry` prints for the
@@ -478,6 +496,9 @@ impl BodyReadSites {
             /// Why no table states the codec, as its Rust generation answers
             /// it (docs/adr/0203).
             table_refused: Option<String>,
+            /// Whether its Rust generation prints its head apart, a body its
+            /// set may share (docs/adr/0225, D5).
+            head_apart: bool,
             /// Each codec import's alias and the identity of the document it
             /// names.
             imports: Vec<(String, String)>,
@@ -516,10 +537,12 @@ impl BodyReadSites {
                 imports.push((import.alias.clone(), stdlib::identity(&imported)));
                 pending.push_back(imported);
             }
+            let facts = rust_facts(&path, include_dirs);
             read.push(ReadCodec {
                 identity,
                 codec,
-                table_refused: table_refused(&path, include_dirs),
+                table_refused: facts.table_refused,
+                head_apart: facts.head_apart,
                 imports,
                 import_decls: parsed.imports,
             });
@@ -550,26 +573,41 @@ impl BodyReadSites {
                 import_decls: &r.import_decls,
                 views: views(&r.identity),
                 table_refused: r.table_refused.as_deref(),
+                head_apart: r.head_apart,
             })
             .collect();
         Self::count(&set)
     }
 }
 
-/// Why no table states the codec of the document at `path`, as its Rust
-/// generation answers it (docs/adr/0180, D1), each codec it holds counted as
-/// one a table states: what the size model reads of it (docs/adr/0203). A
-/// document whose codec is not read whole is one no table states, so the model
-/// counts no table of it.
-fn table_refused(path: &Path, include_dirs: &[PathBuf]) -> Option<String> {
+/// What the count of a set reads of the codec of one document, as its Rust
+/// generation answers it, the document and its imports read once.
+pub(crate) struct RustSetFacts {
+    /// Why no table states the codec (docs/adr/0180, D1), each codec it holds
+    /// counted as one a table states: what the size model reads of it
+    /// (docs/adr/0203); `None` where one does.
+    pub(crate) table_refused: Option<String>,
+    /// Whether the codec's head is printed apart as a body that names nothing
+    /// of the codec ([`SetCodec::head_apart`], docs/adr/0225, D5).
+    pub(crate) head_apart: bool,
+}
+
+/// [`RustSetFacts`] of the codec of the document at `path`. A document whose
+/// codec is not read whole is one no table states, so the model counts no
+/// table of it, and whose head no other codec writes by.
+fn rust_facts(path: &Path, include_dirs: &[PathBuf]) -> RustSetFacts {
     let options = crate::ForgeCompileOptions {
         include_dirs: include_dirs.to_vec(),
         ..crate::ForgeCompileOptions::default()
     };
-    match crate::codec_table_refused_file(path, include_dirs, &options) {
-        Ok(Some(refused)) => refused,
-        Ok(None) => Some("its document is no codec".to_string()),
-        Err(refused) => Some(format!("its document is refused: {refused}")),
+    let unread = |why: String| RustSetFacts {
+        table_refused: Some(why),
+        head_apart: false,
+    };
+    match crate::codec_set_facts_file(path, include_dirs, &options) {
+        Ok(Some(facts)) => facts,
+        Ok(None) => unread("its document is no codec".to_string()),
+        Err(refused) => unread(format!("its document is refused: {refused}")),
     }
 }
 

@@ -4298,6 +4298,26 @@ pub fn codec_table_refused_file(
     })
 }
 
+/// What the count of a generated set reads of the Rust value of the codec at
+/// `path`, the document read once: why no table states it, as
+/// [`codec_table_refused_file`] answers, and whether its head is printed apart
+/// as a body its set may share (docs/adr/0225, D5). Read as
+/// `compile_forge_file` reads it, its imports resolved. `None` for a document
+/// that is not a codec.
+pub(crate) fn codec_set_facts_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<Option<forge::body_reads::RustSetFacts>, forge::error::Located<forge::error::ForgeError>>
+{
+    read_codec_file(path, include_dirs, options, |model, imports, _| {
+        forge::body_reads::RustSetFacts {
+            table_refused: forge::generator::rust_codec_table_refused(&model, imports),
+            head_apart: forge::generator::rust_head_written_apart(&model, imports),
+        }
+    })
+}
+
 /// Whether the C++ tree prints the codec at `path` from its encode plan
 /// (docs/adr/0081 step 4): its value presents its elements through accessors
 /// and is made by its constructor. Read as `compile_forge_file` reads it, its

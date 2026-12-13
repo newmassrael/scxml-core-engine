@@ -86,6 +86,48 @@ pub(super) struct Input<'a> {
     /// (`rust_table::Layout::refusals`): the encode the interface records as
     /// written. Empty otherwise.
     pub(super) table_refusals: &'a [(RefusalKind, String)],
+    /// The one body the heads of the codecs of the set written alike with
+    /// this one's are written by (docs/adr/0225, D5), where the codec's head
+    /// is one of them: `None` for a codec whose head is its own.
+    pub(super) head_shape: Option<HeadShape>,
+}
+
+/// The codecs of a set whose heads, the writes before their variants' bodies,
+/// are written alike with a codec's, by the one body the first of them prints
+/// (docs/adr/0225, D5).
+pub(super) struct HeadShape {
+    /// Whether the codec is the first of them, which prints the body.
+    pub(super) canonical: bool,
+    /// The path of the wire of the codec that prints the body
+    /// (`super::<module>::<Codec>Wire`).
+    pub(super) canon_wire: String,
+}
+
+/// Whether the writes `m`, whose imports are `imports`, makes before its
+/// variant's body are printed as a function of their own (docs/adr/0126) that
+/// names nothing of `m` but the fields it is handed, so that the codecs of its
+/// set whose heads are one shape may write them by one body (docs/adr/0225,
+/// D5): a codec that has a source interface, prints its head apart
+/// ([`EncodePlan::envelope`]), lowers no form to its parts, has no flag a
+/// parent sets, whose type is its own (`{Codec}Overrides`), and holds no list
+/// held to a law or chain placed by identity, whose types are named after it.
+/// Where its build reads it by its table, nothing of it is printed, which its
+/// generation answers.
+pub(crate) fn head_written_apart(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    let has_source = |alias: &str| {
+        imports
+            .iter()
+            .any(|i| i.alias == alias && i.kind == "codec" && i.codec_has_source)
+    };
+    if check(m, &has_source).is_err() || parts_of_source(m) {
+        return false;
+    }
+    let encode = EncodePlan::of(m, imports);
+    encode.envelope().is_some()
+        && encode.overridable.is_empty()
+        && m.fields.iter().all(|field| {
+            placed_admission(field).is_none() && list_laws(&encode.roles, &field.id).is_empty()
+        })
 }
 
 /// What a function of a codec that writes into the sink `sink` returns, with
@@ -450,6 +492,13 @@ pub(super) fn unknown_tag_type(struct_name: &str) -> String {
 /// an underscore and a letter of its kind.
 fn envelope_param(accessor: &str) -> String {
     format!("_s_{accessor}")
+}
+
+/// The parameter the one body of the heads of a set written alike holds the
+/// field at `place` among the codec's in (docs/adr/0225, D5): named by the
+/// place, so the text is one whatever each codec names its fields.
+fn positional_param(place: usize) -> String {
+    format!("_s{place}")
 }
 
 /// The attribute of a function that writes, for [`Input::inline_encode`].
@@ -2165,6 +2214,15 @@ struct Plan<'a> {
     /// they read, each of which is then a parameter of that function and not a
     /// read of the source. `None` while the source is read.
     envelope_reads: RefCell<Option<BTreeSet<String>>>,
+    /// While the head is printed as the one body of the heads of a set written
+    /// alike (docs/adr/0225, D5), each parameter is named by the place of its
+    /// field among the codec's (`_s{place}`) and not by the field, so that two
+    /// codecs of one shape whose fields are named apart print one text.
+    positional: Cell<bool>,
+    /// Whether a refusal was named while [`Plan::envelope_reads`] was set: the
+    /// head can refuse, by its own write or by a codec it holds, and its
+    /// function returns `CodecError`.
+    head_refuses: Cell<bool>,
     /// While the entry of one arm of the variant is printed (`write_{arm}`,
     /// docs/adr/0171), that arm, by its place among [`Plan::arms`]: each read
     /// of which arm the value holds is then a fact of the entry, printed as
@@ -2814,6 +2872,8 @@ impl<'a> Plan<'a> {
             encode,
             trait_name: format!("{}Form", input.struct_name),
             envelope_reads: RefCell::new(None),
+            positional: Cell::new(false),
+            head_refuses: Cell::new(false),
             fixed_arm: Cell::new(None),
             fixed_tag_read: Cell::new(false),
             sizing: Cell::new(false),
@@ -2830,6 +2890,9 @@ impl<'a> Plan<'a> {
     /// The error the encode returns where it refuses at `element` with `kind`,
     /// which the totality analysis must name ([`codec_totality::Totality::require`]).
     fn refuse(&self, kind: RefusalKind, element: &str) -> String {
+        if self.envelope_reads.borrow().is_some() {
+            self.head_refuses.set(true);
+        }
         self.encode.totality.require(kind, element)
     }
 
@@ -3929,7 +3992,11 @@ impl<'a> Plan<'a> {
         let Some(reads) = reads.as_mut() else {
             return format!("src.{accessor}()");
         };
-        let param = envelope_param(&accessor);
+        let param = if self.positional.get() {
+            positional_param(self.place(field))
+        } else {
+            envelope_param(&accessor)
+        };
         reads.insert(accessor);
         if field.is_repeat() || field.is_tlv_chain() {
             format!("{param}.clone()")
@@ -6946,6 +7013,11 @@ impl<'a> Plan<'a> {
     /// Returns the statements, the function, and its call, which the entry of
     /// each arm makes before that arm's body (docs/adr/0171).
     fn write_apart(&self, at: usize) -> (String, String, String) {
+        if let Some(shape) = &self.input.head_shape {
+            if self.overridable().is_empty() {
+                return self.write_shaped(at, shape);
+            }
+        }
         *self.envelope_reads.borrow_mut() = Some(BTreeSet::new());
         let mut head: Vec<String> = Vec::new();
         self.write_wire(&self.encode.program[..at], &mut head);
@@ -7016,6 +7088,103 @@ impl<'a> Plan<'a> {
              \x20   }}\n"
         );
         (indent(&lines, 8), function, call)
+    }
+
+    /// [`Self::write_apart`] of a codec whose head is written alike with the
+    /// heads of others of its set (docs/adr/0225, D5): the head printed with
+    /// each parameter named by its field's place, so the text is one for every
+    /// codec of the shape, and named by the digest of that text. The first of
+    /// them, `shape.canonical`, prints it as `write_shaped_<digest>`, out of line
+    /// as a body two codecs write by is; each, the first among them, calls it
+    /// with its own fields, and the others print no head. A codec whose head
+    /// would print otherwise names a body that does not exist, and its build is
+    /// refused by the compiler, never written by another's body.
+    ///
+    /// The function returns what the head itself can refuse: the sink's error
+    /// alone where nothing in it refuses, whatever the arms after it can, so
+    /// that it is one whatever arms each codec holds.
+    fn write_shaped(&self, at: usize, shape: &HeadShape) -> (String, String, String) {
+        *self.envelope_reads.borrow_mut() = Some(BTreeSet::new());
+        self.positional.set(true);
+        self.head_refuses.set(false);
+        let mut head: Vec<String> = Vec::new();
+        self.write_wire(&self.encode.program[..at], &mut head);
+        self.positional.set(false);
+        let reads = self.envelope_reads.take().unwrap_or_default();
+        let fields: Vec<(usize, &CodecField)> = self
+            .m()
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| reads.contains(&self.accessor(field)))
+            .collect();
+        let params: String = fields
+            .iter()
+            .map(|(place, field)| {
+                format!(
+                    "{}: {}, ",
+                    positional_param(*place),
+                    self.accessor_type(field)
+                )
+            })
+            .collect();
+        let args: String = fields
+            .iter()
+            .map(|(_, field)| format!("src.{}(), ", self.accessor(field)))
+            .collect();
+        let input_params = self.input_params();
+        let input_args = self.input_args();
+        let result = write_result(self.head_refuses.get(), "K");
+        let body = indent(&head, 8);
+        let signature = format!("<K: SceSink>({params}w: &mut K{input_params}) -> {result}");
+        let name = format!(
+            "write_shaped_{}",
+            crate::forge::shared_view_reads::shape_digest(format!("{signature}\n{body}"))
+        );
+        let owner = if shape.canonical {
+            "Self"
+        } else {
+            shape.canon_wire.as_str()
+        };
+        let call = format!("{owner}::{name}({args}w{input_args})?;");
+        let mut lines = vec![call.clone()];
+        self.write_variant(&Derived::default(), &mut lines);
+        lines.push("Ok(())".to_string());
+        let function = if shape.canonical {
+            let arity = fields.len() + 1 + self.given_inputs().count();
+            let allow = if arity > 7 {
+                "\x20   #[allow(clippy::too_many_arguments)]\n"
+            } else {
+                ""
+            };
+            format!(
+                "\n\
+                 \x20   /// The writes before the body of the arm a value holds of every codec\n\
+                 \x20   /// of the set whose head is this codec's but for the names of its\n\
+                 \x20   /// fields, its arms and the defaults of its flags, over the fields\n\
+                 \x20   /// they read, each handed in as its value returned it: one body for\n\
+                 \x20   /// them all (docs/adr/0225, D5), out of line as a body written from\n\
+                 \x20   /// two sites or more is (docs/adr/0126).\n\
+                 {allow}\
+                 \x20   #[inline(never)]\n\
+                 \x20   pub(super) fn {name}{signature} {{\n\
+                 {body}\
+                 \x20   }}\n"
+            )
+        } else {
+            String::new()
+        };
+        (indent(&lines, 8), function, call)
+    }
+
+    /// The place of `field` among the codec's fields, which names its parameter
+    /// in a head written alike with others (docs/adr/0225, D5).
+    fn place(&self, field: &CodecField) -> usize {
+        self.m()
+            .fields
+            .iter()
+            .position(|f| f.id == field.id)
+            .expect("a field the head reads is a field of the codec")
     }
 
     /// The suffix: the body of the arm the value holds, or, in the entry of an

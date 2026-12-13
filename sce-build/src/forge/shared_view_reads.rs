@@ -57,6 +57,16 @@ pub(crate) fn shape_key(
     imports: &[ForgeImport],
     resolved: &BTreeMap<String, String>,
 ) -> Option<String> {
+    shape_value(codec, imports, resolved).map(|value| value.to_string())
+}
+
+/// [`shape_key`] as the value its text is written from: `{ "model", "imports" }`,
+/// which a key of a part of the codec reads further (docs/adr/0225, D5).
+pub(crate) fn shape_value(
+    codec: &CodecModel,
+    imports: &[ForgeImport],
+    resolved: &BTreeMap<String, String>,
+) -> Option<serde_json::Value> {
     let read_alike = codec.variant.is_none()
         && codec.grammar.is_none()
         && codec.cbor_entries.is_empty()
@@ -117,7 +127,7 @@ pub(crate) fn shape_key(
             value
         })
         .collect();
-    Some(serde_json::json!({ "model": model, "imports": imports }).to_string())
+    Some(serde_json::json!({ "model": model, "imports": imports }))
 }
 
 /// The groups of the codecs of a set that are read alike, by the digest of
