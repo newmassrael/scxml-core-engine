@@ -42,6 +42,10 @@
   whose run of every macrostep ending held under weak fairness to each send and ended with no verdict under strong: a
   machine that makes no send with a delay is owed nothing of its sends, and its live specification holds no fairness of
   them (section D15, "A send is owed its coming due however often its turn is taken away", "What TLC can judge of it").
+- Amended 2026-12-14 again by the main session under the owner's standing rule, closing the item the amendment before
+  left open: a machine that makes a send with a delay is owed its sends by the first send pending of each kind, one
+  conjunct by kind and none by send, the same fairness in a form whose normal form does not grow with the capacity
+  (section D15, "One conjunct by kind of send").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -957,7 +961,7 @@ Lamport 1994), and no host makes it.
   may come due. A step marks a send with the least mark free of the sends pending as it began and as it runs
   (`FreeMark`), so a mark held in two states in a row is one send's, and a mark held for ever one send's for ever: the
   formula is SF of that send's coming due (Lamport 2002, 8.9.1), stated of the send. The properties module writes it
-  as `TimeGoesOn`, of each child's delayed sends alike, and `docs/formal/TimerFairness.tla` shows the difference: an
+  as `TimeGoesOn`, of each child's delayed sends alike (by kind since the amendment of 2026-12-14, below), and `docs/formal/TimerFairness.tla` shows the difference: an
   event from outside that comes each time the machine settles breaks the deadline under weak fairness
   (`TimerFairness_weak.cfg`) and not under strong.
 - **Not strong fairness to each mark.** `SF(DueMarked(n))` is unsound here, since marks are taken again: a send
@@ -994,9 +998,50 @@ Lamport 1994), and no host makes it.
   - Whether a machine makes one is its tables' `delays`, for a document of every data model: a delayed send of an
     `ecmascript` document sets it as one of a `sce-static` document does, or the fixture's turnstile, which locks
     itself again after a delay, would be owed nothing.
-  - Open: a machine that makes a send with a delay is owed its sends by mark. Below a declared capacity of 16 TLC
-    counts the normal form, at 2^(2 * capacity) searches; at the runtime's 32 it ends the run as above. A form whose
-    cost does not double by the mark is owed, and not decided here.
+  - A machine that makes a send with a delay was owed its sends by mark: below a declared capacity of 16 TLC counted
+    the normal form, at 2^(2 * capacity) searches, and at the runtime's 32 it ended the run as above. Closed by the
+    amendment that follows.
+- **One conjunct by kind of send** (amended 2026-12-14, closing the item above). Time is state, and what a bound of
+  time owes is a bounded number of conditions on that state, never one by slot (Abadi and Lamport 1994; Lamport 2002,
+  chapter 9, "Real Time"): the sends pending are a sequence the module keeps, and its order is what bounds the formula.
+  For each kind `k` of send, `First_k` is the place of the first send pending of the kind (0 at none) and `MarkAt`
+  its mark (0 at none), and `TimeGoesOn` is the conjunction over the kinds of
+  `[]<><<MarkAt(First_k)' # MarkAt(First_k)>>_v \/ <>[](~ENABLED <<DueAt(First_k)>>_v)`: strong fairness to the
+  first of each kind, its changing standing where the form by mark had the send's leaving. Each conjunct is two
+  disjuncts of the normal form, so a machine with no clock owes 4 and one with a clock 16 at every capacity, where the
+  form by mark owed 2^(2 * capacity). A child's copy is owed its sends alike (`ChildrenFair`).
+  - The kinds. Without a clock a send pending may come due by `DueReady`, which reads of the send only whether it
+    goes to the internal queue, so the sends to the internal queue are one kind and the rest another, and the sends of
+    a kind are ready to come due in the same states. With a clock (docs/adr/0172, D3) the module reads each send's
+    instant too: one whose instant the turn's has reached is ready wherever its queue's sends are, and one a moment
+    named reaches that opens a turn (no output out of the session) is ready wherever they are and the machine is
+    settled, since the turn it opens may open at any later moment named. So each queue's sends are of two kinds,
+    reached and reachable, and the first of a kind is ready wherever another send of it is.
+  - It rules out no behaviour the form by mark admits. Where the first of a kind changes only finitely often, from some
+    point it is none, or one send held for ever (a mark held in two states in a row is one send's, `FreeMark`); the
+    form by mark makes that send from some point never ready, and so the first.
+  - It admits no behaviour the form by mark rules out. Take a send `s` held for ever and ready again and again. A step
+    makes a send at the end of those pending, and a send that leaves leaves the rest in their order (`Timed`), so no
+    send made later is older than `s`. With a clock the instant never goes back and the moments named are finite, so
+    from some point it does not move; a send keeps its own instant while it is held, so from some point no send pending
+    changes kind, and `s` is of one kind `k` for ever. The sends of `k` older than `s` then only leave, and are
+    finitely many, so the first of `k` changes finitely often: from some point it is one send `o`, held for ever and
+    ready wherever `s` is, so again and again, which the conjunct of `k` rules out.
+  - Where the kinds do not tell readiness apart. Where a refinement's prophecy is chosen as a send out of the session
+    comes due (`Prophesy(DueObserved)`), what the prophecy holds decides whether that send may come due, so two sends
+    of a kind need not be ready in the same states. There the form by kind still rules out nothing the form by mark
+    admits, but may admit more: a verdict that holds under it holds under the form by mark, and a refinement found
+    violated may be broken only on a behaviour the form by mark rules out. No machine of the fixture is so. Fairness
+    stated of the machine's own action, without the prophecy, which a prophecy leaves as it was (Lamport and Merz 2022,
+    "Prophecy Made Simple"), is the form owed there.
+  - Held to the form by mark: `formal::verdicts::tests::the_first_of_each_kind_is_owed_as_each_send_is` judges each
+    machine of the properties fixture that makes a send with a delay, under each exploration the gate judges it by, at
+    a capacity of 3 delayed sends, under both forms, and requires the same report of every check; the gate
+    formal-models runs it. `time_goes_on_is_written_alike_at_every_capacity` holds the text the same at a capacity
+    of 2 and of 32.
+  - The timed module's `DueFair` and `SendsComeDue` are still written by mark. The same rule holds there over
+    `DueNowEnabled` and `DueEnabled`, with a send whose ticks have run out a kind of its own, since a tick passes
+    none; it is owed with the generated modules it moves.
 
 **What has no translation is refused by name** (D7): a real number, a text or a byte string the exploration gives no
 finite values to, a host operation whose answers it does not name, an algorithm construct with no operator. A document
