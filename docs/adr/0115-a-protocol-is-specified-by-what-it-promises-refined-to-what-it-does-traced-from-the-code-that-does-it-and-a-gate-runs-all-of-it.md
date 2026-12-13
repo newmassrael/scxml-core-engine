@@ -722,7 +722,9 @@ Before the bundling those predicates were invariants, evaluated in the state and
   that every symbolic run of a model over the semantics ended with status 120): Apalache's type checker types each
   definition by itself, and in the step nothing but its annotation says whether what `EXCEPT` replaces a field of is a
   record or a function, which it refuses to choose (`Annotation required`). The symbolic runs of
-  docs/formal/models.json had ended so on every run since the strict folds landed.
+  docs/formal/models.json had ended so on every run since the strict folds landed, in a lane judged only after
+  landing, so the reading of the modules before landing (`formal models --units parse`, the gate formal-parse) types
+  each module a run of Apalache checks with the pinned Apalache's type checker alone, as it reads each with SANY.
   A model's own folds (an algorithm's loop, a trace's rows) are written as these, and Effects.tla's `Then`, of which a
   block is a chain, reads the effect before it once the same way. DocumentTables.tla's folds stay Apalache's: they are
   in `StructureOf`, a constant TLC evaluates once before it explores, and the module instantiates no value module.

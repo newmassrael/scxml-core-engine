@@ -68,6 +68,10 @@ pub const HOLDS: i32 = 0;
 /// did not judge: 75 a specification it could not evaluate, 120 a type error,
 /// 150 a parse error, 255 any other.
 pub const VIOLATED: i32 = 12;
+/// Apalache's exit status for a module its type checker (Snowcat) refused:
+/// every run of the module, whatever it checks, ends with it before it
+/// judges anything.
+pub const TYPE_ERROR: i32 = 120;
 /// The status this runner gives a run a signal ended, which has none of
 /// Apalache's: it judged nothing.
 pub const ENDED_BY_SIGNAL: i32 = -1;
@@ -416,14 +420,30 @@ fn search_path(java_home: &Path, inherited: Option<&OsStr>) -> Result<OsString, 
     })
 }
 
+/// The launcher of `tools`, given `memory`, in the directory `work` a run
+/// was staged in, with the search path `search`, and no command of
+/// Apalache's yet. `APALACHE_JAR` is taken out of what the run inherits: the
+/// launcher runs the jar it names in place of the release's own. `JVM_ARGS`
+/// is the heap of the run's [`Memory`], never what the run inherits, and
+/// `JVM_GC_ARGS` is taken out, so the launcher's collector is the release's
+/// own and no heap but the judge's reaches the virtual machine.
+fn launcher(tools: Tools<'_>, memory: Memory, work: &Path, search: &OsStr) -> Command {
+    let mut command = Command::new(tools.tool);
+    command
+        .current_dir(work)
+        .env("TMPDIR", work)
+        .env("JAVA_HOME", tools.java_home)
+        .env("PATH", search)
+        .env("JVM_ARGS", format!("-Xmx{}m", memory.heap_mb()))
+        .env_remove("JVM_GC_ARGS")
+        .env_remove("APALACHE_JAR");
+    command
+}
+
 /// The command of `run`, checking `module` and starting from the predicate
 /// over its constants where `starts_from_constants`, in the directory
-/// `work` it was staged in, with the search path `search`. `APALACHE_JAR`
-/// is taken out of what the run inherits: the launcher runs the jar it names
-/// in place of the release's own. `JVM_ARGS` is the heap of the run's
-/// [`Memory`], never what the run inherits, and `JVM_GC_ARGS` is taken out,
-/// so the launcher's collector is the release's own and no heap but the
-/// judge's reaches the virtual machine.
+/// `work` it was staged in, with the search path `search`, by the
+/// [`launcher`] of its tools.
 fn command(
     run: &Run<'_>,
     module: &str,
@@ -431,15 +451,8 @@ fn command(
     work: &Path,
     search: &OsStr,
 ) -> Command {
-    let mut command = Command::new(run.tools.tool);
+    let mut command = launcher(run.tools, run.memory, work, search);
     command
-        .current_dir(work)
-        .env("TMPDIR", work)
-        .env("JAVA_HOME", run.tools.java_home)
-        .env("PATH", search)
-        .env("JVM_ARGS", format!("-Xmx{}m", run.memory.heap_mb()))
-        .env_remove("JVM_GC_ARGS")
-        .env_remove("APALACHE_JAR")
         .arg("check")
         .arg(setting("config-file", &work.join(SETTINGS_FILE)))
         .arg(setting("config", &work.join(CONFIG_FILE)));
@@ -512,14 +525,28 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
     stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
     let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
-    let ran = ending::output(
+    answered(
+        run.tools,
+        run.memory,
         &mut command(run, &module, starts_from_constants, work.path(), &search),
-        &|_line: &str| {},
     )
-    .map_err(|e| FormalError::ToolUnavailable {
-        tool: "Apalache".to_string(),
-        detail: format!("cannot run {}: {e}", run.tools.tool.display()),
-    })?;
+}
+
+/// What `command`, a command of the launcher of `tools` given `memory`,
+/// answered. A run whose heap ran out ended before its work did, so it is no
+/// answer, whatever its status: it is refused as [`FormalError::OutOfMemory`],
+/// as TLC's is; and one the Java runtime could not load Apalache in judged
+/// nothing, and is refused as the runtime's failure.
+fn answered(
+    tools: Tools<'_>,
+    memory: Memory,
+    command: &mut Command,
+) -> Result<Answer, FormalError> {
+    let ran =
+        ending::output(command, &|_line: &str| {}).map_err(|e| FormalError::ToolUnavailable {
+            tool: "Apalache".to_string(),
+            detail: format!("cannot run {}: {e}", tools.tool.display()),
+        })?;
     let output = format!(
         "{}{}",
         String::from_utf8_lossy(&ran.stdout),
@@ -531,8 +558,8 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
             detail: format!(
                 "the runtime at {} cannot load {}: UnsupportedClassVersionError, \
                  so the run judged nothing",
-                run.tools.java_home.display(),
-                run.tools.tool.display()
+                tools.java_home.display(),
+                tools.tool.display()
             ),
         });
     }
@@ -540,7 +567,7 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         return Err(FormalError::OutOfMemory {
             tool: "Apalache".to_string(),
             limit: MemoryLimit::Heap {
-                heap_mb: run.memory.heap_mb(),
+                heap_mb: memory.heap_mb(),
             },
         });
     }
@@ -548,8 +575,99 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         status: ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         signal: signals::of(ran.status),
         output,
-        given: run.memory,
+        given: memory,
     })
+}
+
+/// The command that types `module` with Apalache's type checker alone
+/// (`typecheck`), by the [`launcher`] of `tools` given `memory`, in the
+/// directory `work` it was staged in, with the search path `search`: no
+/// configuration, no invariant and no length, since no behaviour is searched.
+fn typecheck_command(
+    tools: Tools<'_>,
+    memory: Memory,
+    module: &str,
+    work: &Path,
+    search: &OsStr,
+) -> Command {
+    let mut command = launcher(tools, memory, work, search);
+    command
+        .arg("typecheck")
+        .arg(setting("config-file", &work.join(SETTINGS_FILE)))
+        .arg(setting("out-dir", &work.join("out")))
+        .arg(format!("{module}.tla"));
+    command
+}
+
+/// Type `module` with Apalache's type checker (Snowcat) alone, as every run of
+/// Apalache types it before it judges anything (its first pass after the
+/// parser), and search nothing: the modules of `sources` (every `.tla`
+/// there), the semantics the judge carries and `extra`, staged in a
+/// directory of its own as [`run`] stages them, read by `tools` with
+/// `memory`. A module the type checker refuses is one every run of it ends
+/// with [`TYPE_ERROR`] for, whatever the run checks, and typing it takes
+/// seconds where a symbolic run takes minutes to hours, so the judgement of
+/// the modules before landing types the modules the runs of Apalache check
+/// (`super::models::Units::Parse`). The answer is judged by
+/// [`typecheck_judged`].
+pub fn typecheck(
+    tools: Tools<'_>,
+    memory: Memory,
+    sources: &Path,
+    extra: &[(String, String)],
+    module: &str,
+) -> Result<Answer, FormalError> {
+    let work = WorkDir::new("snowcat")?;
+    let mut staged = extra.to_vec();
+    staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
+    stage_modules(sources, work.path(), &staged, Reader::Checker)?;
+    let search = search_path(tools.java_home, std::env::var_os("PATH").as_deref())?;
+    answered(
+        tools,
+        memory,
+        &mut typecheck_command(tools, memory, module, work.path(), &search),
+    )
+}
+
+/// The lines of what Apalache printed that say where its type checker
+/// refused a module and why: each opens with the place it names in a
+/// module, `[Values.tla:54:35-54:69]: ...`.
+static TYPE_ERROR_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[[A-Za-z_][A-Za-z0-9_]*\.tla:[0-9][^\]]*\]:").expect("a valid expression")
+});
+
+/// Why an answer of [`typecheck`] is no module typed, or None where the type
+/// checker typed it (a status of 0): the lines that say where and why it
+/// refused it, each without the time Apalache prints after it, or, where it
+/// printed none, how it ended.
+pub fn typecheck_judged(answer: &Answer) -> Option<String> {
+    if answer.status == HOLDS {
+        return None;
+    }
+    let said: Vec<String> = answer
+        .output
+        .lines()
+        .filter_map(|line| {
+            let found = TYPE_ERROR_LINE.find(line)?;
+            let said = line[found.start()..].trim_end();
+            // The level and the time of the log Apalache ends each line with.
+            let said = said
+                .rsplit_once(" E@")
+                .map_or(said, |(before, _)| before.trim_end());
+            Some(said.to_string())
+        })
+        .collect();
+    if said.is_empty() {
+        return Some(format!(
+            "Apalache did not type it: {}, and named no place in a module",
+            answer.ending()
+        ));
+    }
+    Some(format!(
+        "Apalache's type checker refused it, {}: {}",
+        answer.ending(),
+        said.join("; ")
+    ))
 }
 
 #[cfg(test)]
@@ -917,6 +1035,132 @@ mod tests {
             "{started:?}"
         );
         assert_eq!(started.last().map(String::as_str), Some("M_Constants.tla"));
+    }
+
+    /// Turns red if a module is typed with anything of a run's search beside
+    /// the type checker (a configuration, an invariant, a length), with
+    /// another launcher than a run's (its runtime, its heap), or not as
+    /// `typecheck` of the module named.
+    #[test]
+    fn a_module_is_typed_alone_by_the_launcher_a_run_is_made_by() {
+        let tools = Tools {
+            tool: Path::new("/opt/apalache/bin/apalache"),
+            java_home: Path::new("/opt/jre"),
+        };
+        let memory = Memory::of_total(4096);
+        let inherited = std::env::join_paths(["/usr/bin", "/bin"]).expect("a search path");
+        let search =
+            search_path(tools.java_home, Some(inherited.as_os_str())).expect("a search path");
+        let typed = typecheck_command(tools, memory, "M", Path::new("/work"), &search);
+        let args: Vec<String> = typed
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "typecheck",
+                "--config-file=/work/apalache.json",
+                "--out-dir=/work/out",
+                "M.tla"
+            ]
+        );
+        let env = |built: &Command, name: &str| {
+            built
+                .get_envs()
+                .find(|(key, _)| *key == OsStr::new(name))
+                .map(|(_, value)| value.map(OsStr::to_os_string))
+        };
+        let run = Run {
+            tools,
+            memory,
+            sources: Path::new("."),
+            extra: &[],
+            module: "M",
+            constants: "",
+            init: "Init",
+            next: "Next",
+            invariants: &["Safe".to_string()],
+            length: 1,
+            disabled: Disabled::Kept,
+        };
+        let checked = command(&run, "M", false, Path::new("/work"), &search);
+        for name in [
+            "JAVA_HOME",
+            "PATH",
+            "JVM_ARGS",
+            "JVM_GC_ARGS",
+            "APALACHE_JAR",
+            "TMPDIR",
+        ] {
+            assert_eq!(env(&typed, name), env(&checked, name), "{name}");
+        }
+        assert_eq!(
+            env(&typed, "JVM_ARGS"),
+            Some(Some(OsString::from("-Xmx2458m")))
+        );
+        assert_eq!(typed.get_program(), checked.get_program());
+        assert_eq!(typed.get_current_dir(), Some(Path::new("/work")));
+    }
+
+    /// The answer of an Apalache whose type checker refused a step of a fold
+    /// it could not type, as it printed it (`Values.tla`'s strict folds as
+    /// they were written with a `LAMBDA`, Apalache 0.63.0), and of one that
+    /// typed the module.
+    fn typecheck_answer(status: i32) -> Answer {
+        let output = if status == HOLDS {
+            "PASS #1: TypeCheckerSnowcat                                       I@20:24:26.414\n\
+             Type checker [OK]                                                 I@20:24:29.012\n\
+             EXITCODE: OK\n"
+        } else {
+            "PASS #1: TypeCheckerSnowcat                                       I@20:24:26.414\n\
+             [Values.tla:54:37-54:71]: Cannot apply strictHeld to the argument \"value\" in \
+             strictHeld[\"value\"]. E@20:24:28.526\n\
+             [Values.tla:54:39-54:43]: Annotation required. Found 2 matching operator \
+             signatures ((Str, a3097) => (Str -> a3097)) or ((Str, a3097) => { value: a3097, \
+             a3098 }) for arguments Str and a3085 E@20:24:28.713\n\
+             [Values.tla:53:14-54:72]: Error when computing the type of LAMBDA E@20:24:28.908\n\
+             Type checker [FAILED]                                             I@20:24:29.012\n\
+             EXITCODE: ERROR (120)\n"
+        };
+        Answer {
+            status,
+            signal: None,
+            output: output.to_string(),
+            given: Memory::of_total(1024),
+        }
+    }
+
+    /// Turns red if a module the type checker typed is read as refused, if
+    /// one it refused is read as typed, or if the refusal is told without the
+    /// place and the reason Apalache named, or with the time it printed after
+    /// each.
+    #[test]
+    fn a_module_the_type_checker_refused_is_told_by_where_and_why() {
+        assert_eq!(typecheck_judged(&typecheck_answer(HOLDS)), None);
+        let why = typecheck_judged(&typecheck_answer(TYPE_ERROR)).expect("refused");
+        assert!(
+            why.starts_with("Apalache's type checker refused it, it ended with status 120: "),
+            "{why}"
+        );
+        assert!(
+            why.contains("[Values.tla:54:39-54:43]: Annotation required."),
+            "{why}"
+        );
+        assert!(
+            why.contains("Error when computing the type of LAMBDA"),
+            "{why}"
+        );
+        assert!(!why.contains("E@"), "{why}");
+        assert!(!why.contains("PASS #1"), "{why}");
+        let unnamed = Answer {
+            status: 255,
+            signal: None,
+            output: "EXITCODE: ERROR (255)\n".to_string(),
+            given: Memory::of_total(1024),
+        };
+        let why = typecheck_judged(&unnamed).expect("not typed");
+        assert!(why.contains("it ended with status 255"), "{why}");
     }
 
     #[test]

@@ -1787,10 +1787,13 @@ pub enum Units {
     Symbolic,
     /// No run: every module a run over the manifest's directory reads, read
     /// by SANY alone (`parse_modules`), and no lemma module of a theorem,
-    /// which the judge of theorems reads. A module SANY refuses is one every
-    /// run that reads it answers [`tlc::SANY_REFUSED`] for, and reading them
-    /// all takes seconds where the runs take minutes, so a push judges it
-    /// where only hosted CI judges the runs.
+    /// which the judge of theorems reads; then every module a run of Apalache
+    /// checks, typed by Apalache's type checker alone (`type_modules`). A
+    /// module SANY refuses is one every run that reads it answers
+    /// [`tlc::SANY_REFUSED`] for, and one the type checker refuses one every
+    /// run of Apalache answers [`apalache::TYPE_ERROR`] for; reading them all
+    /// takes seconds where the runs take minutes, so a push judges it where
+    /// only hosted CI judges the runs.
     Parse,
 }
 
@@ -2262,6 +2265,86 @@ fn parse_modules(
     Ok(())
 }
 
+/// The modules a run of Apalache over `manifest` checks, by their names: the
+/// module of each symbolic run (its model's, or the one it names), the module
+/// of each model with an inductive invariant, and the module of each Houdini
+/// entry. Apalache types each before it judges anything, so a module its type
+/// checker refuses is one every such run ends with [`apalache::TYPE_ERROR`]
+/// for (`type_modules`).
+pub(crate) fn apalache_modules(manifest: &Manifest) -> BTreeSet<String> {
+    let mut modules = BTreeSet::new();
+    for model in &manifest.models {
+        for symbolic_run in &model.symbolic {
+            modules.insert(symbolic_run.module(model).to_string());
+        }
+        if !model.inductive.is_empty() {
+            modules.insert(model.module.clone());
+        }
+        for entry in &model.houdini {
+            modules.insert(entry.module_of(model).to_string());
+        }
+    }
+    modules
+}
+
+/// Type every module a run of Apalache over `formal` checks
+/// ([`apalache_modules`] of `manifest`) with Apalache's type checker alone
+/// ([`apalache::typecheck`]), and make no run: each staged as [`parse_modules`]
+/// stages the modules, with the modules the manifest imports, `imported`,
+/// each in a process of its own, as many at once as the judge was given
+/// workers, each given an equal share of its memory, by the Apalache `pin`
+/// pins on the Java runtime at `java_home`. Each module's line goes to
+/// `report`; a module the type checker refuses is a failure of the judgement
+/// of `manifest`. SANY reads a module Apalache's type checker refuses: the
+/// symbolic runs of docs/formal/models.json ended with
+/// [`apalache::TYPE_ERROR`] on every run after 2026-12-11, in a lane judged
+/// only after landing, of modules SANY read (docs/adr/0115, D15, "Labelled by
+/// the alias"). A manifest no run of Apalache reads admits no Apalache.
+fn type_modules(
+    manifest: &Manifest,
+    (formal, imported): (&Path, &[(String, String)]),
+    shown: &str,
+    (pin, java_home): (&toolchain::ApalachePin, &Path),
+    resources: tlc::Resources,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let modules: Vec<String> = apalache_modules(manifest).into_iter().collect();
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let tool = toolchain::admitted_apalache(pin)?;
+    let tools = apalache::Tools {
+        tool: &tool,
+        java_home,
+    };
+    let at_once = readers(resources, modules.len());
+    let memory = memory_share(resources, at_once);
+    let answers = read_at_once(&modules, at_once, |module| {
+        apalache::typecheck(tools, memory, formal, imported, module)
+    });
+    let mut refused = Vec::new();
+    for (module, answer) in modules.iter().zip(answers) {
+        let answer = answer?;
+        match apalache::typecheck_judged(&answer) {
+            None => (report.out)(&format!("ok   {module}.tla: Apalache types it")),
+            Some(why) => {
+                (report.out)(&format!("FAIL {module}.tla: {why}"));
+                (report.detail)(&apalache_reported(&answer.output, 25));
+                refused.push(format!("{module}.tla: {why}"));
+            }
+        }
+    }
+    if !refused.is_empty() {
+        return Err(FormalError::Verdict {
+            manifest: shown.to_string(),
+            runs: modules.len(),
+            failures: refused,
+        });
+    }
+    (report.out)("Apalache types every module a run of it checks");
+    Ok(())
+}
+
 /// The modules a reading by SANY alone reads among `staged`, the modules
 /// staged for it, by their names: each but a module the manifest imports,
 /// which the judgement of the manifest it is taken from reads (docs/adr/0220,
@@ -2462,15 +2545,25 @@ pub fn check(
     if options.units == Units::Parse {
         // TLC holds no module `Apalache`; a model that extends it is read
         // with the pinned Apalache's, the one module both tools read.
+        let pins = toolchain::pinned();
         let admitted = tlc::Admitted::pinned(
-            &toolchain::pinned(),
+            &pins,
             modules_extend_apalache(formal) || imported.extends_apalache(),
         )?;
-        return parse_modules(
-            (formal, &imported.files()),
+        let imported_files = imported.files();
+        parse_modules(
+            (formal, &imported_files),
             &shown,
             &theorems::lemma_modules(&manifest),
             admitted.tools(),
+            options.resources,
+            report,
+        )?;
+        return type_modules(
+            &manifest,
+            (formal, &imported_files),
+            &shown,
+            (&pins.apalache, admitted.java_home()),
             options.resources,
             report,
         );
@@ -4972,6 +5065,26 @@ mod tests {
     fn a_judgement_of_the_modules_takes_no_run() {
         assert!(!Units::Parse.takes_runs());
         assert!(!Units::Parse.takes_symbolic());
+    }
+
+    /// Turns red if the judgement of the modules types a module no run of
+    /// Apalache checks, or leaves out one a run of it checks: a symbolic
+    /// run's (its model's, or the one it names), the model of an inductive
+    /// invariant, and a Houdini entry's (the one it names, else its model's).
+    #[test]
+    fn the_modules_typed_are_those_a_run_of_apalache_checks() {
+        let mut manifest = manifest_of_every_kind();
+        let more: Manifest = serde_json::from_value(json!({"models": [
+            {"module": "C", "runs": [{"config": "C.cfg", "expect": "holds", "states": 3}],
+             "houdini": [{"config": "C.cfg"}]},
+            {"module": "D", "runs": [{"config": "D.cfg", "expect": "holds", "states": 3}],
+             "houdini": [{"module": "DFlat", "config": "DFlat.cfg"}]},
+            {"module": "E", "runs": [{"config": "E.cfg", "expect": "holds", "states": 3}]},
+        ]}))
+        .expect("a manifest");
+        manifest.models.extend(more.models);
+        let typed: Vec<String> = apalache_modules(&manifest).into_iter().collect();
+        assert_eq!(typed, ["A", "B", "BFlat", "C", "DFlat"]);
     }
 
     /// Turns red if a reading by SANY alone reads a lemma module of a theorem,

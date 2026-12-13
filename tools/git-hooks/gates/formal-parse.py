@@ -12,6 +12,10 @@
 # run of it: Values.tla reached main so on 2026-12-04 and on 2026-12-08, and only
 # hosted CI's run of main said so, as one red among the reds the lane already
 # carried. Reading the modules is seconds, so a push judges it before landing.
+# The same judgement types each module a run of Apalache checks with the
+# pinned Apalache's type checker alone: formal-symbolic is `ci_only` too, and
+# every symbolic run of it ended with the type checker's refusal of Values.tla
+# (a status of 120) from 2026-12-11 until it was read.
 {
     "workflows": ["formal-models.yml"],
     "runner_workflow": True,
@@ -50,6 +54,9 @@
             # A generation that defines `Refines` twice, imitated, must be
             # refused by `formal properties --parse` though SANY ends 0.
             "a_generation_that_defines_refines_twice_is_refused_by_sany",
+            # The pinned Apalache's type checker types Values.tla, and its
+            # refusal of a fold step it cannot type is read as one.
+            "apalache_types_the_values_and_refuses_a_fold_step_it_cannot_type",
         ],
     },
     # Not timed as a gate yet: SANY read the 82 modules of docs/formal, one
@@ -62,10 +69,17 @@
     # `formal_judge` suite in the image's kept target, which is nothing where
     # the suite is built and the time of a build of sce-build where a change
     # moved it: not in this figure, which 120s would put over PUSH_BUDGET_S.
+    # The typing by Apalache's type checker adds a virtual machine of Apalache
+    # for each module a run of Apalache checks, as many at once as the
+    # readings: twelve in docs/formal (nine symbolic runs' modules, the three
+    # models of an inductive invariant), and the Houdini fixture's. Snowcat's
+    # pass took two to four seconds of a symbolic run on a hosted runner
+    # (2026-12-13), after the virtual machine's start and the parse; not
+    # timed alone, and not in this figure either.
     # Its first run reads what the gate takes (UNMEASURED_COST_CEILING in
     # gate_registry.py), and the budget then says whether it stays local.
     "cost_s": 60,
-    "summary": "every TLA+ module the formal models and the properties judge read is parsed by SANY",
+    "summary": "every TLA+ module the formal models and the properties judge read is parsed by SANY, and every module a run of Apalache checks is typed by its type checker",
     # SANY reads the staged modules and nothing else, with the tools the pins
     # in the tree admit, so one tree gives one answer.
     "cache": True,

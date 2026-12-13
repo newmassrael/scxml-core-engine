@@ -14,16 +14,23 @@
 # it, which TLC's SANY does not hold, and formal-theorems reads it with that
 # library (docs/adr/0179, D2). Then the modules the properties judge writes of
 # each pair of documents of sce-build/tests/fixtures/formal_properties that
-# formal-models runs it on, read the same way. No run is made.
+# formal-models runs it on, read the same way. And each module a run of
+# Apalache checks (a symbolic run's, an inductive invariant's model, a Houdini
+# entry's) typed by the pinned Apalache's type checker alone, as every run of
+# Apalache types it first. No run is made.
 #
 # The judges are `sce-codegen formal models --units parse` (docs/adr/0146) and
 # `sce-codegen formal properties --parse` (docs/adr/0115, D15). A module SANY
 # refuses is one every run that reads it answers 150 for, so formal-models
 # fails whole on it; that gate is audited after landing
 # (`ci_only`), and twice a Values.tla TLC could not parse reached main and was
-# found only there, on 2026-12-04 and 2026-12-08. Reading the modules makes no
-# run, which is seconds for each manifest and each pair of documents where the
-# runs are minutes, so a push judges this one.
+# found only there, on 2026-12-04 and 2026-12-08. A module the type checker
+# refuses is one every run of Apalache answers 120 for: Values.tla's strict
+# folds, whose steps it could not type, ended every symbolic run of
+# formal-symbolic so from 2026-12-11, a lane audited after landing too
+# (docs/adr/0115, D15, "Labelled by the alias"). Reading and typing the
+# modules makes no run, which is seconds for each manifest and each pair of
+# documents where the runs are minutes, so a push judges this one.
 #
 # Runs in the host image, as formal-models does. The pinned Java runtime, TLC
 # and Apalache are fetched by `sce-codegen formal install` below and admitted by
@@ -196,10 +203,13 @@ done < <(sed -nE 's/^[[:space:]]*judge_properties ([^[:space:]]+) ([^[:space:]]+
 (( JUDGED_PAIRS > 0 )) \
     || sce_gate_fail "no line of scripts/gates/formal-models.sh is a judge_properties call this gate reads, so no pair formal-models judges was held to being read here"
 
-# A test the Rust lanes cannot run, since it needs the pinned tools, run here,
-# where they were installed above, by its name (scripts/lib/ignored_tests.sh):
-# it imitates a generation that defines `Refines` twice, which the reading
-# above must refuse though SANY ends 0 on it.
+# Tests the Rust lanes cannot run, since they need the pinned tools, run here,
+# where they were installed above, by their names (scripts/lib/ignored_tests.sh):
+# the first imitates a generation that defines `Refines` twice, which the
+# reading above must refuse though SANY ends 0 on it; the second holds the
+# pinned Apalache's type checker to typing Values.tla and to refusing a step
+# of a fold it cannot type, which the typing above must read as a refusal.
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
 sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
-    a_generation_that_defines_refines_twice_is_refused_by_sany
+    a_generation_that_defines_refines_twice_is_refused_by_sany \
+    apalache_types_the_values_and_refuses_a_fold_step_it_cannot_type
