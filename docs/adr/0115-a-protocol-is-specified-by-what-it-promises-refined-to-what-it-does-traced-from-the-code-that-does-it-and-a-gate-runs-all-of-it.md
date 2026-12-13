@@ -726,6 +726,11 @@ Before the bundling those predicates were invariants, evaluated in the state and
 - Every fold of the semantics gives its step the value of the folds before it, read once: Values.tla's `RepeatStrict`
   and `FoldSeqLeftStrict` hold the accumulator as a record of one field the step replaces by `EXCEPT`, whose `@` TLC
   binds to the value itself, so the step reads it as often as it likes; Apalache reads the same text as the fold it is.
+  The step is an operator a `LET` defines with its type, never a `LAMBDA` (amended 2026-12-14, at a consumer's report
+  that every symbolic run of a model over the semantics ended with status 120): Apalache's type checker types each
+  definition by itself, and in the step nothing but its annotation says whether what `EXCEPT` replaces a field of is a
+  record or a function, which it refuses to choose (`Annotation required`). The symbolic runs of
+  docs/formal/models.json had ended so on every run since the strict folds landed.
   A model's own folds (an algorithm's loop, a trace's rows) are written as these, and Effects.tla's `Then`, of which a
   block is a chain, reads the effect before it once the same way. DocumentTables.tla's folds stay Apalache's: they are
   in `StructureOf`, a constant TLC evaluates once before it explores, and the module instantiates no value module.
