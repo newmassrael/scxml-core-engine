@@ -1519,7 +1519,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayBeNamedAs
     const auto path = dir / "objects.scxml";
     {
         std::ofstream out(path);
-        out << R"(<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+        out << R"scxml(<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="s" datamodel="sce-static" name="objects">
   <datamodel>
     <data id="Math" sce:type="uint8" expr="9"/>
@@ -1536,7 +1536,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayBeNamedAs
     <transition event="order" cond="Number &lt; BigInt &amp;&amp; In('s')" target="ordered"/>
   </state>
   <state id="ordered"/>
-</scxml>)";
+</scxml>)scxml";
     }
     const Lowered lowered = lower(path);
     std::error_code ec;
