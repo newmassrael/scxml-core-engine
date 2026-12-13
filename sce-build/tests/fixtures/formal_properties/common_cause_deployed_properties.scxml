@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: a property of the
+     deployment reads the call of the host a member's macrostep made,
+     `<member>.called()`, as a property of the member alone reads it. The
+     macrostep that leads the machine from watching to held passed reinit,
+     whose entry calls `reinit_deserializer`; a macrostep in held that takes
+     nothing calls nothing, and one that takes a fault of the power leads
+     to stopped, so no part of the condition passes for nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="common_cause_deployed_properties">
+  <sce:deployment src="common_cause_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:step req="CAUSES-1"
+              cond="!(cause.In('held') &amp;&amp; previous(cause.In('watching'))) || cause.called('reinit_deserializer')"/>
+  </sce:guarantee>
+</scxml>

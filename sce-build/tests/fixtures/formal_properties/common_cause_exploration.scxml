@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: the events that may come to
+     the machine that keeps a common cause, and no count of them: its
+     properties assume the environment waits for it to settle, so the search
+     holds the whole space. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="common_cause_exploration">
+  <sce:machine src="common_cause.scxml"/>
+  <sce:outside>
+    <sce:event name="fault.deserializer"/>
+    <sce:event name="fault.power"/>
+    <sce:event name="recover"/>
+  </sce:outside>
+</scxml>

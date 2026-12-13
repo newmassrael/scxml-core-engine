@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: the machine that keeps a
+     common cause searched with at most three events from outside, as a
+     member of a deployment is: a fault of either kind, or a recovery. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="common_cause_counted_exploration">
+  <sce:machine src="common_cause.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="fault.deserializer"/>
+    <sce:event name="fault.power"/>
+    <sce:event name="recover"/>
+  </sce:outside>
+</scxml>

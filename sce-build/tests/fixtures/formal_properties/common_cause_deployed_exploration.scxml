@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: the product of the one
+     machine of common_cause_deploy.yaml, named as the deployment names it
+     and judged alone with the exploration that counts what comes to it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="common_cause_deployed_exploration">
+  <sce:deployment src="common_cause_deploy.yaml"/>
+  <sce:member machine="cause" exploration="common_cause_counted_exploration.scxml"/>
+</scxml>

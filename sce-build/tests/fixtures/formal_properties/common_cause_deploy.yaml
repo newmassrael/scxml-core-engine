@@ -1,0 +1,9 @@
+# docs/adr/0214, the amendment of 2026-12-14: one machine of common_cause.scxml,
+# bound to nothing. A property of the deployment reads the call of the host it
+# makes, as common_cause_deployed_properties.scxml does.
+version: "1.0"
+topology:
+  plant:
+    machines:
+      cause:
+        source: common_cause.scxml

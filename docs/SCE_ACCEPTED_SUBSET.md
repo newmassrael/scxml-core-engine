@@ -743,7 +743,8 @@ machine, at most the `max_instances` its deployment declares, and that every eve
 that comes to a pool keyed by a field carries the field, of one kind. Of the properties of a deployment the judge has a translation for
 each form of `<sce:guarantee>` (`<sce:always>`, `<sce:step>`, `<sce:recurs>`,
 `<sce:leads-to>`, `<sce:possible>`), whose conditions read each machine by its name
-in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); in an
+in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`,
+`first.called('operation')`); in an
 `<sce:step>`, `previous(e)` reads each machine `e` reads at the observation before
 that machine's own last. An `<sce:recurs>` and an `<sce:leads-to>` are judged with
 what each binding promises its wire and no more (docs/adr/0214, D6), which the
@@ -809,9 +810,10 @@ guarantee of another shape discharging counts, and an event a count reads that c
 from two members are refused by name (`formal/no-translation`). A guarantee of the
 deployment that reads several machines (docs/adr/0214, D13) holds where what their
 `<sce:always>` guarantees admit, at every count the wires allow, meets it; it reads
-`<machine>.In()`, `<machine>.sent()` of a destination and an event, and a boolean
-`<data>` each machine publishes or its deployment supplies, and an integer `<data>` and the data a send carries
-are refused by name (`formal/no-translation`). An `<sce:recurs>` or an
+`<machine>.In()`, `<machine>.sent()` of a destination and an event, `<machine>.called()`
+of an operation of the host (docs/adr/0214, the amendment of 2026-12-14), and a boolean
+`<data>` each machine publishes or its deployment supplies, and an integer `<data>`, the data a send carries and
+the arguments a call carries are refused by name (`formal/no-translation`). An `<sce:recurs>` or an
 `<sce:leads-to>` of the deployment that reads several machines holds where a guarantee
 of progress of one of them, with what their `<sce:always>` guarantees admit, implies it
 (docs/adr/0214, D18), and is not judged where none does (`formal/verdict`). An

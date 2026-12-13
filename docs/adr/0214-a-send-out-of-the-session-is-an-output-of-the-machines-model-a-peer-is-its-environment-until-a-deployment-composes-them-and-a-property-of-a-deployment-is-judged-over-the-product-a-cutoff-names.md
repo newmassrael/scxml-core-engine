@@ -1623,3 +1623,50 @@ said by TLC's account alone, which names actions and variables and no line of a 
 - Migration: a map's `value` that a promise compared with a TLA+ string is now a text: a promise that held such a
   value as a string holds it as its code points. No fixture of this repository held one. A `sent()` field that was
   an integer or a boolean is written as before, inside the parentheses a comparison is written in.
+
+## Amendment, 2026-12-14: a call of the host the macrostep made, read as what it sent is (D23, D24)
+
+- Requested by: a downstream consumer, 2026-12-14. A machine of its takes a fault, publishes the common cause it
+  names and, in the same macrostep, passes a state whose entry calls the host's operation that acts on it
+  (`<sce:action name="reinit_deserializer" effect="duty"/>`); the state leaves at once, so no observation is made in
+  it, and `In()` of it holds of none. It asked for `<sce:possible from="... === CommonCause.reinit_deserializer"
+  cond="called('reinit_deserializer')"/>` without a `<data>` that counts the calls, which would be state kept for
+  the proof alone.
+- **D23. `called('<operation>')` holds where a step of the macrostep the observation ends called that operation of
+  the host, and is read by the one mechanism `sent()` is read by.** A call of the host is an output the step tells
+  among its calls (ADR 0156, D17), as a send out of the session is (D1). Where a condition reads one, the properties
+  module gathers, in the history variable `calling`, the calls of each operation a condition reads that the steps of
+  a macrostep tell (`StepCalls`), and the observation at its end holds them (`called`), emptied where it is made,
+  exactly as `sending` gathers sends (D4): one description of a gathered output (`Gathered`: the variable, the
+  observation's field, the step's outputs) writes both. A send coming due tells no call, so where it is observed at
+  rest the calls the observation holds are those gathered. The arguments a call must carry are written after the
+  operation (`called('announce', {name: flavour})`), each by the name its `<sce:arg>` gives it and held to what is
+  written for it by the comparison D20 holds a field of a send's data by (`held_to`, shared by both). Every effect
+  counts: a duty and a notice are one call in the model, since what the host owes the machine is no value of it.
+  `called()` is read wherever `sent()` is, a guarantee of one machine, a map of a refinement and a property of a
+  deployment (`<member>.called(...)`, the member's module gathering each operation the product's guarantees read of
+  it, found in their text before the member's module is written, `calls_read_of`), and refused where `sent()` is:
+  of an operation the machine never calls, by name, since it would pass for nothing; in an invariant (ADR 0115,
+  D16); in an assumption, which reads the event that comes. A guarantee of several machines by composition (D13)
+  reads a member's calls by their operation alone, a field `called : SUBSET {...}` of the records its statement
+  ranges over, and one held to the arguments a call carries is refused by name, as a send held to its data is. A
+  machine whose conditions read no call keeps no `calling`, so every module written before is the text it was.
+- **D24. A count of calls has no translation.** `calledCount()` is refused by name. D12's counts exist for an
+  assumption that ties what comes to what the machine sent, discharged by a peer's guarantee over the wire between
+  them; a call of the host goes to no peer and no event answers it, so no assumption could read such a count and no
+  discharge could rest on it. Whether a macrostep made a call is what `called()` reads.
+- Why: an observation is made only where the machine is at rest, so what a state passed inside a macrostep does is
+  read by its outputs or not at all; reading it by a `<data>` written for the purpose puts the proof's state into the
+  product. The outputs of a step are the interface of an open system (Abadi and Lamport 1993), and a call of the host
+  is one as a send is, so it is read by the same history and the same comparison, never a second encoding. Gathering
+  only the operations a condition reads keeps the state space of every other judgement as it was.
+- Tests: `an_observation_holds_the_calls_its_macrostep_made`,
+  `called_of_an_operation_the_machine_no_longer_calls_is_refused_by_name`,
+  `called_reads_a_call_the_machine_makes_and_nothing_else` and `an_invariant_reads_a_state_alone`
+  (`formal/properties.rs`); `a_property_of_a_deployment_reads_a_call_a_member_made`
+  (`formal/properties/deployment.rs`); `a_map_reads_a_call_of_the_host_as_a_guarantee_does`
+  (`formal/properties/refinement.rs`); `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name`
+  (`formal/properties/composition.rs`); and the fixture's `common_cause_properties.scxml` and
+  `common_cause_deployed_properties.scxml`, which `scripts/gates/formal-models.sh` judges under TLC to hold.
+- Migration: none. A condition that wrote `called()` was refused before as a call with no translation, and the
+  refusal of another call now names `called()` among those with one.

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: wherever the machine
+     publishes the cause `reinit_deserializer`, an observation whose
+     macrostep called the host's operation `reinit_deserializer` can be
+     reached (AG (from => EF cond)): the observation that ends the macrostep
+     the fault started is one, since the call is made in reinit, a state
+     passed inside that macrostep, and `called()` reads what its steps
+     called. Asked from every state, the condition is not possible: once
+     stopped the machine calls nothing again, so `from` is no part that
+     could be left out. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="common_cause_properties">
+  <sce:machine src="common_cause.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:possible req="CAUSE-1"
+                  from="common_cause_action === CommonCause.reinit_deserializer"
+                  cond="called('reinit_deserializer')"/>
+  </sce:guarantee>
+</scxml>

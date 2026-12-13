@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-14: a machine that keeps a
+     common cause and acts on it in the macrostep that took the fault. A
+     fault of the deserializer names the cause `reinit_deserializer`, which
+     the machine publishes (`common_cause_action`), and leads to
+     cause_gate, which leaves at once: to reinit where the cause asks for a
+     reinitialisation, and to stopped where it does not. Entering reinit
+     calls the host's operation `reinit_deserializer`, a duty, and reinit
+     leaves at once for held, so the call, cause_gate and reinit all lie
+     inside the one macrostep a fault starts: no observation is made in
+     cause_gate or in reinit. `recover` in held clears the cause and the
+     machine watches again; a fault of the power names the cause
+     `shut_down` and the machine stops for good, where no call can come
+     again. Nothing counts the calls: the observation at the end of the
+     macrostep holds the call its steps made. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="common_cause" initial="watching">
+  <sce:import kind="enum" src="common_cause_action.scxml" as="CommonCause"/>
+  <datamodel>
+    <data id="common_cause_action" sce:type="enum:CommonCause" expr="CommonCause.idle"
+          sce:direction="out"/>
+  </datamodel>
+  <state id="watching">
+    <transition event="fault.deserializer" target="cause_gate">
+      <assign location="common_cause_action" expr="CommonCause.reinit_deserializer"/>
+    </transition>
+    <transition event="fault.power" target="cause_gate">
+      <assign location="common_cause_action" expr="CommonCause.shut_down"/>
+    </transition>
+  </state>
+  <state id="cause_gate">
+    <transition cond="common_cause_action === CommonCause.reinit_deserializer" target="reinit"/>
+    <transition target="stopped"/>
+  </state>
+  <state id="reinit">
+    <onentry>
+      <sce:action name="reinit_deserializer" effect="duty"/>
+    </onentry>
+    <transition target="held"/>
+  </state>
+  <state id="held">
+    <transition event="recover" target="watching">
+      <assign location="common_cause_action" expr="CommonCause.idle"/>
+    </transition>
+  </state>
+  <state id="stopped"/>
+</scxml>

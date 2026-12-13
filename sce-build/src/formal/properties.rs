@@ -51,6 +51,14 @@
 //! event the machine takes that the exploration gives none of is a bound a
 //! verdict that holds names (D3), never an answer assumed not to come.
 //!
+//! A call of the host (an `<sce:action>`) is the other output a step tells
+//! (docs/adr/0156, D17), and is read as a send is (docs/adr/0214, the
+//! amendment of 2026-12-14): where a condition reads one through
+//! `called('<operation>')`, the history variable `calling` gathers the calls
+//! of the operations conditions read that the steps of a macrostep tell, and
+//! the observation at its end holds them as `called`. A machine whose
+//! conditions read no call keeps no such variable, so its search is as it was.
+//!
 //! An assumption that ties what comes to what the machine sent (an answer
 //! comes only to a question, once each) reads counts of what crossed the
 //! interface (docs/adr/0214, D12): `cameCount('<event>')`, the events of
@@ -89,9 +97,9 @@ use crate::run_trace::Fired;
 
 use super::document_flat::{capacity_constants, NO_OVERFLOW};
 use super::document_model::{
-    self, event_tag, event_value, push_substitutions, table_substitutions, tla_string, Binding,
-    Carriage, Comparison, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, Width,
-    CUT_TO_TLC, DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
+    self, call_tag, event_tag, event_value, push_substitutions, table_substitutions, tla_string,
+    Binding, Carriage, Comparison, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed,
+    Width, CUT_TO_TLC, DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
 use super::static_terms::{self, At, Computation, Printer, Relation};
 use super::text_forms;
@@ -952,6 +960,20 @@ pub(super) const SENT_COUNT: &str = "sentCount";
 /// (docs/adr/0214, D12).
 pub(super) const CAME_COUNT: &str = "cameCount";
 
+/// What a count of the calls of the host would be called by, which no
+/// condition reads (docs/adr/0214, the amendment of 2026-12-14).
+const CALLED_COUNT: &str = "calledCount";
+
+/// Why the calls of the host are not counted: a count of what crossed the
+/// interface ties what comes to what was sent, for an assumption of an answer
+/// and the guarantee of a peer that discharges it (docs/adr/0214, D12), and of
+/// a call of the host nothing comes and no peer is told.
+const CALLS_UNCOUNTED: &str = "calledCount(), which has no translation: a count of what crossed \
+     the machine's interface ties what comes to what it sent, for an assumption that an answer \
+     comes only to a question and the guarantee of the peer that discharges it (docs/adr/0214, \
+     D12), and a call of the host is an output no event answers and no peer is told \
+     (docs/adr/0156, D17); called() reads whether the macrostep observed made one";
+
 /// Why a count is refused where it is not compared with a count.
 const COUNT_COMPARED: &str = "a count compared with what is no count, which has no translation: \
      a condition compares a sentCount() or a cameCount() with another count, each the whole of \
@@ -1558,6 +1580,11 @@ struct AsMember<'a> {
     /// them, and which of them the machine is, its children after it
     /// ([`document_model::Options::product`]).
     product: Option<text_forms::Among<'a>>,
+    /// The operations of the host whose calls the conditions of the product
+    /// read of the machine (docs/adr/0214, the amendment of 2026-12-14): the
+    /// module is written before those conditions are read, so it gathers
+    /// them beside the calls its own conditions read.
+    called: &'a [String],
 }
 
 /// The model of the machine `documents` names written with no event from
@@ -1822,12 +1849,26 @@ fn write_as(
     // docs/adr/0214, D12: the counts of what crossed the interface the
     // conditions read, numbered as they are first read.
     let counted = RefCell::new(Counted::default());
+    // docs/adr/0214, the amendment of 2026-12-14: the calls of the host the
+    // conditions read, and those a product's conditions read of the machine,
+    // which the module gathers over each macrostep.
+    let called: RefCell<BTreeSet<String>> = RefCell::new(
+        member
+            .called
+            .iter()
+            .filter(|operation| machine.tables.calls.contains(*operation))
+            .cloned()
+            .collect(),
+    );
     let world = World {
         facts: &facts,
         readable: &readable,
         observers: &observers,
         sends: &machine.tables.sends,
         payloads: &machine.tables.payloads,
+        calls: &machine.tables.calls,
+        call_arguments: &machine.tables.call_arguments,
+        called: Some(&called),
         carriage: machine.tables.carriage,
         named: documents.deployed_as.as_deref(),
         counted: Some(&counted),
@@ -2140,6 +2181,7 @@ fn write_as(
     };
     let properties_label = documents.properties.path.display().to_string();
     contract.counted = counted.borrow().clone();
+    let calls_gathered = called.borrow().clone();
     let counts = if contract.counted.is_empty() {
         String::new()
     } else {
@@ -2164,6 +2206,7 @@ fn write_as(
         met,
         cuts,
         sends: !machine.tables.sends.is_empty(),
+        calls: &calls_gathered,
         delays: machine.tables.delays,
         clock,
         children: &children,
@@ -2302,6 +2345,35 @@ fn observer_machine(number: usize, prefix: &str) -> String {
     text
 }
 
+/// An output of the machine's steps that an observation holds of the
+/// macrostep it ends (docs/adr/0214, D4, and the amendment of 2026-12-14): the
+/// history variable that gathers it over the macrostep, the field of the
+/// observation that holds it, and the operator of what one step tells of it.
+/// A send out of the session and a call of the host are gathered by the one
+/// mechanism: a set the steps of a macrostep add to, which the observation at
+/// its end takes, the next macrostep starting it again from empty.
+#[derive(Debug, Clone, Copy)]
+struct Gathered {
+    variable: &'static str,
+    field: &'static str,
+    step: &'static str,
+}
+
+/// The sends out of the session, which `sent()` reads (docs/adr/0214, D4).
+const GATHERED_SENDS: Gathered = Gathered {
+    variable: "sending",
+    field: "sent",
+    step: "StepSends",
+};
+
+/// The calls of the host a condition reads, which `called()` reads
+/// (docs/adr/0214, the amendment of 2026-12-14).
+const GATHERED_CALLS: Gathered = Gathered {
+    variable: "calling",
+    field: "called",
+    step: "StepCalls",
+};
+
 /// What [`module_text`] writes.
 struct ModuleParts<'a> {
     module: &'a str,
@@ -2334,6 +2406,10 @@ struct ModuleParts<'a> {
     /// Whether the machine makes a send out of its session, so that an
     /// observation holds those its macrostep told (docs/adr/0214, D4).
     sends: bool,
+    /// The operations of the host whose calls a condition reads, so that an
+    /// observation holds those its macrostep told (docs/adr/0214, the
+    /// amendment of 2026-12-14); empty where none reads one.
+    calls: &'a BTreeSet<String>,
     /// Whether the machine makes a send with a delay, so that a send can be
     /// pending and is owed its coming due ([`time_goes_on`]).
     delays: bool,
@@ -2870,11 +2946,20 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     // history variable `sending` gathers the sends the steps of a macrostep
     // tell, which the observation at its end holds. A set: a condition asks
     // whether a send was told, and a macrostep that does not end and keeps
-    // sending still has a finite search.
+    // sending still has a finite search. The amendment of 2026-12-14: where a
+    // condition reads a call of the host, `calling` gathers the calls the
+    // conditions read in the same way.
+    let gathered: Vec<Gathered> = [
+        parts.sends.then_some(GATHERED_SENDS),
+        (!parts.calls.is_empty()).then_some(GATHERED_CALLS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let unchanged: Vec<&str> = ["taking", "obs", "before", "observers"]
         .into_iter()
         .chain(prophecies.iter().map(String::as_str))
-        .chain(parts.sends.then_some("sending"))
+        .chain(gathered.iter().map(|output| output.variable))
         .collect();
     let unchanged = unchanged.join(", ");
     // docs/adr/0214, D4: where the machine sends out of its session, a
@@ -2889,17 +2974,33 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             "taking".to_string(),
         ),
     };
-    let (no_sent, sent_at_rest, sent_reset, sent_kept, sending_at_start) = if parts.sends {
-        (
-            ", sent |-> {}",
-            ", sent |-> sending \\cup StepSends",
-            "\n         /\\ sending' = {}",
-            "/\\ UNCHANGED <<obs, before, observers>>\n         \
-             /\\ sending' = sending \\cup StepSends",
-            "\n    /\\ sending = {}",
-        )
+    // Each output an observation holds of its macrostep: none before the
+    // first, what the history variable gathered and the step that ends the
+    // macrostep told where it ends one, which empties the variable again, and
+    // where it does not, the variable gathers what the step told.
+    let mut gathered_none = String::new();
+    let mut gathered_at_rest = String::new();
+    let mut gathered_reset = String::new();
+    let mut gathered_kept = String::new();
+    let mut gathered_at_start = String::new();
+    for &Gathered {
+        variable,
+        field,
+        step,
+    } in &gathered
+    {
+        gathered_none.push_str(&format!(", {field} |-> {{}}"));
+        gathered_at_rest.push_str(&format!(", {field} |-> {variable} \\cup {step}"));
+        gathered_reset.push_str(&format!("\n         /\\ {variable}' = {{}}"));
+        gathered_kept.push_str(&format!(
+            "\n         /\\ {variable}' = {variable} \\cup {step}"
+        ));
+        gathered_at_start.push_str(&format!("\n    /\\ {variable} = {{}}"));
+    }
+    let observation_kept = if gathered.is_empty() {
+        "UNCHANGED <<obs, before, observers>>".to_string()
     } else {
-        ("", "", "", "UNCHANGED <<obs, before, observers>>", "")
+        format!("/\\ UNCHANGED <<obs, before, observers>>{gathered_kept}")
     };
     // docs/adr/0156, D16: where paths are chosen, the history variable `met`
     // keeps what the steps since the machine was last quiet met. An arrival
@@ -2982,7 +3083,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
          pvars == <<vars, {copies}{history}>>\n\n\
-         NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0{no_sent}]\n\n\
+         NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0{gathered_none}]\n\n\
          ObserversAtStart == <<{}>>\n\n\
          ObserversTaking(os, e) == <<{}>>\n\n",
         starts.join(", "),
@@ -3034,11 +3135,47 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         String::new()
     };
+    // docs/adr/0214, the amendment of 2026-12-14: the calls of the host a
+    // condition reads, each the variant of its operation with what it carries.
+    let step_calls = if parts.calls.is_empty() {
+        String::new()
+    } else {
+        let tags: Vec<String> = parts
+            .calls
+            .iter()
+            .map(|operation| tla_string(&call_tag(operation)))
+            .collect();
+        format!(
+            "\\* The calls of the host the step of the interpreter tells among its calls\n\
+             \\* that a condition reads, each the variant of its operation with what it\n\
+             \\* carries (docs/adr/0214, the amendment of 2026-12-14).\n\
+             StepCalls ==\n    \
+             {{told'.called[i] :\n        \
+             i \\in {{j \\in DOMAIN told'.called : VariantTag(told'.called[j]) \\in {{{}}}}}}}\n\n",
+            tags.join(", ")
+        )
+    };
     // docs/adr/0214, D4: a delayed send out of the session that comes due
     // while the machine is at rest is observed then, as the step it is; one
     // that comes due inside a macrostep is said by the observation at its
     // end, as a send the macrostep made is.
     let due_observation = if parts.sends {
+        // The amendment of 2026-12-14: a step that brings a send due calls no
+        // operation of the host, so where the machine is at rest each output
+        // the observation holds is what the step told, none of them a call.
+        let excepted: String = gathered
+            .iter()
+            .map(|output| {
+                format!(
+                    ", !.{} = {} \\cup {}",
+                    output.field, output.variable, output.step
+                )
+            })
+            .collect();
+        let emptied: String = gathered
+            .iter()
+            .map(|output| format!("/\\ {}' = {{}}\n         ", output.variable))
+            .collect();
         format!(
             "\\* A delayed send comes due. One out of the session that comes due while the\n\
              \\* machine is at rest is an observation of its own: the states and the data\n\
@@ -3050,11 +3187,10 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              ObserveDue ==\n    \
              IF DueObserved\n    \
              THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
-             /\\ obs' = [obs EXCEPT !.event = {DOCUMENT_PREFIX}NoEvent, !.sent = sending \\cup StepSends]\n         \
-             /\\ sending' = {{}}\n         \
+             /\\ obs' = [obs EXCEPT !.event = {DOCUMENT_PREFIX}NoEvent{excepted}]\n         \
+             {emptied}\
              /\\ UNCHANGED observers\n    \
-             ELSE /\\ UNCHANGED <<obs, before, observers>>\n         \
-             /\\ sending' = sending \\cup StepSends\n\n"
+             ELSE /\\ UNCHANGED <<obs, before, observers>>{gathered_kept}\n\n"
         )
     } else {
         String::new()
@@ -3075,14 +3211,14 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
          Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN externalQueue.s1 ELSE taking\n\n\
-         {step_sends}\
+         {step_sends}{step_calls}\
          Observe ==\n    \
          IF AtRestAfter\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
-         data |-> datamodel'{sent_at_rest}]\n         \
-         /\\ observers' = ObserversTaking(observers, taking'){sent_reset}\n    \
-         ELSE {sent_kept}\n\n\
+         data |-> datamodel'{gathered_at_rest}]\n         \
+         /\\ observers' = ObserversTaking(observers, taking'){gathered_reset}\n    \
+         ELSE {observation_kept}\n\n\
          {due_observation}",
     ));
     text.push_str(&meeting);
@@ -3101,7 +3237,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}{children_init}{counts_at_start}\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{gathered_at_start}{none_due}{children_init}{counts_at_start}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
@@ -3716,13 +3852,27 @@ fn readable_data(statechart: &SCXMLModel) -> BTreeSet<String> {
 
 /// What a condition may read: the machine's states, the data its user sees
 /// ([`readable_data`]), the sends out of its session it makes with the data
-/// their events carry (docs/adr/0214, D4), and the observers.
+/// their events carry (docs/adr/0214, D4), the calls of its host it makes
+/// with their arguments (the amendment of 2026-12-14), and the observers.
 struct World<'a> {
     facts: &'a Facts,
     readable: &'a BTreeSet<String>,
     observers: &'a [(String, Facts)],
     sends: &'a BTreeSet<Sent>,
     payloads: &'a BTreeMap<String, Vec<(String, Held)>>,
+    /// The name of every operation of the host the machine calls.
+    calls: &'a BTreeSet<String>,
+    /// The arguments of each call of the host the machine makes with
+    /// arguments, by the operation's name: each with its kind where the
+    /// model holds the kind of every one, and none where it does not.
+    call_arguments: &'a BTreeMap<String, Option<Vec<(String, Held)>>>,
+    /// The operations whose calls the conditions read so far, which the
+    /// module written after them gathers over each macrostep (`calling`).
+    /// None where the module the conditions read is written before them (a
+    /// member's of a product, which gathers what the product's conditions
+    /// read of it) or where they range over every observation (a statement of
+    /// several machines by composition).
+    called: Option<&'a RefCell<BTreeSet<String>>>,
     /// How the machine's events carry their data (docs/adr/0214, the
     /// amendment of 2026-12-09, S13).
     carriage: Carriage,
@@ -3823,34 +3973,128 @@ impl Observed<'_> {
             format!("<<{bound}.to, {bound}.via>> \\in {{{}}}", made.join(", ")),
             format!("VariantTag({bound}.event) = {tag}"),
         ];
-        for (field, value) in fields {
-            let Some(held) = world
-                .payloads
-                .get(event)
-                .and_then(|declared| declared.iter().find(|(name, _)| name == field))
-                .map(|(_, held)| held)
-            else {
-                return Err(format!(
-                    "`{field}` is no field of the data the event `{event}` carries"
-                ));
-            };
-            let carried = reads(Tla::atom(format!("{data}.{field}")), Ty::of_held(held));
-            let equal = document_model::translate_against(value, &carried.ty, values)
-                .and_then(|given| {
-                    document_model::compare_terms(Comparison::Equal, carried, given, values)
-                })
-                .map_err(|why| format!("the field `{field}` of the event `{event}`: {why}"))?;
-            holds.push(equal.term.written().operand());
+        let declared = world
+            .payloads
+            .get(event)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let carried = Carried {
+            noun: "field",
+            whole: &format!("the data the event `{event}` carries"),
+            owner: &format!("the event `{event}`"),
+        };
+        holds.extend(held_to(&data, declared, fields, &carried, values)?);
+        Ok(self.told(GATHERED_SENDS.field, bound, &holds))
+    }
+
+    /// Whether a step of the macrostep the observation ends called the
+    /// host's operation `operation`, the call carrying each of `arguments`
+    /// (docs/adr/0214, the amendment of 2026-12-14): a call of the host is an
+    /// output with no answer that the step tells among its calls
+    /// (docs/adr/0156, D17), whatever the effect the action states, since
+    /// what the host owes the machine is no value of the model. An argument
+    /// is one the call carries, by the name its `<sce:arg>` gives it, of the
+    /// kind the model holds it at, compared with the expression written for it
+    /// as a field of a send's data is ([`Observed::sent`]). `bound` is the
+    /// name the call is bound by, one of its own for each output a condition
+    /// reads. The operation is put among those the module gathers, where it
+    /// gathers what the conditions read.
+    fn called<S: Scope<Var = Tla>>(
+        &self,
+        (operation, arguments): CalledArguments<'_>,
+        bound: &str,
+        values: &mut S,
+    ) -> Result<Typed<Tla>, String> {
+        let world = self.world;
+        if !world.calls.contains(operation) {
+            return Err(format!(
+                "{} makes no call of the host's operation `{operation}`, so called() of it \
+                 reads nothing",
+                self.whose
+            ));
         }
-        Ok(reads(
+        let tag = tla_string(&call_tag(operation));
+        let mut holds = vec![format!("VariantTag({bound}) = {tag}")];
+        if !arguments.is_empty() {
+            let declared = match world.call_arguments.get(operation) {
+                Some(Some(declared)) => declared.as_slice(),
+                Some(None) => {
+                    return Err(format!(
+                        "the call of `{operation}` carries an argument of no kind the model \
+                         holds, so called() holds none of its arguments to a value"
+                    ))
+                }
+                None => &[],
+            };
+            let carried = Carried {
+                noun: "argument",
+                whole: &format!("the call of `{operation}`"),
+                owner: &format!("the call of `{operation}`"),
+            };
+            let record = format!("VariantGetUnsafe({tag}, {bound})");
+            holds.extend(held_to(&record, declared, arguments, &carried, values)?);
+        }
+        if let Some(gathering) = world.called {
+            gathering.borrow_mut().insert(operation.to_string());
+        }
+        Ok(self.told(GATHERED_CALLS.field, bound, &holds))
+    }
+
+    /// Whether one of the outputs the observation holds in `field`, bound
+    /// to `bound`, meets each of `holds`.
+    fn told(&self, field: &str, bound: &str, holds: &[String]) -> Typed<Tla> {
+        reads(
             Tla::atom(format!(
-                "(\\E {bound} \\in {}.sent : {})",
+                "(\\E {bound} \\in {}.{field} : {})",
                 self.record,
                 holds.join(" /\\ ")
             )),
             Ty::Bool,
-        ))
+        )
     }
+}
+
+/// What the values an output carries by name are, in the words a refusal
+/// names them in: the fields of a send's data, or the arguments of a call of
+/// the host (docs/adr/0214, the amendment of 2026-12-14).
+struct Carried<'w> {
+    /// What one of them is (`field`, `argument`).
+    noun: &'w str,
+    /// What holds them all: the data an event carries, the call of an
+    /// operation.
+    whole: &'w str,
+    /// What one is named of where it is held to a value it cannot equal.
+    owner: &'w str,
+}
+
+/// Each of `named`, a value of `record` by its name, held equal to the
+/// expression written for it: a value `declared` gives the kind of, read at
+/// that kind (`Ty::of_held`) and compared as a condition compares a value of
+/// that kind (`document_model::compare_terms`), the expression read as the
+/// other side of a comparison is (`document_model::translate_against`), which
+/// `values` reads (docs/adr/0214, the amendment of 2026-12-11, D20).
+fn held_to<S: Scope<Var = Tla>>(
+    record: &str,
+    declared: &[(String, Held)],
+    named: &[(String, Expr)],
+    carried: &Carried<'_>,
+    values: &mut S,
+) -> Result<Vec<String>, String> {
+    let mut holds = Vec::with_capacity(named.len());
+    for (name, value) in named {
+        let Some((_, held)) = declared.iter().find(|(known, _)| known == name) else {
+            return Err(format!(
+                "`{name}` is no {} of {}",
+                carried.noun, carried.whole
+            ));
+        };
+        let read = reads(Tla::atom(format!("{record}.{name}")), Ty::of_held(held));
+        let equal = document_model::translate_against(value, &read.ty, values)
+            .and_then(|given| document_model::compare_terms(Comparison::Equal, read, given, values))
+            .map_err(|why| format!("the {} `{name}` of {}: {why}", carried.noun, carried.owner))?;
+        holds.push(equal.term.written().operand());
+    }
+    Ok(holds)
 }
 
 /// What a `sent()` is written with: where the send goes, its event, and the
@@ -3883,6 +4127,34 @@ fn sent_arguments(args: &[Expr]) -> Result<SentArguments<'_>, String> {
             kind: ExprKind::Object(fields),
             ..
         }] => Ok((destination.as_str(), event.as_str(), fields.as_slice())),
+        _ => Err(TAKES.to_string()),
+    }
+}
+
+/// What a `called()` is written with: the operation of the host, and the
+/// arguments its call must carry, each with the expression written for it.
+type CalledArguments<'a> = (&'a str, &'a [(String, Expr)]);
+
+/// The arguments of `called('<operation>')`, with the arguments the call must
+/// carry after it where the condition names any (docs/adr/0214, the amendment
+/// of 2026-12-14).
+fn called_arguments(args: &[Expr]) -> Result<CalledArguments<'_>, String> {
+    const TAKES: &str = "called() takes the name of an operation of the host, written as a \
+                         string, and after it the arguments its call must carry, written as an \
+                         object";
+    let no_arguments: &[(String, Expr)] = &[];
+    match args {
+        [Expr {
+            kind: ExprKind::Str(operation),
+            ..
+        }] => Ok((operation.as_str(), no_arguments)),
+        [Expr {
+            kind: ExprKind::Str(operation),
+            ..
+        }, Expr {
+            kind: ExprKind::Object(arguments),
+            ..
+        }] => Ok((operation.as_str(), arguments.as_slice())),
         _ => Err(TAKES.to_string()),
     }
 }
@@ -4146,7 +4418,7 @@ impl Writer {
             integers: false,
             prophecies: None,
             undeclared: Vec::new(),
-            sends_read: 0,
+            outputs_read: 0,
         };
         let translated = document_model::translate(expr, &mut scope);
         self.integers |= scope.integers;
@@ -4173,7 +4445,7 @@ impl Writer {
             integers: false,
             prophecies: None,
             undeclared: Vec::new(),
-            sends_read: 0,
+            outputs_read: 0,
         };
         let translated = document_model::translate(&expr, &mut scope);
         self.integers |= scope.integers;
@@ -4244,9 +4516,10 @@ struct PropertyScope<'a> {
     prophecies: Option<&'a [String]>,
     /// Each prophecy read that is not among `prophecies`.
     undeclared: Vec<String>,
-    /// How many `sent()` the condition has read: each binds a name of its
-    /// own, since one may stand in a field of another.
-    sends_read: usize,
+    /// How many outputs the condition has read, by `sent()` and
+    /// `called()`: each binds a name of its own, since one may stand in a
+    /// field of another.
+    outputs_read: usize,
 }
 
 /// Why `previous()` is refused in a condition of another form than
@@ -4369,9 +4642,26 @@ impl<'a> PropertyScope<'a> {
             return Err(OF_THE_MACHINE.to_string());
         }
         let observed = self.observed();
-        self.sends_read += 1;
-        let bound = format!("sentOut{}", self.sends_read);
+        self.outputs_read += 1;
+        let bound = format!("sentOut{}", self.outputs_read);
         observed.sent(arguments, &bound, self)
+    }
+
+    /// `called('<operation>')`, with the arguments its call must carry after
+    /// it where the condition names any (docs/adr/0214, the amendment of
+    /// 2026-12-14): whether a step of the macrostep the observation ends
+    /// called that operation of the host ([`Observed::called`]).
+    fn called(&mut self, args: &[Expr]) -> Result<Typed<Tla>, String> {
+        self.of_a_state_alone("called()")?;
+        let arguments = called_arguments(args)?;
+        let (operation, _) = arguments;
+        if self.of_the_machine(format!("called('{operation}')")) {
+            return Err(OF_THE_MACHINE.to_string());
+        }
+        let observed = self.observed();
+        self.outputs_read += 1;
+        let bound = format!("calledOut{}", self.outputs_read);
+        observed.called(arguments, &bound, self)
     }
 }
 
@@ -4702,12 +4992,12 @@ impl Scope for PropertyScope<'_> {
             // gives it.
             ExprKind::Member { object, property }
                 if self.is_the_machine(object)
-                    && (property.text == "In" || property.text == "sent") =>
+                    && matches!(property.text.as_str(), "In" | "sent" | "called") =>
             {
-                if property.text == "In" {
-                    self.in_state(args)
-                } else {
-                    self.sent(args)
+                match property.text.as_str() {
+                    "In" => self.in_state(args),
+                    "sent" => self.sent(args),
+                    _ => self.called(args),
                 }
             }
             ExprKind::Ident(name) if name == "previous" => {
@@ -4792,13 +5082,15 @@ impl Scope for PropertyScope<'_> {
                 Ok(reads(Tla::atom(format!("prophecy_{id}")), Ty::Bool))
             }
             ExprKind::Ident(name) if name == "sent" => self.sent(args),
+            ExprKind::Ident(name) if name == "called" => self.called(args),
             ExprKind::Ident(name) if name == SENT_COUNT || name == CAME_COUNT => {
                 self.count(name, args)
             }
+            ExprKind::Ident(name) if name == CALLED_COUNT => Err(CALLS_UNCOUNTED.to_string()),
             ExprKind::Ident(name) if name == "len" => length(args, self),
             _ => Err(
-                "a call other than In(), previous(), sent(), sentCount(), cameCount(), prophecy() \
-                 and len(), which has no translation"
+                "a call other than In(), previous(), sent(), called(), sentCount(), cameCount(), \
+                 prophecy() and len(), which has no translation"
                     .to_string(),
             ),
         }
@@ -7509,10 +7801,10 @@ mod tests {
 
     /// docs/adr/0115, D16: a guarantee reads no <data> the machine does not
     /// publish, and an invariant reads nothing but the machine's states and
-    /// its <data>: the event, the sends and the observation before are each
-    /// refused by name. Turns red if a guarantee reads an unpublished
-    /// <data>, or an invariant reads `_event`, `sent()`, `previous()` or a
-    /// count (`PropertyScope::count`).
+    /// its <data>: the event, the sends, the calls and the observation before
+    /// are each refused by name. Turns red if a guarantee reads an
+    /// unpublished <data>, or an invariant reads `_event`, `sent()`,
+    /// `called()`, `previous()` or a count (`PropertyScope::count`).
     #[test]
     fn an_invariant_reads_a_state_alone() {
         let body = r#"<sce:guarantee>
@@ -7521,7 +7813,8 @@ mod tests {
             <sce:invariant id="by_event" cond="_event.name !== 'take' || takes &gt;= 1"/>
             <sce:invariant id="by_sends" cond="!sent('#peer', 'x')"/>
             <sce:invariant id="by_previous" cond="takes &gt;= previous(takes)"/>
-            <sce:invariant id="by_count" cond="sentCount('#peer', 'x') === 0"/>"#;
+            <sce:invariant id="by_count" cond="sentCount('#peer', 'x') === 0"/>
+            <sce:invariant id="by_calls" cond="!called('x')"/>"#;
         let (code, found) = refusals_of(write(&published_values_with(body)));
         assert_eq!(code, "no-translation", "{found:?}");
         let found = found.join("\n");
@@ -7533,6 +7826,7 @@ mod tests {
             format!("`by_sends` (<sce:invariant>): sent() {alone}"),
             format!("`by_previous` (<sce:invariant>): previous() {alone}"),
             format!("`by_count` (<sce:invariant>): sentCount() {alone}"),
+            format!("`by_calls` (<sce:invariant>): called() {alone}"),
         ] {
             assert!(
                 found.contains(&expected),
@@ -7881,6 +8175,195 @@ mod tests {
             refusals[0].contains(
                 "an assumption about the machine itself: it reads sent('#ledger', \
                  'ledger.reserve')"
+            ),
+            "{refusals:?}"
+        );
+    }
+
+    /// The machine that keeps a common cause, read with the exploration that
+    /// waits for it to settle, judged by the properties whose guarantees and
+    /// assumptions are `body`.
+    fn common_cause_with(body: &str) -> Documents {
+        let mut documents = read(
+            &fixture("common_cause_properties.scxml"),
+            &fixture("common_cause_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="common_cause_properties">
+            <sce:machine src="common_cause.scxml"/>
+            {body}
+            </scxml>"#
+        );
+        let ForgeDocument::Properties(properties) = forge(&text, "common_cause_properties") else {
+            panic!("a properties document");
+        };
+        documents.properties.model = properties;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-14: a machine whose condition
+    /// reads a call of the host gathers, in the history variable `calling`,
+    /// the calls of that operation the steps of a macrostep tell, the
+    /// observation at its end holds them (`called`), and `called()` reads
+    /// one by its operation. The call is made on entering reinit, a state
+    /// passed inside the macrostep a fault starts, and read where it ends.
+    /// Turns red if `called()` is refused or read of the last step alone, a
+    /// macrostep's calls are carried into the next or left out of the
+    /// observation at its end, an arrival moves what was gathered, or a
+    /// machine that reads no call keeps the variable.
+    #[test]
+    fn an_observation_holds_the_calls_its_macrostep_made() {
+        let cause = written_of(
+            "common_cause_properties.scxml",
+            "common_cause_exploration.scxml",
+        );
+        assert_eq!(
+            cause.machine.tables.calls,
+            BTreeSet::from(["reinit_deserializer".to_string()])
+        );
+        assert!(cause.machine.tables.sends.is_empty());
+        let text = &cause.text;
+        for expected in [
+            "VARIABLES taking, obs, before, observers, calling\n",
+            "NoObservation == [made |-> FALSE, event |-> DocNoEvent, conf |-> {}, data |-> \
+             DocData0, called |-> {}]\n",
+            "StepCalls ==\n    {told'.called[i] :\n        i \\in {j \\in DOMAIN told'.called : \
+             VariantTag(told'.called[j]) \\in {\"Call_reinit__deserializer\"}}}\n",
+            "                    data |-> datamodel', called |-> calling \\cup StepCalls]\n         \
+             /\\ observers' = ObserversTaking(observers, taking')\n         /\\ calling' = \
+             {}\n    ELSE /\\ UNCHANGED <<obs, before, observers>>\n         /\\ calling' = \
+             calling \\cup StepCalls\n",
+            "    /\\ calling = {}",
+            "UNCHANGED <<taking, obs, before, observers, calling>>",
+            "(\\E calledOut1 \\in obs.called : VariantTag(calledOut1) = \
+             \"Call_reinit__deserializer\")",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The machine sends nothing out of its session, so nothing comes due
+        // that an observation says.
+        for absent in ["sending", "StepSends", "ObserveDue"] {
+            assert!(!text.contains(absent), "{absent} in\n{text}");
+        }
+        // The control: the same machine judged by a property that reads no
+        // call keeps no such variable, and its observation is as it was.
+        let unread = write(&common_cause_with(
+            r#"<sce:assume><sce:arrival when="settled"/></sce:assume>
+            <sce:guarantee><sce:possible req="CAUSE-2" cond="In('held')"/></sce:guarantee>"#,
+        ))
+        .expect("a module");
+        assert!(
+            unread
+                .text
+                .contains("VARIABLES taking, obs, before, observers\n"),
+            "{}",
+            unread.text
+        );
+        for absent in ["calling", "StepCalls", "called |->"] {
+            assert!(
+                !unread.text.contains(absent),
+                "{absent} in\n{}",
+                unread.text
+            );
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-14: `called()` of an
+    /// operation the machine calls no more is refused by name, never read as
+    /// a call no step made (which would let a possibility over it fail, or a
+    /// guarantee pass, for nothing). Turns red if `Observed::called` reads an
+    /// operation the model's calls do not hold.
+    #[test]
+    fn called_of_an_operation_the_machine_no_longer_calls_is_refused_by_name() {
+        let mut documents = read(
+            &fixture("common_cause_properties.scxml"),
+            &fixture("common_cause_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        documents
+            .machine
+            .model
+            .states
+            .get_mut("reinit")
+            .expect("the state reinit")
+            .on_entry_blocks
+            .clear();
+        let (kind, refusals) = refusals_of(write(&documents));
+        assert_eq!(kind, "no-translation");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            refusals[0].starts_with("`CAUSE-1` (<sce:possible>)"),
+            "{refusals:?}"
+        );
+        assert!(
+            refusals[0].ends_with(
+                "the machine makes no call of the host's operation `reinit_deserializer`, so \
+                 called() of it reads nothing"
+            ),
+            "{refusals:?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-14: `called()` reads a call
+    /// the machine makes, by its operation and the arguments it carries, in a
+    /// guarantee; each other use is refused by what is wrong with it, and a
+    /// count of calls has no translation. Turns red if an operation the
+    /// machine never calls is read as one never called, an argument the call
+    /// does not carry is read, `called()` without an operation is taken,
+    /// `calledCount()` is read, or an assumption reads what the machine
+    /// called.
+    #[test]
+    fn called_reads_a_call_the_machine_makes_and_nothing_else() {
+        let settled = r#"<sce:assume><sce:arrival when="settled"/></sce:assume>"#;
+        let always = |conds: &[&str]| {
+            let properties: Vec<String> = conds
+                .iter()
+                .enumerate()
+                .map(|(at, cond)| format!(r#"<sce:always req="C-{}" cond="{cond}"/>"#, at + 1))
+                .collect();
+            format!(
+                "{settled}<sce:guarantee>{}</sce:guarantee>",
+                properties.join("")
+            )
+        };
+        let (kind, refusals) = refusals_of(write(&common_cause_with(&always(&[
+            "!called('nobody')",
+            "!called('reinit_deserializer', {mode: 1})",
+            "!called()",
+            "calledCount('reinit_deserializer') === 0",
+        ]))));
+        assert_eq!(kind, "no-translation");
+        assert_eq!(
+            refusals,
+            [
+                "`C-1` (<sce:always>): the machine makes no call of the host's operation \
+                 `nobody`, so called() of it reads nothing"
+                    .to_string(),
+                "`C-2` (<sce:always>): `mode` is no argument of the call of \
+                 `reinit_deserializer`"
+                    .to_string(),
+                "`C-3` (<sce:always>): called() takes the name of an operation of the host, \
+                 written as a string, and after it the arguments its call must carry, written \
+                 as an object"
+                    .to_string(),
+                format!("`C-4` (<sce:always>): {CALLS_UNCOUNTED}"),
+            ]
+        );
+        let assumed = r#"<sce:assume><sce:arrival when="settled"/>
+            <sce:always req="ENV-1" cond="called('reinit_deserializer')"/></sce:assume>
+            <sce:guarantee><sce:possible req="CAUSE-2" cond="In('held')"/></sce:guarantee>"#;
+        let (kind, refusals) = refusals_of(write(&common_cause_with(assumed)));
+        assert_eq!(kind, "property-refused");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            refusals[0].contains(
+                "an assumption about the machine itself: it reads called('reinit_deserializer')"
             ),
             "{refusals:?}"
         );

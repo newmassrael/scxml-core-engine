@@ -386,7 +386,7 @@ fn scope<'a>(
         integers: false,
         prophecies,
         undeclared: Vec::new(),
-        sends_read: 0,
+        outputs_read: 0,
     }
 }
 
@@ -1327,6 +1327,30 @@ mod tests {
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-14: a map reads a call of the
+    /// host as a guarantee does, so `called()` of an operation the keeper
+    /// never calls is refused by name in the map that reads it, never taken
+    /// for a call no step made. Turns red if a map's scope refuses
+    /// `called()` as a call with no translation, or reads an operation the
+    /// machine does not call.
+    #[test]
+    fn a_map_reads_a_call_of_the_host_as_a_guarantee_does() {
+        let mut documents = keeping();
+        documents
+            .properties
+            .model
+            .refinement
+            .as_mut()
+            .expect("a refinement")
+            .maps[2]
+            .cases[0]
+            .when = "called('nobody')".to_string();
+        let found = refusals_of(&documents).join("\n");
+        let expected = "the map of `toHolder`: the machine makes no call of the host's operation \
+                        `nobody`, so called() of it reads nothing";
+        assert!(found.contains(expected), "missing {expected:?} in\n{found}");
     }
 
     /// docs/adr/0156, D6 and D17; docs/adr/0214, the amendment of

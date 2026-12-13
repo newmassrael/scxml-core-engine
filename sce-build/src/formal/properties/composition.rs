@@ -136,7 +136,7 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::model::{Property, PropertyDischarge, PropertyForm};
 use crate::formal::document_model::{
-    event_tag, event_value, is_tla_identifier, tla_string, Sent, Ty, TAKEN_MODULE_NAMES,
+    call_value, event_tag, event_value, is_tla_identifier, tla_string, Sent, Ty, TAKEN_MODULE_NAMES,
 };
 use crate::formal::FormalError;
 
@@ -448,12 +448,12 @@ fn machines_read(
         },
         ExprKind::Call { callee, args } => {
             match &callee.kind {
-                ExprKind::Ident(name) if name == "In" || name == "sent" => {
+                ExprKind::Ident(name) if matches!(name.as_str(), "In" | "sent" | "called") => {
                     return Err(call_of_no_machine(name));
                 }
                 ExprKind::Ident(name) if name == "previous" || name == "len" => {}
                 ExprKind::Member { object, property }
-                    if property.text == "In" || property.text == "sent" =>
+                    if matches!(property.text.as_str(), "In" | "sent" | "called") =>
                 {
                     let ExprKind::Ident(name) = &object.kind else {
                         return Err(format!(
@@ -464,11 +464,10 @@ fn machines_read(
                     member_read(name, names, read)?;
                 }
                 _ => {
-                    return Err(
-                        "a call other than <machine>.In(), <machine>.sent(), previous() and \
-                         len(), which has no translation in a property of a deployment"
-                            .to_string(),
-                    );
+                    return Err("a call other than <machine>.In(), <machine>.sent(), \
+                         <machine>.called(), previous() and len(), which has no translation in \
+                         a property of a deployment"
+                        .to_string());
                 }
             }
             // A state, where a send goes and its event are written as text
@@ -2374,15 +2373,25 @@ const JOINED_SENT_WITH_DATA: &str = "it holds a send to the data its event carri
      and its event alone: what a guarantee of a machine says of the data a send carries is read \
      of that machine alone (docs/adr/0214, D13)";
 
+/// Why a guarantee of several machines that holds a call of the host to the
+/// arguments it carries has no translation by composition.
+const JOINED_CALLED_WITH_ARGUMENTS: &str = "it holds a call of the host to the arguments it \
+     carries, and a property of what several machines hold together reads what each called by \
+     its operation alone: what a guarantee of a machine says of the arguments of a call is read \
+     of that machine alone (docs/adr/0214, D13 and the amendment of 2026-12-14)";
+
 /// What a statement of what several members hold together reads of one
 /// member's last observation (docs/adr/0214, D13): the states, the sends,
-/// by where they go and their event, and the boolean `<data>` any condition
-/// it states reads. The statement ranges over every observation that
-/// differs in nothing else, which holds every observation the member makes.
+/// by where they go and their event, the calls of the host, by their
+/// operation (the amendment of 2026-12-14), and the boolean `<data>` any
+/// condition it states reads. The statement ranges over every observation
+/// that differs in nothing else, which holds every observation the member
+/// makes.
 #[derive(Debug, Clone, Default)]
 struct Parts {
     states: BTreeSet<String>,
     sends: BTreeSet<(String, String)>,
+    calls: BTreeSet<String>,
     data: BTreeSet<String>,
 }
 
@@ -2390,6 +2399,7 @@ impl Parts {
     fn take(&mut self, other: Parts) {
         self.states.extend(other.states);
         self.sends.extend(other.sends);
+        self.calls.extend(other.calls);
         self.data.extend(other.data);
     }
 }
@@ -2446,6 +2456,16 @@ fn joined_parts(
                             parts[at].sends.insert((destination.clone(), event.clone()));
                         }
                         ("sent", _) => return Err(JOINED_SENT_WITH_DATA.to_string()),
+                        (
+                            "called",
+                            [Expr {
+                                kind: ExprKind::Str(operation),
+                                ..
+                            }],
+                        ) => {
+                            parts[at].calls.insert(operation.clone());
+                        }
+                        ("called", _) => return Err(JOINED_CALLED_WITH_ARGUMENTS.to_string()),
                         _ => {}
                     }
                     return Ok(());
@@ -2550,6 +2570,16 @@ fn premise_parts(expr: &Expr, member: &Composed, parts: &mut Parts) -> bool {
                     }],
                 ) => {
                     parts.sends.insert((destination.clone(), event.clone()));
+                    true
+                }
+                (
+                    "called",
+                    [Expr {
+                        kind: ExprKind::Str(operation),
+                        ..
+                    }],
+                ) => {
+                    parts.calls.insert(operation.clone());
                     true
                 }
                 // Only an <sce:step> reads it, and the statement ranges over
@@ -2663,6 +2693,9 @@ impl Together<'_> {
                     observers: &[],
                     sends: &member.written.machine.tables.sends,
                     payloads: &member.written.machine.tables.payloads,
+                    calls: &member.written.machine.tables.calls,
+                    call_arguments: &member.written.machine.tables.call_arguments,
+                    called: None,
                     carriage: member.written.machine.tables.carriage,
                     named: None,
                     counted: None,
@@ -2918,6 +2951,17 @@ impl Together<'_> {
                     format!("conf : SUBSET {{{}}}", states.join(", ")),
                     format!("sent : SUBSET {}", alphabet(sends)),
                 ];
+                // docs/adr/0214, the amendment of 2026-12-14: each call of the
+                // host read, by its operation alone, which stands for the call
+                // with whatever it carries.
+                if !own.calls.is_empty() {
+                    let calls: Vec<String> = own
+                        .calls
+                        .iter()
+                        .map(|operation| call_value(operation.as_str()))
+                        .collect();
+                    fields.push(format!("called : SUBSET {{{}}}", calls.join(", ")));
+                }
                 if !own.data.is_empty() {
                     let data: Vec<String> = own
                         .data
@@ -5462,7 +5506,8 @@ mod tests {
     /// docs/adr/0214, D13: what a guarantee of several machines reads that
     /// no statement of every observation ranges over a finite set of is
     /// refused by name. Turns red if an integer `<data>` or the data a send
-    /// carries is read by a statement of several machines.
+    /// carries is read by a statement of several machines, or a call of the
+    /// host a member never makes is read (the amendment of 2026-12-14).
     #[test]
     fn what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name() {
         let place = "`GUARD-4` (<sce:always>)";
@@ -5482,6 +5527,20 @@ mod tests {
         assert!(
             carried.contains(&format!("{place}: {JOINED_SENT_WITH_DATA}")),
             "{carried:?}"
+        );
+        // docs/adr/0214, the amendment of 2026-12-14: a call of the host is
+        // read of a member as a send is, and one the member never makes is
+        // refused by name.
+        let called = untranslated(&guaranteeing(
+            r#"<sce:always req="GUARD-4"
+                cond="!(gate.called('nobody') &amp;&amp; post.In('standing'))"/>"#,
+        ));
+        assert!(
+            called.contains(&format!(
+                "{place}: the machine `gate` makes no call of the host's operation `nobody`, so \
+                 called() of it reads nothing"
+            )),
+            "{called:?}"
         );
     }
 }

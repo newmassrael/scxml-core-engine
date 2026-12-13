@@ -164,8 +164,8 @@ observer calls no host: an `<sce:action>` of one is refused.
   `published_values.scxml` is judged so, one properties document of each kind.
 - `<sce:invariant id cond>` (ADR 0115, D16) is an invariant of the machine's own state: its condition is read by the
   same translation, of the states and of every `<data>` the machine holds, published or not, and of nothing else
-  (`_event`, `sent()`, `previous()` and an observer are refused by name). It is judged as an `<sce:always>` is, each
-  part made stronger and each alteration of `--coverage` held to it, and its verdict is reported and recorded by its
+  (`_event`, `sent()`, `called()`, `previous()` and an observer are refused by name). It is judged as an
+  `<sce:always>` is, each part made stronger and each alteration of `--coverage` held to it, and its verdict is reported and recorded by its
   id apart from the guarantees' (`invariants` of the record). It is no guarantee: no discharge rests on one, and the
   properties of a deployment state none. The fixture's `published_values_invariant_properties.scxml` holds two of the
   count the locker keeps to itself.
@@ -415,6 +415,23 @@ sent, SENDS-3 the fact it said against the value it then publishes, the variant 
 SENDS-1, and judged with no answer explored its verdict names the answer as a bound, beside the fact itself, which
 no run gives from outside.
 
+**A call of the host the macrostep made** (docs/adr/0214, the amendment of 2026-12-14). A call of the host's
+operation (`<sce:action name>`, docs/adr/0156, D17) is an output the step tells among its calls too, of either effect,
+a duty and a notice alike, with nothing in the model for the host to answer. Where a condition reads one, the module
+gathers the calls of that operation the steps of a macrostep tell (`calling`), as it gathers sends, and the
+observation at its end holds them (`called`): a condition reads one as `called('<operation>')`, with the arguments
+the call must carry after it where it names any (`called('announce', {name: flavour})`), each compared with what is
+written for it as a field of a send's data is. A machine whose conditions read no call keeps no such variable. It is
+what reads an action done in a state the machine passes inside a macrostep and never rests in, which `In()` of that
+state cannot read, since an observation is made only where the machine is at rest: the fixture's
+`common_cause.scxml` takes a fault, publishes the cause and, in the same macrostep, passes reinit, whose entry calls
+`reinit_deserializer`, and CAUSE-1 asks that from wherever the cause is published an observation whose macrostep
+made that call can be reached (`common_cause_properties.scxml`, no count of the calls kept in a `<data>`). It is
+read wherever `sent()` is and refused where `sent()` is: of an operation the machine never calls, by name, in an
+invariant and in an assumption. A count of calls (`calledCount()`) has no translation: what a count reads is what
+crossed the machine's interface to and from its peers, which an assumption ties together (D12), and a call of the
+host goes to no peer and is answered by no event.
+
 **A deployment of machines** (docs/adr/0214, D6 to D8). A property no one machine states of itself, that two holders
 are never one seat's at once, that what one machine sent another has acted on, is a property of the machines together.
 A properties document and an exploration may be of a deployment (`<sce:deployment src>`, the deployment's YAML, where
@@ -472,7 +489,8 @@ one of `max_instances` instances is open the sender is given `error.communicatio
 A send to `#<open machine>`, a journal kept by more than one session, a follower held as a family that reads no
 key from an entry, and a follower that reads `_event.origin` are refused by name. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
-`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`, and the values a member publishes
+`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`, `cause.called('reinit_deserializer')`
+(whose member's module gathers each call the product's conditions read of it), and the values a member publishes
 as a condition of that member alone reads them (`left.holder === 'ann'`, `len(left.holder)`,
 `right.mode === Mode.busy`, `left.since !== null`, `left.slot.number`), `Mode` naming the enumeration every member
 that imports one under it imports, where no member is named `Mode`. A guarantee is written in any
@@ -593,8 +611,9 @@ named with its machine, and with no count of sessions and no most of a wire amon
 discharge that does not stand is not judged, and so is one its machine breaks alone, since alone a machine is given
 every event its exploration names and its peers may give it fewer: the product is what finds a violation. A
 guarantee of the deployment that reads several machines (D13) is an `<sce:always>` over each machine's states, its
-sends by where they go and their event, and the boolean `<data>` it publishes: the module states, as `Joined<n>`,
-that wherever every `<sce:always>` guarantee of those machines that reads no more than that and the counts of what
+sends by where they go and their event, its calls of the host by their operation (the amendment of 2026-12-14; one
+held to the arguments it carries is refused by name), and the boolean `<data>` it publishes: the module states, as
+`Joined<n>`, that wherever every `<sce:always>` guarantee of those machines that reads no more than that and the counts of what
 crossed its interface holds, and what came of each event to a machine is at most what its one sender sent, the
 guarantee holds; it holds within the bounds those machines were judged alone within, and is not judged where one of
 their guarantees does not hold alone, where a discharge it rests on does not stand, or where the statement does not

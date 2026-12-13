@@ -109,12 +109,12 @@ use super::children::{
 };
 use super::refinement::ModuleFacts;
 use super::{
-    asked_from, atoms, beside, built_as, condition_asked_from, conditions, formula, named_words,
-    outside_values, read_forge, read_machine, read_statechart, same_file, sent_arguments,
-    state_argument, strengthen, together_text, unselected_variant, write_as, AsMember, Check,
-    Guarantee, Judged, Named, Observed, Over, PropertiesModule, Read, Slot, Spec, Strengthened,
-    Unread, World, INTEGER_RANGE, PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE,
-    ROOT, SENT_SO_FAR, WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    asked_from, atoms, beside, built_as, called_arguments, condition_asked_from, conditions,
+    formula, named_words, outside_values, read_forge, read_machine, read_statechart, same_file,
+    sent_arguments, state_argument, strengthen, together_text, unselected_variant, write_as,
+    AsMember, Check, Guarantee, Judged, Named, Observed, Over, PropertiesModule, Read, Slot, Spec,
+    Strengthened, Unread, World, INTEGER_RANGE, PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP,
+    PREVIOUS_TAKES_ONE, ROOT, SENT_SO_FAR, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 
 /// What a sender's binding promises of the wire to its target
@@ -1501,6 +1501,89 @@ fn wire_name(from: &str, to: &str) -> String {
     tla_string(&format!("{from}->{to}"))
 }
 
+/// The operations of the host whose calls the guarantees of `properties`
+/// read of the member named `member`, by `<member>.called('<operation>')`
+/// (docs/adr/0214, the amendment of 2026-12-14): the member's module gathers
+/// them over each macrostep, and it is written before the product's
+/// conditions are read. A condition that does not parse reads none, and is
+/// refused where it is read; an operation the member never calls is refused
+/// there by name.
+fn calls_read_of(properties: &PropertiesModel, member: &str) -> Vec<String> {
+    let mut read = BTreeSet::new();
+    for property in &properties.guarantees {
+        for (source, _, _) in conditions(&property.form) {
+            if let Ok(expr) = parse_expression(source.trim()) {
+                calls_read(&expr, member, &mut read);
+            }
+        }
+    }
+    read.into_iter().collect()
+}
+
+/// Each operation of the host `expr` reads a call of on the machine named
+/// `machine` (`<machine>.called('<operation>', ...)`), into `read`.
+fn calls_read(expr: &Expr, machine: &str, read: &mut BTreeSet<String>) {
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            if let Some(operation) = operation_called(callee, args, machine) {
+                read.insert(operation.to_string());
+            }
+            for argument in args {
+                calls_read(argument, machine, read);
+            }
+        }
+        ExprKind::Member { object, .. } => calls_read(object, machine, read),
+        ExprKind::Index { object, index } => {
+            calls_read(object, machine, read);
+            calls_read(index, machine, read);
+        }
+        ExprKind::Array(items) => {
+            for item in items {
+                calls_read(item, machine, read);
+            }
+        }
+        ExprKind::Object(fields) => {
+            for (_, value) in fields {
+                calls_read(value, machine, read);
+            }
+        }
+        ExprKind::Unary { operand, .. } => calls_read(operand, machine, read),
+        ExprKind::Logical { left, right, .. } | ExprKind::Binary { left, right, .. } => {
+            calls_read(left, machine, read);
+            calls_read(right, machine, read);
+        }
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => {
+            calls_read(condition, machine, read);
+            calls_read(consequent, machine, read);
+            calls_read(alternate, machine, read);
+        }
+        _ => {}
+    }
+}
+
+/// The operation a call `callee(args)` reads a call of on the machine named
+/// `machine`, where it is `<machine>.called('<operation>', ...)`.
+fn operation_called<'e>(callee: &Expr, args: &'e [Expr], machine: &str) -> Option<&'e str> {
+    match (&callee.kind, args.first()) {
+        (
+            ExprKind::Member { object, property },
+            Some(Expr {
+                kind: ExprKind::Str(operation),
+                ..
+            }),
+        ) if property.text == "called"
+            && matches!(&object.kind, ExprKind::Ident(name) if name == machine) =>
+        {
+            Some(operation.as_str())
+        }
+        _ => None,
+    }
+}
+
 /// Write the product of `documents`' members and each guarantee of the
 /// deployment's properties over it. Each member's module is written as it is
 /// judged alone, but that the events other members send it are no events its
@@ -2007,6 +2090,10 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut written = Vec::with_capacity(members.len());
     for (at, (member, alone)) in members.iter().zip(alones).enumerate() {
         let names: Vec<String> = wired[at].iter().cloned().collect();
+        // docs/adr/0214, the amendment of 2026-12-14: the calls of the host
+        // the product's conditions read of the member, which its module
+        // gathers, as it is written before they are read.
+        let called = calls_read_of(properties, &member.name);
         let module_written = write_as(
             &alone,
             &[],
@@ -2018,6 +2105,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                     parties: &parties,
                     at: first_party[at],
                 }),
+                called: &called,
             },
         )?;
         // docs/adr/0214, the amendment of 2026-12-09: an event a link the
@@ -2276,6 +2364,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 observers: &[],
                 sends: &member.written.machine.tables.sends,
                 payloads: &member.written.machine.tables.payloads,
+                calls: &member.written.machine.tables.calls,
+                call_arguments: &member.written.machine.tables.call_arguments,
+                called: None,
                 carriage: member.written.machine.tables.carriage,
                 named: None,
                 counted: None,
@@ -4753,7 +4844,7 @@ pub(super) fn condition(
     let mut scope = ProductScope {
         readers,
         chosen,
-        sends_read: 0,
+        outputs_read: 0,
         read: BTreeSet::new(),
         previous_allowed: previous,
         inside_previous: false,
@@ -4782,9 +4873,9 @@ struct ProductScope<'a> {
     /// place: the index of the session among its family's, 0 of a member
     /// that is one session (docs/adr/0214, the amendment of 2026-12-09, S6).
     chosen: &'a [usize],
-    /// How many `sent()` the condition has read: each binds a name of its
-    /// own.
-    sends_read: usize,
+    /// How many outputs the condition has read, by `sent()` and
+    /// `called()`: each binds a name of its own.
+    outputs_read: usize,
     /// The members read, by their places.
     read: BTreeSet<usize>,
     /// Whether the condition may read the observation before a member's
@@ -4859,7 +4950,7 @@ impl Scope for ProductScope<'_> {
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Typed<Tla>, String> {
         match &callee.kind {
             ExprKind::Member { object, property }
-                if property.text == "In" || property.text == "sent" =>
+                if matches!(property.text.as_str(), "In" | "sent" | "called") =>
             {
                 let ExprKind::Ident(name) = &object.kind else {
                     return Err(format!(
@@ -4867,18 +4958,31 @@ impl Scope for ProductScope<'_> {
                         property.text
                     ));
                 };
-                if property.text == "In" {
-                    let state = state_argument(args)?;
-                    self.observed(name)?.state(state)
-                } else {
-                    let arguments = sent_arguments(args)?;
-                    let observed = self.observed(name)?;
-                    self.sends_read += 1;
-                    let bound = format!("sentOut{}", self.sends_read);
-                    observed.sent(arguments, &bound, self)
+                match property.text.as_str() {
+                    "In" => {
+                        let state = state_argument(args)?;
+                        self.observed(name)?.state(state)
+                    }
+                    "sent" => {
+                        let arguments = sent_arguments(args)?;
+                        let observed = self.observed(name)?;
+                        self.outputs_read += 1;
+                        let bound = format!("sentOut{}", self.outputs_read);
+                        observed.sent(arguments, &bound, self)
+                    }
+                    // docs/adr/0214, the amendment of 2026-12-14: the member's
+                    // module gathers each call the product's conditions read
+                    // of it (`calls_read_of`).
+                    _ => {
+                        let arguments = called_arguments(args)?;
+                        let observed = self.observed(name)?;
+                        self.outputs_read += 1;
+                        let bound = format!("calledOut{}", self.outputs_read);
+                        observed.called(arguments, &bound, self)
+                    }
                 }
             }
-            ExprKind::Ident(name) if name == "In" || name == "sent" => {
+            ExprKind::Ident(name) if matches!(name.as_str(), "In" | "sent" | "called") => {
                 Err(call_of_no_machine(name))
             }
             ExprKind::Ident(name) if name == "len" => super::length(args, self),
@@ -4900,8 +5004,8 @@ impl Scope for ProductScope<'_> {
                 translated
             }
             _ => Err(
-                "a call other than <machine>.In(), <machine>.sent(), previous() and len(), \
-                 which has no translation in a property of a deployment"
+                "a call other than <machine>.In(), <machine>.sent(), <machine>.called(), \
+                 previous() and len(), which has no translation in a property of a deployment"
                     .to_string(),
             ),
         }
@@ -5476,6 +5580,61 @@ mod tests {
         }
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-14: a property of a deployment
+    /// reads a call of the host a member's macrostep made,
+    /// `<member>.called()`, as a property of the member alone does: the
+    /// member's module gathers the calls of each operation the product's
+    /// conditions read of it (`calls_read_of`), and an operation the member
+    /// never calls is refused by name. Turns red if the member's module is
+    /// written without `calling` though the product reads it, the product
+    /// reads a call otherwise than over the member's observation, or
+    /// `called()` on a member is refused or read of an operation the member
+    /// never calls.
+    #[test]
+    fn a_property_of_a_deployment_reads_a_call_a_member_made() {
+        let documents = deployed(
+            "common_cause_deployed_properties.scxml",
+            "common_cause_deployed_exploration.scxml",
+        );
+        assert_eq!(
+            calls_read_of(&documents.properties.model, "cause"),
+            ["reinit_deserializer"]
+        );
+        assert!(calls_read_of(&documents.properties.model, "other").is_empty());
+        let product = write(&documents).expect("a product");
+        let member = &product.members[0].written.text;
+        for expected in [
+            "VARIABLES taking, obs, before, observers, calling\n",
+            "VariantTag(told'.called[j]) \\in {\"Call_reinit__deserializer\"}",
+        ] {
+            assert!(
+                member.contains(expected),
+                "missing {expected:?} in\n{member}"
+            );
+        }
+        let read = "(\\E calledOut1 \\in m1_obs.called : VariantTag(calledOut1) = \
+                    \"Call_reinit__deserializer\")";
+        assert!(
+            product.text.contains(read),
+            "missing {read:?} in\n{}",
+            product.text
+        );
+
+        let never = rewritten(
+            documents,
+            "common_cause_deployed_properties",
+            "common_cause_deploy.yaml",
+            r#"<sce:guarantee><sce:always req="CAUSES-2" cond="!cause.called('nobody')"/></sce:guarantee>"#,
+        );
+        assert_eq!(
+            untranslated(&never),
+            [
+                "`CAUSES-2` (<sce:always>): the machine `cause` makes no call of the host's \
+              operation `nobody`, so called() of it reads nothing"
+            ]
+        );
+    }
+
     /// docs/adr/0214, D8; docs/adr/0156, D17: a property of a deployment
     /// reads a text a member publishes as a property of the member alone
     /// does, in the form the member's model holds a text: a string compared
@@ -5964,8 +6123,9 @@ mod tests {
             (
                 always("prophecy('p')"),
                 format!(
-                    "{place}: a call other than <machine>.In(), <machine>.sent(), previous() \
-                     and len(), which has no translation in a property of a deployment"
+                    "{place}: a call other than <machine>.In(), <machine>.sent(), \
+                     <machine>.called(), previous() and len(), which has no translation in a \
+                     property of a deployment"
                 ),
             ),
             (

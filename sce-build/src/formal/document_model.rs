@@ -11880,7 +11880,7 @@ pub(super) fn event_state(name: &str) -> super::tla_value::Value {
 }
 
 /// A call of the host's operation `name` as a model writes it.
-fn call_value(name: &str) -> String {
+pub(super) fn call_value(name: &str) -> String {
     format!("Variant({}, UNIT)", tla_string(&call_tag(name)))
 }
 

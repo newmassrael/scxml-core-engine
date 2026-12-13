@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The common cause `common_cause.scxml` publishes (docs/adr/0214, the
+     amendment of 2026-12-14): none yet, a reinitialisation of the
+     deserializer, or a shutdown. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="common_cause_action"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="idle" value="0"/>
+      <sce:variant name="reinit_deserializer" value="1"/>
+      <sce:variant name="shut_down" value="2"/>
+    </data>
+  </datamodel>
+</scxml>

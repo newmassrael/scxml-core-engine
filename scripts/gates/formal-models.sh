@@ -333,6 +333,16 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
         "SUPPLY-1 (<sce:leads-to>): holds of the whole space" \
         "every property holds as judged"
+    # docs/adr/0214, the amendment of 2026-12-14: a call of the host made in
+    # a state passed inside a macrostep is read by called() at the
+    # observation that ends it, and wherever the machine publishes the
+    # cause that asks for the call, one such observation can be reached.
+    judge_properties common_cause_properties.scxml common_cause_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: holds of the whole space" \
+        "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
+        "CAUSE-1 (<sce:possible>): holds of the whole space" \
+        "every property holds as judged"
     judge_properties supply_rearmed_properties.scxml supply_rearmed_exploration.scxml 1 \
         "every macrostep ends: holds of the whole space" \
         "the machine settles again: holds of the whole space" \
@@ -561,6 +571,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # the text each of two lockers publishes in the form its model holds it,
     # so a term written otherwise than the member's model writes it fails.
     judge_properties published_values_deployed_properties.scxml published_values_deployed_exploration.scxml 0 \
+        "every property holds as judged"
+    # docs/adr/0214, the amendment of 2026-12-14: a property of a deployment
+    # reads the call of the host a member's macrostep made, which the
+    # member's module gathers because the property reads it.
+    judge_properties common_cause_deployed_properties.scxml common_cause_deployed_exploration.scxml 0 \
         "every property holds as judged"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
     # silent as long as the other does, a bell that tells the gate it was
