@@ -133,6 +133,88 @@ fn push_once(bounds: &mut Vec<String>, bound: String) {
     }
 }
 
+/// What a read of the view of codec `m` hands its hook to (docs/adr/0171), each
+/// view at the lifetime `lifetime`: the view of the entry of each of its own
+/// chains, as the chain's walk decodes it, and the import of each codec it hands
+/// its hook to (an embedded body, an arm of its variant, the entry of a list or
+/// of a chain), in the order of its fields and then of its arms.
+struct HookReach<'i> {
+    /// The entry view of each chain of `m`, a path a module of the set names it
+    /// by.
+    entries: Vec<String>,
+    /// The import of each codec the read hands its hook to.
+    children: Vec<&'i ImportContext>,
+}
+
+/// [`HookReach`] of the view of `m`, whose imports are `imports`.
+fn hook_reach<'i>(m: &CodecModel, imports: &'i [ImportContext], lifetime: &str) -> HookReach<'i> {
+    use crate::forge::codec_totality::child_alias;
+    let import = |alias: &str| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias && i.kind == "codec")
+    };
+    let entries = m
+        .fields
+        .iter()
+        .filter(|f| f.is_tlv_chain())
+        .filter_map(child_alias)
+        .filter_map(import)
+        .map(|imp| {
+            let held = if import_codec_view_borrowed(imports, &imp.alias) {
+                format!("<{lifetime}>")
+            } else {
+                String::new()
+            };
+            format!("{}::{}View{held}", imp.module, imp.type_name)
+        })
+        .collect();
+    let arms = m
+        .variant
+        .iter()
+        .flat_map(|v| v.arms.iter().chain(v.default_arm.iter()))
+        .map(|arm| arm.body_alias.as_str());
+    let children = m
+        .fields
+        .iter()
+        .filter_map(child_alias)
+        .chain(arms)
+        .filter_map(import)
+        .collect();
+    HookReach { entries, children }
+}
+
+/// The bounds the hook trait of the view of `m` asks for ([`hook_item`]), each
+/// once, at the lifetime `lifetime`, as bounds that name no item of `m`'s own
+/// module: the `ChainHook` of the entry of each of its chains and the hook
+/// trait of each codec its read hands its hook to. A read that names no codec
+/// of its own asks its hook for these, and every hook of `m`'s trait is one
+/// (docs/adr/0225, D6). `None` where a codec the read hands its hook to is
+/// read only in a build with a feature (`import_cfgs`), which the trait asks
+/// for through a trait of `m`'s own module.
+pub(super) fn hook_bounds(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    import_cfgs: &std::collections::BTreeMap<String, String>,
+    lifetime: &str,
+) -> Option<Vec<String>> {
+    let reach = hook_reach(m, imports, lifetime);
+    let mut bounds: Vec<String> = Vec::new();
+    for entry in reach.entries {
+        push_once(
+            &mut bounds,
+            format!("{RUNTIME_CODEC}::ChainHook<{lifetime}, {entry}>"),
+        );
+    }
+    for imp in reach.children {
+        if import_cfgs.contains_key(&imp.alias) {
+            return None;
+        }
+        push_once(&mut bounds, format!("{}<{lifetime}>", hook_path(imp)));
+    }
+    Some(bounds)
+}
+
 /// The hook trait of the view of codec `m` (docs/adr/0171): `{Codec}Hook<'f>`, what a read
 /// of the view from a frame of the lifetime `'f` asks of the hook it shows each chain entry
 /// to. It is a `sce_forge_runtime::records::ChainHook` of the entry of each chain
@@ -165,33 +247,16 @@ pub(super) fn hook_item(
     import_cfgs: &std::collections::BTreeMap<String, String>,
     tabled: bool,
 ) -> String {
-    use crate::forge::codec_totality::child_alias;
     let type_name = filters::to_pascal_case(m.name.clone());
     let name = hook_name(&type_name);
-    let import = |alias: &str| {
-        imports
-            .iter()
-            .find(|i| i.alias == alias && i.kind == "codec")
-    };
+    let reach = hook_reach(m, imports, "'f");
     let mut bounds: Vec<String> = Vec::new();
     // The entries of the codec's own chains, each as its walk decodes it, and
     // the hook trait of each codec the read hands its hook to, which the
     // table's answers ask in turn.
     let mut entries: Vec<String> = Vec::new();
     let mut children: Vec<String> = Vec::new();
-    for imp in m
-        .fields
-        .iter()
-        .filter(|f| f.is_tlv_chain())
-        .filter_map(child_alias)
-        .filter_map(import)
-    {
-        let lifetime = if import_codec_view_borrowed(imports, &imp.alias) {
-            "<'f>"
-        } else {
-            ""
-        };
-        let entry = format!("{}::{}View{lifetime}", imp.module, imp.type_name);
+    for entry in reach.entries {
         push_once(
             &mut bounds,
             format!("{RUNTIME_CODEC}::ChainHook<'f, {entry}>"),
@@ -199,20 +264,9 @@ pub(super) fn hook_item(
         push_once(&mut entries, entry);
     }
     // Every codec the read hands its hook to.
-    let arms = m
-        .variant
-        .iter()
-        .flat_map(|v| v.arms.iter().chain(v.default_arm.iter()))
-        .map(|arm| arm.body_alias.as_str());
     let mut gated_aliases: Vec<&str> = Vec::new();
     let mut gated = String::new();
-    for imp in m
-        .fields
-        .iter()
-        .filter_map(child_alias)
-        .chain(arms)
-        .filter_map(import)
-    {
+    for imp in reach.children {
         let child = format!("{}<'f>", hook_path(imp));
         let Some(cfg) = import_cfgs.get(&imp.alias) else {
             push_once(&mut bounds, child.clone());
@@ -507,14 +561,17 @@ pub(super) fn shared_entry_walk<'i>(
         .then_some(imp)
 }
 
-/// A use line a view's unit may print, and the names it brings in.
-pub(super) struct NamedUse {
+/// A use line a view's unit may print, and the names it brings in. The module
+/// of a set's shared bodies prints those of the codecs that print its items
+/// (docs/adr/0225, D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedUse {
     /// The `#[cfg]` that gates the line where one gates its import; empty where none does.
-    pub gate: String,
+    pub(crate) gate: String,
     /// The path the names are brought in from.
-    pub path: String,
+    pub(crate) path: String,
     /// The names, each one the unit's code names bare where it needs it.
-    pub names: Vec<String>,
+    pub(crate) names: Vec<String>,
 }
 
 impl NamedUse {
@@ -578,7 +635,7 @@ pub(super) fn keep_named_uses(text: String, uses: &[NamedUse]) -> String {
 /// The lines of the rendered unit `text` that may name a name: neither a
 /// comment nor an import, whatever its visibility and however many lines it
 /// takes up to its `;`.
-fn naming_code(text: &str) -> String {
+pub(crate) fn naming_code(text: &str) -> String {
     let mut code = Vec::new();
     let mut in_import = false;
     for line in text.lines() {

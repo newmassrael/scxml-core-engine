@@ -808,6 +808,14 @@ pub struct GeneratedOutput {
     /// child carried in line among them. Empty for a backend that states
     /// none, and for an output that holds no machine.
     pub requires: BTreeSet<RuntimeRequirement>,
+    /// The bodies of the module of shared bodies of the set the output's
+    /// document is generated in that its files name (docs/adr/0225, D6): a
+    /// Rust codec read or written alike with others of its set calls a body
+    /// that module holds, which its generation hands up here and prints in no
+    /// file of its own. The set's module is every item its outputs hand up
+    /// ([`crate::compile_rust_shared_bodies`]), written beside the codec
+    /// modules. Empty for every other output.
+    pub shared: Vec<crate::forge::shared_bodies::SharedItem>,
 }
 
 /// What a generated machine needs linked beside it that the header-only

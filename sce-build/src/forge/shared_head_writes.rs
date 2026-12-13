@@ -20,16 +20,17 @@
 //! [`crate::forge::shared_view_reads`]) of the codec's head: the model less its
 //! variant, its imports less those only an arm names, and each field the head
 //! reads only as a value named by its place. The codecs of one key whose heads
-//! are printed apart form a group, and the first of each group the build prints
-//! alike prints the body the group writes its heads by, named by the digest of
-//! its text.
+//! are printed apart form a group, and each codec of a group the build prints
+//! alike writes its head by one body, printed in the set's module of shared
+//! bodies ([`crate::forge::shared_bodies`], docs/adr/0225, D6) and named by
+//! the digest of its text.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::codec_totality::child_alias;
 use crate::forge::model::{BitSize, CodecField, CodecModel, ForgeImport, SceType};
-use crate::forge::shared_view_reads::{shape_digest, shape_value};
+use crate::forge::shared_view_reads::shape_value;
 
 /// Whether `field` is one a head reads only as a value: an integer of a fixed
 /// width or a ZInt, no carrier of flags, no gate, no length, no body, no fixed
@@ -136,13 +137,17 @@ impl SetHeadWrites {
     /// The groups of `set`: each codec whose head its Rust generation prints
     /// apart as a body that names nothing of the codec ([`SetCodec::head_apart`])
     /// and whose head has a key ([`head_shape_key`]); a key two codecs or more
-    /// have is a group.
+    /// have is a group. A set a codec of which bears the name of the module of
+    /// shared bodies ([`crate::forge::shared_bodies::MODULE`]) shares no head.
     pub(crate) fn count(set: &[SetCodec<'_>]) -> Self {
+        if crate::forge::shared_bodies::names_the_module(set) {
+            return Self::default();
+        }
         let mut by_key: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for member in set.iter().filter(|member| member.head_apart) {
             if let Some(key) = head_shape_key(member.codec, member.import_decls, member.imports) {
                 by_key
-                    .entry(shape_digest(key))
+                    .entry(crate::forge::shared_bodies::digest(&key))
                     .or_default()
                     .insert(member.codec.name.clone());
             }
@@ -271,6 +276,49 @@ mod tests {
         let (mut plain, imports) = codec("plain", 0x1C, "rid", "uint32", &[(1, "put")]);
         plain.variant = None;
         assert_eq!(head_shape_key(&plain, &imports, &resolved), None);
+    }
+
+    /// The member of a set the codec `of` is, its imports resolved by
+    /// `resolved`, its head printed apart.
+    fn member<'a>(
+        of: &'a (CodecModel, Vec<ForgeImport>),
+        resolved: &'a BTreeMap<String, String>,
+    ) -> SetCodec<'a> {
+        SetCodec {
+            codec: &of.0,
+            imports: resolved,
+            import_decls: &of.1,
+            views: true,
+            table_refused: None,
+            head_apart: true,
+        }
+    }
+
+    /// Two codecs of one head shape are a group of the set; a set a codec of
+    /// which bears the name of the module of shared bodies has no room for
+    /// that module beside its codecs, and shares no head (docs/adr/0225, D6).
+    ///
+    /// Turns red where `SetHeadWrites::count` groups the codecs of a set that
+    /// names the module.
+    #[test]
+    fn a_set_that_names_the_module_of_shared_bodies_shares_no_head() {
+        let resolved = resolved();
+        let request = codec("request", 0x1C, "rid", "uint32", &[(1, "put")]);
+        let response = codec("response", 0x1B, "request_id", "uint32", &[(4, "reply")]);
+        let writes =
+            SetHeadWrites::count(&[member(&request, &resolved), member(&response, &resolved)]);
+        assert_eq!(writes.group("request").map(BTreeSet::len), Some(2));
+        let named = codec(
+            "shared_bodies",
+            0x1B,
+            "request_id",
+            "uint32",
+            &[(4, "reply")],
+        );
+        assert_eq!(
+            SetHeadWrites::count(&[member(&request, &resolved), member(&named, &resolved)]),
+            SetHeadWrites::default()
+        );
     }
 
     /// A field another part of the codec names keeps its name in the key: a

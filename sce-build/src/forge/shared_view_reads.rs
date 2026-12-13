@@ -18,31 +18,19 @@
 //! twice (docs/adr/0137): each codec's model and imports, less what no read
 //! reads, is its key, and the codecs of one key are a group. Each codec of a
 //! group that is printed alike (no hot body, no table, the same field forms) is
-//! read by the body of the group's first codec by name, the site of each chain
-//! handed as a value as the scan's table is (docs/adr/0225, D3). The body's name
-//! is the digest of its text, so a codec that would read otherwise calls a
-//! function that does not exist and fails to compile, never reads by another's
-//! body.
+//! read by one body, printed in the set's module of shared bodies
+//! ([`crate::forge::shared_bodies`], docs/adr/0225, D6), the site of each
+//! chain handed as a value as the scan's table is (docs/adr/0225, D3). The
+//! body is named by the digest of its text, which each codec of the group
+//! prints alike and hands up, so a codec that would read otherwise names
+//! another body, never reads by another's.
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use sha2::{Digest as _, Sha256};
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::model::{BitSize, CodecModel, ForgeImport, SceType};
 use crate::forge::shared_admissions::reads_a_body_by_a_set;
 use crate::forge::shared_scans::SetScans;
-
-/// The first 64 bits of the SHA-256 of `text`, in upper-case hexadecimal: the
-/// name of a body by its text (the template's `shape_digest` filter).
-pub(crate) fn shape_digest(text: String) -> String {
-    use std::fmt::Write as _;
-    let mut hex = String::with_capacity(16);
-    for byte in Sha256::digest(text.as_bytes()).iter().take(8) {
-        let _ = write!(hex, "{byte:02X}");
-    }
-    hex
-}
 
 /// The key of the shape of `codec`, whose imports are `imports` and whose
 /// codec imports name the codecs `resolved` by alias: the model and the
@@ -141,8 +129,14 @@ impl SetViewReads {
     /// The groups of `set`: each codec generated with its view whose shape has
     /// a key ([`shape_key`]) and each of whose chains is scanned by a table
     /// its set shares (`scans`, docs/adr/0225 D3), so its read names no table
-    /// of its own; a key two codecs or more have is a group.
+    /// of its own; a key two codecs or more have is a group. A set a codec of
+    /// which bears the name of the module of shared bodies
+    /// ([`crate::forge::shared_bodies::MODULE`]) has no room for that module
+    /// beside its codecs, and shares no read.
     pub(crate) fn count(set: &[SetCodec<'_>], scans: &SetScans) -> Self {
+        if crate::forge::shared_bodies::names_the_module(set) {
+            return Self::default();
+        }
         let mut by_key: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for member in set.iter().filter(|member| member.views) {
             let chains_shared = member.codec.fields.iter().all(|field| {
@@ -168,7 +162,7 @@ impl SetViewReads {
             }
             if let Some(key) = shape_key(member.codec, member.import_decls, member.imports) {
                 by_key
-                    .entry(shape_digest(key))
+                    .entry(crate::forge::shared_bodies::digest(&key))
                     .or_default()
                     .insert(member.codec.name.clone());
             }
@@ -222,13 +216,43 @@ mod tests {
         assert_ne!(one, wide);
     }
 
-    /// The digest names a body by its text: equal texts are one name, any
-    /// change another.
+    /// Two codecs of one shape generated with their views are a group of the
+    /// set; a set a codec of which bears the name of the module of shared
+    /// bodies has no room for that module beside its codecs, and shares no
+    /// read (docs/adr/0225, D6).
+    ///
+    /// Turns red where `SetViewReads::count` groups the codecs of a set that
+    /// names the module.
     #[test]
-    fn a_body_is_named_by_the_digest_of_its_text() {
-        let body = shape_digest("let id = read(cursor);".to_string());
-        assert_eq!(body.len(), 16);
-        assert_eq!(body, shape_digest("let id = read(cursor);".to_string()));
-        assert_ne!(body, shape_digest("let id = read(cursor) ;".to_string()));
+    fn a_set_that_names_the_module_of_shared_bodies_shares_no_read() {
+        fn member<'a>(
+            codec: &'a CodecModel,
+            imports: &'a BTreeMap<String, String>,
+        ) -> SetCodec<'a> {
+            SetCodec {
+                codec,
+                imports,
+                import_decls: &[],
+                views: true,
+                table_refused: None,
+                head_apart: false,
+            }
+        }
+        let none = BTreeMap::new();
+        let one = codec("decl_one", 0x02, 64);
+        let two = codec("decl_two", 0x04, 64);
+        let reads = SetViewReads::count(
+            &[member(&one, &none), member(&two, &none)],
+            &SetScans::default(),
+        );
+        assert_eq!(reads.group("decl_one").map(BTreeSet::len), Some(2));
+        let named = codec("shared_bodies", 0x04, 64);
+        assert_eq!(
+            SetViewReads::count(
+                &[member(&one, &none), member(&named, &none)],
+                &SetScans::default()
+            ),
+            SetViewReads::default()
+        );
     }
 }

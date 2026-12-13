@@ -1548,6 +1548,11 @@ struct GenerateReport {
     /// document it generates to one file-scope name per identifier
     /// ([`crate::c_unit_names`]).
     c_texts: Vec<(PathBuf, String)>,
+    /// The bodies of the module of shared bodies of the run's set the
+    /// document's files name (docs/adr/0225, D6), which a set run writes
+    /// once per directory ([`write_shared_bodies`]). Empty for a document
+    /// generated alone, a set of one, which shares nothing.
+    shared: Vec<crate::forge::shared_bodies::SharedItem>,
 }
 
 impl GenerateReport {
@@ -9026,6 +9031,10 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // path below the output root: the run is one C unit (docs/adr/0213, step
     // 8d).
     let mut unit_texts: Vec<(String, String, String)> = Vec::new();
+    // The bodies the codecs of each directory share (docs/adr/0225, D6), with
+    // the documents that name them, written once per directory after the
+    // set is generated.
+    let mut shared: BTreeMap<PathBuf, SharedBodiesOf> = BTreeMap::new();
     for (unit, selection) in units.iter().zip(selections) {
         // docs/adr/0174, D1: a document whose unit the run names by its path
         // lives there already, and no copy of it is written.
@@ -9054,6 +9063,12 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
             .as_ref()
             .map(|instance| crate::forge::type_param::scope(&instance.arguments));
         let mut report = cmd_generate(one, error_format, &body_reads);
+        let named = std::mem::take(&mut report.shared);
+        if !named.is_empty() {
+            let of = shared.entry(directory.clone()).or_default();
+            of.items.extend(named);
+            of.documents.push(PathBuf::from(&unit.document));
+        }
         unit_texts.extend(
             std::mem::take(&mut report.c_texts)
                 .into_iter()
@@ -9109,6 +9124,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     if let Err(refusal) = crate::c_unit_names::refuse_collisions(lang, &files) {
         error_format.emit_forge_and_exit(&refusal);
     }
+    write_shared_bodies(shared, &include_dirs, &mut writers, &mut set, error_format);
     // One sidecar per directory, naming every machine any member wrote there.
     write_sourcemaps(std::mem::take(&mut set.sourcemaps));
     // One depfile for the run: its target the first file the run wrote, its
@@ -9117,6 +9133,58 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     write_run_depfile(args.write_deps.as_deref(), &set);
     write_reads(set.depfile.as_ref());
     emit_generate_manifest(&set);
+}
+
+/// The bodies the codecs a set run writes in one directory share
+/// (docs/adr/0225, D6), and the documents of those codecs.
+#[derive(Default)]
+struct SharedBodiesOf {
+    items: Vec<crate::forge::shared_bodies::SharedItem>,
+    documents: Vec<PathBuf>,
+}
+
+/// The module of shared bodies of each directory of a set run
+/// (docs/adr/0225, D6), beside the codec modules that name it: every item
+/// the codecs written there hand up, each once, headed by the closure of the
+/// documents that name them. A file the run wrote already at its path is
+/// refused as a second writer of it is, and each module is a file the run
+/// wrote.
+fn write_shared_bodies(
+    shared: BTreeMap<PathBuf, SharedBodiesOf>,
+    include_dirs: &[PathBuf],
+    writers: &mut BTreeMap<PathBuf, String>,
+    set: &mut GenerateReport,
+    error_format: ErrorFormat,
+) {
+    let options = crate::ForgeCompileOptions {
+        include_dirs: include_dirs.to_vec(),
+        ..Default::default()
+    };
+    for (directory, of) in shared {
+        let output = crate::compile_rust_shared_bodies(&of.items, &options).unwrap_or_else(|e| {
+            error_format.emit_forge_and_exit(&Located::in_file(e, directory.display().to_string()))
+        });
+        let documents: Vec<&Path> = of.documents.iter().map(PathBuf::as_path).collect();
+        let drift = document_set_drift_context(None, None, include_dirs, &documents);
+        for (file, text) in &output.files {
+            let path = directory.join(file);
+            let writer = format!("the shared bodies of {}", directory.display());
+            if let Some(first) = writers.insert(tree_key(&path), writer.clone()) {
+                let refusal = Located::new(
+                    ForgeError::from(crate::forge::error::ManifestError::ArtifactPathCollision {
+                        artifact: path.display().to_string(),
+                        first,
+                    }),
+                    writer,
+                    None,
+                    None,
+                );
+                error_format.emit_forge_and_exit(&refusal);
+            }
+            write_drift_aware(&path, text, &drift);
+            set.wrote(path, text);
+        }
+    }
 }
 
 /// What the set a document is generated in says of the reads of its codecs'
@@ -9607,6 +9675,7 @@ fn cmd_generate(
                     let mut import_deps = preprocessor_deps;
                     import_deps.extend(output.deps);
                     report.runtime_requires.extend(output.requires);
+                    report.shared.extend(output.shared);
                     let formatting = crate::timings::phase("format");
                     let files = maybe_format_files(output.files, &cpp_formatter);
                     let files = in_emit_form(files, emit, test_vectors, Path::new(output_dir), &[]);

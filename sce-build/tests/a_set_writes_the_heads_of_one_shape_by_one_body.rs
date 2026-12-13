@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! docs/adr/0225, D5: the codecs of a generated set whose writes before their
-//! variants' bodies, their heads, are one shape write them by one body, which
-//! the first of them by name prints and each of them calls with its own fields;
-//! a head of another shape, and every head of a document generated alone, is
-//! written by its codec's own `write_envelope`.
+//! docs/adr/0225, D5 and D6: the codecs of a generated set whose writes before
+//! their variants' bodies, their heads, are one shape write them by one body,
+//! a function of the set's module of shared bodies that names no codec of
+//! them, which each of them calls with its own fields; a head of another
+//! shape, and every head of a document generated alone, is written by its
+//! codec's own `write_envelope`.
 //!
 //! The set is written to a scratch folder: the entry codec of the tree's
 //! fixtures (`codec_chain_admit_entry`), a wire expression of one ZInt, two
@@ -15,9 +16,12 @@
 //! the default of the header's identity, the name of their identifier and the
 //! arms of their variant; the third's identifier is wider. Its sites are
 //! counted as a build counts them ([`BodyReadSites::of_documents`]), and each
-//! document is generated with its view and the set's count. The set is then
-//! compiled with `rustc`, and each envelope's frame is read and written again,
-//! so the one body is shown to write each codec's bytes as its own did.
+//! document is generated with its view and the set's count
+//! ([`common::shared_set`]). The set is then compiled with `rustc`, and each
+//! envelope's frame is read and written again, so the one body is shown to
+//! write each codec's bytes as its own did; and each envelope of the shape is
+//! compiled beside the shared module alone, as a build that gates the other
+//! under a feature of its own compiles it.
 
 mod common;
 
@@ -25,9 +29,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::forge::body_reads::BodyReadSites;
-use sce_build::generator::Language;
-use sce_build::{DocumentLabel, ForgeCompileOptions};
+use common::shared_set::{
+    compile_alone, flat, function_names, generated, rustc_present, GeneratedSet,
+};
 
 /// The tree's fixtures, where the entry codec is.
 fn resources() -> PathBuf {
@@ -132,111 +136,77 @@ fn documents() -> Vec<(String, String)> {
     .collect()
 }
 
-/// The Rust of each document of `set`, by its codec's name, each generated
-/// with its view, the set written to `dir` and its sites counted as one set
-/// where `as_a_set`, and as a document generated alone where not.
-fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(String, String)> {
-    let paths: Vec<String> = set
-        .iter()
-        .map(|(name, text)| {
-            let path = dir.join(format!("{name}.scxml"));
-            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
-            path.display().to_string()
-        })
-        .collect();
-    let body_reads = if as_a_set {
-        BodyReadSites::of_documents(&paths, &[], |_| true)
-    } else {
-        BodyReadSites::default()
-    };
-    let options = ForgeCompileOptions {
-        views: true,
-        body_reads,
-        ..ForgeCompileOptions::default()
-    };
-    set.iter()
-        .map(|(name, text)| {
-            let output = sce_build::compile_forge_with_imports(
-                text,
-                DocumentLabel::symmetric(name),
-                Language::Rust,
-                dir,
-                &options,
-            )
-            .unwrap_or_else(|e| panic!("{name} generates for Rust: {e:?}"));
-            let code: String = output
-                .files
-                .iter()
-                .filter(|(file, _)| file.ends_with(".rs"))
-                .map(|(_, code)| code.as_str())
-                .collect();
-            (name.clone(), code)
-        })
-        .collect()
-}
-
-/// The code of the document named `name` of `codes`, its whitespace read as
-/// one space.
-fn flat(codes: &[(String, String)], name: &str) -> String {
-    codes
-        .iter()
-        .find(|(document, _)| document == name)
-        .unwrap_or_else(|| panic!("the set holds {name}"))
-        .1
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The names of the heads `code` prints for the codecs written alike with it.
-fn shaped_bodies(code: &str) -> Vec<String> {
-    code.split("pub(super) fn write_shaped_")
+/// The functions the module of shared bodies `module` declares.
+fn declared_functions(module: &str) -> Vec<String> {
+    module
+        .split("pub(super) fn ")
         .skip(1)
-        .filter_map(|after| after.split(['<', '(']).next())
-        .map(|digest| format!("write_shaped_{digest}"))
+        .map(|after| {
+            after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
         .collect()
 }
 
-/// The two envelopes of one shape write their heads by one body, which the
-/// first prints and each calls with its own fields, the second's identifier
-/// by its own name; the envelope of another shape writes its head by its own
+/// The two envelopes of one shape write their heads by one body, a function
+/// of the set's module of shared bodies named in snake case, which each calls
+/// with its own fields, the second's identifier by its own name, and which
+/// names neither; the envelope of another shape writes its head by its own
 /// `write_envelope`.
 ///
 /// Turns red where `head_shape_key` of `shared_head_writes.rs` keeps the name
 /// of a field read only as a value, the variant or an arm's import in the key,
 /// or leaves the identifier's width out; where `SetHeadWrites::count` groups
-/// a codec alone; where `rust_head_shape` of `generator.rs` chooses a first
-/// codec by another order; or where `write_shaped` of `rust_source.rs`
-/// prints the body in a codec that calls it, or names a parameter by its field.
+/// a codec alone; or where `write_shaped` of `rust_source.rs` prints the body
+/// in a codec's module, names it by a digest in upper case, or names a
+/// parameter by its field.
 #[test]
 fn the_heads_of_one_shape_are_written_by_one_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), true);
-    let first = flat(&codes, "codec_hw_request");
-    let bodies = shaped_bodies(&first);
+    let set = generated(dir.path(), &documents(), true);
+    let bodies = declared_functions(&set.shared);
     assert_eq!(
         bodies.len(),
         1,
-        "the first envelope of the shape prints one head:\n{first}"
+        "the module of shared bodies holds one head:\n{}",
+        set.shared
     );
     let body = &bodies[0];
+    let digest = body.strip_prefix("write_shaped_").expect("a shaped head");
     assert!(
-        first.contains(&format!("Self::{body}(src.header(), src.rid(),"))
-            && !first.contains("fn write_envelope<"),
-        "codec_hw_request does not write its head by the body it prints:\n{first}"
+        digest.len() == 16
+            && digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
+        "the head is named by the digest of its text in lower case: {body}"
     );
-    let second = flat(&codes, "codec_hw_response");
+    let module = flat(&set.shared);
     assert!(
-        second.contains(&format!(
-            "super::codec_hw_request::CodecHwRequestWire::{body}(src.header(), src.request_id(),"
-        )),
-        "codec_hw_response does not write its head by the body of its shape:\n{second}"
+        !module.contains("codec_hw_request")
+            && !module.contains("codec_hw_response")
+            && !module.contains("CodecHwRe")
+            && !module.contains("Self"),
+        "the module's head names a codec that calls it:\n{module}"
     );
-    assert!(
-        shaped_bodies(&second).is_empty() && !second.contains("fn write_envelope<"),
-        "codec_hw_response prints a head of its own:\n{second}"
-    );
-    let wide = flat(&codes, "codec_hw_wide");
+    for (name, id) in [
+        ("codec_hw_request", "rid"),
+        ("codec_hw_response", "request_id"),
+    ] {
+        let code = flat(set.code(name));
+        assert!(
+            code.contains(&format!(
+                "super::shared_bodies::{body}(src.header(), src.{id}(),"
+            )),
+            "{name} does not write its head by the body of its shape:\n{code}"
+        );
+        assert!(
+            !code.contains("fn write_shaped_") && !code.contains("fn write_envelope<"),
+            "{name} prints a head of its own:\n{code}"
+        );
+    }
+    let wide = flat(set.code("codec_hw_wide"));
     assert!(
         !wide.contains("write_shaped_") && wide.contains("fn write_envelope<"),
         "codec_hw_wide, of another shape, does not write its head by its own body:\n{wide}"
@@ -245,18 +215,68 @@ fn the_heads_of_one_shape_are_written_by_one_body() {
 
 /// A document generated alone, a set of one, writes its head by its own body.
 ///
-/// Turns red where `rust_head_shape` of `generator.rs` shares a body its set
+/// Turns red where `rust_head_shared` of `generator.rs` shares a body its set
 /// did not count.
 #[test]
 fn a_head_generated_alone_is_written_by_its_own_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), false);
+    let set = generated(dir.path(), &documents(), false);
+    assert!(
+        set.shared.is_empty(),
+        "documents generated alone share a body:\n{}",
+        set.shared
+    );
     for (name, _, _, _, _) in ENVELOPES {
-        let code = flat(&codes, name);
+        let code = flat(set.code(name));
         assert!(
             !code.contains("write_shaped_") && code.contains("fn write_envelope<"),
             "{name}, generated alone, does not write its head by its own body:\n{code}"
         );
+    }
+}
+
+/// Every function the set and its module of shared bodies declare is named in
+/// snake case, so a crate that denies warnings (`non_snake_case`) compiles it.
+///
+/// Turns red where `head_function_name` of `shared_bodies.rs` writes the
+/// digest in upper case, as the head's name was first written.
+#[test]
+fn every_function_of_the_set_is_named_in_snake_case() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated(dir.path(), &documents(), true);
+    assert!(!set.shared.is_empty(), "the set shares a head");
+    for (module, code) in set.modules() {
+        let names = function_names(code);
+        assert!(!names.is_empty(), "{module} declares a function");
+        for name in names {
+            assert!(
+                !name.chars().any(|c| c.is_ascii_uppercase()),
+                "{module} declares the function `{name}`, whose name is not snake case"
+            );
+        }
+    }
+}
+
+/// Each envelope of the shape compiles, every warning denied, beside the
+/// module of shared bodies and the codecs it imports alone: a crate that
+/// compiles `codec_hw_response` and gates `codec_hw_request` under a feature
+/// it does not enable compiles the head it writes by (docs/adr/0225, D6).
+///
+/// Turns red where `write_shaped` of `rust_source.rs` prints the head in the
+/// module of an envelope of the shape, or calls it by that module's path.
+#[test]
+fn each_envelope_of_a_shape_compiles_beside_the_shared_bodies_alone() {
+    if !rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated(dir.path(), &documents(), true);
+    assert!(!set.shared.is_empty(), "the set shares a head");
+    for (name, _, _, _, arm) in ENVELOPES.iter().take(2) {
+        let modules = [ENTRY, "codec_hw_wire", ARMS[*arm].0, *name];
+        if let Err(refusal) = compile_alone(&dir.path().join(name), &set, &modules) {
+            panic!("{name} does not compile beside the shared bodies alone:\n{refusal}");
+        }
     }
 }
 
@@ -269,23 +289,13 @@ fn a_head_generated_alone_is_written_by_its_own_body() {
 /// a field the head reads by another place.
 #[test]
 fn each_envelope_writes_again_the_frame_it_read() {
-    let present = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: rustc is not installed here");
+    if !rustc_present() {
         return;
     }
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), true);
+    let set: GeneratedSet = generated(dir.path(), &documents(), true);
     let mut program = String::new();
-    for (name, code) in &codes {
+    for (name, code) in set.modules() {
         writeln!(
             program,
             "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"

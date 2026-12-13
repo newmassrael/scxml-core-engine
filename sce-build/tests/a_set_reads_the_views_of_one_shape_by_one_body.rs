@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! docs/adr/0225, D4: the views of a generated set whose codecs hold one field
-//! list, one set of imports and one way of reading each are read by one body,
-//! which the first of them by name prints and each of them calls, handed the
-//! site of each of its chains; a view of another shape, and every view of a
-//! document generated alone, reads by its own body.
+//! docs/adr/0225, D4 and D6: the views of a generated set whose codecs hold one
+//! field list, one set of imports and one way of reading each are read by one
+//! body, a type of the set's module of shared bodies that names no codec of
+//! them, which each of them calls, handed the site of each of its chains; a
+//! view of another shape, and every view of a document generated alone, reads
+//! by its own body.
 //!
 //! The set is written to a scratch folder: the entry codec of the tree's
 //! fixtures (`codec_chain_admit_entry`) and four codecs of a header, a ZInt
@@ -13,8 +14,11 @@
 //! differ only in their name and the default of the header's identity, and one
 //! whose identifier is narrower. Its sites are counted as a build counts them
 //! ([`BodyReadSites::of_documents`]), and each document is generated with its
-//! view and the set's count. The set is then compiled with `rustc` and read,
-//! so each view's hook is shown its own codec's site by the one body.
+//! view and the set's count ([`common::shared_set`]). The set is then compiled
+//! with `rustc` and read, so each view's hook is shown its own codec's site by
+//! the one body, and each view of the shape is compiled beside the shared
+//! module alone, as a build that gates the others under features of their own
+//! compiles it.
 
 mod common;
 
@@ -22,9 +26,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::forge::body_reads::BodyReadSites;
-use sce_build::generator::Language;
-use sce_build::{DocumentLabel, ForgeCompileOptions};
+use common::shared_set::{
+    compile_alone, flat, function_names, generated, rustc_present, GeneratedSet,
+};
 
 /// The tree's fixtures, where the entry codec is.
 fn resources() -> PathBuf {
@@ -81,136 +85,172 @@ fn documents() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The Rust of each document of `set`, by its codec's name, each generated
-/// with its view, the set written to `dir` and its sites counted as one set
-/// where `as_a_set`, and as a document generated alone where not.
-fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(String, String)> {
-    let paths: Vec<String> = set
-        .iter()
-        .map(|(name, text)| {
-            let path = dir.join(format!("{name}.scxml"));
-            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
-            path.display().to_string()
-        })
-        .collect();
-    let body_reads = if as_a_set {
-        BodyReadSites::of_documents(&paths, &[], |_| true)
-    } else {
-        BodyReadSites::default()
-    };
-    let options = ForgeCompileOptions {
-        views: true,
-        body_reads,
-        ..ForgeCompileOptions::default()
-    };
-    set.iter()
-        .map(|(name, text)| {
-            let output = sce_build::compile_forge_with_imports(
-                text,
-                DocumentLabel::symmetric(name),
-                Language::Rust,
-                dir,
-                &options,
-            )
-            .unwrap_or_else(|e| panic!("{name} generates for Rust: {e:?}"));
-            let code: String = output
-                .files
-                .iter()
-                .filter(|(file, _)| file.ends_with(".rs"))
-                .map(|(_, code)| code.as_str())
-                .collect();
-            (name.clone(), code)
-        })
-        .collect()
+/// The type of the module of shared bodies each view of `set` that reads by
+/// one read calls (`ShapedView<DIGEST>`), each once, in the order of the set.
+fn shaped_views(code: &str) -> Vec<String> {
+    let mut types: Vec<String> = Vec::new();
+    for after in code.split("super::shared_bodies::ShapedView").skip(1) {
+        let digest: String = after
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        let name = format!("ShapedView{digest}");
+        if !types.contains(&name) {
+            types.push(name);
+        }
+    }
+    types
 }
 
-/// The code of the document named `name` of `codes`, its whitespace read as
-/// one space.
-fn flat(codes: &[(String, String)], name: &str) -> String {
-    codes
-        .iter()
-        .find(|(document, _)| document == name)
-        .unwrap_or_else(|| panic!("the set holds {name}"))
-        .1
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The names of the bodies `code` prints for the views read alike with it.
-fn shaped_bodies(code: &str) -> Vec<String> {
-    code.split("pub(super) fn read_shaped_")
+/// The types the module of shared bodies `module` declares.
+fn declared_types(module: &str) -> Vec<String> {
+    module
+        .split("pub(super) struct ")
         .skip(1)
-        .filter_map(|after| after.split(['<', '(']).next())
-        .map(|digest| format!("read_shaped_{digest}"))
+        .map(|after| {
+            after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
         .collect()
 }
 
-/// The three views of one shape are read by one body, which the first of them
-/// prints and each calls with its own chain's site; the view of another shape
-/// reads by its own body, and scans its chain itself.
+/// The three views of one shape are read by one body, a type of the set's
+/// module of shared bodies that each calls with its own chain's site and that
+/// names none of them; the view of another shape reads by its own body, and
+/// scans its chain itself.
 ///
 /// Turns red where `shape_key` of `shared_view_reads.rs` keeps a codec's name
 /// or a flag's default in the key or leaves the identifier's width out, where
-/// `SetViewReads::count` groups a codec alone, where `rust_view_shape` of
-/// `generator.rs` chooses a first view by another order, or where
-/// `codec.rs.jinja2` prints the body in a view that calls it or hands the body
-/// another view's site.
+/// `SetViewReads::count` groups a codec alone, where `rust_shared_view` of
+/// `generator.rs` prints the body under a name another view of the shape does
+/// not print it under or in a view's own module, or where `codec.rs.jinja2`
+/// hands the body another view's site.
 #[test]
 fn the_views_of_one_shape_are_read_by_one_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), true);
-    let first = flat(&codes, "codec_decl_a");
-    let bodies = shaped_bodies(&first);
+    let set = generated(dir.path(), &documents(), true);
+    let declared = declared_types(&set.shared);
     assert_eq!(
-        bodies.len(),
+        declared.len(),
         1,
-        "the first view of the shape prints one body:\n{first}"
+        "the module of shared bodies holds one read:\n{}",
+        set.shared
     );
-    let body = &bodies[0];
+    let body = &declared[0];
+    let digest = body.strip_prefix("ShapedView").expect("a shaped view");
     assert!(
-        first.contains(&format!(
-            "Self::{body}(cursor, CODEC_DECL_A_EXTENSIONS_SITE, _hook)"
-        )),
-        "codec_decl_a does not read by its body with its own site:\n{first}"
+        digest.len() == 16
+            && digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()),
+        "the read is named by the digest of its text in upper case: {body}"
+    );
+    let module = flat(&set.shared);
+    assert!(
+        module.contains("walk_chain_with"),
+        "the module's read scans the chain:\n{module}"
+    );
+    assert!(
+        !module.contains("codec_decl") && !module.contains("CodecDecl"),
+        "the module's read names a codec that calls it:\n{module}"
     );
     for (name, site) in [
+        ("codec_decl_a", "CODEC_DECL_A_EXTENSIONS_SITE"),
         ("codec_decl_b", "CODEC_DECL_B_EXTENSIONS_SITE"),
         ("codec_decl_c", "CODEC_DECL_C_EXTENSIONS_SITE"),
     ] {
-        let code = flat(&codes, name);
+        let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::codec_decl_a::CodecDeclAView::{body}(cursor, {site}, _hook)"
+                "super::shared_bodies::{body}::read_with(cursor, {site}, _hook)"
             )),
             "{name} does not read by the body of its shape with its own site:\n{code}"
         );
+        assert_eq!(
+            shaped_views(&code),
+            std::slice::from_ref(body),
+            "{name} names one read of the module:\n{code}"
+        );
         assert!(
-            shaped_bodies(&code).is_empty() && !code.contains("walk_chain_with"),
+            !code.contains("walk_chain_with") && !code.contains("struct ShapedView"),
             "{name} prints a body of its own:\n{code}"
         );
     }
-    let narrow = flat(&codes, "codec_decl_narrow");
+    let narrow = flat(set.code("codec_decl_narrow"));
     assert!(
-        !narrow.contains("read_shaped_") && narrow.contains("walk_chain_with"),
+        !narrow.contains("shared_bodies") && narrow.contains("walk_chain_with"),
         "codec_decl_narrow, of another shape, does not read by its own body:\n{narrow}"
     );
 }
 
 /// A document generated alone, a set of one, reads by its own body.
 ///
-/// Turns red where `rust_view_shape` of `generator.rs` shares a body its set
+/// Turns red where `rust_view_shared` of `generator.rs` shares a body its set
 /// did not count.
 #[test]
 fn a_view_generated_alone_reads_by_its_own_body() {
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), false);
+    let set = generated(dir.path(), &documents(), false);
+    assert!(
+        set.shared.is_empty(),
+        "documents generated alone share a body:\n{}",
+        set.shared
+    );
     for (name, _, _) in CODECS {
-        let code = flat(&codes, name);
+        let code = flat(set.code(name));
         assert!(
-            !code.contains("read_shaped_") && code.contains("walk_chain_with"),
+            !code.contains("shared_bodies") && code.contains("walk_chain_with"),
             "{name}, generated alone, does not read by its own body:\n{code}"
         );
+    }
+}
+
+/// Every function the set and its module of shared bodies declare is named in
+/// snake case, so a crate that denies warnings (`non_snake_case`) compiles it.
+///
+/// Turns red where `view_type_name` or `head_function_name` of
+/// `shared_bodies.rs` writes the digest of a function's name in upper case,
+/// or where a template names a function by a digest in upper case.
+#[test]
+fn every_function_of_the_set_is_named_in_snake_case() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated(dir.path(), &documents(), true);
+    assert!(!set.shared.is_empty(), "the set shares a read");
+    for (module, code) in set.modules() {
+        let names = function_names(code);
+        assert!(!names.is_empty(), "{module} declares a function");
+        for name in names {
+            assert!(
+                !name.chars().any(|c| c.is_ascii_uppercase()),
+                "{module} declares the function `{name}`, whose name is not snake case"
+            );
+        }
+    }
+}
+
+/// Each view of the shape compiles, every warning denied, beside the module
+/// of shared bodies and the entry codec it reads alone: a crate that compiles
+/// one of them and gates the others under features it does not enable
+/// compiles the read it calls (docs/adr/0225, D6).
+///
+/// Turns red where the one read is printed in the module of a view of the
+/// shape, or where its signature names a type or a trait of a view's module,
+/// as `rust_shared_view` of `generator.rs` would print it with the view's
+/// own hook trait in place of `view_shape.generics`.
+#[test]
+fn each_view_of_a_shape_compiles_beside_the_shared_bodies_alone() {
+    if !rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = generated(dir.path(), &documents(), true);
+    assert!(!set.shared.is_empty(), "the set shares a read");
+    for name in ["codec_decl_a", "codec_decl_b", "codec_decl_c"] {
+        if let Err(refusal) = compile_alone(&dir.path().join(name), &set, &[ENTRY, name]) {
+            panic!("{name} does not compile beside the shared bodies alone:\n{refusal}");
+        }
     }
 }
 
@@ -219,29 +259,19 @@ fn a_view_generated_alone_reads_by_its_own_body() {
 /// its chain shown to its hook at its own codec's site, which names the codec
 /// a refusal of the hook is told of.
 ///
-/// Turns red where `codec.rs.jinja2` prints the body where a sibling module
-/// cannot call it, gives a view another's fields, or where
+/// Turns red where `shared_view.rs.jinja2` prints the body where a sibling
+/// module cannot call it, gives a view another's fields, or where
 /// `tlv_chain_decode_stmt` shows an entry at a site other than the one the
 /// body is handed.
 #[test]
 fn each_view_of_a_shape_shows_its_entries_at_its_own_site() {
-    let present = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: rustc is not installed here");
+    if !rustc_present() {
         return;
     }
     let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(), true);
+    let set: GeneratedSet = generated(dir.path(), &documents(), true);
     let mut program = String::new();
-    for (name, code) in &codes {
+    for (name, code) in set.modules() {
         writeln!(
             program,
             "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"

@@ -1,0 +1,36 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- docs/adr/0225, D4 and D6: the one read of the views of a set read alike, an
+    item of the set's module of shared bodies. It is rendered with the context
+    of a view of the shape, and names nothing of that view's module: its fields
+    are the view's, of the types the view holds them at, the bounds of its hook
+    are those of the view's hook trait (`view_shape.generics`), and the site of
+    each chain is handed to it. Nothing here names the codec, so every view of
+    the shape renders one text, which names the type by its digest. #}
+/// What the one read of the views of a set whose fields, imports and reads are
+/// alike reads (docs/adr/0225, D4 and D6): each field of the frame, and each
+/// entry kept of its chains, at the type each of those views holds it.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub(super) struct {{ view_shape.type }}{{ view_lifetime }} {
+{% for field in fields %}
+    pub(super) {{ field.id }}: {{ field.view_maybe_type if field.view_maybe_type is defined else field.view_rs_type }},
+{% endfor %}
+{% for kept in view_kept %}
+    pub(super) {{ kept.id }}: {{ kept.ty }},
+{% endfor %}
+}
+
+#[allow(dead_code)]
+impl{{ view_lifetime }} {{ view_shape.type }}{{ view_lifetime }} {
+    /// The read of every view of the shape: each chain's entries shown to
+    /// `_hook` at the site the calling view hands it, so the hook is shown each
+    /// entry at the codec it read it for. Out of line, as a body read from two
+    /// sites or more is (docs/adr/0137).
+    #[inline(never)]
+    pub(super) fn read_with{{ view_shape.generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}{% for s in view_shape.sites %}, {{ s.param }}: ::sce_forge_runtime::codec::ChainSite{% endfor %}, _hook: &mut H) -> Self {
+{% with view_decode = true, shaped_read = true, site_suffix = "" %}
+{% include '_macros/forge_rust_codec_decode_body.jinja2' %}
+{% endwith %}
+    }
+}
