@@ -3711,7 +3711,8 @@ mod tests {
     /// where the machine holds the enum in its document's own type, the type
     /// the unit holds an element in, and made by a function of the machine
     /// where it holds the enum in a type of its own: which one is read from the
-    /// two types.
+    /// two types. Taken as it is, the list's type is still declared, which the
+    /// machine holds it in, and no function is defined.
     #[test]
     fn a_c11_list_of_enums_is_taken_as_it_is_only_where_both_hold_one_type() {
         let documents: BTreeMap<String, String> =
@@ -3733,7 +3734,19 @@ mod tests {
             made(&c11_enums(), &alike),
             "level_enum_list_2_of(((*r).levels).items, ((*r).levels).len)"
         );
-        assert!(alike.take_functions().is_empty());
+        // The list's type is declared, and no function of the machine makes
+        // the list: the elements are taken as they are.
+        assert!(
+            alike
+                .take_declarations()
+                .join("\n")
+                .contains("} level_enum_list_2_t;"),
+            "the list's type is not declared"
+        );
+        assert!(
+            alike.take_readers().is_empty(),
+            "a function of the machine makes a list taken as it is"
+        );
         let own = c11();
         let crossed = made(&machine_own_level(), &own);
         assert!(
@@ -3742,7 +3755,7 @@ mod tests {
         );
         let functions = own.take_functions().join("\n");
         assert!(
-            functions.contains("made.data[i] = m_level_from_Level((*sce_copied));"),
+            functions.contains("made->data[i] = m_level_from_Level((*sce_copied));"),
             "{functions}"
         );
     }
@@ -3751,7 +3764,9 @@ mod tests {
     /// in its document's own type, is held by the unit in the machine's own
     /// optional type and taken as it is; the same value inside a composition
     /// the unit holds in a struct of its own, which a function of the machine
-    /// makes into the machine's: which one is read from the two types.
+    /// makes into the machine's: which one is read from the two types. Taken as
+    /// it is, the optional type is still declared, which the machine holds it
+    /// in, and no function is defined.
     #[test]
     fn a_c11_optional_enum_is_taken_as_it_is_only_in_the_machines_optional_type() {
         let documents: BTreeMap<String, String> =
@@ -3772,7 +3787,18 @@ mod tests {
                 .as_deref(),
             Some("((*r).maybe)")
         );
-        assert!(c11.take_functions().is_empty());
+        // The optional type is declared, and no function of the machine
+        // makes the value: it is taken as it is.
+        assert!(
+            c11.take_declarations()
+                .join("\n")
+                .contains("SCE_OPTIONAL_DECLARE(enum_level, level_enum_t, "),
+            "the optional type is not declared"
+        );
+        assert!(
+            c11.take_readers().is_empty(),
+            "a function of the machine makes an optional taken as it is"
+        );
         let made = c11
             .unit_optional(&held, &part(false), "(*sce_copied)", "level_enum_t")
             .expect("an optional enum inside a composition converts");
@@ -3782,7 +3808,7 @@ mod tests {
         );
         let functions = c11.take_functions().join("\n");
         assert!(
-            functions.contains("return sce_optional_enum_level_some((*sce_copied));"),
+            functions.contains("made->value = (*sce_copied);\n    made->present = true;"),
             "{functions}"
         );
     }
