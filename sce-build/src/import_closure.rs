@@ -380,7 +380,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             reached_from.push(RelatedSite {
                 role: RelatedRole::ReachedFrom,
                 location: site.clone(),
-                actual: None,
+                actual: reference.actual.clone(),
             });
             let (document, role) = match reference.by {
                 By::Import => {
@@ -796,6 +796,11 @@ struct Reference {
     src: String,
     line: Option<u32>,
     by: By,
+    /// The reference as the document spells it, when the whole of it is
+    /// written on `line` (SCE_ERROR_CONTRACT §3.1.1): what a `reached-from`
+    /// site it is carries as its `actual`. `None` where nothing on that row
+    /// spells it, and for a reference the walk derives rather than reads.
+    actual: Option<String>,
     /// For a [`By::FileChild`], the child's document as the parent's parse
     /// reads it for its interface: the directory `src` names, holding
     /// `<stem>.scxml` (`model::ScxmlInvokeInfo::child_document_path`), which
@@ -820,6 +825,7 @@ fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
             src: import.src.clone(),
             line: import.line,
             by: By::Import,
+            actual: None,
             read: None,
             arguments: import.arguments.clone(),
         })
@@ -846,6 +852,7 @@ fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
                     src: src.to_string(),
                     line: None,
                     by: By::Import,
+                    actual: None,
                     read: None,
                     arguments: Arguments::default(),
                 });
@@ -924,6 +931,7 @@ fn element_references(text: &str) -> Vec<Reference> {
             src: element_type.to_string(),
             line: Some(document.text_pos_at(node.range().start).row),
             by: By::Element,
+            actual: None,
             read: None,
             arguments: Arguments::default(),
         });
@@ -946,6 +954,18 @@ fn statechart_references(text: &str) -> Vec<Reference> {
     let mut found = Vec::new();
     for node in document.descendants().filter(|node| node.is_element()) {
         let line = Some(document.text_pos_at(node.range().start).row);
+        // The `src` as written, where the whole of it sits on the element's
+        // own row: the row a site of this reference names.
+        let src_spelled = || {
+            crate::attribute_spelling::AttributeSpelling::of(&node, None, "src")
+                .filter(|spelling| Some(spelling.row()) == line)
+                .and_then(|spelling| {
+                    spelling
+                        .value()
+                        .and_then(|written| written.on_one_row())
+                        .map(str::to_string)
+                })
+        };
         let tag = node.tag_name();
         if tag.name() == "import" && tag.namespace() == Some(crate::template::SCE_EXT_NS) {
             if let Some(src) = node.attribute("src") {
@@ -953,6 +973,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     src: src.to_string(),
                     line,
                     by: By::Import,
+                    actual: src_spelled(),
                     read: None,
                     arguments: Arguments::default(),
                 });
@@ -966,6 +987,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     src: src.to_string(),
                     line,
                     by: By::StandardChild,
+                    actual: src_spelled(),
                     read: None,
                     arguments: Arguments::default(),
                 });
@@ -974,6 +996,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                     src: file,
                     line,
                     by: By::FileChild,
+                    actual: src_spelled(),
                     read: Some(read),
                     arguments: Arguments::default(),
                 });
@@ -985,6 +1008,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                             src: candidate.path,
                             line,
                             by: By::Candidate,
+                            actual: None,
                             read: None,
                             arguments: Arguments::default(),
                         });
@@ -1013,6 +1037,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                 src: src.to_string(),
                 line,
                 by: By::Import,
+                actual: None,
                 read: None,
                 arguments: Arguments::default(),
             });
@@ -1040,6 +1065,7 @@ fn statechart_references(text: &str) -> Vec<Reference> {
                 src: src.to_string(),
                 line,
                 by: By::Import,
+                actual: None,
                 read: None,
                 arguments: Arguments::default(),
             });
