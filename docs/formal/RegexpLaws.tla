@@ -105,10 +105,10 @@ Spec == Init /\ [][Next]_vars
 \* @type: (Int, Bool, Seq(Int)) => Bool;
 Run(i, search, x) ==
     LET automaton == Automata[i]
-        \* @type: Int => Set(Int);
-        RunItself(s) == {s}
+        \* @type: Int -> Set(Int);
+        itself == [s \in 1..Len(automaton.closure) |-> {s}]
         closure == IF ClosureFollowed THEN automaton.closure
-                   ELSE MkSeq(Len(automaton.closure), RunItself)
+                   ELSE SeqOf(itself, Len(automaton.closure))
     IN RegexpTest(automaton.reads, automaton.next, closure, automaton.start,
                   automaton.accept, search, x)
 

@@ -68,7 +68,7 @@ Utf16(x) ==
         Utf16Unit(units, point) ==
             units \o (IF point < 65536 THEN <<point>>
                       ELSE <<55296 + (point - 65536) \div 1024, 56320 + ((point - 65536) % 1024)>>)
-    IN ApaFoldSeqLeft(Utf16Unit, <<>>, x)
+    IN FoldSeqLeft(Utf16Unit, <<>>, x)
 
 \* The UTF-8 bytes of the text x (RFC 3629, section 3).
 \* @type: Seq(Int) => Seq(Int);
@@ -81,7 +81,7 @@ Utf8(x) ==
                                               128 + (point % 64)>>
                         [] OTHER -> <<240 + point \div 262144, 128 + ((point \div 4096) % 64),
                                       128 + ((point \div 64) % 64), 128 + (point % 64)>>)
-    IN ApaFoldSeqLeft(Utf8Bytes, <<>>, x)
+    IN FoldSeqLeft(Utf8Bytes, <<>>, x)
 
 \* The order of the texts x and y as this run reads it: TextOrder, or the
 \* defect a part taken out puts in its place.

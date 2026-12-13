@@ -66,8 +66,8 @@ ReadBack(x) ==
         ReadBackUp(acc, digit) == acc * 10 + (digit - 48)
         \* @type: (Int, Int) => Int;
         ReadBackDown(acc, digit) == acc * 10 - (digit - 48)
-    IN IF Len(x) > 0 /\ x[1] = 45 THEN ApaFoldSeqLeft(ReadBackDown, 0, Tail(x))
-       ELSE ApaFoldSeqLeft(ReadBackUp, 0, x)
+    IN IF Len(x) > 0 /\ x[1] = 45 THEN FoldSeqLeft(ReadBackDown, 0, Tail(x))
+       ELSE FoldSeqLeft(ReadBackUp, 0, x)
 
 \* The text of n is a minus sign exactly where n is below zero, and then
 \* decimal digits: at least one, no zero first but in the text of 0, as
