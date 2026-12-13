@@ -272,7 +272,8 @@ static void a_post_the_inbox_has_no_room_for_answers_full_and_is_counted(void) {
     CHECK(kept_is(sm, SIXTEEN), "the machine took the sixteen and no more");
 
     heard = hearing(sm, instance);
-    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, &heard) == 2u, "a greeting and its frame");
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, refused_session, &heard) == 2u,
+          "a greeting and its frame");
     CHECK(heard.taken == 2u && heard.full == 0u, "a drained inbox takes a post again");
     link_events_sessions_destroy(sm);
 }
@@ -289,7 +290,8 @@ static void an_event_of_an_instance_the_table_no_longer_holds_is_discarded(void)
     heard_t heard = hearing(sm, instance);
 
     /* A narrow greeting and its frame, posted, then the instance closed. */
-    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, &heard) == 2u, "a greeting and its frame");
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, refused_session, &heard) == 2u,
+          "a greeting and its frame");
     CHECK(heard.taken == 2u, "the inbox took both");
     CHECK(link_events_sessions_close_link_session(sm, instance, SCE_LINK_HOST_PEER), "the host closes the instance");
     link_events_sessions_step(sm);
@@ -297,7 +299,7 @@ static void an_event_of_an_instance_the_table_no_longer_holds_is_discarded(void)
     CHECK(link_events_sessions_discarded_external_events(sm) == 2u, "and counted");
 
     /* Under the drive, after the close. */
-    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), receive_session, &heard) == 2u,
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), receive_session, refused_session, &heard) == 2u,
           "a greeting and its frame");
     CHECK(kept_is(sm, NOTHING), "an event handed on after the close is discarded too");
     CHECK(link_events_sessions_discarded_external_events(sm) == 4u, "and counted");
@@ -307,7 +309,7 @@ static void an_event_of_an_instance_the_table_no_longer_holds_is_discarded(void)
           "the freed entry holds a new instance");
     CHECK(again.slot == instance.slot && again.generation != instance.generation, "the stale handle names no instance");
     heard = hearing(sm, again);
-    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), receive_session, &heard) == 2u,
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), receive_session, refused_session, &heard) == 2u,
           "a greeting and its frame");
     CHECK(kept_is(sm, ONE_GREETING), "the events of the new instance are taken");
     CHECK(link_events_sessions_discarded_external_events(sm) == 4u, "and none of them discarded");
@@ -332,7 +334,8 @@ static void a_save_leaves_out_a_row_s_event_the_machine_has_not_taken(void) {
 
     /* A greeting and its frame, posted, and a call that takes one event: the
        frame waits on the machine's queue, and the host's `stop` behind it. */
-    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, &heard) == 2u, "a greeting and its frame");
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, refused_session, &heard) == 2u,
+          "a greeting and its frame");
     CHECK(heard.taken == 2u, "the inbox took both");
     CHECK(link_events_sessions_set_max_external_events_per_call(sm, 1u), "a call takes one event");
     link_events_sessions_step(sm);
