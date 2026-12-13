@@ -14573,9 +14573,16 @@ topology:
     /// value as `@`; and in DocumentTables.tla's `StructureOf`, which a
     /// module of a document defines its structure by, a constant TLC
     /// evaluates once before it explores and never under a prime. Iteration
-    /// itself, which defines them, is where Apalache's are called. Turns red
-    /// if a fold of the semantics calls one directly anywhere else, or if a
-    /// strict fold's step reads its accumulator a second time.
+    /// itself, which defines them, is where Apalache's are called. The step
+    /// is an operator a `LET` defines with the type of a record of one field,
+    /// never a `LAMBDA`: Apalache's type checker types a definition by
+    /// itself, and nothing in the step but its annotation says whether what
+    /// `EXCEPT` replaces a field of is a record or a function, so without it
+    /// every run of Apalache over the semantics ends with status 120
+    /// (`Annotation required`). Turns red if a fold of the semantics calls one
+    /// directly anywhere else, if a strict fold's step reads its accumulator a
+    /// second time, or if the step is a `LAMBDA` or its `LET` carries no
+    /// annotation that types the accumulator as that record.
     #[test]
     fn every_fold_step_reads_its_accumulator_once() {
         let raw = regex::Regex::new(
@@ -14586,8 +14593,9 @@ topology:
             r"(?m)^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*==",
         )
         .expect("a pattern");
-        let lambda =
-            regex::Regex::new(r"LAMBDA\s+([A-Za-z_][A-Za-z0-9_]*)\s*,").expect("a pattern");
+        let step =
+            regex::Regex::new(r"LET\s+([A-Za-z_][A-Za-z0-9_]*)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,")
+                .expect("a pattern");
         let allowed = [
             ("Values", "RepeatStrict"),
             ("Values", "FoldSeqLeftStrict"),
@@ -14628,28 +14636,50 @@ topology:
             .find(|(module, _)| *module == "Values")
             .expect("Values.tla");
         let code = code_of_module(values);
-        for strict in ["RepeatStrict", "FoldSeqLeftStrict"] {
-            let start = code
+        // The text of the definition of `strict` in `text`, from its name to
+        // the next definition of the module.
+        let definition_in = |text: &str, strict: &str| -> String {
+            let start = text
                 .find(&format!("\n{strict}("))
                 .unwrap_or_else(|| panic!("{strict} in Values.tla"));
-            let rest = &code[start + 1..];
+            let rest = &text[start + 1..];
             let end = top
                 .find_iter(rest)
                 .nth(1)
                 .map_or(rest.len(), |next| next.start());
-            let definition = &rest[..end];
-            let held = &lambda.captures(definition).expect("a step of its own")[1];
+            rest[..end].to_string()
+        };
+        for (strict, fold, passed) in [
+            ("RepeatStrict", "FoldUpTo", "Int"),
+            ("FoldSeqLeftStrict", "FoldSeqLeft", "b"),
+        ] {
+            let definition = definition_in(&code, strict);
+            assert!(!definition.contains("LAMBDA"), "{definition}");
+            let found = step.captures(&definition).expect("a step of its own");
+            let (name, held) = (&found[1], &found[2]);
             let named = regex::Regex::new(&format!(r"\b{held}\b"))
                 .expect("a pattern")
-                .find_iter(definition)
+                .find_iter(&definition)
                 .count();
             assert_eq!(
                 named, 2,
-                "{strict} names {held} once past its LAMBDA:\n{definition}"
+                "{strict} names {held} once past the parameters of {name}:\n{definition}"
             );
             assert!(
                 definition.contains(&format!("[{held} EXCEPT !.value = StrictStep(@, ")),
                 "{definition}"
+            );
+            assert!(
+                definition.contains(&format!("IN {fold}({name}, ")),
+                "{strict} folds by {name}:\n{definition}"
+            );
+            let annotated = definition_in(values, strict);
+            let typed = format!(
+                "LET \\* @type: ({{value: a}}, {passed}) => {{value: a}};\n        {name}({held}, "
+            );
+            assert!(
+                annotated.contains(&typed),
+                "{strict}'s step {name} is typed as a record of one field:\n{annotated}"
             );
         }
     }
