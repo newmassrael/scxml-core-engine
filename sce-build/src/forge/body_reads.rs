@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
 use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
+use crate::forge::shared_scans::{SetScans, SharedScan};
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
 use crate::DocumentLabel;
@@ -125,6 +126,9 @@ pub struct BodyReadSites {
     /// The admissions the chains of the set state, by their entry codec, each
     /// two chains or more state printed once (docs/adr/0225, D1).
     admissions: SetAdmissions,
+    /// The scan tables the chains of the set state, by their entry codec, each
+    /// two chains or more state printed once (docs/adr/0225, D3).
+    scans: SetScans,
 }
 
 impl BodyReadSites {
@@ -395,13 +399,15 @@ impl BodyReadSites {
                 *held = held.and(read_at(body_view_sites));
             }
         }
+        let admissions = SetAdmissions::count(set);
         Self {
             reads: sites,
             children,
             codecs,
             aliases,
             shapes,
-            admissions: SetAdmissions::count(set),
+            scans: SetScans::count(set, &admissions),
+            admissions,
         }
     }
 
@@ -421,6 +427,20 @@ impl BodyReadSites {
         admission: &SharedAdmission,
     ) -> Option<String> {
         self.admissions.shared(entry, admission)
+    }
+
+    /// The scan tables the module of the entry codec `entry` prints for the
+    /// chains of the set over it, each two chains or more state alike
+    /// (docs/adr/0225, D3): none in a set of one.
+    pub(crate) fn shared_scans(&self, entry: &str) -> Vec<&SharedScan> {
+        self.scans.shared_of(entry)
+    }
+
+    /// The name, in the module of the entry codec `entry`, of the scan table a
+    /// chain that states `scan` is scanned by where its set shares it
+    /// (docs/adr/0225, D3); `None` where the chain prints its own.
+    pub(crate) fn shared_scan(&self, entry: &str, scan: &SharedScan) -> Option<String> {
+        self.scans.shared(entry, scan)
     }
 
     /// [`Self::count`] of the codecs `documents` hold and every codec they

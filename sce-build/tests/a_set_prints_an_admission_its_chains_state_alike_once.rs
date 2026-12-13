@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! docs/adr/0225, D1: an admission two chains or more of a generated set state
-//! alike over one entry codec is printed once, in the entry codec's module,
-//! named by the digest of its value, and each such chain's scan and keep name
-//! it there; a chain whose admission no other chain of its set states, and
-//! every chain of a document generated alone, prints its own.
+//! docs/adr/0225, D1 and D3: an admission two chains or more of a generated set
+//! state alike over one entry codec is printed once, in the entry codec's
+//! module, named by the digest of its value, and so is the scan table those
+//! chains state alike, which points at it; each such chain's scan names the
+//! table there beside its own site, and its keep names the admission. A chain
+//! whose admission no other chain of its set states, and every chain of a
+//! document generated alone, prints its own.
 //!
 //! The set is written to a scratch folder: the entry codec of the tree's
 //! fixtures (`codec_chain_admit_entry`) and chains over it, two of which state
@@ -152,26 +154,35 @@ fn flat(codes: &[(String, String)], name: &str) -> String {
 
 /// The names of the admissions the entry codec's module `entry` prints.
 fn shared_names(entry: &str) -> Vec<String> {
+    shared_of(entry, "CHAIN_ADMIT_")
+}
+
+/// The names of the `static`s the entry codec's module `entry` prints for its
+/// set whose names start with `prefix`.
+fn shared_of(entry: &str, prefix: &str) -> Vec<String> {
     entry
         .split("pub(super) static ")
         .skip(1)
         .filter_map(|after| after.split(':').next())
-        .filter(|name| name.starts_with("CHAIN_ADMIT_"))
+        .filter(|name| name.starts_with(prefix))
         .map(str::to_string)
         .collect()
 }
 
 /// A set whose two chains state one admission prints it once, in the entry
-/// codec's module, and each of the two names it there, in its scan and its
-/// keep; the chain that states another prints its own, and no chain declares a
-/// judge of its own (docs/adr/0225, D2).
+/// codec's module, with the one scan table both state, which points at it; each
+/// of the two scans by that table, handed its own site, and keeps by the
+/// admission; the chain that states another prints its own admission and
+/// table, and no chain declares a judge of its own (docs/adr/0225, D2 and D3).
 ///
-/// Turns red where `SetAdmissions::count` of `shared_admissions.rs` counts
-/// a chain under another entry or not at all, where `SharedAdmission::of`
-/// takes a part of the chain's site (its kept fields, its name) into the
-/// value, where `codec.rs.jinja2` prints a shared chain's own `static`, or
-/// where `ChainNotes::judge` of `rust_view.rs` declares `Noted` for a chain
-/// that keeps nothing but its first entry.
+/// Turns red where `SetAdmissions::count` of `shared_admissions.rs` or
+/// `SetScans::count` of `shared_scans.rs` counts a chain under another entry
+/// or not at all, where `SharedAdmission::of` or `ChainScanPlan::shared` takes
+/// a part of the chain's site (its kept fields, its name) into the value, where
+/// `codec.rs.jinja2` prints a shared chain's own `static`, where
+/// `tlv_chain_decode_stmt` hands the shared table another site, or where
+/// `ChainNotes::judge` of `rust_view.rs` declares `Noted` for a chain that
+/// keeps nothing but its first entry.
 #[test]
 fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -184,20 +195,34 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         "the entry codec prints one admission for its set:\n{entry}"
     );
     let shared = format!("super::{ENTRY}::{}", names[0]);
+    let scans = shared_of(&entry, "CHAIN_SCAN_");
+    assert_eq!(
+        scans.len(),
+        1,
+        "the entry codec prints one scan table for its set:\n{entry}"
+    );
+    assert!(
+        entry.contains(&format!(".admitting(&{});", names[0])),
+        "the shared scan table does not point at the shared admission:\n{entry}"
+    );
     for (twin, own) in [
         ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS"),
         ("codec_twin_bare", "CODEC_TWIN_BARE_EXTENSIONS"),
     ] {
         let code = flat(&codes, twin);
         assert!(
-            code.contains(&format!(".admitting(&{shared});")),
-            "{twin} does not scan by the admission its set shares:\n{code}"
+            code.contains(&format!(
+                "(cursor, &super::{ENTRY}::{}, {own}_SITE, _hook,",
+                scans[0]
+            )),
+            "{twin} does not scan by the table its set shares, at its own site:\n{code}"
         );
         assert!(
             !code.contains(&format!("static {own}_ADMIT"))
                 && !code.contains(&format!("const {own}_RULES"))
-                && !code.contains(&format!("&{own}_ADMIT")),
-            "{twin} prints an admission of its own:\n{code}"
+                && !code.contains(&format!("&{own}_ADMIT"))
+                && !code.contains(&format!("static {own}_SCAN")),
+            "{twin} prints an admission or a scan table of its own:\n{code}"
         );
     }
     let keeping = flat(&codes, "codec_twin_keeping");
@@ -214,7 +239,11 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         other.contains(
             "static CODEC_OTHER_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
         ) && other.contains(".admitting(&CODEC_OTHER_EXTENSIONS_ADMIT);")
-            && !other.contains("CHAIN_ADMIT_"),
+            && other.contains(
+                "(cursor, &CODEC_OTHER_EXTENSIONS_SCAN, CODEC_OTHER_EXTENSIONS_SITE, _hook,"
+            )
+            && !other.contains("CHAIN_ADMIT_")
+            && !other.contains("CHAIN_SCAN_"),
         "codec_other, whose admission no other chain states, does not print its own:\n{other}"
     );
     // A chain that keeps entries keeps them, and its first entry, by the
@@ -261,13 +290,19 @@ fn an_admission_one_chain_states_is_printed_with_its_chain() {
     let alone = tempfile::tempdir().expect("a scratch folder");
     let codes = generated(alone.path(), &documents(&CHAINS), false);
     assert_eq!(shared_names(&flat(&codes, ENTRY)), Vec::<String>::new());
+    assert_eq!(
+        shared_of(&flat(&codes, ENTRY), "CHAIN_SCAN_"),
+        Vec::<String>::new()
+    );
     for (twin, admit) in [
         ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS_ADMIT"),
         ("codec_twin_bare", "CODEC_TWIN_BARE_EXTENSIONS_ADMIT"),
     ] {
         let code = flat(&codes, twin);
         assert!(
-            code.contains(&format!("static {admit}: ")) && !code.contains("CHAIN_ADMIT_"),
+            code.contains(&format!("static {admit}: "))
+                && !code.contains("CHAIN_ADMIT_")
+                && !code.contains("CHAIN_SCAN_"),
             "{twin}, generated alone, does not print its own admission:\n{code}"
         );
     }

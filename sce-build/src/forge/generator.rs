@@ -18226,6 +18226,25 @@ fn render_codec(
                                         .shared_admission(&entry_import.document_name, &admission)
                                 })
                                 .map(|name| format!("{}::{name}", entry_import.module));
+                            // docs/adr/0225, D3: a scan table two chains or more of
+                            // the set state alike over this entry codec is printed
+                            // once, in the entry codec's module, and the chain's
+                            // scan names it there beside its own site.
+                            let shared_scan = scan_plan
+                                .as_ref()
+                                .ok()
+                                .and_then(|plan| {
+                                    plan.shared(crate::forge::shared_admissions::reads_a_body_by_a_set(
+                                        &m.admission_sets,
+                                        &f.id,
+                                    ))
+                                })
+                                .and_then(|scan| {
+                                    options
+                                        .body_reads
+                                        .shared_scan(&entry_import.document_name, &scan)
+                                })
+                                .map(|name| format!("{}::{name}", entry_import.module));
                             match &scan_plan {
                                 Ok(plan) => {
                                     let mut context = plan.context(
@@ -18239,6 +18258,11 @@ fn render_codec(
                                     if let (Some(path), Some(admit)) = (&shared_admit, admit) {
                                         admit.insert("name".into(), path.clone().into());
                                         admit.insert("shared".into(), true.into());
+                                    }
+                                    if let (Some(path), Some(context)) =
+                                        (&shared_scan, context.as_object_mut())
+                                    {
+                                        context.insert("shared".into(), path.clone().into());
                                     }
                                     obj.insert("view_chain_scan".into(), context);
                                 }
@@ -18307,7 +18331,7 @@ fn render_codec(
                                 walk: &scan.name,
                                 by: match scan_plan {
                                     Ok(_) => rust_view::ScanBy::Table {
-                                        scan: &scan_table,
+                                        scan: shared_scan.as_deref().unwrap_or(&scan_table),
                                         site: &site,
                                     },
                                     Err(_) => rust_view::ScanBy::Rule(&chain_rule),
@@ -19443,6 +19467,16 @@ fn render_codec(
             .map(crate::forge::shared_admissions::SharedAdmission::context)
             .collect();
         ctx.insert("shared_admissions".into(), shared_admissions.into());
+        // docs/adr/0225, D3: the scan tables two chains or more of the set state
+        // alike over this codec as their entry, printed once here beside the
+        // admissions they point at.
+        let shared_scans: Vec<serde_json::Value> = options
+            .body_reads
+            .shared_scans(&m.name)
+            .into_iter()
+            .map(crate::forge::shared_scans::SharedScan::context)
+            .collect();
+        ctx.insert("shared_scans".into(), shared_scans.into());
     }
     if let Some(expr) = at_build {
         ctx.insert("max_bytes".into(), expr.into());
@@ -22718,6 +22752,22 @@ pub(crate) enum AdmissionRefusal {
         rule: String,
         line: Option<u32>,
     },
+}
+
+/// The scan table of the chain `chain` as its set compares it with another's
+/// (docs/adr/0225, D3): its entries of the codec whose fields are `entry`, each
+/// handed `inputs` inputs, a set of its document reading a body of it where
+/// `set_reads`. `None` where the chain's scan reads its rule as a type, or its
+/// admission reads a body by a codec its document names.
+pub(crate) fn chain_shared_scan(
+    chain: &CodecField,
+    entry: &[CodecField],
+    inputs: usize,
+    set_reads: bool,
+) -> Option<crate::forge::shared_scans::SharedScan> {
+    rust_view::chain_scan_plan(chain, entry, inputs)
+        .ok()?
+        .shared(set_reads)
 }
 
 /// The [`AdmissionSpans`] of the chain whose identifier is `identifier` and

@@ -130,6 +130,20 @@ const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ layout_t
 #[allow(dead_code)]
 pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ layout_table.chain_admit_new(a) }};
 {% endfor %}
+{% for s in shared_scans %}
+
+{# docs/adr/0225, D3: a scan table two chains or more of the set state alike
+   over this codec as their entry, printed once, named by the digest of its
+   value, and pointing at the admission printed above where it judges by one;
+   each such chain's scan names it here beside its own site. #}
+/// How the chains of the set over this codec that state it alike are scanned
+/// (docs/adr/0173, docs/adr/0225 D3): where they end, their depth and the bits
+/// of the entry's carrier that end them, as data the runtime's one scan reads,
+/// handed beside the site of each chain.
+#[allow(dead_code)]
+pub(super) static {{ s.name }}: ::sce_forge_runtime::codec::ChainScanTable{% if s.admit %}<&'static ::sce_forge_runtime::codec::ChainAdmit>{% endif %} = {{ layout_table.chain_scan_new(s) }}{% if s.admit %}
+.admitting(&{{ s.admit }}){% endif %};
+{% endfor %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -1033,10 +1047,6 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_table.chain_rules_new(s.admit.rules) }};
 
 {% endif %}
-/// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
-/// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, handed beside the site its entries are shown to a
-/// hook at.
 {% if s.admit and not s.admit.shared %}
 /// What the chain `{{ s.field }}` admits of the entries it reads (docs/adr/0173):
 /// the identities it knows, ascending, each with what a second entry of it does;
@@ -1044,12 +1054,24 @@ const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_ta
 /// entry mandatory. A participant's read judges each entry by it before its
 /// hook is shown the entry.
 static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ layout_table.chain_admit_new(s.admit) }};
-{% elif s.admit %}
+
+{% endif %}
+{% if s.shared %}
+// The chain `{{ s.field }}` is scanned by the table other chains of its set state
+// alike, printed once in its entry codec's module (docs/adr/0225, D3).
+{% else %}
+{% if s.admit and s.admit.shared %}
 /// What the chain `{{ s.field }}` admits is the admission other chains of its set
 /// state alike, printed once in its entry codec's module (docs/adr/0225, D1).
+///
 {% endif %}
+/// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
+/// its depth and the bits of its entry's carrier that end it, as data the
+/// runtime's one scan reads, handed beside the site its entries are shown to a
+/// hook at.
 static {{ s.name }}: {{ runtime_codec }}::ChainScanTable{% if s.admit %}<&'static {{ runtime_codec }}::ChainAdmit>{% endif %} = {{ layout_table.chain_scan_new(s) }}{% if s.admit %}
 .admitting(&{{ s.admit.name }}){% endif %};
+{% endif %}
 {% endif %}
 {% endfor %}
 {# The walk the form held in place of a hot body scans a chain with a walk of

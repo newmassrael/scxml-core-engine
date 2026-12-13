@@ -127,6 +127,7 @@ pub mod seam;
 pub mod seam_call;
 pub mod sensitivity;
 pub(crate) mod shared_admissions;
+pub(crate) mod shared_scans;
 pub mod size_model;
 pub mod sourcemap;
 pub mod standard_host;

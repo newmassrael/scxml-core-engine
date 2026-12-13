@@ -1836,6 +1836,28 @@ impl ChainScanPlan {
         self.admit.as_ref()
     }
 
+    /// The table this scan reads as its set compares it with another's
+    /// (docs/adr/0225, D3), a set of its chain's document reading a body of
+    /// it where `set_reads`; `None` where its admission reads a body by a
+    /// codec the document names, whose read is a function of the chain's own
+    /// module ([`crate::forge::shared_admissions::SharedAdmission::of`]).
+    pub(super) fn shared(&self, set_reads: bool) -> Option<crate::forge::shared_scans::SharedScan> {
+        let admit = match &self.admit {
+            Some(spans) => Some(crate::forge::shared_admissions::SharedAdmission::of(
+                spans, set_reads,
+            )?),
+            None => None,
+        };
+        Some(crate::forge::shared_scans::SharedScan::new(
+            self.flag,
+            self.depth,
+            self.follows,
+            self.carrier,
+            self.inputs,
+            admit,
+        ))
+    }
+
     /// This scan as the eager read of an owned value makes it: one that judges
     /// no entry by what the chain admits, since it reads what the peer sent,
     /// as an observer does (docs/adr/0173 decision 5).

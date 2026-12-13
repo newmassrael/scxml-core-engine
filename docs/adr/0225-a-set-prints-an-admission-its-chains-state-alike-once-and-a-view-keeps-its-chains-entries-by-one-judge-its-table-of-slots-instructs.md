@@ -96,6 +96,17 @@ handed the site as a value beside it. A chain a table states names its site in i
 which the walker hands each entry's show and admission. No answer of a scan moves: the hook is shown each entry at
 the site it was, and a refusal names the codec it named.
 
+A scan table is then a value of the set as an admission is (D1). The count takes, for each chain of a codec
+generated with its view whose entry codec is of the set and whose scan reads its rule as data, the table's value
+(`SharedScan`): how the chain ends, its depth, the flag's bits, the carrier's place, the inputs each entry is
+handed and the admission, which is named by its own digest. A table two chains or more of one entry codec state is
+printed once, in that entry codec's module, as `pub(super) static CHAIN_SCAN_<digest>`, the first 64 bits of the
+SHA-256 of its canonical text, and each such chain's scan names it there beside the chain's own site. A table that
+judges by an admission is shared only where its admission is, so it points at the admission printed beside it; one
+whose admission stays with its chain stays with it too. A table one chain states, a chain whose scan reads its rule
+as a type, a chain whose view the build states as a table, and every chain of a document generated alone print
+what they printed. The shared `static` is `#[allow(dead_code)]` for the reason D1 gives.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -119,7 +130,8 @@ the site it was, and a refusal names the codec it named.
   reads a body by a codec its document names is never shared.
 - `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs`: a set of two chains of one admission
   and one of another prints one admission in the entry's module, which both chains' scans and keep name, and the
-  third prints its own; no chain of the set declares a judge, the one that keeps nothing keeping its first entry by
+  one scan table both state, pointing at it, which each scans by at its own site (D3), and the third prints its
+  own; no chain of the set declares a judge, the one that keeps nothing keeping its first entry by
   `KeepFirst`; a set where one chain states it and a document generated alone share nothing; the set
   compiles with `rustc` and its chains are judged by the shared admission as each would be by its own.
 - `sce-build/tests/a_chain_states_which_entries_it_admits.rs` and
@@ -127,6 +139,9 @@ the site it was, and a refusal names the codec it named.
   and its keep's table holds each kept identity whole, in its slot, a featured one under its `cfg`.
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`, and `table/walker_tests.rs`: a scan is handed the site
   its hook is shown each entry at, and the table's row names it.
+- `sce-build/src/forge/shared_scans.rs`, `tests`: a scan table two chains state is shared and one a single chain
+  states is not; the name is the digest of the value, and each part of the value, its admission among them, moves
+  it.
 - `backends/rust/forge-conformance`'s `forge_chain_admission` and `forge_chain_admission_sets` read the views
   that keep, with and without the `gated-known` feature.
 
@@ -138,6 +153,7 @@ the site it was, and a refusal names the codec it named.
   slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
   the site neither judges by a law nor notes a kind, and holds `KeepFirst` where it does.
 - Every generated Rust codec with a chain its view scans or its table states moves: its scan table names no site,
-  and its scan or its row names it.
+  and its scan or its row names it. A set whose chains of one entry codec state one table prints it once in the
+  entry's module, and each such chain prints none.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.
