@@ -218,7 +218,7 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
-        {{ field.view_tlv_chain_decode_stmt if view_decode else field.tlv_chain_decode_stmt }}
+        {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
 {% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
         {{ field.view_embed_in_place_stmt }}
@@ -440,7 +440,7 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
-        {{ field.view_tlv_chain_decode_stmt if view_decode else field.tlv_chain_decode_stmt }}
+        {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
 {% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
         {{ field.view_embed_in_place_stmt }}

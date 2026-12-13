@@ -14,7 +14,7 @@
   (`tools/codegen/templates/forge/rust/codec.rs.jinja2`) and the Rust runtime's chain scan
   (`backends/rust/forge-runtime/src/chain.rs`, `backends/rust/forge-runtime/src/table/walker.rs`).
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
-  chain's admission is printed).
+  chain's admission is printed); docs/adr/0227 (a view a set reads alike with others is stored whole, D4).
 - Related: docs/adr/0137 (a fact of the set is counted once and handed to each generation); docs/adr/0140 (a hot
   body is printed a second time as a form held in place); docs/adr/0195 (the judge is a value the scan is handed);
   docs/adr/0199 (admission sets, reserved values, bodies, features).
@@ -107,6 +107,40 @@ whose admission stays with its chain stays with it too. A table one chain states
 as a type, a chain whose view the build states as a table, and every chain of a document generated alone print
 what they printed. The shared `static` is `#[allow(dead_code)]` for the reason D1 gives.
 
+### D4. The views of a set read alike are read by one body
+
+Amendment of 2026-12-13, at the same consumer's request: a set of message bodies of one wire form (a header, a
+ZInt identifier, a wire expression and a chain of extensions) printed one view read per codec, the same code but
+for the codec it named, and the bodies with no wire expression and the closing body each another such family.
+
+Two codecs of a set whose models are one but for their name, their source line, their test vectors and the default
+of each flag (`value`, which a write writes and no read reads), and whose imports are one but for their paths, read
+a frame alike. The shape is counted with the set (`SetViewReads`, beside D1 and D3): each codec generated with its
+view whose read names its own codec only by its chains' sites is keyed by that model and those imports, each
+import by the codec it names, and the codecs of one key are a group. A codec is keyed only where its read names
+nothing of its own beyond its sites: no variant, grammar, CBOR map, content line, admission set, repeat or
+enumerated field, and each chain scanned by a table its set shares (D3), whose admission is shared with it (D1).
+
+At its generation each codec of a group reads, of the set, which codecs of its group its build prints alike: none
+hot (docs/adr/0140), a table (docs/adr/0180) or inlined at every site (docs/adr/0136), each printed in the crate of
+the set, their fields read in one form, and no merge of a feature's two texts. Of those, the first by name prints
+the body as `pub(super) fn read_shaped_<digest>`, out of line (docs/adr/0137), handed the site of each chain as a
+parameter (`_site_<field>`) beside the scan's table, and each, the first among them, reads by it: its
+`read_with` passes its own sites and builds its view of the fields the body read. `read_into_with` stores that
+value whole, as a view read by its table does (docs/adr/0227, which this amends for such a view: a body read alike
+by several views is not printed a second time to be read in place). The digest is the first 64 bits of the
+SHA-256 of the body's parameters and text, which each codec of the group renders as the first does and names the
+body by, so a codec whose read would differ names a body that does not exist and its build is refused by the
+compiler, never read by another's body.
+
+What a read answers does not move: each field is read as it was, each refusal is the one it was, and each chain's
+entries are shown to the hook at the codec's own site, which names the codec a refusal is told of. A codec of no
+group, of a group of one live codec, or of a document generated alone reads by its own body as before.
+
+A shape that differs only in a value its read takes from the frame, such as a wire expression's mapping read off
+the header in one codec and fixed in another, is another shape: the value is a part of the import's dispatch, and
+reading it as data would make the body read a flag a codec does not have.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -139,6 +173,12 @@ what they printed. The shared `static` is `#[allow(dead_code)]` for the reason D
   and its keep's table holds each kept identity whole, in its slot, a featured one under its `cfg`.
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`, and `table/walker_tests.rs`: a scan is handed the site
   its hook is shown each entry at, and the table's row names it.
+- `sce-build/src/forge/shared_view_reads.rs`, `tests`: two codecs that differ in their name and a flag's default
+  have one shape, one whose identifier is of another width another; a body is named by the digest of its text.
+- `sce-build/tests/a_set_reads_the_views_of_one_shape_by_one_body.rs`: three codecs of one shape are read by the
+  one body the first prints, each handing its own site, and a fourth of another shape and every codec generated
+  alone by its own; the set compiles with `rustc` and each view reads the frame and shows each entry to its hook
+  at its own codec's site.
 - `sce-build/src/forge/shared_scans.rs`, `tests`: a scan table two chains state is shared and one a single chain
   states is not; the name is the digest of the value, and each part of the value, its admission among them, moves
   it.
@@ -155,5 +195,7 @@ what they printed. The shared `static` is `#[allow(dead_code)]` for the reason D
 - Every generated Rust codec with a chain its view scans or its table states moves: its scan table names no site,
   and its scan or its row names it. A set whose chains of one entry codec state one table prints it once in the
   entry's module, and each such chain prints none.
+- A generated tree whose set holds two codecs or more of one shape moves: the first prints the one body and each
+  calls it. No golden of the tree holds such a set.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.

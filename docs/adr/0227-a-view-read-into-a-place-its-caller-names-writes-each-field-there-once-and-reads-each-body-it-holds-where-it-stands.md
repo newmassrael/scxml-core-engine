@@ -8,6 +8,8 @@
   `read_with`, the entry of a walk) is built as before. Section 5's fact, that safe Rust writes an arm's whole payload
   to make an enum hold it, now shapes the view too: where the place holds another arm, the body is read as a value and
   moved in once, never a default.
+- Amended by: ADR 0225, D4 (2026-12-13): a view its set reads alike with others by one body is read into its place
+  as a value stored whole, as a view read by its table is, so the body is printed once for the set.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by

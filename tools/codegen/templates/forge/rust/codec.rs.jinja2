@@ -1191,7 +1191,44 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
 
 {% for form in read_forms %}
-{% if not form and not view_body_hooked %}
+{% if not form and view_shape is defined %}
+{# docs/adr/0225, D4: the views of the set read alike with this one read by one
+   body, which the first of them prints and each calls, handed the site of each
+   of its chains. The body is named by the digest of its text, which each view
+   renders as the first does and names by it, so a view whose read would differ
+   names a body that does not exist and is refused by the compiler. #}
+{% set shaped_params %}cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}{% for s in view_shape.sites %}, {{ s.param }}: ::sce_forge_runtime::codec::ChainSite{% endfor %}, _hook: &mut H{% endset %}
+{% set shaped_body %}{% with view_decode = true, shaped_read = true, site_suffix = "" %}{% include '_macros/forge_rust_codec_decode_body.jinja2' %}{% endwith %}{% endset %}
+{% set shaped_fn = "read_shaped_" ~ ((shaped_params ~ shaped_body) | shape_digest) %}
+{% if view_shape.canonical %}
+    /// The one read of every view of the set whose fields, imports and reads
+    /// are this view's (docs/adr/0225, D4): [`Self::read_with`], each chain's
+    /// entries shown at the site the calling view hands it, so the hook is
+    /// shown each entry at the codec it read it for. Out of line, as a body
+    /// read from two sites or more is (docs/adr/0137).
+    #[doc(hidden)]
+    #[inline(never)]
+    pub(super) fn {{ shaped_fn }}{{ view_hook_generics }}({{ shaped_params }}) -> Self {
+{{ shaped_body }}
+    }
+
+{% endif %}
+    /// [`Self::read`], each entry of every chain the frame holds, this view's
+    /// and those of every body it reads, shown to `_hook` right after the entry
+    /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
+    /// The read is the one body of the views of its set read alike with it
+    /// (docs/adr/0225, D4), handed this view's sites.
+    #[inline(always)]
+    pub fn read_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+{% if view_shape.canonical %}
+        Self::{{ shaped_fn }}(cursor{{ decode_forward_args_with_comma }}{% for s in view_shape.sites %}, {{ s.value }}{% endfor %}, _hook)
+{% else %}
+        let {{ view_shape.canon_view }} { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}} =
+            {{ view_shape.canon_view }}::{{ shaped_fn }}(cursor{{ decode_forward_args_with_comma }}{% for s in view_shape.sites %}, {{ s.value }}{% endfor %}, _hook);
+        Self { {% for field in fields %}{{ field.id }}, {% endfor %}{% for kept in view_kept %}{{ kept.id }}, {% endfor %}}
+{% endif %}
+    }
+{% elif not form and not view_body_hooked %}
     /// [`Self::read`], under the name every view reads with a chain hook
     /// (docs/adr/0130): no read of this view reaches a chain, so `_hook` is
     /// shown nothing and the read is one body whatever the hook
@@ -1270,11 +1307,17 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// The view is read by its table, which builds it as a value
     /// (docs/adr/0180, D4); the value is stored whole.
     #[inline(always)]
+{% elif view_shape is defined %}
+    ///
+    /// The view is read by the one body of the views of its set read alike
+    /// with it (docs/adr/0225, D4), which builds it as a value; the value is
+    /// stored whole.
+    #[inline(always)]
 {% elif view_read_attr %}
     {{ view_read_attr }}
 {% endif %}
     pub fn read_into_with{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) {
-{% if view_table_route %}
+{% if view_table_route or view_shape is defined %}
         *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, _hook);
 {% else %}
 {% with view_decode = true, view_in_place = true, site_suffix = "" %}

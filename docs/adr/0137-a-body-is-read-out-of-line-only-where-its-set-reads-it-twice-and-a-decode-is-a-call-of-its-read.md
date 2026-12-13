@@ -16,6 +16,8 @@
   the rule of section 1, and a name that is no codec of the set is refused.
 - Amended by ADR 0140 (2026-11-26): the sites that place a body's entry point are the cold ones; a site of a body on
   the build's hot path calls the body's form held in place and is not counted.
+- Amended by ADR 0225, D4 (2026-12-13): the views a set reads alike are read by one body out of line, each view's
+  `read_with` a call of it inlined where it is read; a fact of the set counted beside the sites.
 - Related: ADR 0049 (a decoded Rust codec is a view over its wire bytes), ADR 0061 (`generate --inline-encode`),
   ADR 0077 §7 (a value past a capacity).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.

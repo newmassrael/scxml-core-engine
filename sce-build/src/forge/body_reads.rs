@@ -50,6 +50,7 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
 use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
 use crate::forge::shared_scans::{SetScans, SharedScan};
+use crate::forge::shared_view_reads::SetViewReads;
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
 use crate::DocumentLabel;
@@ -93,6 +94,8 @@ pub struct SetCodec<'a> {
     pub codec: &'a CodecModel,
     /// The name of the codec each import alias of [`Self::codec`] names.
     pub imports: &'a BTreeMap<String, String>,
+    /// The imports [`Self::codec`]'s document declares, as it declares them.
+    pub import_decls: &'a [crate::forge::model::ForgeImport],
     /// Whether the codec is generated with its view (`generate --views`), whose
     /// read reads the view of each codec it holds.
     pub views: bool,
@@ -129,6 +132,9 @@ pub struct BodyReadSites {
     /// The scan tables the chains of the set state, by their entry codec, each
     /// two chains or more state printed once (docs/adr/0225, D3).
     scans: SetScans,
+    /// The codecs of the set whose views are read alike, each shape read by
+    /// one body (docs/adr/0225, D4).
+    view_reads: SetViewReads,
 }
 
 impl BodyReadSites {
@@ -400,13 +406,15 @@ impl BodyReadSites {
             }
         }
         let admissions = SetAdmissions::count(set);
+        let scans = SetScans::count(set, &admissions);
         Self {
             reads: sites,
             children,
             codecs,
             aliases,
             shapes,
-            scans: SetScans::count(set, &admissions),
+            view_reads: SetViewReads::count(set, &scans),
+            scans,
             admissions,
         }
     }
@@ -443,6 +451,13 @@ impl BodyReadSites {
         self.scans.shared(entry, scan)
     }
 
+    /// The codecs of the set whose views are read alike with `codec`, itself
+    /// among them, in the order of their names (docs/adr/0225, D4); `None`
+    /// where no other codec of the set is.
+    pub(crate) fn view_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
+        self.view_reads.group(codec)
+    }
+
     /// [`Self::count`] of the codecs `documents` hold and every codec they
     /// import, each document read once however many import it, its fragments
     /// expanded from `include_dirs` as its generation expands them. `views` says
@@ -466,6 +481,8 @@ impl BodyReadSites {
             /// Each codec import's alias and the identity of the document it
             /// names.
             imports: Vec<(String, String)>,
+            /// The imports the document declares.
+            import_decls: Vec<crate::forge::model::ForgeImport>,
         }
         let mut pending: VecDeque<PathBuf> = documents.iter().map(PathBuf::from).collect();
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -504,6 +521,7 @@ impl BodyReadSites {
                 codec,
                 table_refused: table_refused(&path, include_dirs),
                 imports,
+                import_decls: parsed.imports,
             });
         }
         let names: BTreeMap<&str, &str> = read
@@ -529,6 +547,7 @@ impl BodyReadSites {
             .map(|(r, imports)| SetCodec {
                 codec: &r.codec,
                 imports,
+                import_decls: &r.import_decls,
                 views: views(&r.identity),
                 table_refused: r.table_refused.as_deref(),
             })

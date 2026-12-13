@@ -2992,6 +2992,13 @@ fn load_forge_templates(
     // A forge template writes a document's text through its language's literal
     // door as a statechart's does (a text template's literal parts).
     filters::register_literal_door(env, language);
+    // docs/adr/0225, D4: the one body of the views a set reads alike is named
+    // by the digest of its text, which each view that calls it reads off its
+    // own.
+    env.add_filter(
+        "shape_digest",
+        crate::forge::shared_view_reads::shape_digest,
+    );
     if !options.embedded_templates {
         return generator::load_templates(env, directory, language);
     }
@@ -15500,12 +15507,14 @@ fn rust_view_locals(
 
 /// The statements a Rust decode builds an element by, and the type of what it
 /// builds: the eager form's (`rs_owned_type`) and the view's.
-const RUST_BUILT_DECODE_KEYS: [(&str, &str); 6] = [
+const RUST_BUILT_DECODE_KEYS: [(&str, &str); 7] = [
     ("repeat_decode_stmt", "rs_owned_type"),
     ("tlv_chain_decode_stmt", "rs_owned_type"),
     ("embed_decode_stmt", "rs_owned_type"),
     ("view_repeat_decode_stmt", "view_rs_type"),
     ("view_tlv_chain_decode_stmt", "view_rs_type"),
+    // docs/adr/0225, D4: the scan the one body of a shape reads the chain by.
+    ("view_tlv_chain_decode_stmt_shaped", "view_rs_type"),
     ("view_embed_decode_stmt", "view_rs_type"),
 ];
 
@@ -16816,6 +16825,62 @@ fn body_read_attribute(table: bool, every: bool, sites: u32) -> &'static str {
     }
 }
 
+/// The views of a generated set read alike with the view of `m`, by the one
+/// body the first of them prints (docs/adr/0225, D4): where the view is one.
+struct RustViewShape {
+    /// Whether `m` is the first of them, which prints the body.
+    canonical: bool,
+    /// The path of the view that prints the body.
+    canon_view: String,
+}
+
+/// Whether the view of `m`, whose body reads are printed as `own` says, is
+/// read by the one body of the views of its set read alike with it
+/// (docs/adr/0225, D4), and by whose. The views of its shape
+/// ([`crate::forge::body_reads::BodyReadSites::view_shape_group`]) that its
+/// build prints alike share the body: none of them hot, a table or inlined at
+/// every site, each printed in this unit's crate and their fields read in one
+/// form. Each part is a fact of the set, so every view of the shape answers it
+/// alike. A codec whose build merges a feature's two texts shares none.
+fn rust_view_shape(
+    m: &CodecModel,
+    options: &crate::ForgeCompileOptions,
+    own: crate::forge::body_reads::BodyReadForms,
+) -> Option<RustViewShape> {
+    if m.group_feature().is_some() || own.hot || own.table || own.every {
+        return None;
+    }
+    let group = options.body_reads.view_shape_group(&m.name)?;
+    let alike = |name: &str| {
+        let other = options
+            .inline_decode
+            .forms(name, &options.body_reads)
+            .with_cold_codecs(options.cold_codecs);
+        other.hot == own.hot
+            && other.table == own.table
+            && other.layouts == own.layouts
+            && other.cold_fields == own.cold_fields
+            && other.model_printed == own.model_printed
+            && other.every == own.every
+    };
+    let live: Vec<&String> = group
+        .iter()
+        .filter(|name| {
+            crate::forge::extern_unit::path_of(&options.externs, name.as_str()).is_none()
+        })
+        .filter(|name| alike(name.as_str()))
+        .collect();
+    if live.len() < 2 || !live.iter().any(|name| **name == m.name) {
+        return None;
+    }
+    let canon = live[0];
+    let identity = forge_import_identity(canon, &crate::generator::Language::Rust, true, options);
+    Some(RustViewShape {
+        canonical: *canon == m.name,
+        canon_view: format!("{}::{}View", identity.module, identity.type_name),
+    })
+}
+
 /// The text of the codec `m` for `lang`, for every build of it.
 ///
 /// A codec whose gated arm names a build feature (docs/adr/0201) is printed
@@ -17348,6 +17413,13 @@ fn render_codec(
     );
     // ADR 0049: a Rust codec is also rendered as `{Codec}View` when asked to.
     let emit_views = views && matches!(lang, crate::generator::Language::Rust);
+    // docs/adr/0225, D4: the views of the set read alike with this one, whose
+    // one body the first of them prints and every other calls.
+    let view_shape = if emit_views {
+        rust_view_shape(m, options, body_read)
+    } else {
+        None
+    };
     // What a value presents and derives, which says which list is held to the
     // law of its entries' inputs (docs/adr/0065 §6 R8).
     let roles = crate::forge::codec_roles::classify(m, imports);
@@ -18343,6 +18415,23 @@ fn render_codec(
                                 "view_tlv_chain_decode_stmt".into(),
                                 view_chain.notes.around(view_stmt).into(),
                             );
+                            // docs/adr/0225, D4: the scan the one body of the
+                            // views the set reads alike with this one prints,
+                            // handed the site as the body's parameter. Only a
+                            // chain the set's shared table scans has one, which
+                            // every view of the shape names alike.
+                            if let (Some(_), Some(scan)) = (&view_shape, shared_scan.as_deref()) {
+                                let param = rust_view::chain_site_param(&f.id);
+                                let shaped = rust_view::ViewChain {
+                                    by: rust_view::ScanBy::Table { scan, site: &param },
+                                    ..view_chain
+                                };
+                                let stmt = rust_view::tlv_chain_decode_stmt(&view_list, &shaped);
+                                obj.insert(
+                                    "view_tlv_chain_decode_stmt_shaped".into(),
+                                    shaped.notes.around(stmt).into(),
+                                );
+                            }
                         }
                         if field_encode_blocks {
                             // The walk that writes the entries keeps a local
@@ -21337,6 +21426,50 @@ fn render_codec(
             "view_read_attr".into(),
             body_read_attribute(view_table_route, body_read.every, body_read.entry.view).into(),
         );
+        // docs/adr/0225, D4: where the view is read alike with others of its
+        // set, its printed body is the one body of the shape, which the first
+        // view of the shape prints and each view calls, handed the site of each
+        // of its chains. Each fact read here is of the model, the imports and
+        // the set, so every view of the shape reads it alike.
+        if let Some(shape) = &view_shape {
+            let declared = ctx
+                .get("fields")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let is = |field: &serde_json::Value, key: &str| {
+                field.get(key).and_then(serde_json::Value::as_bool) == Some(true)
+            };
+            let chains_shaped = declared.iter().all(|field| {
+                !is(field, "is_tlv_chain")
+                    || field.get("view_tlv_chain_decode_stmt_shaped").is_some()
+            });
+            let grouped = declared.iter().any(|field| {
+                field.get("view_assign_expr").is_some() || field.get("assign_expr").is_some()
+            });
+            let hooked = !view_table_route && codec_self_view_reaches_chain(m, imports);
+            if hooked && chains_shaped && !grouped {
+                let sites: Vec<serde_json::Value> = m
+                    .fields
+                    .iter()
+                    .filter(|f| matches!(f.bit_size, BitSize::TlvChain { .. }))
+                    .map(|f| {
+                        serde_json::json!({
+                            "param": rust_view::chain_site_param(&f.id),
+                            "value": rust_view::chain_site_name(&m.name, &f.id),
+                        })
+                    })
+                    .collect();
+                ctx.insert(
+                    "view_shape".into(),
+                    serde_json::json!({
+                        "canonical": shape.canonical,
+                        "canon_view": shape.canon_view,
+                        "sites": sites,
+                    }),
+                );
+            }
+        }
         if let Some(view) = view_layout {
             let (generics, frame, lends) = if codec_self_view_borrowed(m, imports) {
                 ("<'a>", "'a", "<'a>")

@@ -1990,6 +1990,13 @@ pub(super) fn chain_site_name(codec: &str, field: &str) -> String {
     )
 }
 
+/// The parameter the one body of the views a set reads alike is handed the
+/// site of the chain field `field` by (docs/adr/0225, D4): `_site_{field}`,
+/// which each view's read passes its own [`chain_site_name`] for.
+pub(super) fn chain_site_param(field: &str) -> String {
+    format!("_site_{}", filters::to_snake_case(field.to_string()))
+}
+
 /// The public constant [`chain_site_name`] names, with what it says.
 pub(super) fn chain_site_item(codec: &str, field: &str) -> String {
     format!(
