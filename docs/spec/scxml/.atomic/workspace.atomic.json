@@ -2800,6 +2800,10 @@
           "file": "sce/src/parsing/StateNodeParser.cpp",
           "symbol": "SCE::StateNodeParser::parseChildStates",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -16439,6 +16443,10 @@
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "walk_entry",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -16550,6 +16558,10 @@
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "add_transition_to_entry_set",
           "kind": "references"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -16647,6 +16659,10 @@
         {
           "file": "sce/include/core/ParallelTransitionHelper.h",
           "symbol": "ParallelTransitionHelper",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
           "kind": "references"
         }
       ],
@@ -17365,6 +17381,10 @@
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/Microstep.kt",
           "symbol": "findLCCA",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -17491,6 +17511,10 @@
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "effective_history_targets",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -17539,6 +17563,10 @@
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "first_proper_ancestor",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
+          "kind": "references"
         }
       ],
       "verification_expectation": "by_construction",
@@ -17606,6 +17634,10 @@
         {
           "file": "sce/include/core/ParallelTransitionHelper.h",
           "symbol": "ParallelTransitionHelper",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/runtime/engine/general_walk.c",
           "kind": "references"
         }
       ],

@@ -98,7 +98,7 @@ static void select_transitions_on_tree(const sce_document_tables_t *tables, sce_
 
 /* ── Domains and exit sets ────────────────────────────────────────── */
 
-/* Appendix D's getEffectiveTargetStates over a list of targets, into
+/* §scxml-D-getEffectiveTargetStates over a list of targets, into
    `effective`: the states the list stands for, each history dereferenced to
    what it recorded or to its default. The first of them the list names. */
 static sce_state_id_t effective_target_states(const sce_document_tables_t *tables, const sce_run_store_t *store,
@@ -124,7 +124,7 @@ static sce_state_id_t effective_target_states(const sce_document_tables_t *table
     return first;
 }
 
-/* Appendix D's findLCCA over the head and every state from `first` to
+/* §scxml-D-findLCCA over the head and every state from `first` to
    `last`: the first proper ancestor of `head` that is a compound state and
    holds them; `SCE_ENGINE_ABSENT` for the <scxml> element. */
 static sce_state_id_t find_lcca(const sce_document_tables_t *tables, sce_state_id_t head, sce_state_id_t first,
@@ -144,7 +144,7 @@ static sce_state_id_t find_lcca(const sce_document_tables_t *tables, sce_state_i
     }
 }
 
-/* Appendix D's getTransitionDomain, over a transition's effective targets;
+/* §scxml-D-getTransitionDomain, over a transition's effective targets;
    `SCE_ENGINE_ABSENT` for the <scxml> element. */
 static sce_state_id_t transition_domain(const sce_document_tables_t *tables, sce_state_id_t source,
                                         const sce_state_word_t *effective, uint16_t words, bool is_internal) {
@@ -170,7 +170,7 @@ uint16_t sce_engine_compute_exit_set(const sce_document_tables_t *tables, const 
                                      const sce_workspace_t *workspace) {
     uint16_t count;
     const sce_target_t *const targets = sce_tables_targets(tables, transition, &count);
-    /* Appendix D's computeExitSet: a transition without targets exits nothing,
+    /* §scxml-D-computeExitSet: a transition without targets exits nothing,
        and can never be preempted. */
     if (count == 0u) {
         return SCE_EXIT_NOTHING;
@@ -304,7 +304,7 @@ static sce_state_id_t listed_stop(const sce_document_tables_t *tables, uint8_t s
     return source == SCE_LISTED_INITIAL ? id : sce_tables_history_parent(tables, id);
 }
 
-/* Appendix D's getProperAncestors, as far as the walk up needs it: the first
+/* §scxml-D-getProperAncestors, as far as the walk up needs it: the first
    ancestor of `target` below `stop` (`SCE_ENGINE_ABSENT`: the <scxml>
    element), or none when `stop` is not above it. */
 static sce_state_id_t first_proper_ancestor(const sce_document_tables_t *tables, sce_target_t target,
@@ -352,8 +352,9 @@ static void walk_entry(const sce_document_tables_t *tables, const sce_run_store_
             switch (sce_tables_kind(tables, state)) {
             case SCE_STATE_KIND_COMPOUND:
                 /* Appendix D's addDescendantStatesToEnter: a compound state
-                   entered as a target is entered by default, the one
-                   condition under which its initial content runs. */
+                   entered as a target is entered by default, into its default
+                   initial state (§scxml-3.3.2), the one condition under which
+                   its initial content runs. */
                 (void)sce_set_insert(entry->states_for_default_entry, state);
                 call = sce_walk_step(SCE_WALK_LISTED, state, 0u, (uint8_t)SCE_LISTED_INITIAL);
                 calls = true;
@@ -404,7 +405,7 @@ static void walk_entry(const sce_document_tables_t *tables, const sce_run_store_
             if (sce_set_contains(store->configuration, from)) {
                 break;
             }
-            /* Appendix D's addAncestorStatesToEnter: an ancestor is entered
+            /* §scxml-D-addAncestorStatesToEnter: an ancestor is entered
                without its default initial state; a <parallel> still gives
                its other regions their defaults. */
             (void)sce_set_insert(entry->states_to_enter, from);
@@ -440,7 +441,7 @@ static void walk_entry(const sce_document_tables_t *tables, const sce_run_store_
     }
 }
 
-/* One transition's part of Appendix D's computeEntrySet. */
+/* One transition's part of §scxml-D-computeEntrySet. */
 static void add_transition_to_entry_set(const sce_document_tables_t *tables, const sce_run_store_t *store,
                                         sce_transition_id_t transition, sce_entry_set_t *entry,
                                         const sce_workspace_t *workspace) {
