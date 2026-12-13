@@ -21,6 +21,7 @@
 
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,9 +39,13 @@ typedef a_wide_map_value_is_put_where_the_map_holds_it_t sm_t;
 // Static: the machine holds the map and the variables at their bounds.
 static sm_t sm;
 
+// The seed of the machine's map. The test reads no order of the map's entries, so
+// any seed serves; a fixed one keeps every run the same.
+#define MAP_SEED sce_map_seed_from_halves(UINT64_C(0x0123456789abcdef), UINT64_C(0xfedcba9876543210))
+
 static void *start_and_step_on_the_small_stack(void *unused) {
     (void)unused;
-    REQUIRE_STARTED(a_wide_map_value_is_put_where_the_map_holds_it_init(&sm), PASTED_START_OK);
+    REQUIRE_STARTED(a_wide_map_value_is_put_where_the_map_holds_it_init(&sm, MAP_SEED), PASTED_START_OK);
 
     a_wide_map_value_is_put_where_the_map_holds_it_event_t event;
     if (!a_wide_map_value_is_put_where_the_map_holds_it_resolve_event_by_name("put", &event)) {
