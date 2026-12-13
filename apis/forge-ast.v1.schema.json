@@ -558,7 +558,7 @@
               "type": "null"
             }
           ],
-          "description": "The bound the parameter states of the value it takes, its `type`'s outermost (`<sce:param type=\"bytes[$N]\">`, docs/adr/0192, D3): a call passes only an argument that fits it, and the range analysis reads `len` of the parameter as at most it. The parameter is still a view of its argument, so [`Self::sce_type`] writes no outermost bound and is passed as it always was. Every parameter of a list, a map, a set, a text or a byte string states one (docs/adr/0169, D2.4), which the document's reader holds; `None` for a parameter of a type with no length."
+          "description": "The bound the parameter states of the value it takes, its `type`'s outermost (`<sce:param type=\"bytes[$N]\">`, docs/adr/0192, D3): a call passes only an argument that fits it, and the range analysis reads `len` of the parameter as at most it. The parameter is still a view of its argument, so [`Self::sce_type`] writes no outermost bound and is passed as it always was. Every parameter of a list, a map, a set, a text or a byte string states one (docs/adr/0169, D2.4), which the document's reader holds; `None` for a parameter of a type with no length, and for a walk's item in a form of a generic, which stands for a field whose record states its bound (docs/adr/0209, D5)."
         },
         "inout": {
           "description": "`<sce:param inout=\"true\">` (docs/adr/0108, D6 item 2): a map or a set the algorithm writes in place with `<sce:put>`, `<sce:remove>` and `<sce:clear>`, each write seen by the caller when the call returns. Only a map or a set is written so, and only by an algorithm that does not declare `may-fail`, which the parser holds; every other parameter is a read-only view of its argument.",
@@ -7448,7 +7448,7 @@
           "type": "object"
         },
         {
-          "description": "§scxml-6.4: Hybrid invoke (runtime `srcexpr`/`contentexpr`).\n\nScxml-only fields (`finalize_content`, `src`, `namelist`) do not appear here; hybrid invokes never run a `<finalize>` block and resolve their target at runtime, so the legacy flat struct's mixed fields are now variant-scoped.",
+          "description": "§scxml-6.4: Hybrid invoke (runtime `srcexpr`/`contentexpr`).\n\nScxml-only fields (`src`) do not appear here; hybrid invokes resolve their target at runtime, so the legacy flat struct's mixed fields are now variant-scoped. A generated machine runs no `<finalize>` for one: the `<finalize>` is kept only so that a backend refuses it by name.",
           "properties": {
             "autoforward": {
               "type": "boolean"
