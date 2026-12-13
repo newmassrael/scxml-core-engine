@@ -21,7 +21,10 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::generator::Language;
-use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
+use sce_build::{
+    compile_scxml_lang_typed, compile_scxml_with_imports, find_template_dir_for,
+    ForgeCompileOptions,
+};
 
 /// The fixture directory, where the schemas and algorithms lie beside the machines.
 fn fixtures() -> PathBuf {
@@ -47,6 +50,52 @@ fn generated(language: Language, path: &Path) -> Result<String, String> {
     .map_err(|e| format!("{e:?}"))
 }
 
+/// Every file `language` generates of the statechart at `path` and the forge
+/// documents of the fixture directory it imports, `imported`, as one build set,
+/// or the generator's refusal of it: the Go lane is given the module path the
+/// imports are written under, which a set that imports a document needs there.
+fn generated_set(language: Language, path: &Path, imported: &[&str]) -> Result<String, String> {
+    let mut options = ForgeCompileOptions::default();
+    if language == Language::Go {
+        options.go_module_prefix = Some("example.com/generated".to_string());
+    }
+    let imported: Vec<PathBuf> = imported.iter().map(|name| fixtures().join(name)).collect();
+    let imported: Vec<&Path> = imported.iter().map(PathBuf::as_path).collect();
+    compile_scxml_with_imports(
+        &[path],
+        &imported,
+        &find_template_dir_for(language),
+        language,
+        &options,
+        None,
+    )
+    .map(|outputs| {
+        outputs
+            .into_iter()
+            .flat_map(|(_, output)| output.files)
+            .map(|(_, code)| code)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// The forge documents `static_whole_field.scxml` imports.
+const WHOLE_FIELD_IMPORTS: [&str; 3] = [
+    "schema_grant.scxml",
+    "schema_grant_set.scxml",
+    "algorithm_slot_bits.scxml",
+];
+
+/// The forge documents `static_code_bits.scxml` imports.
+const CODE_BITS_IMPORTS: [&str; 5] = [
+    "schema_release.scxml",
+    "schema_release_slot.scxml",
+    "schema_release_code.scxml",
+    "schema_release_index.scxml",
+    "algorithm_code_bits.scxml",
+];
+
 /// A statechart named `machine` written beside a copy of each fixture of
 /// `beside`, so its imports resolve, with `replaced` files written in place of
 /// the fixtures of their name.
@@ -69,14 +118,20 @@ fn written(
 
 /// A statechart that keeps a grant (`schema_grant.scxml`, whose `bits` is a
 /// `list<uint32>[2]`) and a list variable `kept` of the type `kept`, and whose
-/// one transition writes `expr` into `grant.bits`.
+/// one transition writes `expr` into `grant.bits`. It imports `SlotBits` only
+/// where `expr` calls it, since an imported algorithm nothing calls is refused.
 fn grant_machine(kept: &str, expr: &str) -> String {
+    let call = if expr.contains("SlotBits") {
+        r#"
+  <sce:import kind="algorithm" src="algorithm_slot_bits.scxml" as="SlotBits"/>"#
+    } else {
+        ""
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="open" datamodel="sce-static" name="whole_misfit">
-  <sce:import kind="event-schema" src="schema_grant.scxml" as="Grant"/>
-  <sce:import kind="algorithm" src="algorithm_slot_bits.scxml" as="SlotBits"/>
+  <sce:import kind="event-schema" src="schema_grant.scxml" as="Grant"/>{call}
   <datamodel>
     <data id="grant" sce:type="record:Grant">
       <sce:set name="id" expr="0"/>
@@ -118,7 +173,7 @@ fn grant_schema(bound: u32) -> String {
 fn every_lane_takes_a_calls_list_and_a_list_variable_whole_into_a_records_field() {
     let path = fixtures().join("static_whole_field.scxml");
     for &language in Language::ALL {
-        let code = generated(language, &path).unwrap_or_else(|e| {
+        let code = generated_set(language, &path, &WHOLE_FIELD_IMPORTS).unwrap_or_else(|e| {
             panic!("{language:?} takes a list whole into a record's field: {e}")
         });
         assert!(
@@ -157,24 +212,40 @@ fn rust_c11_and_the_interpreter_lend_a_list_of_texts_and_take_a_map_into_a_field
 }
 
 /// ... and a lane that holds no list of texts in a statechart's variable refuses
-/// the machine by name, as it refuses every such variable, and never in part.
+/// the machine by name, as it refuses every such variable, and never in part: by
+/// the variable, or by the call that is handed it and the map, where the lane
+/// lowers no such call.
+///
+/// The machine is judged alone, as the Rust and C11 lanes are above: generated
+/// as a set, it is refused first by the unit of `schema_release.scxml`, whose
+/// record holds a map, which no unit of an event schema declares yet
+/// (docs/adr/0108, D13). Go reads an import only under the module path a set
+/// gives it, so Go is judged as the set, and refused there.
 #[test]
 fn a_lane_that_holds_no_list_of_texts_refuses_the_machine_by_name() {
     let path = fixtures().join("static_code_bits.scxml");
     for language in [
         Language::Cpp,
         Language::Kotlin,
-        Language::Go,
         Language::Python,
         Language::Swift,
     ] {
         let refusal = generated(language, &path)
             .expect_err("a lane that holds no list of texts refuses the machine");
         assert!(
-            refusal.contains("codes") || refusal.contains("slots"),
+            refusal.contains("codes") || refusal.contains("slots") || refusal.contains("CodeBits"),
             "{language:?}: {refusal}"
         );
     }
+    let refusal = generated_set(Language::Go, &path, &CODE_BITS_IMPORTS)
+        .expect_err("Go refuses the set that holds the machine");
+    assert!(
+        refusal.contains("codes")
+            || refusal.contains("slots")
+            || refusal.contains("CodeBits")
+            || refusal.contains("the field `seen`"),
+        "Go: {refusal}"
+    );
 }
 
 /// Pinned by the `fits` of `composed_field_from_call`: a call whose list holds

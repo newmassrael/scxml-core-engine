@@ -411,17 +411,19 @@ fn a_list_is_taken_whole_into_a_variable_whose_type_it_fits() {
     }
 }
 
-/// What Rust does not lower yet stays refused by name on Rust too: the fixture's
-/// `kept`, a variable of records that hold a list (docs/adr/0086, section 7.3).
+/// Rust holds the fixture's `kept`, a variable of records that hold a list,
+/// each element the machine's own record (docs/adr/0108, D13 item 1), so the
+/// fixture that reads a composed payload at every depth is checked on Rust.
+/// The lanes that hold no such list refuse it by name
+/// (`a_list_holds_a_record_that_holds_a_list.rs`).
 #[test]
-fn a_variable_of_a_record_that_holds_a_list_stays_refused_on_rust() {
+fn a_variable_of_a_record_that_holds_a_list_is_held_on_rust() {
     let text =
         std::fs::read_to_string(fixtures().join("static_list_payload.scxml")).expect("the fixture");
     let (ok, out) = run(&["check", "-l", "rust"], "static_list_payload.scxml", &text);
-    assert!(!ok, "no backend holds such a variable yet:\n{out}");
-    assert!(out.contains("generate/unsupported-feature"), "{out}");
+    assert!(ok, "Rust holds a list of records that hold a list:\n{out}");
     assert!(
-        out.contains("the field `tags`") && out.contains("a statechart's variable"),
+        out.contains("\"language\":\"rust\",\"status\":\"ok\""),
         "{out}"
     );
 }

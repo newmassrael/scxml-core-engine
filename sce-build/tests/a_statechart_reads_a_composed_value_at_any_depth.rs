@@ -266,24 +266,21 @@ fn a_composed_value_is_no_operand() {
     );
 }
 
+/// `kept` holds records of `Item`, which holds a list, and a lowering holds such
+/// a list (docs/adr/0108, D13 item 1): the gate every route asks first lets the
+/// fixture through, and a lane that holds none refuses it by name
+/// (`a_list_holds_a_record_that_holds_a_list.rs`).
 #[test]
-fn the_list_payload_fixture_is_read_and_refused_by_name_where_it_is_generated() {
+fn the_list_payload_fixture_is_read_and_passes_the_gate_of_every_route() {
     let text =
         std::fs::read_to_string(fixtures().join("static_list_payload.scxml")).expect("the fixture");
     let model = read("static_list_payload.scxml", &text)
         .unwrap_or_else(|refusal| panic!("every expression of the fixture is accepted: {refusal}"));
-    let refusal = sce_build::analyzer::can_generate_static(&model, "static_list_payload.scxml")
-        .expect_err("no backend lowers a composed read yet");
-    assert_eq!(code_of(&refusal), "generate/unsupported-feature");
-    // `kept` holds records of `Item`, which holds a list: the first use the gate
-    // meets, before the reads of the payload.
-    let text = refusal.to_string();
-    assert!(
-        text.contains("a statechart's variable")
-            && text.contains("the field `tags`")
-            && text.contains("has no backend lowering"),
-        "{text}"
-    );
+    if let Err(refusal) =
+        sce_build::analyzer::can_generate_static(&model, "static_list_payload.scxml")
+    {
+        panic!("some backend lowers every read of the fixture: {refusal}");
+    }
 }
 
 #[test]
