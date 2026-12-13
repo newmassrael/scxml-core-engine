@@ -2899,6 +2899,20 @@ fn c11_parameters(line: &str) -> Vec<String> {
     list.split(", ").map(str::to_string).collect()
 }
 
+/// The parameters of the definition line `line` before the place its value is
+/// written through and the caller's failure record, which follow every storage
+/// a caller hands (docs/adr/0082, section 8; docs/adr/0175, D11): its
+/// arguments, then the seed, the struct of its maps and the copies its walks
+/// take.
+fn c11_parameters_before_the_place(line: &str) -> Vec<String> {
+    c11_parameters(line)
+        .into_iter()
+        .take_while(|parameter| {
+            !parameter.ends_with(" sce_out_") && !parameter.ends_with(" sce_caller_failure_")
+        })
+        .collect()
+}
+
 /// The text of the function the definition line `line` opens in `code`, from
 /// that line to the brace that closes it at the start of a line.
 fn c11_function<'c>(code: &'c str, line: &str) -> &'c str {
@@ -3104,7 +3118,9 @@ fn a_c11_walk_that_writes_its_map_walks_a_copy_its_caller_holds() {
 /// seed derived, as a child machine's is, from the seed of the map the
 /// algorithm is lent, and where it is lent none and returns none, from the seed
 /// its caller hands it after the declared parameters, before the struct of its
-/// maps: never a fixed one.
+/// maps: never a fixed one. The place the algorithm writes its value through,
+/// and the failure record of one that may fail, follow both (docs/adr/0082,
+/// section 8; docs/adr/0175, D11).
 #[test]
 fn a_c11_map_local_is_held_in_its_callers_storage_under_a_derived_seed() {
     let holds_its_own = edited_algorithm(
@@ -3121,9 +3137,16 @@ fn a_c11_map_local_is_held_in_its_callers_storage_under_a_derived_seed() {
     assert!(ok, "C11 generates an algorithm's map local:\n{printed}");
     let line = c11_definition(&code, " take_generation(");
     assert_eq!(
-        c11_parameters(line).last().map(String::as_str),
+        c11_parameters_before_the_place(line)
+            .last()
+            .map(String::as_str),
         Some("take_generation_maps_t *sce_maps_"),
-        "the struct of the algorithm's maps is handed last: {line}"
+        "the struct of the algorithm's maps is handed after the arguments: {line}"
+    );
+    assert_eq!(
+        c11_parameters(line).last().map(String::as_str),
+        Some("union_take_result_t *SCE_RESTRICT sce_out_"),
+        "the place the union is written through is handed after the maps: {line}"
     );
     for held in [
         "SCE_SET_DECLARE(sce_static_set_uint32_4, uint32_t, 4u, sce_static_set_uint32_4_key_feed)",
@@ -3158,7 +3181,7 @@ fn a_c11_map_local_is_held_in_its_callers_storage_under_a_derived_seed() {
         "C11 generates a map local of an algorithm lent none:\n{printed}"
     );
     let line = c11_definition(&code, " count_distinct(");
-    let parameters = c11_parameters(line);
+    let parameters = c11_parameters_before_the_place(line);
     assert_eq!(
         &parameters[parameters.len().saturating_sub(2)..],
         [
@@ -3166,6 +3189,14 @@ fn a_c11_map_local_is_held_in_its_callers_storage_under_a_derived_seed() {
             "count_distinct_maps_t *sce_maps_"
         ],
         "an algorithm lent no map is handed the seed after its arguments: {line}"
+    );
+    assert_eq!(
+        &c11_parameters(line)[parameters.len()..],
+        [
+            "uint32_t *SCE_RESTRICT sce_out_",
+            "sce_forge_algorithm_failure_t *sce_caller_failure_"
+        ],
+        "the place and the failure record follow the struct of its maps: {line}"
     );
     assert!(
         code.contains(
@@ -3259,8 +3290,8 @@ fn a_c11_statechart_lends_its_map_to_an_algorithm_where_it_holds_it() {
     );
     let line = c11_definition(&code, "(sce_map_core_t *p0");
     assert!(
-        line.contains(" call_"),
-        "the table's address is taken by no adapter: {line}"
+        line.contains(" *call_"),
+        "the table's address is taken by no adapter answering its answer's address: {line}"
     );
     let body = c11_function(&code, line);
     assert!(
@@ -3290,7 +3321,8 @@ const TAKE_WITH_STORAGE: &str = "  <sce:body>\n    \
 /// storage the machine holds for the call in its `scratch`: the struct of the
 /// algorithm's maps, and for the copy, a map of the largest bound the machine
 /// holds that the parameter could be lent. The adapter hands each on by its
-/// address after the arguments.
+/// address after the arguments, before the place the algorithm writes its
+/// answer through (docs/adr/0082, section 8; docs/adr/0175, D11).
 #[test]
 fn a_c11_statechart_hands_an_algorithm_the_storage_of_its_maps() {
     let dir = tempfile::tempdir().expect("a scratch directory");
@@ -3325,7 +3357,7 @@ fn a_c11_statechart_hands_an_algorithm_the_storage_of_its_maps() {
     for held in [
         "take_generation_maps_t maps;",
         "sce_static_map_SchemaMapPeerPayload_uint64_2_t w0;",
-        ", &s->maps, &s->w0.core)",
+        ", &s->maps, &s->w0.core, &s->r);",
     ] {
         assert!(
             code.contains(held),
@@ -4217,7 +4249,7 @@ fn an_algorithm_that_calls_one_that_takes_a_seed_takes_one_itself() {
     let (ok, printed, code) = generate_c11_among(&documents, "algorithm_distinct_pair.scxml");
     assert!(ok, "C11 generates the callee:\n{printed}");
     let line = c11_definition(&code, " distinct_pair(");
-    let parameters = c11_parameters(line);
+    let parameters = c11_parameters_before_the_place(line);
     assert_eq!(
         &parameters[parameters.len().saturating_sub(2)..],
         [
@@ -4229,7 +4261,7 @@ fn an_algorithm_that_calls_one_that_takes_a_seed_takes_one_itself() {
     let (ok, printed, code) = generate_c11_among(&documents, "algorithm_distinct_through.scxml");
     assert!(ok, "C11 generates the caller:\n{printed}");
     let line = c11_definition(&code, " distinct_through(");
-    let parameters = c11_parameters(line);
+    let parameters = c11_parameters_before_the_place(line);
     assert_eq!(
         &parameters[parameters.len().saturating_sub(2)..],
         [
@@ -4240,7 +4272,9 @@ fn an_algorithm_that_calls_one_that_takes_a_seed_takes_one_itself() {
     );
     for held in [
         "    distinct_pair_maps_t sce_call_0_;\n} distinct_through_maps_t;",
-        "distinct_pair(a, b, sce_map_seed_of_child(sce_seed_, \
+        // The narrow value of a callee that may fail is read through its
+        // `_take`, handed the caller's failure first (docs/adr/0175, D11).
+        "distinct_pair_take(&sce_failure_, a, b, sce_map_seed_of_child(sce_seed_, \
          \"distinct_through.DistinctPair\"), &sce_maps_->sce_call_0_)",
     ] {
         assert!(code.contains(held), "no `{held}` in the caller:\n{code}");
