@@ -938,13 +938,20 @@ fn writes_c_family(language: Language, name: &str) -> bool {
 /// `every_type_name_a_c_output_writes_unqualified_is_held`
 /// (`sce-build/tests/reader_names.rs`) holds the rendered output to this set.
 pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
+    /// How a C-family backend spells a scalar `sce:type`.
+    type ScalarSpelling = fn(&crate::forge::model::SceType) -> &'static str;
     static NAMES: LazyLock<BTreeMap<&'static str, BTreeSet<String>>> = LazyLock::new(|| {
         static TAG: LazyLock<Regex> =
             LazyLock::new(|| regex(r"(?s)\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}"));
         let blank = TEMPLATE_TAG.to_string();
-        [Language::C11, Language::Cpp]
+        // Each C-family backend with the spelling of a scalar type it writes.
+        let spellings: [(Language, ScalarSpelling); 2] = [
+            (Language::C11, crate::forge::generator::c_type),
+            (Language::Cpp, crate::forge::generator::cpp_type),
+        ];
+        spellings
             .into_iter()
-            .map(|language| {
+            .map(|(language, spell)| {
                 let mut names = BTreeSet::new();
                 let syntax = crate::template_lexing::Syntax::of_language(language);
                 for (name, template) in crate::template_registry::scope_of("") {
@@ -963,11 +970,7 @@ pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
                     .copied()
                     .filter_map(crate::forge::model::SceType::from_attr)
                 {
-                    let spelled = match language {
-                        Language::C11 => crate::forge::generator::c_type(&ty),
-                        _ => crate::forge::generator::cpp_type(&ty),
-                    };
-                    unqualified_type_names(spelled, &mut names);
+                    unqualified_type_names(spell(&ty), &mut names);
                 }
                 (language.canonical_name(), names)
             })
@@ -2291,7 +2294,12 @@ mod tests {
             );
         }
 
-        for lane in ["c11", "cpp", "go", "python", "rust", "swift"] {
+        // Every backend but Kotlin, which the assertion below holds apart.
+        for language in Language::ALL
+            .iter()
+            .filter(|&&language| language != Language::Kotlin)
+        {
+            let lane = language.canonical_name();
             assert!(
                 halves.contains_key(lane),
                 "{lane} builds names from an invoke's id: {halves:?}"

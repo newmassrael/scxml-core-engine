@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 /// The unit of the generic union at `uint64` and 1024 (D6), as the step 4
@@ -41,7 +42,11 @@ fn union_rust_name() -> String {
 }
 
 /// Every lane a document is generated on, by the name `-l` takes.
-const LANES: [&str; 7] = ["rust", "cpp", "c11", "go", "kotlin", "python", "swift"];
+fn lanes() -> impl Iterator<Item = &'static str> {
+    Language::ALL
+        .iter()
+        .map(|language| language.canonical_name())
+}
 
 /// The module prefix the Go lane writes its imports under; the other lanes
 /// read no such flag.
@@ -653,7 +658,7 @@ fn orchestrate_generates_one_unit_for_an_instance_its_set_imports() {
 /// another on every lane (SCE_FORGE.md §4.12).
 #[test]
 fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
-    for lane in LANES {
+    for lane in lanes() {
         let dir = tempdir().expect("tempdir");
         write_generics(dir.path());
         std::fs::write(
@@ -718,7 +723,7 @@ fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
 /// manifest names once.
 #[test]
 fn every_lane_generates_the_instance_its_command_line_names() {
-    for lane in LANES {
+    for lane in lanes() {
         let dir = tempdir().expect("tempdir");
         write_generics(dir.path());
         let out = dir.path().join("out");

@@ -14,6 +14,8 @@
 
 use std::path::PathBuf;
 
+use sce_build::forge::codegen_matrix::emitting;
+use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -220,14 +222,7 @@ fn only_a_peeked_variant_with_no_field_of_its_own_is_read_by_its_dispatch() {
         "codec_zenoh_request",
         "codec_variant_dispatch",
     ] {
-        for language in [
-            Language::Rust,
-            Language::Cpp,
-            Language::C11,
-            Language::Go,
-            Language::Kotlin,
-            Language::Python,
-        ] {
+        for language in emitting(ForgeKind::Codec) {
             let code = generate_resource(name, language, true);
             assert!(
                 !code.contains("Visitor"),

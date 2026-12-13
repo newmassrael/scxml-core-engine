@@ -14,7 +14,7 @@
 //! read from a file is judged on the files under
 //! `sce-build/tests/fixtures/tensor_graph/`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::codegen_matrix::{self, EmitOutcome};
@@ -993,18 +993,15 @@ fn every_backend_lowers_a_tensor_graph() {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
     };
-    assert_eq!(
-        codegen_matrix::TENSOR_GRAPH_BACKENDS,
-        [
-            Language::Rust,
-            Language::C11,
-            Language::Cpp,
-            Language::Go,
-            Language::Kotlin,
-            Language::Python,
-            Language::Swift
-        ]
-    );
+    let lowering: BTreeSet<&str> = codegen_matrix::TENSOR_GRAPH_BACKENDS
+        .iter()
+        .map(|language| language.canonical_name())
+        .collect();
+    let every: BTreeSet<&str> = Language::ALL
+        .iter()
+        .map(|language| language.canonical_name())
+        .collect();
+    assert_eq!(lowering, every, "every backend lowers a tensor graph");
     for language in Language::ALL.iter().copied() {
         assert_eq!(
             codegen_matrix::lookup(ForgeKind::TensorGraph, language),
@@ -2306,7 +2303,12 @@ fn every_lane_spells_a_pool() {
             .expect("one unit");
         let (div, and) = match language {
             Language::Python => ("//", "and"),
-            _ => ("/", "&&"),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::C11
+            | Language::Swift => ("/", "&&"),
         };
         let mut lines = vec![
             // AVG_POOL2D of [1, 5, 5, 2] by a kernel of 3, a stride of 2 and
@@ -2461,7 +2463,12 @@ fn every_lane_spells_a_convolution() {
             .expect("one unit");
         let (div, and) = match language {
             Language::Python => ("//", "and"),
-            _ => ("/", "&&"),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::C11
+            | Language::Swift => ("/", "&&"),
         };
         let mut lines = vec![
             // CONV2D of 3 by 3 padded by 1 around: the tap is the window's
@@ -2604,7 +2611,9 @@ fn every_lane_spells_a_resize() {
                 ("(sce_yq > 1 ? sce_yq : 1) - 1", "(sce_xl < 3 ? sce_xl : 3)")
             }
             Language::Kotlin => ("maxOf(sce_yq, 1) - 1", "minOf(sce_xl, 3)"),
-            _ => ("max(sce_yq, 1) - 1", "min(sce_xl, 3)"),
+            Language::Go | Language::Python | Language::Swift => {
+                ("max(sce_yq, 1) - 1", "min(sce_xl, 3)")
+            }
         };
         let lines = [
             // NEAREST_NEIGHBOR doubling from 3 quarters of a row before the

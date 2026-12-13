@@ -16802,10 +16802,18 @@ impl Varint {
     /// (`VleU16`, `QuicVarintU8`) and Go spell it, Go with the initialism in
     /// capitals (`VLEU16`).
     fn pascal(self, lang: crate::generator::Language) -> String {
-        let wire = match (self.wire, lang) {
-            (VarintWire::Zint, crate::generator::Language::Go) => "VLE",
-            (VarintWire::Zint, _) => "Vle",
-            (VarintWire::Quic, _) => "QuicVarint",
+        use crate::generator::Language;
+        let wire = match self.wire {
+            VarintWire::Zint => match lang {
+                Language::Go => "VLE",
+                Language::Rust
+                | Language::Cpp
+                | Language::Kotlin
+                | Language::Python
+                | Language::C11
+                | Language::Swift => "Vle",
+            },
+            VarintWire::Quic => "QuicVarint",
         };
         format!("{wire}U{}", self.width_bits)
     }
@@ -17650,7 +17658,10 @@ fn render_codec(
                     crate::generator::Language::Python => {
                         fixed_check_stmt(lang, &read_as, &l.codec_field_decode_local(&f.id))
                     }
-                    _ => None,
+                    crate::generator::Language::C11
+                    | crate::generator::Language::Go
+                    | crate::generator::Language::Kotlin
+                    | crate::generator::Language::Swift => None,
                 };
                 if let Some(check) = fixed_check {
                     obj.insert("fixed_check".into(), check.into());
@@ -36891,11 +36902,14 @@ fn resolve_bounded_collection_inputs(
 /// enumeration by its value already.
 fn sorted_key_suffix(key: &SceType, language: crate::generator::Language) -> &'static str {
     use crate::generator::Language;
-    match (key, language) {
-        (SceType::Enum(_), Language::Rust) => ".to_underlying()",
-        (SceType::Enum(_), Language::Kotlin) => ".toUnderlying()",
-        (SceType::Enum(_), Language::Swift) => ".rawValue",
-        _ => "",
+    if !matches!(key, SceType::Enum(_)) {
+        return "";
+    }
+    match language {
+        Language::Rust => ".to_underlying()",
+        Language::Kotlin => ".toUnderlying()",
+        Language::Swift => ".rawValue",
+        Language::Cpp | Language::Go | Language::Python | Language::C11 => "",
     }
 }
 
@@ -38712,8 +38726,26 @@ fn resolve_queue_render_inputs(
         // header calls with no lock (`sequential`) or inside its lock (`locked`).
         (crate::generator::Language::C11, QueueAlgorithm::SequentialRing, _) => "sequential",
         (crate::generator::Language::C11, QueueAlgorithm::LockedRing, _) => "locked",
-        (_, QueueAlgorithm::SequentialRing, _) => "SequentialRing",
-        (_, QueueAlgorithm::LockedRing, _) => "LockedRing",
+        (
+            crate::generator::Language::Rust
+            | crate::generator::Language::Cpp
+            | crate::generator::Language::Kotlin
+            | crate::generator::Language::Go
+            | crate::generator::Language::Python
+            | crate::generator::Language::Swift,
+            QueueAlgorithm::SequentialRing,
+            _,
+        ) => "SequentialRing",
+        (
+            crate::generator::Language::Rust
+            | crate::generator::Language::Cpp
+            | crate::generator::Language::Kotlin
+            | crate::generator::Language::Go
+            | crate::generator::Language::Python
+            | crate::generator::Language::Swift,
+            QueueAlgorithm::LockedRing,
+            _,
+        ) => "LockedRing",
         (crate::generator::Language::Python, _, _) if segmented.is_some() => "SegmentedQueue",
         (crate::generator::Language::Python, _, _) => "Queue",
         // The intrusive list: the Rust and C++ runtimes name it `Mpsc` and
@@ -63188,7 +63220,12 @@ fn header_guard(lang: crate::generator::Language, name: &str, part: &str) -> Str
     let stem = to_upper_snake(name);
     match lang {
         crate::generator::Language::C11 => format!("SCE_C_GENERATED_{stem}{part}_H"),
-        _ => format!("SCE_FORGE_{stem}{part}_H"),
+        crate::generator::Language::Rust
+        | crate::generator::Language::Cpp
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Go
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => format!("SCE_FORGE_{stem}{part}_H"),
     }
 }
 

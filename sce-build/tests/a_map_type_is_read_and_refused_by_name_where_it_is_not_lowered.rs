@@ -21,6 +21,7 @@ use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
 use sce_build::forge::model::{AlgorithmStmt, ForgeDocument};
 use sce_build::forge::parser::parse_forge;
+use sce_build::generator::Language;
 use sce_build::DocumentLabel;
 
 fn label() -> DocumentLabel<'static> {
@@ -380,7 +381,10 @@ fn a_schema_that_holds_a_map_is_checked_and_each_unit_refuses_it_by_name() {
     );
     let (ok, out) = check(&document, &[]);
     assert!(ok, "a schema whose field is a map is checked:\n{out}");
-    for lang in ["rust", "cpp", "kotlin", "go", "python", "c11", "swift"] {
+    for lang in Language::ALL
+        .iter()
+        .map(|language| language.canonical_name())
+    {
         let (ok, out) = check_with(&document, &[], &["-l", lang]);
         assert!(!ok, "{lang} declares no map in a unit:\n{out}");
         assert!(

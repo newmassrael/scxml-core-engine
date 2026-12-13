@@ -37,16 +37,6 @@ use sce_build::reader_names::{code_only, Case};
 use sce_build::template_lexing::{classify, classify_template, Syntax};
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
-const EVERY_BACKEND: [Language; 7] = [
-    Language::Rust,
-    Language::Cpp,
-    Language::Kotlin,
-    Language::Go,
-    Language::Python,
-    Language::C11,
-    Language::Swift,
-];
-
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -422,7 +412,12 @@ fn readers_and_the_rest(code: &str, language: Language) -> (Vec<String>, String)
         // Python says it inside the property, two lines in.
         let begins = match language {
             Language::Python => lines.get(at + 2).is_some_and(|line| line.contains(SAID)),
-            _ => said,
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::C11
+            | Language::Swift => said,
         };
         if !begins {
             assert!(
@@ -435,7 +430,12 @@ fn readers_and_the_rest(code: &str, language: Language) -> (Vec<String>, String)
         }
         let end = match language {
             Language::Python => at + 3,
-            _ => {
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::C11
+            | Language::Swift => {
                 at + lines[at..]
                     .iter()
                     .position(|line| line.trim() == "}")
@@ -471,7 +471,7 @@ fn a_host_reads_a_held_unit_by_its_alias_where_it_did_before() {
         ("crossfile_procedure_codec_mutate", false),
         ("crossfile_validator_codec", true),
     ] {
-        for language in EVERY_BACKEND {
+        for &language in Language::ALL {
             let code = generated(fixture, language);
             let (readers, _) = readers_and_the_rest(&code, language);
             let Some(declared) = reader_of("frame", validator, language) else {
@@ -652,7 +652,9 @@ fn the_type_has(alias: &str, code: &str, language: Language) -> bool {
         // A function of the module is no function of the type.
         Language::Rust => format!(r"(?m)^[ \t]+(?:pub )?fn {}\(", regex::escape(alias)),
         Language::Python => format!(r"(?m)^[ \t]+def {0}\(|\bself\.{0}\b", regex::escape(alias)),
-        _ => format!(r"\) {}\(", regex::escape(&Case::Pascal.spell(alias))),
+        Language::Cpp | Language::Kotlin | Language::Go | Language::C11 | Language::Swift => {
+            format!(r"\) {}\(", regex::escape(&Case::Pascal.spell(alias)))
+        }
     };
     Regex::new(&pattern)
         .expect("a name is a pattern")

@@ -168,7 +168,7 @@ fn an_enum_field_of_the_payload_is_compared_and_assigned_to_a_variable_of_its_en
     let doc = machine(true, body);
     let (ok, out) = run(&["check"], &doc);
     assert!(ok, "an enum field of a payload:\n{out}");
-    for language in ["rust", "kotlin", "go", "python", "cpp", "c11"] {
+    for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
         let (ok, out) = run(&check_of(language), &doc);
         assert!(ok, "{language}: an enum field of a payload:\n{out}");
     }
@@ -211,7 +211,7 @@ fn a_payload_field_is_a_value_of_the_enum_under_the_alias_the_reader_imports_it(
     );
     let (ok, out) = run(&["check"], &doc);
     assert!(ok, "the reader's own alias for the enum:\n{out}");
-    for language in ["rust", "kotlin", "go", "python", "cpp", "c11"] {
+    for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
         let (ok, out) = run(&check_of(language), &doc);
         assert!(
             ok,

@@ -8972,14 +8972,12 @@ fn a_tree_that_declares_no_build_limit_names_none() {
 #[test]
 fn a_build_limit_is_refused_by_name_on_every_other_backend() {
     use sce_build::generator::Language;
-    for lang in [
-        Language::Cpp,
-        Language::C11,
-        Language::Kotlin,
-        Language::Go,
-        Language::Python,
-        Language::Swift,
-    ] {
+    // Rust is the one backend whose crate supplies the limit as a constant.
+    for lang in Language::ALL
+        .iter()
+        .copied()
+        .filter(|&lang| lang != Language::Rust)
+    {
         let refusal = generate_files_for_codec_set_with(
             &resource_dir(),
             &["codec_zenoh_encoding_build_limit.scxml"],

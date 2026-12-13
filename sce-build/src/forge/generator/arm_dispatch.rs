@@ -81,15 +81,7 @@ mod tests {
     #[test]
     fn no_arm_is_named_as_the_catch_all_or_an_arm_left_out() {
         for alias in ["other", "unbuilt"] {
-            for lang in [
-                Language::Rust,
-                Language::Cpp,
-                Language::Kotlin,
-                Language::Go,
-                Language::Python,
-                Language::C11,
-                Language::Swift,
-            ] {
+            for &lang in Language::ALL {
                 let method = visit_method(alias, lang);
                 assert_ne!(method, "other", "{lang:?}");
                 assert_ne!(method, "Other", "{lang:?}");
