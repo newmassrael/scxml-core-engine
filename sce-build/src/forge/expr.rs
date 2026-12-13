@@ -10705,8 +10705,8 @@ fn rust_typed_key_literal(key: &mut TypedExpr, held: &crate::forge::value_path::
 const C_MAP_COUNT: &str = "sce_map_count";
 /// What `has(m, k)` calls.
 const C_MAP_HOLDS: &str = "sce_map_holds";
-/// What finds the value `m[k]` reads, a call that may fail, whose failure its
-/// `_take` records ([`pass_failure_on`]).
+/// What finds the value `m[k]` reads, a call that may fail, whose failure
+/// [`C_MAP_TAKE`] records ([`pass_failure_on`]).
 const C_MAP_LOOKUP: &str = "sce_map_lookup";
 /// What searches a map for a key once (docs/adr/0161, D3): the search the
 /// reads and the put of the key that follow go through.
@@ -10714,8 +10714,12 @@ const C_MAP_FIND: &str = "sce_map_find";
 /// What `has(m, k)` reads through a search made once.
 const C_MAP_FOUND_HOLDS: &str = "sce_map_found_holds";
 /// What finds the value `m[k]` reads through a search made once, as
-/// [`C_MAP_LOOKUP`] finds it.
+/// [`C_MAP_LOOKUP`] finds it, a call that may fail as that one may.
 const C_MAP_FOUND_LOOKUP: &str = "sce_map_found_lookup";
+/// What takes the value [`C_MAP_LOOKUP`] and [`C_MAP_FOUND_LOOKUP`] find, the
+/// one `sce_map_found_t` both answer, recording the failure of a key that is
+/// absent in the statement's failure record (`sce/c/forge/map.h`).
+const C_MAP_TAKE: &str = "sce_map_lookup_take";
 /// What takes the value a lookup found where the read is proven to find its
 /// key, in a body that receives no failure.
 const C_MAP_FOUND: &str = "sce_map_lookup_found";
@@ -16956,7 +16960,7 @@ pub(crate) fn pass_failure_on(
         ExprTarget::Kotlin => format!("com.sce.forge.runtime.SceChecked.take({call})"),
         ExprTarget::Cpp => format!("SCE::Forge::Checked::take(sce_failure_, {call})"),
         // The callee's header declares the unwrapping of its own result type.
-        ExprTarget::C => format!("{symbol}_take(&sce_failure_, {call})"),
+        ExprTarget::C => format!("{}(&sce_failure_, {call})", c_take_of(symbol)),
         // A call of an adapter a statechart declares for an algorithm that takes or
         // returns a record or a list answers in the statechart's own types, which
         // this layer cannot spell (the lattice does not carry which record a list
@@ -16996,6 +17000,21 @@ pub(crate) fn pass_failure_on(
 /// list local alike.
 pub(crate) fn go_take(value: &str, call: &str) -> String {
     format!("scealgorithm.Take[{value}](&sceFailure)({call})")
+}
+
+/// The C11 function that takes the value of a call of `symbol` that may fail
+/// and records its failure ([`pass_failure_on`]): the take of the type the
+/// call answers. A generated algorithm's header declares `<symbol>_take` of its
+/// own result; a read of a map at a key answers the `sce_map_found_t` the
+/// runtime's one [`C_MAP_TAKE`] takes, whether the key is searched for at the
+/// read ([`C_MAP_LOOKUP`]) or once before it ([`C_MAP_FOUND_LOOKUP`],
+/// docs/adr/0161, D3).
+fn c_take_of(symbol: &str) -> String {
+    if symbol == C_MAP_LOOKUP || symbol == C_MAP_FOUND_LOOKUP {
+        C_MAP_TAKE.to_string()
+    } else {
+        format!("{symbol}_take")
+    }
 }
 
 /// The Go spelling of a type a function literal can return, or `None` for a
@@ -25253,6 +25272,30 @@ mod tests {
         );
         ctx.receives_failures = true;
         ctx
+    }
+
+    /// A C11 read of a map at a key that may fail is taken by the runtime's one
+    /// take of the `sce_map_found_t` it answers, whether the key was searched for
+    /// at the read or once before it (docs/adr/0161, D3): `sce/c/forge/map.h`
+    /// declares no take of either lookup's own name. A generated algorithm's call
+    /// is taken by the `_take` its header declares.
+    #[test]
+    fn a_c11_read_of_a_map_is_taken_by_the_take_of_what_it_answers() {
+        for (lookup, call) in [
+            (C_MAP_LOOKUP, "sce_map_lookup(&m, &k, NULL)"),
+            (C_MAP_FOUND_LOOKUP, "sce_map_found_lookup(&m, sce_found_0)"),
+        ] {
+            let taken = pass_failure_on(ExprTarget::C, lookup, call, InferredType::Unknown)
+                .unwrap_or_else(|e| panic!("{lookup} is passed on: {e:?}"));
+            assert_eq!(
+                taken,
+                format!("sce_map_lookup_take(&sce_failure_, {call})"),
+                "{lookup}"
+            );
+        }
+        let taken = pass_failure_on(ExprTarget::C, "t_find", "t_find(n)", InferredType::Unknown)
+            .unwrap_or_else(|e| panic!("an algorithm's call is passed on: {e:?}"));
+        assert_eq!(taken, "t_find_take(&sce_failure_, t_find(n))");
     }
 
     /// A validator's check is read as the validity of what it answers, and a lookup

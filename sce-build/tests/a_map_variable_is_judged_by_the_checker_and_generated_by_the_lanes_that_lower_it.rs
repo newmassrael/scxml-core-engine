@@ -3011,6 +3011,31 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
     }
 }
 
+/// docs/adr/0161, D3 on C11, in an algorithm that declares may-fail: a read at a
+/// key the algorithm searched for once is taken through the runtime's one take of
+/// what a lookup finds (`sce_map_lookup_take`), which records the failure of a
+/// key that is absent in the statement's failure record, as a read that searches
+/// at the read is; `sce/c/forge/map.h` declares no take of the found lookup's own
+/// name. The algorithm is `algorithm_code_bits.scxml`, whose `slots[code]`
+/// follows its `has(slots, code)` with nothing between that moves the map.
+#[test]
+fn c11_takes_a_read_through_a_search_made_once_by_the_lookups_take() {
+    let (ok, printed, code) = generate_c11_fixture("algorithm_code_bits");
+    assert!(ok, "C11 generates the algorithm:\n{printed}");
+    assert!(
+        code.contains("sce_map_found_holds(sce_found_"),
+        "the map is not searched for the code once:\n{code}"
+    );
+    assert!(
+        code.contains("sce_map_lookup_take(&sce_failure_, sce_map_found_lookup("),
+        "the read through the search is not taken by the lookup's take:\n{code}"
+    );
+    assert!(
+        !code.contains("sce_map_found_lookup_take"),
+        "a take the runtime does not declare is called:\n{code}"
+    );
+}
+
 /// docs/adr/0108, D6 item 3 and D4 "Storage" on C11: a walk whose body writes
 /// the map it walks walks a copy of the map as it was when the loop began, taken
 /// as the loop begins into storage the caller hands the call, of the caller's
