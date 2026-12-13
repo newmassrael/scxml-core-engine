@@ -9889,12 +9889,16 @@ pub fn c11_data_slot(
             (C11DataArrival::LinkRefusal, coupled(false))
         } else if model.link_signalled_by(&schema.event_name).is_some() {
             (C11DataArrival::LinkBackpressure, coupled(false))
+        } else if model.link_accepted_by(&schema.event_name).is_some() {
+            // The machine's table posts the open, its one producer, whether
+            // or not a transition takes it; a document takes every open
+            // (`validation/link-opened-untaken`), so it is the open's input
+            // before it is a transition's.
+            (C11DataArrival::LinkAccepted, C11DataWritten::Always)
         } else if taken {
             (C11DataArrival::Transition, C11DataWritten::Always)
         } else if host_results.contains(alias.as_str()) {
             (C11DataArrival::HostResult, C11DataWritten::Always)
-        } else if model.link_accepted_by(&schema.event_name).is_some() {
-            (C11DataArrival::LinkAccepted, C11DataWritten::Always)
         } else {
             continue;
         };
