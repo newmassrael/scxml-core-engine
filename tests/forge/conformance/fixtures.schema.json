@@ -700,7 +700,7 @@
               "type": "boolean"
             },
             "holds_work": {
-              "description": "Derived at harness-rendering time: the algorithm builds working lists beside the value it returns (SCE_FORGE.md §4.12, v2), or takes a list whole from a call ([`crate::forge::model::AlgorithmModel::holds_work`]), read with the parse the generator reads. C11 holds both in a `<fn>_work_t` its caller hands after the destination (docs/adr/0082, section 7), so its harness holds one and hands it. Never present in fixtures.json.",
+              "description": "Derived at harness-rendering time: the algorithm builds working lists (SCE_FORGE.md §4.12, v2), takes a list whole from a call, or calls an algorithm that holds work ([`crate::forge::static_imports::holds_work`]), read with the parse the generator reads. C11 holds them in a `<fn>_work_t` its caller hands after the destination, or after the arguments where it writes into none (docs/adr/0082, sections 7 and 8), so its harness holds one and hands it. Never present in fixtures.json.",
               "type": "boolean"
             },
             "kind": {
