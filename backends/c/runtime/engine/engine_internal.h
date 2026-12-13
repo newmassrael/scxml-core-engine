@@ -9,12 +9,15 @@
  * Each feature is a unit of its own, reached from a machine only through its
  * tables or its doors: the general walk (general_walk.c), the row walk
  * (row_walk.c), the `<history>` procedures (history.c), the `<parallel>`
- * procedures (parallel.c) and the polling of delayed sends (tick.c), over the
+ * procedures (parallel.c), isInFinalState, which only a `<parallel>` asks
+ * (final_state.c), and the polling of delayed sends (tick.c), over the
  * microstep (microstep.c), the main event loop (main_loop.c) and the reading
  * of cold texts (texts.c), which every machine uses. A program none of whose
  * machines names one links none of it, since an archive's member is linked
- * only when a symbol of it is referenced, and within a member
- * `-ffunction-sections` with `--gc-sections` drops what nothing reaches.
+ * only when a symbol of it is referenced. A procedure is defined in a unit
+ * every image that links the unit reaches it from, so a unit holds nothing a
+ * machine linking it never calls, whether or not the linker collects sections
+ * (docs/adr/0224, the amendment of 2026-12-14).
  */
 
 #ifndef SCE_ENGINE_INTERNAL_H
@@ -148,13 +151,13 @@ static inline void sce_set_copy(sce_state_word_t *to, const sce_state_word_t *fr
     }
 }
 
-/** The first state of `set` at or after `from`, in ascending order; `SCE_ENGINE_ABSENT` when none is. */
+/** The first state of `set` at or after `from`, ascending; `SCE_ENGINE_ABSENT` when none is (general_walk.c). */
 sce_state_id_t sce_set_first_from(const sce_state_word_t *set, uint16_t words, uint32_t from);
 
-/** The last state of `set` at or before `to`; `SCE_ENGINE_ABSENT` when none is. */
+/** The last state of `set` at or before `to`; `SCE_ENGINE_ABSENT` when none is (microstep.c). */
 sce_state_id_t sce_set_last_to(const sce_state_word_t *set, uint16_t words, uint32_t to);
 
-/** Whether `set` holds a state from `first` to `last`; none when `first` is past `last`. */
+/** Whether `set` holds a state from `first` to `last`; none when `first` is past `last` (general_walk.c). */
 bool sce_set_meets(const sce_state_word_t *set, uint16_t words, uint32_t first, uint32_t last);
 
 /** The last state a set can hold, which every bound past the end of the document stands for. */
@@ -191,7 +194,7 @@ static inline sce_walk_stack_t sce_walk_stack(const sce_workspace_t *workspace) 
     return stack;
 }
 
-/** Push a step; a stack the document's bound does not hold is a fault of the generator. */
+/** Push a step; a stack the document's bound does not hold is a fault of the generator (general_walk.c). */
 void sce_walk_push(sce_walk_stack_t *stack, sce_walk_step_t step);
 
 static inline bool sce_walk_pop(sce_walk_stack_t *stack, sce_walk_step_t *step) {
@@ -236,7 +239,7 @@ void sce_engine_exit_active(sce_behaviour_t *behaviour, uint32_t from, uint32_t 
 sce_state_id_t sce_engine_enter_one(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
                                     sce_state_id_t state, bool is_default_entry);
 
-/** Whether one of the `<final>` children of the compound state `state` is active. */
+/** Whether one of the `<final>` children of the compound state `state` is active (final_state.c). */
 bool sce_engine_in_final_child(const sce_document_tables_t *tables, sce_state_id_t state,
                                const sce_state_word_t *configuration);
 

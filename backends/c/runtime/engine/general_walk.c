@@ -7,7 +7,9 @@
  * its exitStates and enterStates, which compute the sets from the tree, the
  * configuration and the histories' records, for any document. With them the
  * procedures both of its sets ask: the effective targets of a list of
- * targets, a transition's domain and its exit set.
+ * targets, a transition's domain and its exit set, and what the `<history>`
+ * and `<parallel>` procedures share with it: the sets read upward and the
+ * walk stack.
  *
  * A `<history>` or a `<parallel>` is reached only through the tables'
  * `history` and `parallel` procedures, so this unit names neither
@@ -15,6 +17,63 @@
  */
 
 #include "engine_internal.h"
+
+/* ── The sets read upward, and the walk stack ───────────────────────── */
+
+/* What the general walk reads and the procedures it reaches share with it:
+   the sets of states read in ascending order, and the walk stack the
+   `<history>` and `<parallel>` procedures push onto too. The row walk reads
+   a set only downward (sce_set_last_to, microstep.c) and keeps no stack, so
+   the image of a machine it serves links none of these. */
+
+/* The lowest set bit of a word that has one. */
+static uint32_t lowest_bit(sce_state_word_t word) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint32_t)__builtin_ctz(word);
+#else
+    uint32_t bit = 0u;
+    while ((word & 1u) == 0u) {
+        word >>= 1;
+        ++bit;
+    }
+    return bit;
+#endif
+}
+
+sce_state_id_t sce_set_first_from(const sce_state_word_t *set, uint16_t words, uint32_t from) {
+    uint32_t index = from / 32u;
+    if (index >= (uint32_t)words) {
+        return SCE_ENGINE_ABSENT;
+    }
+    /* The bits at and above `from` of its word, then each word after it whole. */
+    sce_state_word_t word = set[index] & ~(((sce_state_word_t)1u << (from % 32u)) - 1u);
+    for (;;) {
+        if (word != 0u) {
+            return (sce_state_id_t)(index * 32u + lowest_bit(word));
+        }
+        ++index;
+        if (index >= (uint32_t)words) {
+            return SCE_ENGINE_ABSENT;
+        }
+        word = set[index];
+    }
+}
+
+bool sce_set_meets(const sce_state_word_t *set, uint16_t words, uint32_t first, uint32_t last) {
+    if (first > last) {
+        return false;
+    }
+    const sce_state_id_t found = sce_set_first_from(set, words, first);
+    return found != SCE_ENGINE_ABSENT && (uint32_t)found <= last;
+}
+
+void sce_walk_push(sce_walk_stack_t *stack, sce_walk_step_t step) {
+    if (stack->len >= stack->capacity) {
+        sce_engine_fault();
+    }
+    stack->slots[stack->len] = step;
+    stack->len = (uint16_t)(stack->len + 1u);
+}
 
 /* ── Selection ────────────────────────────────────────────────────── */
 

@@ -261,10 +261,12 @@ target_include_directories(sce_c_runtime
 # links it, and so does every target `sce_c_link_runtime` links.
 #
 # One unit for each feature a document may use (the general walk, the row
-# walk, the <history> and the <parallel> procedures, the polling of delayed
-# sends), each reached only through the tables or the door that names it, so an archive's member a program names nothing of is
-# not linked, and `-ffunction-sections` with the consumer's `--gc-sections`
-# drops what a linked member holds that nothing reaches. Its headers are the
+# walk, the <history> and the <parallel> procedures, isInFinalState, the
+# polling of delayed sends), each reached only through the tables or the door
+# that names it, so an archive's member a program names nothing of is not
+# linked, and a linked member holds nothing its program does not reach
+# (docs/adr/0224, the amendment of 2026-12-14), whether or not the consumer's
+# `--gc-sections` collects what `-ffunction-sections` separates. Its headers are the
 # header tier's own, so it names that directory itself rather than linking the
 # tier that links it.
 add_library(sce_c_engine STATIC
@@ -276,6 +278,7 @@ add_library(sce_c_engine STATIC
     engine/row_walk.c
     engine/history.c
     engine/parallel.c
+    engine/final_state.c
 )
 add_library(SCE::sce_c_engine ALIAS sce_c_engine)
 target_include_directories(sce_c_engine

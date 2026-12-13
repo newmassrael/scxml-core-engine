@@ -4,10 +4,15 @@
 /*
  * The procedures every machine reaches whatever its document holds
  * (docs/adr/0224): the microstep and its dispatch to the walk the tables
- * carry, the entry into the initial configuration, exitInterpreter,
- * isInFinalState, and what the walks share: a state exited, a state entered,
- * the sets of states and the walk stack. The C twin of the Rust runtime's
+ * carry, the entry into the initial configuration, exitInterpreter, and
+ * what both walks ask: a state exited, a state entered, the last state of a
+ * set and the selection's list. The C twin of the Rust runtime's
  * helpers/microstep.rs and helpers/state_set.rs.
+ *
+ * It holds nothing else: what only the general walk, a `<history>` or a
+ * `<parallel>` reaches is in their units (general_walk.c, history.c,
+ * parallel.c, final_state.c), so the image of a machine the row walk serves
+ * links none of it, whether or not its linker collects sections.
  */
 
 #include "engine_internal.h"
@@ -18,20 +23,7 @@ _Noreturn void sce_engine_fault(void) {
 
 /* ── Sets of states ───────────────────────────────────────────────── */
 
-/* The lowest set bit of a word that has one, and the highest. */
-static uint32_t lowest_bit(sce_state_word_t word) {
-#if defined(__GNUC__) || defined(__clang__)
-    return (uint32_t)__builtin_ctz(word);
-#else
-    uint32_t bit = 0u;
-    while ((word & 1u) == 0u) {
-        word >>= 1;
-        ++bit;
-    }
-    return bit;
-#endif
-}
-
+/* The highest set bit of a word that has one. */
 static uint32_t highest_bit(sce_state_word_t word) {
 #if defined(__GNUC__) || defined(__clang__)
     return 31u - (uint32_t)__builtin_clz(word);
@@ -42,25 +34,6 @@ static uint32_t highest_bit(sce_state_word_t word) {
     }
     return bit;
 #endif
-}
-
-sce_state_id_t sce_set_first_from(const sce_state_word_t *set, uint16_t words, uint32_t from) {
-    uint32_t index = from / 32u;
-    if (index >= (uint32_t)words) {
-        return SCE_ENGINE_ABSENT;
-    }
-    /* The bits at and above `from` of its word, then each word after it whole. */
-    sce_state_word_t word = set[index] & ~(((sce_state_word_t)1u << (from % 32u)) - 1u);
-    for (;;) {
-        if (word != 0u) {
-            return (sce_state_id_t)(index * 32u + lowest_bit(word));
-        }
-        ++index;
-        if (index >= (uint32_t)words) {
-            return SCE_ENGINE_ABSENT;
-        }
-        word = set[index];
-    }
 }
 
 sce_state_id_t sce_set_last_to(const sce_state_word_t *set, uint16_t words, uint32_t to) {
@@ -89,23 +62,7 @@ sce_state_id_t sce_set_last_to(const sce_state_word_t *set, uint16_t words, uint
     }
 }
 
-bool sce_set_meets(const sce_state_word_t *set, uint16_t words, uint32_t first, uint32_t last) {
-    if (first > last) {
-        return false;
-    }
-    const sce_state_id_t found = sce_set_first_from(set, words, first);
-    return found != SCE_ENGINE_ABSENT && (uint32_t)found <= last;
-}
-
-/* ── The walk stack and the selection's list ──────────────────────── */
-
-void sce_walk_push(sce_walk_stack_t *stack, sce_walk_step_t step) {
-    if (stack->len >= stack->capacity) {
-        sce_engine_fault();
-    }
-    stack->slots[stack->len] = step;
-    stack->len = (uint16_t)(stack->len + 1u);
-}
+/* ── The selection's list ─────────────────────────────────────────── */
 
 void sce_engine_add_once(sce_transition_list_t *list, sce_transition_id_t transition) {
     for (uint16_t i = 0u; i < list->count; ++i) {
@@ -203,38 +160,4 @@ void sce_engine_exit_interpreter(sce_behaviour_t *behaviour) {
     /* Appendix D's exitInterpreter: every state of the configuration, in exit
        order, which is descending order. */
     sce_engine_exit_active(behaviour, 0u, SCE_SET_END);
-}
-
-/* ── Predicates ───────────────────────────────────────────────────── */
-
-bool sce_engine_in_final_child(const sce_document_tables_t *tables, sce_state_id_t state,
-                               const sce_state_word_t *configuration) {
-    const uint32_t last = (uint32_t)sce_tables_last_descendant(tables, state);
-    uint32_t child = (uint32_t)state + 1u;
-    while (child <= last) {
-        if (sce_tables_is_final(tables, (sce_state_id_t)child) &&
-            sce_set_contains(configuration, (sce_state_id_t)child)) {
-            return true;
-        }
-        child = (uint32_t)sce_tables_last_descendant(tables, (sce_state_id_t)child) + 1u;
-    }
-    return false;
-}
-
-bool sce_engine_is_in_final_state(const sce_document_tables_t *tables, sce_state_id_t state,
-                                  const sce_state_word_t *configuration) {
-    /* Appendix D's isInFinalState. */
-    switch (sce_tables_kind(tables, state)) {
-    case SCE_STATE_KIND_COMPOUND:
-        return sce_engine_in_final_child(tables, state, configuration);
-    case SCE_STATE_KIND_PARALLEL:
-        if (tables->parallel == NULL) {
-            sce_engine_fault();
-        }
-        return tables->parallel->in_final(tables, state, configuration);
-    case SCE_STATE_KIND_ATOMIC:
-    case SCE_STATE_KIND_FINAL:
-    default:
-        return false;
-    }
 }
