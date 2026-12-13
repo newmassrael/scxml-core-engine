@@ -46,8 +46,8 @@
 {% macro coordinate(r) %}{% set lead = r.start is not none or r.shift %}{% if r.start %}{{ part(r.start) }}{% endif %}{% if r.shift %}{% if r.start %} + {% endif %}{{ r.shift }}{% endif %}{% if r.tap %}{% if lead %}{{ " - " if r.descending else " + " }}{% endif %}{{ part(r.tap) }}{% endif %}{% if not lead and not r.tap %}0{% endif %}{% endmacro %}
 {% macro reach_in(r) %}{{ inside(r, "sce_" ~ r.name) }}{% if r.every %}{% if r.least is not none or r.below is not none %} && {% endif %}sce_{{ r.name }} % {{ r.every }} == 0{% endif %}{% endmacro %}
 {% macro conv_in_input(v) %}{% for r in v.reaches if r.guarded %}{{ reach_in(r) }}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
-{% macro low(a, q) %}{% if a.lift %}max({{ q }}, 1) - 1{% else %}{{ q }} - 1{% endif %}{% endmacro %}
-{% macro high(a, v) %}{% if a.cap is not none %}min({{ v }}, {{ a.cap }}){% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro low(a, q) %}{% if a.lift %}Swift.max({{ q }}, 1) - 1{% else %}{{ q }} - 1{% endif %}{% endmacro %}
+{% macro high(a, v) %}{% if a.cap is not none %}Swift.min({{ v }}, {{ a.cap }}){% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro sample_at(a) %}{% if a.start %}{{ part(a.start) }}{% if a.add %} + {{ a.add }}{% endif %}{% else %}{{ a.add }}{% endif %}{% endmacro %}
 {# A sample's quotient by its unit is a macro, so that the line that writes it ends in an
    expression: a line that ends in a block tag gives its newline to
@@ -133,7 +133,7 @@ public enum {{ struct_name }} {
 {% endif %}
     public static func {{ unit.function }}({% for p in unit.params %}_ {{ p.ident }}: [{{ swtype(p.held) }}]{% if not loop.last %}, {% endif %}{% endfor %}){% if unit.fails %} throws(AlgorithmError){% endif %} -> {{ unit.outputs_type }} {
 {% for p in unit.params %}
-        precondition({{ p.ident }}.count == {{ p.size }}, "the input {{ p.name }} holds {{ p.size }} elements")
+        Swift.precondition({{ p.ident }}.count == {{ p.size }}, "the input {{ p.name }} holds {{ p.size }} elements")
 {% endfor %}
 {% for p in unit.params if p.check %}
         for sce_e in 0..<{{ p.size }} {

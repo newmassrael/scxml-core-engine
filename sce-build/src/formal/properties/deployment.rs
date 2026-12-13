@@ -109,8 +109,8 @@ use super::children::{
 };
 use super::refinement::ModuleFacts;
 use super::{
-    asked_from, atoms, beside, built_as, conditions, formula, named_words, outside_values,
-    precondition, read_forge, read_machine, read_statechart, same_file, sent_arguments,
+    asked_from, atoms, beside, built_as, condition_asked_from, conditions, formula, named_words,
+    outside_values, read_forge, read_machine, read_statechart, same_file, sent_arguments,
     state_argument, strengthen, together_text, unselected_variant, write_as, AsMember, Check,
     Guarantee, Judged, Named, Observed, Over, PropertiesModule, Read, Slot, Spec, Strengthened,
     Unread, World, INTEGER_RANGE, PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE,
@@ -4655,7 +4655,7 @@ impl Statement<'_> {
         stronger: Option<(usize, &Expr)>,
         refusals: &mut Vec<String>,
     ) -> Option<String> {
-        self.of_each_choice(stated, stronger, refusals, precondition)
+        self.of_each_choice(stated, stronger, refusals, condition_asked_from)
     }
 
     /// What `of` writes over the conditions `stated` of each choice, one of

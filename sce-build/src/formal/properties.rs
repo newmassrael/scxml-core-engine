@@ -3356,7 +3356,7 @@ fn asked_from(form: &PropertyForm) -> bool {
 /// The condition a guarantee [`asked_from`] one is asked from, over its
 /// conditions `texts` as [`formula`] reads them: the last, of the
 /// observation its condition is of, as the condition itself is read.
-fn precondition(texts: &[String], over: &Over<'_>) -> String {
+fn condition_asked_from(texts: &[String], over: &Over<'_>) -> String {
     let at = texts.len() - 1;
     format!("({} /\\ ({}))", over.made[at], texts[at])
 }
@@ -3850,7 +3850,7 @@ impl Writer {
             let name = format!("{operator}From");
             statements.push_str(&format!(
                 "{name} ==\n    {}\n\n",
-                precondition(&texts, &over)
+                condition_asked_from(&texts, &over)
             ));
             name
         });
@@ -3874,7 +3874,7 @@ impl Writer {
                     let from = format!("{name}From");
                     statements.push_str(&format!(
                         "{from} ==\n    {}\n\n",
-                        precondition(&replaced, &over)
+                        condition_asked_from(&replaced, &over)
                     ));
                     Some(from)
                 } else {

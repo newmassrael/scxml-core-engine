@@ -1581,7 +1581,7 @@ fn the_swift_lane_prints_a_graph_as_one_function_of_arrays() {
         "{unit}"
     );
     assert!(
-        unit.contains("precondition(x.count == 4, \"the input x holds 4 elements\")"),
+        unit.contains("Swift.precondition(x.count == 4, \"the input x holds 4 elements\")"),
         "{unit}"
     );
     assert!(
@@ -2611,9 +2611,9 @@ fn every_lane_spells_a_resize() {
                 ("(sce_yq > 1 ? sce_yq : 1) - 1", "(sce_xl < 3 ? sce_xl : 3)")
             }
             Language::Kotlin => ("maxOf(sce_yq, 1) - 1", "minOf(sce_xl, 3)"),
-            Language::Go | Language::Python | Language::Swift => {
-                ("max(sce_yq, 1) - 1", "min(sce_xl, 3)")
-            }
+            // Swift calls its standard library by its module.
+            Language::Swift => ("Swift.max(sce_yq, 1) - 1", "Swift.min(sce_xl, 3)"),
+            Language::Go | Language::Python => ("max(sce_yq, 1) - 1", "min(sce_xl, 3)"),
         };
         let lines = [
             // NEAREST_NEIGHBOR doubling from 3 quarters of a row before the
