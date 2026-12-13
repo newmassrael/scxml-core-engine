@@ -620,6 +620,7 @@ mod tests {
                 cbor_entries: Vec::new(),
                 content_line: None,
                 encode_may_fail: false,
+                frequency: Default::default(),
                 admission_sets: Vec::new(),
                 build_limits: Vec::new(),
                 grammar: None,

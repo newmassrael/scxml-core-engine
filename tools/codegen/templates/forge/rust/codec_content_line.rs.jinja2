@@ -256,6 +256,10 @@ where
     /// inside its bound and past what `S` holds is read on, and the component
     /// is refused with `CapacityExceeded` only once it has parsed whole
     /// (docs/adr/0077 §7).
+{% if frame_read_cold %}
+    #[cold]
+    #[inline(never)]
+{% endif %}
     pub fn decode(cursor: &mut SceCursor<'_>) -> Result<Self, CodecError> {
         let mut reader =
             ContentLineReader::begin(cursor.peek_slice(cursor.remaining())?, "{{ component }}")?;
@@ -365,6 +369,10 @@ where
     /// every codec offers so a codec that embeds this one decodes it where it
     /// will live. A component holds no bounded list to build in place, so this
     /// decodes and stores.
+{% if frame_read_cold %}
+    #[cold]
+    #[inline(never)]
+{% endif %}
     pub fn decode_into(cursor: &mut SceCursor<'_>, _out: &mut Self) -> Result<(), CodecError> {
         *_out = Self::decode(cursor)?;
         Ok(())

@@ -1392,6 +1392,9 @@ fn rust_context(
     // docs/adr/0065: whether the encode can refuse a value, which decides what
     // `encode` and `encode_to_vec` return.
     ctx.insert("encode_may_fail".into(), (!plan.totality.is_total()).into());
+    // docs/adr/0137, amendment of 2026-12-13: a map its document states is
+    // exchanged per link is decoded by functions out of line and cold.
+    ctx.insert("frame_read_cold".into(), m.frequency.is_per_link().into());
     if let Some(serde_json::Value::Array(entries)) = ctx.get_mut("entries") {
         for (entry, item) in entries.iter_mut().zip(&plan.entries) {
             // A signed integer, a float, a list, a record and a union are read

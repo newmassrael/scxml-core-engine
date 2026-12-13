@@ -21045,6 +21045,12 @@ fn render_codec(
     // what it brings in (`rust_view::keep_named_uses`).
     let mut view_uses: Vec<rust_view::NamedUse> = Vec::new();
     if matches!(l.lang, crate::generator::Language::Rust) {
+        // docs/adr/0137, amendment of 2026-12-13: a codec its document states
+        // is exchanged per link has each entry point that reads a whole frame
+        // of it out of line and cold, so a caller that reads it among the
+        // messages of a link holds a call and not a copy of its read. A fact
+        // of the document, not a list of codecs the generator keeps.
+        ctx.insert("frame_read_cold".into(), m.frequency.is_per_link().into());
         // Codec struct derive line. `Default` is conditional per RFC
         // variant-default-uniformity: codecs whose `<sce:flags>`
         // carrier bakes a NON-ZERO wire-MID constant

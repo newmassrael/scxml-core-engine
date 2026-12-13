@@ -177,6 +177,9 @@ pub enum Word {
     Endian,
     InputLength,
     EncodeMayFail,
+    /// A codec exchanged a bounded number of times over a link's life
+    /// (`sce:frequency="per-link"`, docs/adr/0137, amendment of 2026-12-13).
+    PerLink,
     Encoding,
     Cbor,
     ContentLine,
@@ -539,6 +542,7 @@ impl Word {
         Word::Endian,
         Word::InputLength,
         Word::EncodeMayFail,
+        Word::PerLink,
         Word::Encoding,
         Word::Cbor,
         Word::ContentLine,
@@ -803,6 +807,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Endian => "endian",
         Word::InputLength => "input-length",
         Word::EncodeMayFail => "encode-may-fail",
+        Word::PerLink => "per-link",
         Word::Encoding => "encoding",
         Word::Cbor => "cbor",
         Word::ContentLine => "content-line",
@@ -1468,6 +1473,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Endian => "엔디언",
         Word::InputLength => "입력길이",
         Word::EncodeMayFail => "인코딩실패가능",
+        Word::PerLink => "링크당",
         Word::Encoding => "인코딩",
         Word::Cbor => "cbor",
         Word::ContentLine => "content-line",

@@ -113,6 +113,10 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
 {% endif %}
     /// Decode one map from `cursor`. On success the cursor advances past it;
     /// on any refusal the cursor is left untouched.
+{% if frame_read_cold %}
+    #[cold]
+    #[inline(never)]
+{% endif %}
     pub fn decode(cursor: &mut SceCursor<{{ cursor_lifetime }}>) -> Result<Self, CodecError> {
         let mut c = *cursor;
         let count = cbor::read_map_len(&mut c)?;
@@ -151,6 +155,10 @@ impl{{ lifetime }} {{ struct_name }}{{ lifetime }} {
     /// every codec offers so a codec that embeds this one decodes it where it
     /// will live. A map holds no bounded list to build in place, so this
     /// decodes and stores.
+{% if frame_read_cold %}
+    #[cold]
+    #[inline(never)]
+{% endif %}
     pub fn decode_into(cursor: &mut SceCursor<{{ cursor_lifetime }}>, _out: &mut Self) -> Result<(), CodecError> {
         *_out = Self::decode(cursor)?;
         Ok(())

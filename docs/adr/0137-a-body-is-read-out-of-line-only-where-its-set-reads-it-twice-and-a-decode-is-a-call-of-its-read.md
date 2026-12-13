@@ -18,6 +18,8 @@
   the build's hot path calls the body's form held in place and is not counted.
 - Amended by ADR 0225, D4 (2026-12-13): the views a set reads alike are read by one body out of line, each view's
   `read_with` a call of it inlined where it is read; a fact of the set counted beside the sites.
+- Amended 2026-12-13 (section "Amendment of 2026-12-13" below): a codec whose document states that it is exchanged per
+  link (`sce:frequency="per-link"`) has each Rust entry point that reads a whole frame of it cold and out of line.
 - Related: ADR 0049 (a decoded Rust codec is a view over its wire bytes), ADR 0061 (`generate --inline-encode`),
   ADR 0077 §7 (a value past a capacity).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
@@ -222,3 +224,61 @@ To be measured by the consumer at the landing, on the same image. Expected direc
 Accepted on all of these: the Rust goldens and conformance lane pass with every frame's bytes and verdict as before;
 the runtime's unit tests pass; `scripts/check_clippy_codec.sh` passes over both golden families; the nostd-mcu gate's
 worst-case stack finds no indirect call; the consumer measures its codec area at the landing.
+
+## Amendment of 2026-12-13: a codec exchanged per link is read out of line, cold, by a fact its document states
+
+### Context
+
+A receiver reads the frames that open, hold and close a link in the same dispatcher as the frames it reads with
+each message. Section 4 makes a decode a call of its read through `SceCursor::read_frame`, and section 1 places a
+function by the sites of the set that call it: a decode is called from one site, the receiver's, so it carries no
+attribute and the compiler copies it into its caller. The consumer measured the result in its `no_std` build: the
+function that reads a link's control frames is 2,423 B, most of it the decodes of the three handshake views it
+reads, copied in, though each of them is read a few times over the life of a link.
+
+Nothing the build knew could say otherwise. The build names the codecs on its hot path (ADR 0139, ADR 0140), which
+is the converse fact; a codec outside that closure is cold in the sense of ADR 0155 and ADR 0203, which chooses its
+form (a table or printed), not where the read of a whole frame of it stands. And a list of the handshake codecs in
+the generator would be a second statement of a fact of the protocol, kept where no document is read, and wrong the
+day a protocol names another.
+
+### Decision
+
+1. A codec states on its root how often a frame of it is exchanged: `sce:frequency`, of two values,
+   `per-message` (the default, a codec carried with the messages of a link) and `per-link` (one exchanged a bounded
+   number of times over the life of a link, as its opening, its handshake or its closing). The grammar enumerates
+   them (`schemas/sce-forge-ext.xsd`); the parser reads them into `CodecModel::frequency` and refuses any other
+   value by name (`validation/invalid-attribute`), so a build without the schema cannot read a misspelling as the
+   default. The page writes `per-link` on the codec's head and reads it back. No attribute of the grammar said this
+   before: `sce:encode-may-fail` is a fact of the encode, `sce:encoding` of the layout, and the hot roots are the
+   build's.
+2. Each Rust entry point that reads a whole frame of a `per-link` codec is `#[cold]` and `#[inline(never)]`: the
+   value's `decode` and `decode_into`, the view's `decode`, `decode_into` and `decode_with`, a CBOR map's and a
+   content-line component's `decode` and `decode_into`, and a grammar codec's `read`. Each is one function, which
+   the receiver calls; the read it holds is placed by the rules above as before, so the body reads a parent calls
+   (`read`, `read_with`, `read_into_with`) keep the attribute their sites give them, and a `per-link` codec read as
+   the body of another is read as any body is.
+3. The attributes stand in every build. The generator sees no build profile, and needs none: a call made a few times
+   over a link's life costs nothing measurable at any optimisation level, and `#[cold]` keeps the path that makes it
+   off the layout of the hot one in a build for speed too. A rule of one profile would be a second rule to keep.
+4. Nothing else moves: the bytes a frame is read from and written to, the refusals, their texts and the order of the
+   reads are those of the same codec without the statement. The generated text of a `per-link` codec is the text of
+   the codec that states nothing but for the two attributes on each entry point, which the test below holds.
+
+### Consequences
+
+- A consumer states the fact once, on the codec's root, and every build of every unit that reads the codec places
+  its frame reads by it; nothing names the codec outside its document.
+- The other backends read the model and print as before. The statement places code; it is printed where a printer
+  places a function by an attribute, which the Rust printers do. A backend that comes to place its frame reads reads
+  the same fact.
+- The forge AST (`apis/forge-ast.v1.schema.json`, pre-release) gains `frequency` on a codec, absent where it is
+  `per-message`, so a document that states nothing serializes as before.
+
+### Tests
+
+`sce-build/tests/a_codec_exchanged_per_link_is_read_out_of_line.rs`: a positional codec with its view, a CBOR map, a
+content-line component and a grammar codec, each a fixture of the tree read again with the statement on its root's
+line, print each entry point that reads a whole frame cold and out of line and no other function so; the text
+otherwise equals that of the same document without the statement; the parser reads both values, refuses a third by
+name, and the page writes the statement and reads it back.

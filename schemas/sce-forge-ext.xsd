@@ -678,6 +678,22 @@
        `codec/encode-may-fail-without-refusal`). -->
   <xs:attribute name="encode-may-fail" type="xs:boolean"/>
 
+  <!-- docs/adr/0137, amendment of 2026-12-13: how often a frame of a codec is
+       exchanged, on its root. `per-message` (the default) is a codec carried
+       with the messages of a link; `per-link` one exchanged a bounded number
+       of times over the life of a link, as its opening, its handshake or its
+       closing. A fact of the protocol, not of a build: the Rust view of a
+       `per-link` codec reads a whole frame by one function out of line,
+       marked cold, so its read is not copied into the read of each message. -->
+  <xs:attribute name="frequency">
+    <xs:simpleType>
+      <xs:restriction base="xs:string">
+        <xs:enumeration value="per-message"/>
+        <xs:enumeration value="per-link"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+
   <!-- Section 4.6: Codec wire layout. `positional` (the default) places each
        field at sce:byte / sce:bit-size; `cbor` writes one CBOR map (RFC 8949)
        whose entries are the <data sce:key> elements, and refuses every

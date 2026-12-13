@@ -7004,6 +7004,7 @@ fn parse_cbor_codec(
         cbor_entries: entries,
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        frequency: parse_frequency(root, doc)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -7388,6 +7389,7 @@ fn parse_content_line_codec(
         cbor_entries: Vec::new(),
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        frequency: parse_frequency(root, doc)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -7840,6 +7842,7 @@ fn parse_grammar_codec(
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
+        frequency: parse_frequency(root, doc)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: Some(GrammarModel {
@@ -8133,6 +8136,31 @@ fn parse_encode_may_fail(root: &roxmltree::Node, doc: &str) -> Result<bool, Loca
     }
 }
 
+/// `sce:frequency` on a codec's root (docs/adr/0137, amendment of 2026-12-13):
+/// how often a frame of the codec is exchanged. Absent, the codec is exchanged
+/// with each message; anything but the two values the schema enumerates is
+/// refused rather than read as the default, so a build without the schema
+/// cannot drop the statement.
+fn parse_frequency(
+    root: &roxmltree::Node,
+    doc: &str,
+) -> Result<CodecFrequency, Located<ForgeError>> {
+    match sce_attr(root, "frequency").as_deref().map(str::trim) {
+        None | Some("per-message") => Ok(CodecFrequency::PerMessage),
+        Some("per-link") => Ok(CodecFrequency::PerLink),
+        Some(other) => Err(located(
+            root,
+            doc,
+            ValidationError::InvalidAttribute {
+                element: "Codec".into(),
+                attr: "sce:frequency".into(),
+                value: other.to_string(),
+                allowed: vec!["per-message".into(), "per-link".into()],
+            },
+        )),
+    }
+}
+
 fn parse_codec(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -8378,6 +8406,7 @@ fn parse_codec(
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
+        frequency: parse_frequency(root, label.diagnostic_label)?,
         grammar: None,
         admission_sets: parse_admission_sets(root, label.diagnostic_label)?,
         build_limits,
@@ -22899,6 +22928,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     // The one value every frame holds in a whole field (docs/adr/0100 §3); a
     // flag states its own as `fixed=`, outside the namespace.
     "fixed",
+    // How often a frame of a codec is exchanged (docs/adr/0137, amendment of
+    // 2026-12-13; `parse_frequency`).
+    "frequency",
     // A field's value before anything has written it — read by the store
     // `retain` names, or by `previous(<field>)`; see `parse_retention_attrs`.
     "initial",
@@ -24651,5 +24683,39 @@ mod known_sce_attr_tests {
         .map(|(name, line)| (name.to_string(), line))
         .collect();
         assert_eq!(read, expected);
+    }
+}
+
+#[cfg(test)]
+mod frequency_tests {
+    use super::*;
+
+    /// `sce:frequency` read where no schema has validated the document: the
+    /// two values the schema enumerates, absent read as `per-message`, and any
+    /// other refused by name rather than read as the default.
+    ///
+    /// Turns red where `parse_frequency` reads a value it does not know as
+    /// `per-message`, or reads `per-link` as anything else.
+    #[test]
+    fn a_frequency_is_one_of_its_two_values_and_any_other_is_refused() {
+        let read = |attr: &str| {
+            let xml = format!("<scxml xmlns:sce=\"{SCE_NAMESPACE}\"{attr}/>");
+            let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+            parse_frequency(&doc.root_element(), "probe.scxml").map_err(|e| e.to_string())
+        };
+        assert_eq!(read(""), Ok(CodecFrequency::PerMessage));
+        assert_eq!(
+            read(" sce:frequency=\"per-message\""),
+            Ok(CodecFrequency::PerMessage)
+        );
+        assert_eq!(
+            read(" sce:frequency=\"per-link\""),
+            Ok(CodecFrequency::PerLink)
+        );
+        let refused = read(" sce:frequency=\"per-frame\"").expect_err("a third value is refused");
+        assert!(
+            refused.contains("unknown sce:frequency value 'per-frame'"),
+            "the refusal does not name the statement: {refused}"
+        );
     }
 }

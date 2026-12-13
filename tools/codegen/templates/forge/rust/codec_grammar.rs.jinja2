@@ -173,6 +173,10 @@ impl{% if generic %}<{{ storage_param }}>{% endif %} {{ rt }}::Bind for Binder<'
 /// take, and a text longer than the workspace's tables serve are refused, the
 /// refusal naming the place in the value it is at through the workspace.
 #[allow(dead_code)]
+{% if frame_read_cold %}
+#[cold]
+#[inline(never)]
+{% endif %}
 pub fn read<'w{% if generic %}, {{ storage_param }}{% endif %}, const TABLES: usize>(
     text: &str,
     workspace: &'w mut Workspace<TABLES>,

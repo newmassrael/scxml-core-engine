@@ -4266,6 +4266,12 @@ pub struct CodecModel {
     /// [`crate::forge::codec_totality`] before any backend renders.
     #[serde(default)]
     pub encode_may_fail: bool,
+    /// `sce:frequency` on the root (docs/adr/0137, amendment of 2026-12-13):
+    /// how often a frame of the codec is exchanged. `per-message`, the
+    /// default, is left out of the serialized model, so a document that states
+    /// none serializes as before.
+    #[serde(default, skip_serializing_if = "CodecFrequency::is_per_message")]
+    pub frequency: CodecFrequency,
     /// The tokens and the rules of a `sce:encoding="grammar"` codec (docs/adr/0163, D1 to D3).
     /// `None` for every other encoding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4299,6 +4305,36 @@ pub struct UnbuiltArm {
     pub gate: PresentIfPredicate,
     /// The build feature every field of the arm names.
     pub feature: String,
+}
+
+/// How often a frame of a codec is exchanged, as its document states it
+/// (`sce:frequency`, docs/adr/0137, amendment of 2026-12-13): a fact of the
+/// protocol, which places the code that reads the frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CodecFrequency {
+    /// With the messages a link carries: every codec that states none.
+    #[default]
+    PerMessage,
+    /// A bounded number of times over the life of a link, as its opening, its
+    /// handshake or its closing, and never with each message: the read of a
+    /// whole frame of it is one function out of line, marked cold.
+    PerLink,
+}
+
+impl CodecFrequency {
+    /// Whether this is the default, left out of the serialized model.
+    pub fn is_per_message(&self) -> bool {
+        *self == CodecFrequency::PerMessage
+    }
+
+    /// Whether a frame of the codec is exchanged a bounded number of times
+    /// over a link's life, so that each Rust entry point that reads a whole
+    /// frame of it is one function out of line, marked cold.
+    pub fn is_per_link(self) -> bool {
+        self == CodecFrequency::PerLink
+    }
 }
 
 /// How a codec lays its fields on the wire (SCE_FORGE.md §4.6).

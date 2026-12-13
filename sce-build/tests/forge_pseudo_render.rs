@@ -1167,6 +1167,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        frequency: Default::default(),
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -1451,6 +1452,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         cbor_entries: Vec::new(),
         content_line: None,
         encode_may_fail: false,
+        frequency: Default::default(),
         admission_sets: vec![AdmissionSetDecl {
             name: "strict".to_string(),
             refuse_unknown_mandatory: true,

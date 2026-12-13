@@ -1036,6 +1036,9 @@ fn render_rust(
         "encode_may_fail".into(),
         crate::forge::codec_totality::may_fail(m, imports).into(),
     );
+    // docs/adr/0137, amendment of 2026-12-13: a component its document states
+    // is exchanged per link is decoded by functions out of line and cold.
+    ctx.insert("frame_read_cold".into(), m.frequency.is_per_link().into());
     // A value is held at a storage profile, each text and list in what the
     // profile answers for its tag (docs/adr/0077 §7). A content line is
     // unescaped and unfolded as it is read, so nothing borrows the frame.

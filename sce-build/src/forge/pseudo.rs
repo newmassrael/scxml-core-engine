@@ -300,7 +300,7 @@
 //!     inbound <event> [when <expr>]
 //!     outbound <event> encode <e>
 //!
-//!   codec <name> endian <e> [input-length <n>] [encode-may-fail]
+//!   codec <name> endian <e> [input-length <n>] [per-link] [encode-may-fail]
 //!     admission-set <name> unknown-mandatory <refuse|read-past> reserved <refuse|read>
 //!       unread-body <refuse|read-past>
 //!       body <chain> <id> codec <alias> (one per body the set reads, nested)
@@ -379,16 +379,16 @@ use crate::forge::model::{
 use crate::forge::model::{
     AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, BackpressurePolicy, BitSize,
     BoundedCollectionModel, BroadcastLogModel, BufferPoolModel, BufferPoolVariant, CachePolicy,
-    CapacitySource, CodecEncoding, CodecField, CodecModel, CodecTestVector, CodecVariant,
-    CollectionOrdering, ConcurrencyMode, ConditionModel, CountRef, DecodedFieldValue, DecodedValue,
-    Direction, Endian, EnumModel, EventSchemaModel, FeaturesModel, FilterModel, FilterType,
-    FlagDef, FoldBody, ForgeDocument, ForgeField, GrammarLiteral, GrammarPart, GrammarRead,
-    GrammarTokenValue, InterpolationMethod, InterpolationModel, LinkClass, LinkModel, LookupModel,
-    MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PoolSharing, PresentIfPredicate,
-    PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState, ProcedureTransition,
-    QueueCardinality, QueueModel, QueueProgress, QueueSharing, QueueStorage, SceType, TestVector,
-    TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat, TlvTerminateStrategy,
-    TransformModel, ValidatorModel, WorkerModel,
+    CapacitySource, CodecEncoding, CodecField, CodecFrequency, CodecModel, CodecTestVector,
+    CodecVariant, CollectionOrdering, ConcurrencyMode, ConditionModel, CountRef, DecodedFieldValue,
+    DecodedValue, Direction, Endian, EnumModel, EventSchemaModel, FeaturesModel, FilterModel,
+    FilterType, FlagDef, FoldBody, ForgeDocument, ForgeField, GrammarLiteral, GrammarPart,
+    GrammarRead, GrammarTokenValue, InterpolationMethod, InterpolationModel, LinkClass, LinkModel,
+    LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PoolSharing,
+    PresentIfPredicate, PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState,
+    ProcedureTransition, QueueCardinality, QueueModel, QueueProgress, QueueSharing, QueueStorage,
+    SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
+    TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
 };
 use crate::forge::model::{
     ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
@@ -5323,6 +5323,9 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
         head.push(Part::Word(Word::InputLength));
         head.push(Part::Text(n.to_string()));
     }
+    if m.frequency == CodecFrequency::PerLink {
+        head.push(Part::Word(Word::PerLink));
+    }
     if m.encode_may_fail {
         head.push(Part::Word(Word::EncodeMayFail));
     }
@@ -5389,7 +5392,7 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
     out.nodes
 }
 
-/// `codec <name> encoding cbor [encode-may-fail]`, then one line per map entry:
+/// `codec <name> encoding cbor [per-link] [encode-may-fail]`, then one line per map entry:
 /// `entry <id>: <type> key <n> [length <n>]`, where `<type>` is the bare type
 /// of an entry that must be present and `optional<T>` that of one that may be
 /// absent (docs/adr/0055, section 8), spelled as the one type grammar writes
@@ -5403,6 +5406,9 @@ fn render_cbor_codec(m: &CodecModel) -> Vec<Node> {
         Part::Word(Word::Encoding),
         Part::Word(Word::Cbor),
     ];
+    if m.frequency == CodecFrequency::PerLink {
+        head.push(Part::Word(Word::PerLink));
+    }
     if m.encode_may_fail {
         head.push(Part::Word(Word::EncodeMayFail));
     }
@@ -5426,7 +5432,7 @@ fn render_cbor_codec(m: &CodecModel) -> Vec<Node> {
     out.nodes
 }
 
-/// `codec <name> encoding content-line component <C> [encode-may-fail]`, then
+/// `codec <name> encoding content-line component <C> [per-link] [encode-may-fail]`, then
 /// one line per entry:
 /// `entry <id>: <type> property <P> [param <Q>] [text] [max-size <n>]
 /// [max-count <n>]` (docs/adr/0010), where `<type>` is the bare type of an entry
@@ -5445,6 +5451,9 @@ fn render_content_line_codec(m: &CodecModel) -> Vec<Node> {
         Part::Word(Word::Component),
         Part::Text(text(&content.component).into_owned()),
     ];
+    if m.frequency == CodecFrequency::PerLink {
+        head.push(Part::Word(Word::PerLink));
+    }
     if m.encode_may_fail {
         head.push(Part::Word(Word::EncodeMayFail));
     }
@@ -5496,7 +5505,7 @@ fn render_content_line_codec(m: &CodecModel) -> Vec<Node> {
     out.nodes
 }
 
-/// `codec <name> encoding grammar [encode-may-fail]`, then the codec's type and
+/// `codec <name> encoding grammar [per-link] [encode-may-fail]`, then the codec's type and
 /// its grammar (docs/adr/0163, D2 and D3), each author text one word
 /// ([`word`]):
 ///
@@ -5530,6 +5539,9 @@ fn render_grammar_codec(m: &CodecModel) -> Result<Vec<Node>, Unsupported> {
         Part::Word(Word::Encoding),
         Part::Word(Word::Grammar),
     ];
+    if m.frequency == CodecFrequency::PerLink {
+        head.push(Part::Word(Word::PerLink));
+    }
     if m.encode_may_fail {
         head.push(Part::Word(Word::EncodeMayFail));
     }

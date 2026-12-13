@@ -1917,6 +1917,25 @@
       ],
       "type": "object"
     },
+    "CodecFrequency": {
+      "description": "How often a frame of a codec is exchanged, as its document states it (`sce:frequency`, docs/adr/0137, amendment of 2026-12-13): a fact of the protocol, which places the code that reads the frame.",
+      "oneOf": [
+        {
+          "description": "With the messages a link carries: every codec that states none.",
+          "enum": [
+            "per-message"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A bounded number of times over the life of a link, as its opening, its handshake or its closing, and never with each message: the read of a whole frame of it is one function out of line, marked cold.",
+          "enum": [
+            "per-link"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "CodecTestVector": {
       "description": "One `<sce:test-vector hex=\"...\">` row on a codec. Captures the wire-byte form (`hex`) and the expected decoded field-value tree (`decoded`) so the per-backend sidecar can render a single round-trip oracle (encode → bytes parity, decode → field parity).\n\nTrunk shape (`Plain` only) covers codecs whose decoded form is a flat list of named fields. Variant / recursive-variant / TLV-chain expansions reuse the same `CodecTestVector` envelope and only add new arms to `DecodedValue` — keeps the parser + codegen surface uniform as coverage widens.",
       "properties": {
@@ -4006,6 +4025,14 @@
                 "$ref": "#/definitions/FlagInput"
               },
               "type": "array"
+            },
+            "frequency": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CodecFrequency"
+                }
+              ],
+              "description": "`sce:frequency` on the root (docs/adr/0137, amendment of 2026-12-13): how often a frame of the codec is exchanged. `per-message`, the default, is left out of the serialized model, so a document that states none serializes as before."
             },
             "grammar": {
               "anyOf": [

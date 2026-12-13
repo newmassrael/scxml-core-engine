@@ -62,6 +62,9 @@ pub fn render_rust(
     let l = LangCtx::new(Language::Rust, imports);
     let mut ctx = l.base_context(&m.name);
     ctx.insert("codec_name".into(), m.name.clone().into());
+    // docs/adr/0137, amendment of 2026-12-13: a text its document states is
+    // exchanged per link is read by a function out of line and cold.
+    ctx.insert("frame_read_cold".into(), m.frequency.is_per_link().into());
     ctx.insert("state_type".into(), plan.state_type().into());
     ctx.insert(
         "unicode_version".into(),
