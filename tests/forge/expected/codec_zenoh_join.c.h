@@ -173,17 +173,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_join_source_ref_optional, codec_zenoh_join_source_ref_t)
 
 /* The `version` of the codec_zenoh_join_t at `ctx`. */
-static inline uint8_t codec_zenoh_join_value_version(const void *ctx) {
+static inline uint8_t codec_zenoh_join_field_version(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->version;
 }
 
 /* The `cbyte` of the codec_zenoh_join_t at `ctx`. */
-static inline uint8_t codec_zenoh_join_value_cbyte(const void *ctx) {
+static inline uint8_t codec_zenoh_join_field_cbyte(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->cbyte;
 }
 
 /* The `zid` of the codec_zenoh_join_t at `ctx`. */
-static inline codec_zenoh_join_zid_bytes_t codec_zenoh_join_value_zid(const void *ctx) {
+static inline codec_zenoh_join_zid_bytes_t codec_zenoh_join_field_zid(const void *ctx) {
     const codec_zenoh_join_t *self = (const codec_zenoh_join_t *)ctx;
     codec_zenoh_join_zid_bytes_t view;
     view.data = self->zid;
@@ -192,22 +192,22 @@ static inline codec_zenoh_join_zid_bytes_t codec_zenoh_join_value_zid(const void
 }
 
 /* The `lease` of the codec_zenoh_join_t at `ctx`. */
-static inline uint64_t codec_zenoh_join_value_lease(const void *ctx) {
+static inline uint64_t codec_zenoh_join_field_lease(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->lease;
 }
 
 /* The `next_sn_reliable` of the codec_zenoh_join_t at `ctx`. */
-static inline uint64_t codec_zenoh_join_value_next_sn_reliable(const void *ctx) {
+static inline uint64_t codec_zenoh_join_field_next_sn_reliable(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->next_sn_reliable;
 }
 
 /* The `next_sn_best_effort` of the codec_zenoh_join_t at `ctx`. */
-static inline uint64_t codec_zenoh_join_value_next_sn_best_effort(const void *ctx) {
+static inline uint64_t codec_zenoh_join_field_next_sn_best_effort(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->next_sn_best_effort;
 }
 
 /* The `s` group of the codec_zenoh_join_t at `ctx`. */
-static inline codec_zenoh_join_s_optional_t codec_zenoh_join_value_s(const void *ctx) {
+static inline codec_zenoh_join_s_optional_t codec_zenoh_join_field_s(const void *ctx) {
     return ((const codec_zenoh_join_t *)ctx)->s;
 }
 
@@ -216,13 +216,13 @@ static inline codec_zenoh_join_s_optional_t codec_zenoh_join_value_s(const void 
  * memory. */
 static inline const codec_zenoh_join_source_t *codec_zenoh_join_value_source(void) {
     static const codec_zenoh_join_source_t table = {
-        codec_zenoh_join_value_version,
-        codec_zenoh_join_value_cbyte,
-        codec_zenoh_join_value_zid,
-        codec_zenoh_join_value_lease,
-        codec_zenoh_join_value_next_sn_reliable,
-        codec_zenoh_join_value_next_sn_best_effort,
-        codec_zenoh_join_value_s,
+        codec_zenoh_join_field_version,
+        codec_zenoh_join_field_cbyte,
+        codec_zenoh_join_field_zid,
+        codec_zenoh_join_field_lease,
+        codec_zenoh_join_field_next_sn_reliable,
+        codec_zenoh_join_field_next_sn_best_effort,
+        codec_zenoh_join_field_s,
     };
     return &table;
 }

@@ -125,12 +125,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_decl_queryable_source_ref_optional, codec_zenoh_decl_queryable_source_ref_t)
 
 /* The `id` of the codec_zenoh_decl_queryable_t at `ctx`. */
-static inline uint32_t codec_zenoh_decl_queryable_value_id(const void *ctx) {
+static inline uint32_t codec_zenoh_decl_queryable_field_id(const void *ctx) {
     return ((const codec_zenoh_decl_queryable_t *)ctx)->id;
 }
 
 /* The `wireexpr` of the codec_zenoh_decl_queryable_t at `ctx`. */
-static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_decl_queryable_value_wireexpr(const void *ctx) {
+static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_decl_queryable_field_wireexpr(const void *ctx) {
     const codec_zenoh_decl_queryable_t *self = (const codec_zenoh_decl_queryable_t *)ctx;
     codec_zenoh_wireexpr_source_ref_t body;
     body.table = codec_zenoh_wireexpr_value_source();
@@ -139,7 +139,7 @@ static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_decl_queryable_value
 }
 
 /* The `z` group of the codec_zenoh_decl_queryable_t at `ctx`. */
-static inline codec_zenoh_decl_queryable_z_optional_t codec_zenoh_decl_queryable_value_z(const void *ctx) {
+static inline codec_zenoh_decl_queryable_z_optional_t codec_zenoh_decl_queryable_field_z(const void *ctx) {
     return ((const codec_zenoh_decl_queryable_t *)ctx)->z;
 }
 
@@ -148,9 +148,9 @@ static inline codec_zenoh_decl_queryable_z_optional_t codec_zenoh_decl_queryable
  * memory. */
 static inline const codec_zenoh_decl_queryable_source_t *codec_zenoh_decl_queryable_value_source(void) {
     static const codec_zenoh_decl_queryable_source_t table = {
-        codec_zenoh_decl_queryable_value_id,
-        codec_zenoh_decl_queryable_value_wireexpr,
-        codec_zenoh_decl_queryable_value_z,
+        codec_zenoh_decl_queryable_field_id,
+        codec_zenoh_decl_queryable_field_wireexpr,
+        codec_zenoh_decl_queryable_field_z,
     };
     return &table;
 }

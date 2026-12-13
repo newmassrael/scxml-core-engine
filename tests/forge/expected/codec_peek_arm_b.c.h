@@ -71,12 +71,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_peek_arm_b_source_ref_optional, codec_peek_arm_b_source_ref_t)
 
 /* The `header` of the codec_peek_arm_b_t at `ctx`. */
-static inline uint8_t codec_peek_arm_b_value_header(const void *ctx) {
+static inline uint8_t codec_peek_arm_b_field_header(const void *ctx) {
     return ((const codec_peek_arm_b_t *)ctx)->header;
 }
 
 /* The `payload` of the codec_peek_arm_b_t at `ctx`. */
-static inline uint16_t codec_peek_arm_b_value_payload(const void *ctx) {
+static inline uint16_t codec_peek_arm_b_field_payload(const void *ctx) {
     return ((const codec_peek_arm_b_t *)ctx)->payload;
 }
 
@@ -85,8 +85,8 @@ static inline uint16_t codec_peek_arm_b_value_payload(const void *ctx) {
  * memory. */
 static inline const codec_peek_arm_b_source_t *codec_peek_arm_b_value_source(void) {
     static const codec_peek_arm_b_source_t table = {
-        codec_peek_arm_b_value_header,
-        codec_peek_arm_b_value_payload,
+        codec_peek_arm_b_field_header,
+        codec_peek_arm_b_field_payload,
     };
     return &table;
 }

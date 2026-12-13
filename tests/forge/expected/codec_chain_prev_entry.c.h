@@ -141,17 +141,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_chain_prev_entry_source_ref_optional, codec_chain_prev_entry_source_ref_t)
 
 /* The `header` of the codec_chain_prev_entry_t at `ctx`. */
-static inline uint8_t codec_chain_prev_entry_value_header(const void *ctx) {
+static inline uint8_t codec_chain_prev_entry_field_header(const void *ctx) {
     return ((const codec_chain_prev_entry_t *)ctx)->header;
 }
 
 /* The `tag` of the codec_chain_prev_entry_t at `ctx`. */
-static inline sce_optional_uint8_t codec_chain_prev_entry_value_tag(const void *ctx) {
+static inline sce_optional_uint8_t codec_chain_prev_entry_field_tag(const void *ctx) {
     return ((const codec_chain_prev_entry_t *)ctx)->tag;
 }
 
 /* The `after_marker` group of the codec_chain_prev_entry_t at `ctx`. */
-static inline codec_chain_prev_entry_after_marker_t codec_chain_prev_entry_value_after_marker(const void *ctx) {
+static inline codec_chain_prev_entry_after_marker_t codec_chain_prev_entry_field_after_marker(const void *ctx) {
     return ((const codec_chain_prev_entry_t *)ctx)->after_marker;
 }
 
@@ -160,9 +160,9 @@ static inline codec_chain_prev_entry_after_marker_t codec_chain_prev_entry_value
  * memory. */
 static inline const codec_chain_prev_entry_source_t *codec_chain_prev_entry_value_source(void) {
     static const codec_chain_prev_entry_source_t table = {
-        codec_chain_prev_entry_value_header,
-        codec_chain_prev_entry_value_tag,
-        codec_chain_prev_entry_value_after_marker,
+        codec_chain_prev_entry_field_header,
+        codec_chain_prev_entry_field_tag,
+        codec_chain_prev_entry_field_after_marker,
     };
     return &table;
 }

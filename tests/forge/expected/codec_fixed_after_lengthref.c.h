@@ -120,12 +120,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_fixed_after_lengthref_source_ref_optional, codec_fixed_after_lengthref_source_ref_t)
 
 /* The `header` of the codec_fixed_after_lengthref_t at `ctx`. */
-static inline uint8_t codec_fixed_after_lengthref_value_header(const void *ctx) {
+static inline uint8_t codec_fixed_after_lengthref_field_header(const void *ctx) {
     return ((const codec_fixed_after_lengthref_t *)ctx)->header;
 }
 
 /* The `payload` of the codec_fixed_after_lengthref_t at `ctx`. */
-static inline codec_fixed_after_lengthref_payload_bytes_t codec_fixed_after_lengthref_value_payload(const void *ctx) {
+static inline codec_fixed_after_lengthref_payload_bytes_t codec_fixed_after_lengthref_field_payload(const void *ctx) {
     const codec_fixed_after_lengthref_t *self = (const codec_fixed_after_lengthref_t *)ctx;
     codec_fixed_after_lengthref_payload_bytes_t view;
     view.data = self->payload;
@@ -134,7 +134,7 @@ static inline codec_fixed_after_lengthref_payload_bytes_t codec_fixed_after_leng
 }
 
 /* The `crc32` of the codec_fixed_after_lengthref_t at `ctx`. */
-static inline uint32_t codec_fixed_after_lengthref_value_crc32(const void *ctx) {
+static inline uint32_t codec_fixed_after_lengthref_field_crc32(const void *ctx) {
     return ((const codec_fixed_after_lengthref_t *)ctx)->crc32;
 }
 
@@ -143,9 +143,9 @@ static inline uint32_t codec_fixed_after_lengthref_value_crc32(const void *ctx) 
  * memory. */
 static inline const codec_fixed_after_lengthref_source_t *codec_fixed_after_lengthref_value_source(void) {
     static const codec_fixed_after_lengthref_source_t table = {
-        codec_fixed_after_lengthref_value_header,
-        codec_fixed_after_lengthref_value_payload,
-        codec_fixed_after_lengthref_value_crc32,
+        codec_fixed_after_lengthref_field_header,
+        codec_fixed_after_lengthref_field_payload,
+        codec_fixed_after_lengthref_field_crc32,
     };
     return &table;
 }

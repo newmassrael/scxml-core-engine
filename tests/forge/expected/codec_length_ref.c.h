@@ -142,12 +142,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_length_ref_source_ref_optional, codec_length_ref_source_ref_t)
 
 /* The `msg_id` of the codec_length_ref_t at `ctx`. */
-static inline uint8_t codec_length_ref_value_msg_id(const void *ctx) {
+static inline uint8_t codec_length_ref_field_msg_id(const void *ctx) {
     return ((const codec_length_ref_t *)ctx)->msg_id;
 }
 
 /* The `payload` of the codec_length_ref_t at `ctx`. */
-static inline codec_length_ref_payload_bytes_t codec_length_ref_value_payload(const void *ctx) {
+static inline codec_length_ref_payload_bytes_t codec_length_ref_field_payload(const void *ctx) {
     const codec_length_ref_t *self = (const codec_length_ref_t *)ctx;
     codec_length_ref_payload_bytes_t view;
     view.data = self->payload;
@@ -160,8 +160,8 @@ static inline codec_length_ref_payload_bytes_t codec_length_ref_value_payload(co
  * memory. */
 static inline const codec_length_ref_source_t *codec_length_ref_value_source(void) {
     static const codec_length_ref_source_t table = {
-        codec_length_ref_value_msg_id,
-        codec_length_ref_value_payload,
+        codec_length_ref_field_msg_id,
+        codec_length_ref_field_payload,
     };
     return &table;
 }

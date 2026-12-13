@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_variant_session_open_source_ref_optional, codec_variant_session_open_source_ref_t)
 
 /* The `version` of the codec_variant_session_open_t at `ctx`. */
-static inline uint16_t codec_variant_session_open_value_version(const void *ctx) {
+static inline uint16_t codec_variant_session_open_field_version(const void *ctx) {
     return ((const codec_variant_session_open_t *)ctx)->version;
 }
 
@@ -64,7 +64,7 @@ static inline uint16_t codec_variant_session_open_value_version(const void *ctx)
  * memory. */
 static inline const codec_variant_session_open_source_t *codec_variant_session_open_value_source(void) {
     static const codec_variant_session_open_source_t table = {
-        codec_variant_session_open_value_version,
+        codec_variant_session_open_field_version,
     };
     return &table;
 }

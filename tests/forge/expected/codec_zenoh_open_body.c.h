@@ -156,17 +156,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_open_body_source_ref_optional, codec_zenoh_open_body_source_ref_t)
 
 /* The `lease` of the codec_zenoh_open_body_t at `ctx`. */
-static inline uint64_t codec_zenoh_open_body_value_lease(const void *ctx) {
+static inline uint64_t codec_zenoh_open_body_field_lease(const void *ctx) {
     return ((const codec_zenoh_open_body_t *)ctx)->lease;
 }
 
 /* The `initial_sn` of the codec_zenoh_open_body_t at `ctx`. */
-static inline uint64_t codec_zenoh_open_body_value_initial_sn(const void *ctx) {
+static inline uint64_t codec_zenoh_open_body_field_initial_sn(const void *ctx) {
     return ((const codec_zenoh_open_body_t *)ctx)->initial_sn;
 }
 
 /* The `cookie` of the codec_zenoh_open_body_t at `ctx`. */
-static inline codec_zenoh_open_body_cookie_bytes_optional_t codec_zenoh_open_body_value_cookie(const void *ctx) {
+static inline codec_zenoh_open_body_cookie_bytes_optional_t codec_zenoh_open_body_field_cookie(const void *ctx) {
     const codec_zenoh_open_body_t *self = (const codec_zenoh_open_body_t *)ctx;
     if (!self->cookie.present) {
         return codec_zenoh_open_body_cookie_bytes_optional_none();
@@ -182,9 +182,9 @@ static inline codec_zenoh_open_body_cookie_bytes_optional_t codec_zenoh_open_bod
  * memory. */
 static inline const codec_zenoh_open_body_source_t *codec_zenoh_open_body_value_source(void) {
     static const codec_zenoh_open_body_source_t table = {
-        codec_zenoh_open_body_value_lease,
-        codec_zenoh_open_body_value_initial_sn,
-        codec_zenoh_open_body_value_cookie,
+        codec_zenoh_open_body_field_lease,
+        codec_zenoh_open_body_field_initial_sn,
+        codec_zenoh_open_body_field_cookie,
     };
     return &table;
 }

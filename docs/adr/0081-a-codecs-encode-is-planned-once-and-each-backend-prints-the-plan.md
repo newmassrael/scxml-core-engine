@@ -1921,6 +1921,16 @@ old encode, the old encode and its templates are removed in the same landing.
    resources is printed exactly where the printer lowers every form of it, and a consumer's record of its own layout
    encoded through a table of its own to the value's bytes.
 
+   *Amendment of 2026-12-13: a reader is named apart from the codec's own functions.* The readers were
+   `{codec}_value_<element>`, under the half the table `{codec}_value_source` begins with, so a field named
+   `source` (`link_events_carried_data`) gave its reader the table's name and the header declared it twice. A reader
+   of a member of the value (an element, a group, the variant's arm) is `{codec}_field_<member>`, and the walk of a
+   list the value holds is `{codec}_walk_<list>_begin` and `_next`, each behind a half that no function the printer
+   gives a codec of its own begins with, as docs/adr/0213 (D12) has every name built from a document's name stand.
+   The table keeps its name. `a_field_named_as_a_function_of_the_codec_is_read_apart_from_it` names a second field
+   after each tail of each function a probe codec declares of its own and holds each header to declaring every name
+   once.
+
    *The second C11 landing, 2026-11-16:* byte strings and texts of a positional layout, always there, and the lengths
    derived from one of them into a field of its own that the length fits, its `sce:length-arith` never taking it
    below zero. The refinement of R1 is the first C11 refinement, and its shape is the C one §2 names: a view of a

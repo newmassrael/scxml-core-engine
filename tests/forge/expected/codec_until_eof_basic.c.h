@@ -110,24 +110,24 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_until_eof_basic_source_ref_optional, codec_unti
 
 /* The first entry of the `msgs` of the codec_until_eof_basic_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_until_eof_basic_value_msgs_begin(const void *ctx) {
+static inline const void *codec_until_eof_basic_walk_msgs_begin(const void *ctx) {
     const codec_until_eof_basic_t *self = (const codec_until_eof_basic_t *)ctx;
     return self->msgs_len > 0u ? (const void *)&self->msgs[0] : NULL;
 }
 
 /* The entry after `entry` of the `msgs` of the codec_until_eof_basic_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_until_eof_basic_value_msgs_next(const void *ctx, const void *entry) {
+static inline const void *codec_until_eof_basic_walk_msgs_next(const void *ctx, const void *entry) {
     const codec_until_eof_basic_t *self = (const codec_until_eof_basic_t *)ctx;
     const codec_repeat_elem_t *at = (const codec_repeat_elem_t *)entry + 1;
     return at < self->msgs + self->msgs_len ? (const void *)at : NULL;
 }
 
 /* The `msgs` of the codec_until_eof_basic_t at `ctx`. */
-static inline codec_until_eof_basic_msgs_list_t codec_until_eof_basic_value_msgs(const void *ctx) {
+static inline codec_until_eof_basic_msgs_list_t codec_until_eof_basic_field_msgs(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_until_eof_basic_value_msgs_begin,
-        codec_until_eof_basic_value_msgs_next,
+        codec_until_eof_basic_walk_msgs_begin,
+        codec_until_eof_basic_walk_msgs_next,
     };
     const codec_until_eof_basic_t *self = (const codec_until_eof_basic_t *)ctx;
     codec_until_eof_basic_msgs_list_t list;
@@ -143,7 +143,7 @@ static inline codec_until_eof_basic_msgs_list_t codec_until_eof_basic_value_msgs
  * memory. */
 static inline const codec_until_eof_basic_source_t *codec_until_eof_basic_value_source(void) {
     static const codec_until_eof_basic_source_t table = {
-        codec_until_eof_basic_value_msgs,
+        codec_until_eof_basic_field_msgs,
     };
     return &table;
 }

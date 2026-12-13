@@ -190,12 +190,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_origin_envelope_source_ref_optional, codec_origin_envelope_source_ref_t)
 
 /* The `hdr` of the codec_origin_envelope_t at `ctx`. */
-static inline uint8_t codec_origin_envelope_value_hdr(const void *ctx) {
+static inline uint8_t codec_origin_envelope_field_hdr(const void *ctx) {
     return ((const codec_origin_envelope_t *)ctx)->hdr;
 }
 
 /* The `note` of the codec_origin_envelope_t at `ctx`. */
-static inline codec_origin_envelope_note_text_t codec_origin_envelope_value_note(const void *ctx) {
+static inline codec_origin_envelope_note_text_t codec_origin_envelope_field_note(const void *ctx) {
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     codec_origin_envelope_note_text_t view;
     view.data = self->note;
@@ -204,7 +204,7 @@ static inline codec_origin_envelope_note_text_t codec_origin_envelope_value_note
 }
 
 /* The `required` of the codec_origin_envelope_t at `ctx`. */
-static inline codec_origin_leaf_source_ref_t codec_origin_envelope_value_required(const void *ctx) {
+static inline codec_origin_leaf_source_ref_t codec_origin_envelope_field_required(const void *ctx) {
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     codec_origin_leaf_source_ref_t body;
     body.table = codec_origin_leaf_value_source();
@@ -213,7 +213,7 @@ static inline codec_origin_leaf_source_ref_t codec_origin_envelope_value_require
 }
 
 /* The `optional` of the codec_origin_envelope_t at `ctx`. */
-static inline codec_origin_leaf_source_ref_optional_t codec_origin_envelope_value_optional(const void *ctx) {
+static inline codec_origin_leaf_source_ref_optional_t codec_origin_envelope_field_optional(const void *ctx) {
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     if (!self->optional.present) {
         return codec_origin_leaf_source_ref_optional_none();
@@ -226,24 +226,24 @@ static inline codec_origin_leaf_source_ref_optional_t codec_origin_envelope_valu
 
 /* The first entry of the `items` of the codec_origin_envelope_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_origin_envelope_value_items_begin(const void *ctx) {
+static inline const void *codec_origin_envelope_walk_items_begin(const void *ctx) {
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     return self->items_len > 0u ? (const void *)&self->items[0] : NULL;
 }
 
 /* The entry after `entry` of the `items` of the codec_origin_envelope_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_origin_envelope_value_items_next(const void *ctx, const void *entry) {
+static inline const void *codec_origin_envelope_walk_items_next(const void *ctx, const void *entry) {
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     const codec_origin_leaf_t *at = (const codec_origin_leaf_t *)entry + 1;
     return at < self->items + self->items_len ? (const void *)at : NULL;
 }
 
 /* The `items` of the codec_origin_envelope_t at `ctx`. */
-static inline codec_origin_envelope_items_list_t codec_origin_envelope_value_items(const void *ctx) {
+static inline codec_origin_envelope_items_list_t codec_origin_envelope_field_items(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_origin_envelope_value_items_begin,
-        codec_origin_envelope_value_items_next,
+        codec_origin_envelope_walk_items_begin,
+        codec_origin_envelope_walk_items_next,
     };
     const codec_origin_envelope_t *self = (const codec_origin_envelope_t *)ctx;
     codec_origin_envelope_items_list_t list;
@@ -259,11 +259,11 @@ static inline codec_origin_envelope_items_list_t codec_origin_envelope_value_ite
  * memory. */
 static inline const codec_origin_envelope_source_t *codec_origin_envelope_value_source(void) {
     static const codec_origin_envelope_source_t table = {
-        codec_origin_envelope_value_hdr,
-        codec_origin_envelope_value_note,
-        codec_origin_envelope_value_required,
-        codec_origin_envelope_value_optional,
-        codec_origin_envelope_value_items,
+        codec_origin_envelope_field_hdr,
+        codec_origin_envelope_field_note,
+        codec_origin_envelope_field_required,
+        codec_origin_envelope_field_optional,
+        codec_origin_envelope_field_items,
     };
     return &table;
 }

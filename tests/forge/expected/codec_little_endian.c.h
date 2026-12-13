@@ -61,17 +61,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_little_endian_source_ref_optional, codec_little_endian_source_ref_t)
 
 /* The `sensor_id` of the codec_little_endian_t at `ctx`. */
-static inline uint8_t codec_little_endian_value_sensor_id(const void *ctx) {
+static inline uint8_t codec_little_endian_field_sensor_id(const void *ctx) {
     return ((const codec_little_endian_t *)ctx)->sensor_id;
 }
 
 /* The `value` of the codec_little_endian_t at `ctx`. */
-static inline uint16_t codec_little_endian_value_value(const void *ctx) {
+static inline uint16_t codec_little_endian_field_value(const void *ctx) {
     return ((const codec_little_endian_t *)ctx)->value;
 }
 
 /* The `status` of the codec_little_endian_t at `ctx`. */
-static inline uint8_t codec_little_endian_value_status(const void *ctx) {
+static inline uint8_t codec_little_endian_field_status(const void *ctx) {
     return ((const codec_little_endian_t *)ctx)->status;
 }
 
@@ -80,9 +80,9 @@ static inline uint8_t codec_little_endian_value_status(const void *ctx) {
  * memory. */
 static inline const codec_little_endian_source_t *codec_little_endian_value_source(void) {
     static const codec_little_endian_source_t table = {
-        codec_little_endian_value_sensor_id,
-        codec_little_endian_value_value,
-        codec_little_endian_value_status,
+        codec_little_endian_field_sensor_id,
+        codec_little_endian_field_value,
+        codec_little_endian_field_status,
     };
     return &table;
 }

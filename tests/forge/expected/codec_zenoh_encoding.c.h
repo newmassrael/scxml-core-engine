@@ -148,12 +148,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_encoding_source_ref_optional, codec_zenoh_encoding_source_ref_t)
 
 /* The `packed_id` of the codec_zenoh_encoding_t at `ctx`. */
-static inline uint32_t codec_zenoh_encoding_value_packed_id(const void *ctx) {
+static inline uint32_t codec_zenoh_encoding_field_packed_id(const void *ctx) {
     return ((const codec_zenoh_encoding_t *)ctx)->packed_id;
 }
 
 /* The `schema` of the codec_zenoh_encoding_t at `ctx`. */
-static inline codec_zenoh_encoding_schema_text_optional_t codec_zenoh_encoding_value_schema(const void *ctx) {
+static inline codec_zenoh_encoding_schema_text_optional_t codec_zenoh_encoding_field_schema(const void *ctx) {
     const codec_zenoh_encoding_t *self = (const codec_zenoh_encoding_t *)ctx;
     if (!self->schema.present) {
         return codec_zenoh_encoding_schema_text_optional_none();
@@ -169,8 +169,8 @@ static inline codec_zenoh_encoding_schema_text_optional_t codec_zenoh_encoding_v
  * memory. */
 static inline const codec_zenoh_encoding_source_t *codec_zenoh_encoding_value_source(void) {
     static const codec_zenoh_encoding_source_t table = {
-        codec_zenoh_encoding_value_packed_id,
-        codec_zenoh_encoding_value_schema,
+        codec_zenoh_encoding_field_packed_id,
+        codec_zenoh_encoding_field_schema,
     };
     return &table;
 }

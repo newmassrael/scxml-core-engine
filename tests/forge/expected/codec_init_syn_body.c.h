@@ -108,12 +108,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_init_syn_body_source_ref_optional, codec_init_syn_body_source_ref_t)
 
 /* The `version` of the codec_init_syn_body_t at `ctx`. */
-static inline uint8_t codec_init_syn_body_value_version(const void *ctx) {
+static inline uint8_t codec_init_syn_body_field_version(const void *ctx) {
     return ((const codec_init_syn_body_t *)ctx)->version;
 }
 
 /* The `s` group of the codec_init_syn_body_t at `ctx`. */
-static inline codec_init_syn_body_s_optional_t codec_init_syn_body_value_s(const void *ctx) {
+static inline codec_init_syn_body_s_optional_t codec_init_syn_body_field_s(const void *ctx) {
     return ((const codec_init_syn_body_t *)ctx)->s;
 }
 
@@ -122,8 +122,8 @@ static inline codec_init_syn_body_s_optional_t codec_init_syn_body_value_s(const
  * memory. */
 static inline const codec_init_syn_body_source_t *codec_init_syn_body_value_source(void) {
     static const codec_init_syn_body_source_t table = {
-        codec_init_syn_body_value_version,
-        codec_init_syn_body_value_s,
+        codec_init_syn_body_field_version,
+        codec_init_syn_body_field_s,
     };
     return &table;
 }

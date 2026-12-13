@@ -41,6 +41,27 @@ pub(super) mod source_case;
 /// of the table of a source that presents the arm (`{snake}_body_ref_t`).
 const BODY: &str = crate::scxml_identifier::VARIANT_MEMBER;
 
+/// The function of a value's table that presents the value's member `member`
+/// (an element, a group, or the variant's arm `BODY`), read off the value at
+/// `ctx`: `{snake}_field_{member}`. A member is named by its document, so its
+/// reader stands behind a half that no function the printer gives a codec of
+/// its own begins with, as every name the generator builds from a document's
+/// name does (docs/adr/0213, D12): a field named `source` is read by
+/// `{snake}_field_source`, apart from the table `{snake}_value_source()`,
+/// whatever an author names a field.
+fn field_reader(snake: &str, member: &str) -> String {
+    format!("{snake}_field_{member}")
+}
+
+/// The stem of the walk of a list the value holds, `{stem}_begin` and
+/// `{stem}_next`, `path` naming the list (its member, or its group's member
+/// and the list's own name): `{snake}_walk_{path}`, behind a half of its own,
+/// so a walk is never the reader of a member whose name ends `_begin` or
+/// `_next` ([`field_reader`]).
+fn walk_stem(snake: &str, path: &str) -> String {
+    format!("{snake}_walk_{path}")
+}
+
 /// The constant of `{codec}_body_kind_t` that names the arm whose codec is
 /// imported as `arm`, or the catch-all where `arm` is `None`: the kind the
 /// struct of the codec named `codec` holds its variant's arm by, and the kind
@@ -467,7 +488,7 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             // and written entry by entry by that codec's own encode, which a
             // codec the C11 backend prints has. The value holds the entries in
             // an array beside the length member `{id}_len`, which its walk
-            // `{codec}_value_{id}_begin` and `_next` read, names no element
+            // `{codec}_walk_{id}_begin` and `_next` read, names no element
             // of its own may take.
             // A list held to a law is made by a maker that holds each entry to
             // it, the start of each input it gives every entry alike a member
@@ -1686,6 +1707,7 @@ fn before_encode(
             Value::List { .. } => {
                 let list = BoundedList::of(plan, l, snake, element.field, &element.value);
                 let (list_ty, base, entry) = (list.ty(), &list.base, &list.entry);
+                let walk = walk_stem(snake, &name);
                 let (data, len) = if gated {
                     (
                         format!("self->{name}.value.data"),
@@ -1697,13 +1719,13 @@ fn before_encode(
                 out.push_str(&format!(
                     "/* The first entry of the `{name}` of the {value} at `ctx`, or NULL where\n \
                      * it holds none. */\n\
-                     static inline const void *{snake}_value_{name}_begin(const void *ctx) {{\n    \
+                     static inline const void *{walk}_begin(const void *ctx) {{\n    \
                      const {value} *self = (const {value} *)ctx;\n    \
                      return {len} > 0u ? (const void *)&{data}[0] : NULL;\n\
                      }}\n\n\
                      /* The entry after `entry` of the `{name}` of the {value} at `ctx`, or\n \
                      * NULL where `entry` is its last. */\n\
-                     static inline const void *{snake}_value_{name}_next(const void *ctx, \
+                     static inline const void *{walk}_next(const void *ctx, \
                      const void *entry) {{\n    \
                      const {value} *self = (const {value} *)ctx;\n    \
                      const {entry}_t *at = (const {entry}_t *)entry + 1;\n    \
@@ -1734,8 +1756,8 @@ fn before_encode(
                     .collect();
                 format!(
                     "    static const sce_forge_walk_t walk = {{\n        \
-                     {snake}_value_{name}_begin,\n        \
-                     {snake}_value_{name}_next,\n    }};\n    \
+                     {walk}_begin,\n        \
+                     {walk}_next,\n    }};\n    \
                      const {value} *self = (const {value} *)ctx;\n\
                      {absent}    {list_ty} list;\n    \
                      list.walk = &walk;\n    \
@@ -1750,9 +1772,10 @@ fn before_encode(
         };
         out.push_str(&format!(
             "/* The `{name}` of the {value} at `ctx`. */\n\
-             static inline {ty} {snake}_value_{name}(const void *ctx) {{\n\
+             static inline {ty} {reader}(const void *ctx) {{\n\
              {body}\
-             }}\n\n"
+             }}\n\n",
+            reader = field_reader(snake, &name)
         ));
     }
     // Each group, as the struct holds it, each member presented where the
@@ -1774,24 +1797,25 @@ fn before_encode(
         out.push_str(&format!(
             "/* The arm of the variant of the {value} at `ctx`: its kind, the tag the\n \
              * catch-all holds, and its body as a source of the arm's codec. */\n\
-             static inline {snake}_body_ref_t {snake}_value_{BODY}(const void *ctx) {{\n    \
+             static inline {snake}_body_ref_t {reader}(const void *ctx) {{\n    \
              const {value} *self = (const {value} *)ctx;\n    \
              {snake}_body_ref_t ref;\n    \
              memset(&ref, 0, sizeof ref);\n    \
              ref.kind = self->{BODY}.kind;\n    \
              ref.default_tag = self->{BODY}.default_tag;\n\
              {cases}    return ref;\n\
-             }}\n\n"
+             }}\n\n",
+            reader = field_reader(snake, BODY)
         ));
     }
     let mut entries: Vec<String> = plan
         .elements
         .iter()
-        .map(|element| format!("{snake}_value_{}", l.codec_field_id(&element.field.id)))
+        .map(|element| field_reader(snake, &l.codec_field_id(&element.field.id)))
         .collect();
-    entries.extend(groups.iter().map(|g| format!("{snake}_value_{}", g.name)));
+    entries.extend(groups.iter().map(|g| field_reader(snake, &g.name)));
     if variant {
-        entries.push(format!("{snake}_value_{BODY}"));
+        entries.push(field_reader(snake, BODY));
     }
     let entries = if entries.is_empty() {
         "0".to_string()
@@ -3736,10 +3760,11 @@ fn check_value(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             // holds beside it, by the list's own maker over the value's walk
             // of them (docs/adr/0065 §6 R8).
             if !law.is_none() {
+                let reader = field_reader(snake, &name);
                 let made = if element.presence == Presence::Gated {
-                    format!("{snake}_value_{name}(self).value")
+                    format!("{reader}(self).value")
                 } else {
-                    format!("{snake}_value_{name}(self)")
+                    format!("{reader}(self)")
                 };
                 let starts: String = law_starts(&element.value)
                     .iter()

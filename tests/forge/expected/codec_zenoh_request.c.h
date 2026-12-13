@@ -230,17 +230,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_request_source_ref_optional, codec_zenoh_request_source_ref_t)
 
 /* The `header` of the codec_zenoh_request_t at `ctx`. */
-static inline uint8_t codec_zenoh_request_value_header(const void *ctx) {
+static inline uint8_t codec_zenoh_request_field_header(const void *ctx) {
     return ((const codec_zenoh_request_t *)ctx)->header;
 }
 
 /* The `rid` of the codec_zenoh_request_t at `ctx`. */
-static inline uint64_t codec_zenoh_request_value_rid(const void *ctx) {
+static inline uint64_t codec_zenoh_request_field_rid(const void *ctx) {
     return ((const codec_zenoh_request_t *)ctx)->rid;
 }
 
 /* The `keyexpr` of the codec_zenoh_request_t at `ctx`. */
-static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_request_value_keyexpr(const void *ctx) {
+static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_request_field_keyexpr(const void *ctx) {
     const codec_zenoh_request_t *self = (const codec_zenoh_request_t *)ctx;
     codec_zenoh_wireexpr_source_ref_t body;
     body.table = codec_zenoh_wireexpr_value_source();
@@ -250,24 +250,24 @@ static inline codec_zenoh_wireexpr_source_ref_t codec_zenoh_request_value_keyexp
 
 /* The first entry of the `extensions` of the codec_zenoh_request_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_zenoh_request_value_extensions_begin(const void *ctx) {
+static inline const void *codec_zenoh_request_walk_extensions_begin(const void *ctx) {
     const codec_zenoh_request_t *self = (const codec_zenoh_request_t *)ctx;
     return self->extensions.value.len > 0u ? (const void *)&self->extensions.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `extensions` of the codec_zenoh_request_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_zenoh_request_value_extensions_next(const void *ctx, const void *entry) {
+static inline const void *codec_zenoh_request_walk_extensions_next(const void *ctx, const void *entry) {
     const codec_zenoh_request_t *self = (const codec_zenoh_request_t *)ctx;
     const codec_zenoh_ext_entry_t *at = (const codec_zenoh_ext_entry_t *)entry + 1;
     return at < self->extensions.value.data + self->extensions.value.len ? (const void *)at : NULL;
 }
 
 /* The `extensions` of the codec_zenoh_request_t at `ctx`. */
-static inline codec_zenoh_request_extensions_list_optional_t codec_zenoh_request_value_extensions(const void *ctx) {
+static inline codec_zenoh_request_extensions_list_optional_t codec_zenoh_request_field_extensions(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_zenoh_request_value_extensions_begin,
-        codec_zenoh_request_value_extensions_next,
+        codec_zenoh_request_walk_extensions_begin,
+        codec_zenoh_request_walk_extensions_next,
     };
     const codec_zenoh_request_t *self = (const codec_zenoh_request_t *)ctx;
     if (!self->extensions.present) {
@@ -283,7 +283,7 @@ static inline codec_zenoh_request_extensions_list_optional_t codec_zenoh_request
 
 /* The arm of the variant of the codec_zenoh_request_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_zenoh_request_body_ref_t codec_zenoh_request_value_body(const void *ctx) {
+static inline codec_zenoh_request_body_ref_t codec_zenoh_request_field_body(const void *ctx) {
     const codec_zenoh_request_t *self = (const codec_zenoh_request_t *)ctx;
     codec_zenoh_request_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -317,11 +317,11 @@ static inline codec_zenoh_request_body_ref_t codec_zenoh_request_value_body(cons
  * memory. */
 static inline const codec_zenoh_request_source_t *codec_zenoh_request_value_source(void) {
     static const codec_zenoh_request_source_t table = {
-        codec_zenoh_request_value_header,
-        codec_zenoh_request_value_rid,
-        codec_zenoh_request_value_keyexpr,
-        codec_zenoh_request_value_extensions,
-        codec_zenoh_request_value_body,
+        codec_zenoh_request_field_header,
+        codec_zenoh_request_field_rid,
+        codec_zenoh_request_field_keyexpr,
+        codec_zenoh_request_field_extensions,
+        codec_zenoh_request_field_body,
     };
     return &table;
 }

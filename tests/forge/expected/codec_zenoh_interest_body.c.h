@@ -85,12 +85,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_interest_body_source_ref_optional, codec_zenoh_interest_body_source_ref_t)
 
 /* The `header` of the codec_zenoh_interest_body_t at `ctx`. */
-static inline uint8_t codec_zenoh_interest_body_value_header(const void *ctx) {
+static inline uint8_t codec_zenoh_interest_body_field_header(const void *ctx) {
     return ((const codec_zenoh_interest_body_t *)ctx)->header;
 }
 
 /* The `keyexpr` of the codec_zenoh_interest_body_t at `ctx`. */
-static inline codec_zenoh_wireexpr_source_ref_optional_t codec_zenoh_interest_body_value_keyexpr(const void *ctx) {
+static inline codec_zenoh_wireexpr_source_ref_optional_t codec_zenoh_interest_body_field_keyexpr(const void *ctx) {
     const codec_zenoh_interest_body_t *self = (const codec_zenoh_interest_body_t *)ctx;
     if (!self->keyexpr.present) {
         return codec_zenoh_wireexpr_source_ref_optional_none();
@@ -106,8 +106,8 @@ static inline codec_zenoh_wireexpr_source_ref_optional_t codec_zenoh_interest_bo
  * memory. */
 static inline const codec_zenoh_interest_body_source_t *codec_zenoh_interest_body_value_source(void) {
     static const codec_zenoh_interest_body_source_t table = {
-        codec_zenoh_interest_body_value_header,
-        codec_zenoh_interest_body_value_keyexpr,
+        codec_zenoh_interest_body_field_header,
+        codec_zenoh_interest_body_field_keyexpr,
     };
     return &table;
 }

@@ -174,7 +174,7 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_fixed_parent_source_ref_optional, codec_fixed_p
 
 /* The arm of the variant of the codec_fixed_parent_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_fixed_parent_body_ref_t codec_fixed_parent_value_body(const void *ctx) {
+static inline codec_fixed_parent_body_ref_t codec_fixed_parent_field_body(const void *ctx) {
     const codec_fixed_parent_t *self = (const codec_fixed_parent_t *)ctx;
     codec_fixed_parent_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -200,7 +200,7 @@ static inline codec_fixed_parent_body_ref_t codec_fixed_parent_value_body(const 
  * memory. */
 static inline const codec_fixed_parent_source_t *codec_fixed_parent_value_source(void) {
     static const codec_fixed_parent_source_t table = {
-        codec_fixed_parent_value_body,
+        codec_fixed_parent_field_body,
     };
     return &table;
 }

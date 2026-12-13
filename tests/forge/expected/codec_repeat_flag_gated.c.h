@@ -142,30 +142,30 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_repeat_flag_gated_source_ref_optional, codec_repeat_flag_gated_source_ref_t)
 
 /* The `head` of the codec_repeat_flag_gated_t at `ctx`. */
-static inline uint8_t codec_repeat_flag_gated_value_head(const void *ctx) {
+static inline uint8_t codec_repeat_flag_gated_field_head(const void *ctx) {
     return ((const codec_repeat_flag_gated_t *)ctx)->head;
 }
 
 /* The first entry of the `entries` of the codec_repeat_flag_gated_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_repeat_flag_gated_value_entries_begin(const void *ctx) {
+static inline const void *codec_repeat_flag_gated_walk_entries_begin(const void *ctx) {
     const codec_repeat_flag_gated_t *self = (const codec_repeat_flag_gated_t *)ctx;
     return self->entries.value.len > 0u ? (const void *)&self->entries.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `entries` of the codec_repeat_flag_gated_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_repeat_flag_gated_value_entries_next(const void *ctx, const void *entry) {
+static inline const void *codec_repeat_flag_gated_walk_entries_next(const void *ctx, const void *entry) {
     const codec_repeat_flag_gated_t *self = (const codec_repeat_flag_gated_t *)ctx;
     const codec_chain_flag_entry_t *at = (const codec_chain_flag_entry_t *)entry + 1;
     return at < self->entries.value.data + self->entries.value.len ? (const void *)at : NULL;
 }
 
 /* The `entries` of the codec_repeat_flag_gated_t at `ctx`. */
-static inline codec_repeat_flag_gated_entries_list_optional_t codec_repeat_flag_gated_value_entries(const void *ctx) {
+static inline codec_repeat_flag_gated_entries_list_optional_t codec_repeat_flag_gated_field_entries(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_repeat_flag_gated_value_entries_begin,
-        codec_repeat_flag_gated_value_entries_next,
+        codec_repeat_flag_gated_walk_entries_begin,
+        codec_repeat_flag_gated_walk_entries_next,
     };
     const codec_repeat_flag_gated_t *self = (const codec_repeat_flag_gated_t *)ctx;
     if (!self->entries.present) {
@@ -185,8 +185,8 @@ static inline codec_repeat_flag_gated_entries_list_optional_t codec_repeat_flag_
  * memory. */
 static inline const codec_repeat_flag_gated_source_t *codec_repeat_flag_gated_value_source(void) {
     static const codec_repeat_flag_gated_source_t table = {
-        codec_repeat_flag_gated_value_head,
-        codec_repeat_flag_gated_value_entries,
+        codec_repeat_flag_gated_field_head,
+        codec_repeat_flag_gated_field_entries,
     };
     return &table;
 }
@@ -234,7 +234,7 @@ static inline sce_forge_codec_status_t codec_repeat_flag_gated_check_value(const
             SCE_FORGE_TRY_WRITE(codec_chain_flag_entry_check_value(&self->entries.value.data[_i]));
         }
         {
-            const codec_repeat_flag_gated_entries_list_t _l = codec_repeat_flag_gated_value_entries(self).value;
+            const codec_repeat_flag_gated_entries_list_t _l = codec_repeat_flag_gated_field_entries(self).value;
             codec_repeat_flag_gated_entries_list_t _made;
             SCE_FORGE_TRY_WRITE(codec_repeat_flag_gated_entries_list_make(&_made, _l.walk, _l.ctx, _l.entry, _l.start_wide));
         }

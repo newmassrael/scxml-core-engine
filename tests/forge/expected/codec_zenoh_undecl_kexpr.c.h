@@ -69,7 +69,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_undecl_kexpr_source_ref_optional, codec_zenoh_undecl_kexpr_source_ref_t)
 
 /* The `id` of the codec_zenoh_undecl_kexpr_t at `ctx`. */
-static inline uint16_t codec_zenoh_undecl_kexpr_value_id(const void *ctx) {
+static inline uint16_t codec_zenoh_undecl_kexpr_field_id(const void *ctx) {
     return ((const codec_zenoh_undecl_kexpr_t *)ctx)->id;
 }
 
@@ -78,7 +78,7 @@ static inline uint16_t codec_zenoh_undecl_kexpr_value_id(const void *ctx) {
  * memory. */
 static inline const codec_zenoh_undecl_kexpr_source_t *codec_zenoh_undecl_kexpr_value_source(void) {
     static const codec_zenoh_undecl_kexpr_source_t table = {
-        codec_zenoh_undecl_kexpr_value_id,
+        codec_zenoh_undecl_kexpr_field_id,
     };
     return &table;
 }

@@ -120,30 +120,30 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_tlv_chain_present_if_basic_source_ref_optional, codec_tlv_chain_present_if_basic_source_ref_t)
 
 /* The `carrier` of the codec_tlv_chain_present_if_basic_t at `ctx`. */
-static inline uint8_t codec_tlv_chain_present_if_basic_value_carrier(const void *ctx) {
+static inline uint8_t codec_tlv_chain_present_if_basic_field_carrier(const void *ctx) {
     return ((const codec_tlv_chain_present_if_basic_t *)ctx)->carrier;
 }
 
 /* The first entry of the `entries` of the codec_tlv_chain_present_if_basic_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_tlv_chain_present_if_basic_value_entries_begin(const void *ctx) {
+static inline const void *codec_tlv_chain_present_if_basic_walk_entries_begin(const void *ctx) {
     const codec_tlv_chain_present_if_basic_t *self = (const codec_tlv_chain_present_if_basic_t *)ctx;
     return self->entries.value.len > 0u ? (const void *)&self->entries.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `entries` of the codec_tlv_chain_present_if_basic_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_tlv_chain_present_if_basic_value_entries_next(const void *ctx, const void *entry) {
+static inline const void *codec_tlv_chain_present_if_basic_walk_entries_next(const void *ctx, const void *entry) {
     const codec_tlv_chain_present_if_basic_t *self = (const codec_tlv_chain_present_if_basic_t *)ctx;
     const codec_tlv_entry_t *at = (const codec_tlv_entry_t *)entry + 1;
     return at < self->entries.value.data + self->entries.value.len ? (const void *)at : NULL;
 }
 
 /* The `entries` of the codec_tlv_chain_present_if_basic_t at `ctx`. */
-static inline codec_tlv_chain_present_if_basic_entries_list_optional_t codec_tlv_chain_present_if_basic_value_entries(const void *ctx) {
+static inline codec_tlv_chain_present_if_basic_entries_list_optional_t codec_tlv_chain_present_if_basic_field_entries(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_tlv_chain_present_if_basic_value_entries_begin,
-        codec_tlv_chain_present_if_basic_value_entries_next,
+        codec_tlv_chain_present_if_basic_walk_entries_begin,
+        codec_tlv_chain_present_if_basic_walk_entries_next,
     };
     const codec_tlv_chain_present_if_basic_t *self = (const codec_tlv_chain_present_if_basic_t *)ctx;
     if (!self->entries.present) {
@@ -162,8 +162,8 @@ static inline codec_tlv_chain_present_if_basic_entries_list_optional_t codec_tlv
  * memory. */
 static inline const codec_tlv_chain_present_if_basic_source_t *codec_tlv_chain_present_if_basic_value_source(void) {
     static const codec_tlv_chain_present_if_basic_source_t table = {
-        codec_tlv_chain_present_if_basic_value_carrier,
-        codec_tlv_chain_present_if_basic_value_entries,
+        codec_tlv_chain_present_if_basic_field_carrier,
+        codec_tlv_chain_present_if_basic_field_entries,
     };
     return &table;
 }

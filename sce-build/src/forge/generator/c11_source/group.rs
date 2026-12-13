@@ -36,8 +36,8 @@
 use super::super::rust_source::{group_accessor, group_arm_name};
 use super::super::*;
 use super::{
-    body_prefix, derived_local, guarded, input_name, length_outside, BoundedList, BoundedView,
-    LawText,
+    body_prefix, derived_local, field_reader, guarded, input_name, length_outside, walk_stem,
+    BoundedList, BoundedView, LawText,
 };
 use crate::forge::codec_roles::{GateGroup, GateVar};
 use crate::forge::encode_plan::{EncodePlan, Value};
@@ -501,10 +501,11 @@ impl<'g> Group<'g> {
         if !self.by_ref() {
             return format!(
                 "/* The `{name}` group of the {value} at `ctx`. */\n\
-                 static inline {held} {snake}_value_{name}(const void *ctx) {{\n    \
+                 static inline {held} {reader}(const void *ctx) {{\n    \
                  return ((const {value} *)ctx)->{name};\n\
                  }}\n\n",
-                held = self.held
+                held = self.held,
+                reader = field_reader(snake, name)
             );
         }
         let held = format!("self->{name}");
@@ -590,23 +591,28 @@ impl<'g> Group<'g> {
         format!(
             "{walks}/* The `{name}` group of the {value} at `ctx`, each member presented\n \
              * where the value holds it. */\n\
-             static inline {presented} {snake}_value_{name}(const void *ctx) {{\n\
+             static inline {presented} {reader}(const void *ctx) {{\n\
              {statics}    const {value} *self = (const {value} *)ctx;\n    \
              {presented} ref;\n    \
              memset(&ref, 0, sizeof ref);\n\
              {open}{arms}    return ref;\n\
              }}\n\n",
-            presented = self.presented
+            presented = self.presented,
+            reader = field_reader(snake, name)
         )
     }
 
-    /// The stem of the walk of the list `id` of arm `i`, over the value.
+    /// The stem of the walk of the list `id` of arm `i`, over the value
+    /// ([`walk_stem`]).
     fn walk(&self, snake: &str, i: usize, id: &str) -> String {
         let id = filters::to_snake_case(id.to_string());
         if self.group.is_sum() {
-            format!("{snake}_value_{}_{}_{id}", self.name, self.arms[i].member)
+            walk_stem(
+                snake,
+                &format!("{}_{}_{id}", self.name, self.arms[i].member),
+            )
         } else {
-            format!("{snake}_value_{}_{id}", self.name)
+            walk_stem(snake, &format!("{}_{id}", self.name))
         }
     }
 

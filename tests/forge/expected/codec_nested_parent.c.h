@@ -140,12 +140,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_nested_parent_source_ref_optional, codec_nested_parent_source_ref_t)
 
 /* The `hdr` of the codec_nested_parent_t at `ctx`. */
-static inline uint8_t codec_nested_parent_value_hdr(const void *ctx) {
+static inline uint8_t codec_nested_parent_field_hdr(const void *ctx) {
     return ((const codec_nested_parent_t *)ctx)->hdr;
 }
 
 /* The `required_body` of the codec_nested_parent_t at `ctx`. */
-static inline codec_nested_body_source_ref_t codec_nested_parent_value_required_body(const void *ctx) {
+static inline codec_nested_body_source_ref_t codec_nested_parent_field_required_body(const void *ctx) {
     const codec_nested_parent_t *self = (const codec_nested_parent_t *)ctx;
     codec_nested_body_source_ref_t body;
     body.table = codec_nested_body_value_source();
@@ -154,7 +154,7 @@ static inline codec_nested_body_source_ref_t codec_nested_parent_value_required_
 }
 
 /* The `optional_body` of the codec_nested_parent_t at `ctx`. */
-static inline codec_nested_body_source_ref_optional_t codec_nested_parent_value_optional_body(const void *ctx) {
+static inline codec_nested_body_source_ref_optional_t codec_nested_parent_field_optional_body(const void *ctx) {
     const codec_nested_parent_t *self = (const codec_nested_parent_t *)ctx;
     if (!self->optional_body.present) {
         return codec_nested_body_source_ref_optional_none();
@@ -167,24 +167,24 @@ static inline codec_nested_body_source_ref_optional_t codec_nested_parent_value_
 
 /* The first entry of the `body_list` of the codec_nested_parent_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_nested_parent_value_body_list_begin(const void *ctx) {
+static inline const void *codec_nested_parent_walk_body_list_begin(const void *ctx) {
     const codec_nested_parent_t *self = (const codec_nested_parent_t *)ctx;
     return self->body_list_len > 0u ? (const void *)&self->body_list[0] : NULL;
 }
 
 /* The entry after `entry` of the `body_list` of the codec_nested_parent_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_nested_parent_value_body_list_next(const void *ctx, const void *entry) {
+static inline const void *codec_nested_parent_walk_body_list_next(const void *ctx, const void *entry) {
     const codec_nested_parent_t *self = (const codec_nested_parent_t *)ctx;
     const codec_nested_body_t *at = (const codec_nested_body_t *)entry + 1;
     return at < self->body_list + self->body_list_len ? (const void *)at : NULL;
 }
 
 /* The `body_list` of the codec_nested_parent_t at `ctx`. */
-static inline codec_nested_parent_body_list_list_t codec_nested_parent_value_body_list(const void *ctx) {
+static inline codec_nested_parent_body_list_list_t codec_nested_parent_field_body_list(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_nested_parent_value_body_list_begin,
-        codec_nested_parent_value_body_list_next,
+        codec_nested_parent_walk_body_list_begin,
+        codec_nested_parent_walk_body_list_next,
     };
     const codec_nested_parent_t *self = (const codec_nested_parent_t *)ctx;
     codec_nested_parent_body_list_list_t list;
@@ -200,10 +200,10 @@ static inline codec_nested_parent_body_list_list_t codec_nested_parent_value_bod
  * memory. */
 static inline const codec_nested_parent_source_t *codec_nested_parent_value_source(void) {
     static const codec_nested_parent_source_t table = {
-        codec_nested_parent_value_hdr,
-        codec_nested_parent_value_required_body,
-        codec_nested_parent_value_optional_body,
-        codec_nested_parent_value_body_list,
+        codec_nested_parent_field_hdr,
+        codec_nested_parent_field_required_body,
+        codec_nested_parent_field_optional_body,
+        codec_nested_parent_field_body_list,
     };
     return &table;
 }

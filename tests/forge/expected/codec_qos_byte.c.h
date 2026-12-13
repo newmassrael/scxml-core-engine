@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_qos_byte_source_ref_optional, codec_qos_byte_source_ref_t)
 
 /* The `qos` of the codec_qos_byte_t at `ctx`. */
-static inline uint8_t codec_qos_byte_value_qos(const void *ctx) {
+static inline uint8_t codec_qos_byte_field_qos(const void *ctx) {
     return ((const codec_qos_byte_t *)ctx)->qos;
 }
 
@@ -64,7 +64,7 @@ static inline uint8_t codec_qos_byte_value_qos(const void *ctx) {
  * memory. */
 static inline const codec_qos_byte_source_t *codec_qos_byte_value_source(void) {
     static const codec_qos_byte_source_t table = {
-        codec_qos_byte_value_qos,
+        codec_qos_byte_field_qos,
     };
     return &table;
 }

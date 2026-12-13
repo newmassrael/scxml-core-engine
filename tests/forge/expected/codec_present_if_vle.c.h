@@ -82,12 +82,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_vle_source_ref_optional, codec_present_if_vle_source_ref_t)
 
 /* The `flags` of the codec_present_if_vle_t at `ctx`. */
-static inline uint8_t codec_present_if_vle_value_flags(const void *ctx) {
+static inline uint8_t codec_present_if_vle_field_flags(const void *ctx) {
     return ((const codec_present_if_vle_t *)ctx)->flags;
 }
 
 /* The `optional_id` of the codec_present_if_vle_t at `ctx`. */
-static inline sce_optional_uint64_t codec_present_if_vle_value_optional_id(const void *ctx) {
+static inline sce_optional_uint64_t codec_present_if_vle_field_optional_id(const void *ctx) {
     return ((const codec_present_if_vle_t *)ctx)->optional_id;
 }
 
@@ -96,8 +96,8 @@ static inline sce_optional_uint64_t codec_present_if_vle_value_optional_id(const
  * memory. */
 static inline const codec_present_if_vle_source_t *codec_present_if_vle_value_source(void) {
     static const codec_present_if_vle_source_t table = {
-        codec_present_if_vle_value_flags,
-        codec_present_if_vle_value_optional_id,
+        codec_present_if_vle_field_flags,
+        codec_present_if_vle_field_optional_id,
     };
     return &table;
 }

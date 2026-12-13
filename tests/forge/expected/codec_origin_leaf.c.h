@@ -137,7 +137,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_origin_leaf_source_ref_optional, codec_origin_leaf_source_ref_t)
 
 /* The `data` of the codec_origin_leaf_t at `ctx`. */
-static inline codec_origin_leaf_data_bytes_t codec_origin_leaf_value_data(const void *ctx) {
+static inline codec_origin_leaf_data_bytes_t codec_origin_leaf_field_data(const void *ctx) {
     const codec_origin_leaf_t *self = (const codec_origin_leaf_t *)ctx;
     codec_origin_leaf_data_bytes_t view;
     view.data = self->data;
@@ -150,7 +150,7 @@ static inline codec_origin_leaf_data_bytes_t codec_origin_leaf_value_data(const 
  * memory. */
 static inline const codec_origin_leaf_source_t *codec_origin_leaf_value_source(void) {
     static const codec_origin_leaf_source_t table = {
-        codec_origin_leaf_value_data,
+        codec_origin_leaf_field_data,
     };
     return &table;
 }

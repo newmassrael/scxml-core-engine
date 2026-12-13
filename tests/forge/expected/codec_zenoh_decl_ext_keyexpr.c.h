@@ -93,12 +93,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_decl_ext_keyexpr_source_ref_optional, codec_zenoh_decl_ext_keyexpr_source_ref_t)
 
 /* The `outer_header` of the codec_zenoh_decl_ext_keyexpr_t at `ctx`. */
-static inline uint8_t codec_zenoh_decl_ext_keyexpr_value_outer_header(const void *ctx) {
+static inline uint8_t codec_zenoh_decl_ext_keyexpr_field_outer_header(const void *ctx) {
     return ((const codec_zenoh_decl_ext_keyexpr_t *)ctx)->outer_header;
 }
 
 /* The `inner` of the codec_zenoh_decl_ext_keyexpr_t at `ctx`. */
-static inline codec_zenoh_decl_ext_keyexpr_inner_source_ref_t codec_zenoh_decl_ext_keyexpr_value_inner(const void *ctx) {
+static inline codec_zenoh_decl_ext_keyexpr_inner_source_ref_t codec_zenoh_decl_ext_keyexpr_field_inner(const void *ctx) {
     const codec_zenoh_decl_ext_keyexpr_t *self = (const codec_zenoh_decl_ext_keyexpr_t *)ctx;
     codec_zenoh_decl_ext_keyexpr_inner_source_ref_t body;
     body.table = codec_zenoh_decl_ext_keyexpr_inner_value_source();
@@ -111,8 +111,8 @@ static inline codec_zenoh_decl_ext_keyexpr_inner_source_ref_t codec_zenoh_decl_e
  * memory. */
 static inline const codec_zenoh_decl_ext_keyexpr_source_t *codec_zenoh_decl_ext_keyexpr_value_source(void) {
     static const codec_zenoh_decl_ext_keyexpr_source_t table = {
-        codec_zenoh_decl_ext_keyexpr_value_outer_header,
-        codec_zenoh_decl_ext_keyexpr_value_inner,
+        codec_zenoh_decl_ext_keyexpr_field_outer_header,
+        codec_zenoh_decl_ext_keyexpr_field_inner,
     };
     return &table;
 }

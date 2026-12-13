@@ -74,12 +74,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_fixed_other_source_ref_optional, codec_fixed_other_source_ref_t)
 
 /* The `header` of the codec_fixed_other_t at `ctx`. */
-static inline uint8_t codec_fixed_other_value_header(const void *ctx) {
+static inline uint8_t codec_fixed_other_field_header(const void *ctx) {
     return ((const codec_fixed_other_t *)ctx)->header;
 }
 
 /* The `code` of the codec_fixed_other_t at `ctx`. */
-static inline uint8_t codec_fixed_other_value_code(const void *ctx) {
+static inline uint8_t codec_fixed_other_field_code(const void *ctx) {
     return ((const codec_fixed_other_t *)ctx)->code;
 }
 
@@ -88,8 +88,8 @@ static inline uint8_t codec_fixed_other_value_code(const void *ctx) {
  * memory. */
 static inline const codec_fixed_other_source_t *codec_fixed_other_value_source(void) {
     static const codec_fixed_other_source_t table = {
-        codec_fixed_other_value_header,
-        codec_fixed_other_value_code,
+        codec_fixed_other_field_header,
+        codec_fixed_other_field_code,
     };
     return &table;
 }

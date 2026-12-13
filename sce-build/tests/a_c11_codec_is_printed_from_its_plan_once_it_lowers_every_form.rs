@@ -134,13 +134,13 @@ fn a_codec_of_integers_is_encoded_over_a_table_of_its_elements() {
             "typedef struct {\n    uint8_t (*msg_id)(const void *ctx);\n    \
              uint8_t (*length)(const void *ctx);\n    \
              uint16_t (*payload)(const void *ctx);\n} codec_simple_frame_source_t;\n",
-            "static inline uint8_t codec_simple_frame_value_msg_id(const void *ctx) {\n    \
+            "static inline uint8_t codec_simple_frame_field_msg_id(const void *ctx) {\n    \
              return ((const codec_simple_frame_t *)ctx)->msg_id;\n}\n",
             "static inline const codec_simple_frame_source_t *codec_simple_frame_value_source(void) {\n    \
              static const codec_simple_frame_source_t table = {\n        \
-             codec_simple_frame_value_msg_id,\n        \
-             codec_simple_frame_value_length,\n        \
-             codec_simple_frame_value_payload,\n    };\n    return &table;\n}\n",
+             codec_simple_frame_field_msg_id,\n        \
+             codec_simple_frame_field_length,\n        \
+             codec_simple_frame_field_payload,\n    };\n    return &table;\n}\n",
             "static inline sce_forge_codec_status_t codec_simple_frame_encode_source(\
              const codec_simple_frame_source_t *src, const void *ctx, sce_forge_writer_t *w) {\n",
             "    const uint8_t _e_msg_id = src->msg_id(ctx);\n",
@@ -1673,5 +1673,157 @@ fn a_record_of_its_own_is_encoded_through_a_table_of_its_own() {
         run.status.success(),
         "the driver's checks hold:\n{}",
         String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// The C11 header the probe codec `stem` generates, written under `dir`: a
+/// codec of a one-byte field `x`, and of a second one-byte field `named` where
+/// there is one.
+fn probe_header(dir: &Path, stem: &str, named: Option<&str>) -> Result<String, String> {
+    let second = named
+        .map(|id| {
+            format!(r#"    <data id="{id}" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#)
+        })
+        .unwrap_or_default();
+    let path = dir.join(format!("{stem}.scxml"));
+    std::fs::write(
+        &path,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{stem}">
+  <datamodel>
+    <data id="x" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+{second}
+  </datamodel>
+</scxml>
+"#
+        ),
+    )
+    .expect("write the probe");
+    header_of(&path)
+}
+
+/// The prefix of every symbol a printed codec's header declares: the name
+/// before `_value_source(void)`, the table that presents a value of it.
+fn symbol_prefix(header: &str) -> String {
+    let at = header
+        .find("_value_source(void)")
+        .unwrap_or_else(|| panic!("the header declares its value's table:\n{header}"));
+    let start = header[..at]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |i| i + 1);
+    header[start..at].to_string()
+}
+
+/// The last identifier of `head`, where there is one.
+fn last_identifier(head: &str) -> Option<String> {
+    head.rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+/// The functions a header defines at file scope (`static inline T name(`), and
+/// the types it names (`} name;`, `typedef T name;`), each as often as the
+/// header declares it.
+fn declared_names(header: &str) -> (Vec<String>, Vec<String>) {
+    let mut functions = Vec::new();
+    let mut types = Vec::new();
+    for line in header.lines() {
+        if let Some(rest) = line.strip_prefix("static inline ") {
+            functions.extend(rest.split('(').next().and_then(last_identifier));
+        } else if line.starts_with("} ")
+            || (line.starts_with("typedef ") && !line.contains('{') && !line.contains('('))
+        {
+            types.extend(line.strip_suffix(';').and_then(last_identifier));
+        }
+    }
+    (functions, types)
+}
+
+/// A field an author names after a function the codec declares of its own is
+/// read by a reader of its own, and the header declares no name twice.
+///
+/// The codec's own functions are read off a probe of one field, `x`: each name
+/// after the codec's prefix, and each tail of it after an `_`, is a name an
+/// author may give a second field (`value_source` gives `value_source` and
+/// `source`). Each such codec is generated, and its header must declare each
+/// function and type once, keep its table `{codec}_value_source`, and read the
+/// field by `{codec}_field_<name>`. A field named `source` once gave its reader
+/// the name of the table, and the header did not compile
+/// (`link_events_carried_data`).
+///
+/// Turns red where `c11_source::field_reader` names a reader under a half the
+/// codec's own functions begin with, as `{snake}_value_{member}` did.
+#[test]
+fn a_field_named_as_a_function_of_the_codec_is_read_apart_from_it() {
+    let dir = tempdir().expect("tempdir");
+    let probe = probe_header(dir.path(), "codec_name_probe", None)
+        .unwrap_or_else(|e| panic!("the probe generates on C11: {e}"));
+    let prefix = format!("{}_", symbol_prefix(&probe));
+    let (functions, _) = declared_names(&probe);
+    let mut names: Vec<String> = Vec::new();
+    for function in &functions {
+        let Some(mut tail) = function.strip_prefix(&prefix) else {
+            continue;
+        };
+        loop {
+            if tail != "x" && tail.starts_with(|c: char| c.is_ascii_lowercase()) {
+                names.push(tail.to_string());
+            }
+            match tail.split_once('_') {
+                Some((_, rest)) => tail = rest,
+                None => break,
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    assert!(
+        names.iter().any(|name| name == "source"),
+        "the probe's own functions give the name `source` ({names:?}):\n{probe}"
+    );
+    let mut generated = 0;
+    let mut refused = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let stem = format!("codec_name_probe_{i}");
+        let header = match probe_header(dir.path(), &stem, Some(name)) {
+            Ok(header) => header,
+            Err(why) => {
+                assert_ne!(
+                    name.as_str(),
+                    "source",
+                    "a field named `source` generates: {why}"
+                );
+                refused.push(format!("{name}: {why}"));
+                continue;
+            }
+        };
+        generated += 1;
+        let codec = symbol_prefix(&header);
+        let (functions, types) = declared_names(&header);
+        let mut seen = std::collections::BTreeSet::new();
+        for declared in functions.iter().chain(types.iter()) {
+            assert!(
+                seen.insert(declared.as_str()),
+                "a field named `{name}`: the header declares `{declared}` twice:\n{header}"
+            );
+        }
+        for kept in [
+            format!("{codec}_value_source"),
+            format!("{codec}_field_x"),
+            format!("{codec}_field_{name}"),
+        ] {
+            assert!(
+                functions.contains(&kept),
+                "a field named `{name}`: the header defines `{kept}`:\n{header}"
+            );
+        }
+    }
+    assert!(
+        generated > refused.len(),
+        "most names generate; refused: {refused:?}"
     );
 }

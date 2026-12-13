@@ -157,12 +157,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_wireexpr_source_ref_optional, codec_zenoh_wireexpr_source_ref_t)
 
 /* The `id` of the codec_zenoh_wireexpr_t at `ctx`. */
-static inline uint64_t codec_zenoh_wireexpr_value_id(const void *ctx) {
+static inline uint64_t codec_zenoh_wireexpr_field_id(const void *ctx) {
     return ((const codec_zenoh_wireexpr_t *)ctx)->id;
 }
 
 /* The `suffix` of the codec_zenoh_wireexpr_t at `ctx`. */
-static inline codec_zenoh_wireexpr_suffix_text_optional_t codec_zenoh_wireexpr_value_suffix(const void *ctx) {
+static inline codec_zenoh_wireexpr_suffix_text_optional_t codec_zenoh_wireexpr_field_suffix(const void *ctx) {
     const codec_zenoh_wireexpr_t *self = (const codec_zenoh_wireexpr_t *)ctx;
     if (!self->suffix.present) {
         return codec_zenoh_wireexpr_suffix_text_optional_none();
@@ -178,8 +178,8 @@ static inline codec_zenoh_wireexpr_suffix_text_optional_t codec_zenoh_wireexpr_v
  * memory. */
 static inline const codec_zenoh_wireexpr_source_t *codec_zenoh_wireexpr_value_source(void) {
     static const codec_zenoh_wireexpr_source_t table = {
-        codec_zenoh_wireexpr_value_id,
-        codec_zenoh_wireexpr_value_suffix,
+        codec_zenoh_wireexpr_field_id,
+        codec_zenoh_wireexpr_field_suffix,
     };
     return &table;
 }

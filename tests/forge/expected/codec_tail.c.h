@@ -145,17 +145,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_tail_source_ref_optional, codec_tail_source_ref_t)
 
 /* The `msg_id` of the codec_tail_t at `ctx`. */
-static inline uint8_t codec_tail_value_msg_id(const void *ctx) {
+static inline uint8_t codec_tail_field_msg_id(const void *ctx) {
     return ((const codec_tail_t *)ctx)->msg_id;
 }
 
 /* The `status` of the codec_tail_t at `ctx`. */
-static inline uint8_t codec_tail_value_status(const void *ctx) {
+static inline uint8_t codec_tail_field_status(const void *ctx) {
     return ((const codec_tail_t *)ctx)->status;
 }
 
 /* The `payload` of the codec_tail_t at `ctx`. */
-static inline codec_tail_payload_bytes_t codec_tail_value_payload(const void *ctx) {
+static inline codec_tail_payload_bytes_t codec_tail_field_payload(const void *ctx) {
     const codec_tail_t *self = (const codec_tail_t *)ctx;
     codec_tail_payload_bytes_t view;
     view.data = self->payload;
@@ -168,9 +168,9 @@ static inline codec_tail_payload_bytes_t codec_tail_value_payload(const void *ct
  * memory. */
 static inline const codec_tail_source_t *codec_tail_value_source(void) {
     static const codec_tail_source_t table = {
-        codec_tail_value_msg_id,
-        codec_tail_value_status,
-        codec_tail_value_payload,
+        codec_tail_field_msg_id,
+        codec_tail_field_status,
+        codec_tail_field_payload,
     };
     return &table;
 }

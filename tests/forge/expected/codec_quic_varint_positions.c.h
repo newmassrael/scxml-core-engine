@@ -254,12 +254,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_quic_varint_positions_source_ref_optional, codec_quic_varint_positions_source_ref_t)
 
 /* The `offset` of the codec_quic_varint_positions_t at `ctx`. */
-static inline uint64_t codec_quic_varint_positions_value_offset(const void *ctx) {
+static inline uint64_t codec_quic_varint_positions_field_offset(const void *ctx) {
     return ((const codec_quic_varint_positions_t *)ctx)->offset;
 }
 
 /* The `payload` of the codec_quic_varint_positions_t at `ctx`. */
-static inline codec_quic_varint_positions_payload_bytes_t codec_quic_varint_positions_value_payload(const void *ctx) {
+static inline codec_quic_varint_positions_payload_bytes_t codec_quic_varint_positions_field_payload(const void *ctx) {
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     codec_quic_varint_positions_payload_bytes_t view;
     view.data = self->payload;
@@ -269,24 +269,24 @@ static inline codec_quic_varint_positions_payload_bytes_t codec_quic_varint_posi
 
 /* The first entry of the `items` of the codec_quic_varint_positions_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_quic_varint_positions_value_items_begin(const void *ctx) {
+static inline const void *codec_quic_varint_positions_walk_items_begin(const void *ctx) {
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     return self->items_len > 0u ? (const void *)&self->items[0] : NULL;
 }
 
 /* The entry after `entry` of the `items` of the codec_quic_varint_positions_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_quic_varint_positions_value_items_next(const void *ctx, const void *entry) {
+static inline const void *codec_quic_varint_positions_walk_items_next(const void *ctx, const void *entry) {
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     const codec_repeat_elem_t *at = (const codec_repeat_elem_t *)entry + 1;
     return at < self->items + self->items_len ? (const void *)at : NULL;
 }
 
 /* The `items` of the codec_quic_varint_positions_t at `ctx`. */
-static inline codec_quic_varint_positions_items_list_t codec_quic_varint_positions_value_items(const void *ctx) {
+static inline codec_quic_varint_positions_items_list_t codec_quic_varint_positions_field_items(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_quic_varint_positions_value_items_begin,
-        codec_quic_varint_positions_value_items_next,
+        codec_quic_varint_positions_walk_items_begin,
+        codec_quic_varint_positions_walk_items_next,
     };
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     codec_quic_varint_positions_items_list_t list;
@@ -298,7 +298,7 @@ static inline codec_quic_varint_positions_items_list_t codec_quic_varint_positio
 }
 
 /* The `inner` of the codec_quic_varint_positions_t at `ctx`. */
-static inline codec_repeat_elem_source_ref_t codec_quic_varint_positions_value_inner(const void *ctx) {
+static inline codec_repeat_elem_source_ref_t codec_quic_varint_positions_field_inner(const void *ctx) {
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     codec_repeat_elem_source_ref_t body;
     body.table = codec_repeat_elem_value_source();
@@ -308,7 +308,7 @@ static inline codec_repeat_elem_source_ref_t codec_quic_varint_positions_value_i
 
 /* The arm of the variant of the codec_quic_varint_positions_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_quic_varint_positions_body_ref_t codec_quic_varint_positions_value_body(const void *ctx) {
+static inline codec_quic_varint_positions_body_ref_t codec_quic_varint_positions_field_body(const void *ctx) {
     const codec_quic_varint_positions_t *self = (const codec_quic_varint_positions_t *)ctx;
     codec_quic_varint_positions_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -338,11 +338,11 @@ static inline codec_quic_varint_positions_body_ref_t codec_quic_varint_positions
  * memory. */
 static inline const codec_quic_varint_positions_source_t *codec_quic_varint_positions_value_source(void) {
     static const codec_quic_varint_positions_source_t table = {
-        codec_quic_varint_positions_value_offset,
-        codec_quic_varint_positions_value_payload,
-        codec_quic_varint_positions_value_items,
-        codec_quic_varint_positions_value_inner,
-        codec_quic_varint_positions_value_body,
+        codec_quic_varint_positions_field_offset,
+        codec_quic_varint_positions_field_payload,
+        codec_quic_varint_positions_field_items,
+        codec_quic_varint_positions_field_inner,
+        codec_quic_varint_positions_field_body,
     };
     return &table;
 }

@@ -184,13 +184,13 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_transport_envelope_source_ref_optional, codec_transport_envelope_source_ref_t)
 
 /* The `header` of the codec_transport_envelope_t at `ctx`. */
-static inline uint8_t codec_transport_envelope_value_header(const void *ctx) {
+static inline uint8_t codec_transport_envelope_field_header(const void *ctx) {
     return ((const codec_transport_envelope_t *)ctx)->header;
 }
 
 /* The arm of the variant of the codec_transport_envelope_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_transport_envelope_body_ref_t codec_transport_envelope_value_body(const void *ctx) {
+static inline codec_transport_envelope_body_ref_t codec_transport_envelope_field_body(const void *ctx) {
     const codec_transport_envelope_t *self = (const codec_transport_envelope_t *)ctx;
     codec_transport_envelope_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -240,8 +240,8 @@ static inline codec_transport_envelope_body_ref_t codec_transport_envelope_value
  * memory. */
 static inline const codec_transport_envelope_source_t *codec_transport_envelope_value_source(void) {
     static const codec_transport_envelope_source_t table = {
-        codec_transport_envelope_value_header,
-        codec_transport_envelope_value_body,
+        codec_transport_envelope_field_header,
+        codec_transport_envelope_field_body,
     };
     return &table;
 }

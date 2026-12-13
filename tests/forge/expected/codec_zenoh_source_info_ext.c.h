@@ -79,7 +79,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_source_info_ext_source_ref_optional, codec_zenoh_source_info_ext_source_ref_t)
 
 /* The `info` of the codec_zenoh_source_info_ext_t at `ctx`. */
-static inline codec_zenoh_source_info_source_ref_t codec_zenoh_source_info_ext_value_info(const void *ctx) {
+static inline codec_zenoh_source_info_source_ref_t codec_zenoh_source_info_ext_field_info(const void *ctx) {
     const codec_zenoh_source_info_ext_t *self = (const codec_zenoh_source_info_ext_t *)ctx;
     codec_zenoh_source_info_source_ref_t body;
     body.table = codec_zenoh_source_info_value_source();
@@ -92,7 +92,7 @@ static inline codec_zenoh_source_info_source_ref_t codec_zenoh_source_info_ext_v
  * memory. */
 static inline const codec_zenoh_source_info_ext_source_t *codec_zenoh_source_info_ext_value_source(void) {
     static const codec_zenoh_source_info_ext_source_t table = {
-        codec_zenoh_source_info_ext_value_info,
+        codec_zenoh_source_info_ext_field_info,
     };
     return &table;
 }

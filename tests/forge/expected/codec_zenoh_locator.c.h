@@ -110,7 +110,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_locator_source_ref_optional, codec_zenoh_locator_source_ref_t)
 
 /* The `locator` of the codec_zenoh_locator_t at `ctx`. */
-static inline codec_zenoh_locator_locator_text_t codec_zenoh_locator_value_locator(const void *ctx) {
+static inline codec_zenoh_locator_locator_text_t codec_zenoh_locator_field_locator(const void *ctx) {
     const codec_zenoh_locator_t *self = (const codec_zenoh_locator_t *)ctx;
     codec_zenoh_locator_locator_text_t view;
     view.data = self->locator;
@@ -123,7 +123,7 @@ static inline codec_zenoh_locator_locator_text_t codec_zenoh_locator_value_locat
  * memory. */
 static inline const codec_zenoh_locator_source_t *codec_zenoh_locator_value_source(void) {
     static const codec_zenoh_locator_source_t table = {
-        codec_zenoh_locator_value_locator,
+        codec_zenoh_locator_field_locator,
     };
     return &table;
 }

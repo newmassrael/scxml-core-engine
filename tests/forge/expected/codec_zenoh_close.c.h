@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_close_source_ref_optional, codec_zenoh_close_source_ref_t)
 
 /* The `reason` of the codec_zenoh_close_t at `ctx`. */
-static inline uint8_t codec_zenoh_close_value_reason(const void *ctx) {
+static inline uint8_t codec_zenoh_close_field_reason(const void *ctx) {
     return ((const codec_zenoh_close_t *)ctx)->reason;
 }
 
@@ -64,7 +64,7 @@ static inline uint8_t codec_zenoh_close_value_reason(const void *ctx) {
  * memory. */
 static inline const codec_zenoh_close_source_t *codec_zenoh_close_value_source(void) {
     static const codec_zenoh_close_source_t table = {
-        codec_zenoh_close_value_reason,
+        codec_zenoh_close_field_reason,
     };
     return &table;
 }

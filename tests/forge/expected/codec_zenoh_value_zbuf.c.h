@@ -293,14 +293,14 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_value_zbuf_source_ref_optional, codec_zen
 
 /* The first entry of the `slices` of the `after_shm` group of the
  * codec_zenoh_value_zbuf_t at `ctx`, or NULL where it holds none. */
-static inline const void *codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_begin(const void *ctx) {
+static inline const void *codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_begin(const void *ctx) {
     const codec_zenoh_value_zbuf_t *self = (const codec_zenoh_value_zbuf_t *)ctx;
     return self->after_shm.arm.after_shm.slices.len > 0u ? (const void *)&self->after_shm.arm.after_shm.slices.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `slices` of the `after_shm` group of
  * the codec_zenoh_value_zbuf_t at `ctx`, or NULL where `entry` is its last. */
-static inline const void *codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_next(const void *ctx, const void *entry) {
+static inline const void *codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_next(const void *ctx, const void *entry) {
     const codec_zenoh_value_zbuf_t *self = (const codec_zenoh_value_zbuf_t *)ctx;
     const codec_zenoh_value_slice_t *at = (const codec_zenoh_value_slice_t *)entry + 1;
     return at < self->after_shm.arm.after_shm.slices.data + self->after_shm.arm.after_shm.slices.len ? (const void *)at : NULL;
@@ -308,10 +308,10 @@ static inline const void *codec_zenoh_value_zbuf_value_after_shm_after_shm_slice
 
 /* The `after_shm` group of the codec_zenoh_value_zbuf_t at `ctx`, each member presented
  * where the value holds it. */
-static inline codec_zenoh_value_zbuf_after_shm_ref_t codec_zenoh_value_zbuf_value_after_shm(const void *ctx) {
-    static const sce_forge_walk_t codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_walk = {
-        codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_begin,
-        codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_next,
+static inline codec_zenoh_value_zbuf_after_shm_ref_t codec_zenoh_value_zbuf_field_after_shm(const void *ctx) {
+    static const sce_forge_walk_t codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_walk = {
+        codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_begin,
+        codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_next,
     };
     const codec_zenoh_value_zbuf_t *self = (const codec_zenoh_value_zbuf_t *)ctx;
     codec_zenoh_value_zbuf_after_shm_ref_t ref;
@@ -319,7 +319,7 @@ static inline codec_zenoh_value_zbuf_after_shm_ref_t codec_zenoh_value_zbuf_valu
     ref.kind = self->after_shm.kind;
     if (self->after_shm.kind == CODEC_ZENOH_VALUE_ZBUF_AFTER_SHM_AFTER_SHM) {
         ref.arm.after_shm.encoding = self->after_shm.arm.after_shm.encoding;
-        ref.arm.after_shm.slices.walk = &codec_zenoh_value_zbuf_value_after_shm_after_shm_slices_walk;
+        ref.arm.after_shm.slices.walk = &codec_zenoh_value_zbuf_walk_after_shm_after_shm_slices_walk;
         ref.arm.after_shm.slices.ctx = ctx;
         ref.arm.after_shm.slices.entry = codec_zenoh_value_slice_value_source();
         ref.arm.after_shm.slices.count = self->after_shm.arm.after_shm.slices.len;
@@ -337,7 +337,7 @@ static inline codec_zenoh_value_zbuf_after_shm_ref_t codec_zenoh_value_zbuf_valu
  * memory. */
 static inline const codec_zenoh_value_zbuf_source_t *codec_zenoh_value_zbuf_value_source(void) {
     static const codec_zenoh_value_zbuf_source_t table = {
-        codec_zenoh_value_zbuf_value_after_shm,
+        codec_zenoh_value_zbuf_field_after_shm,
     };
     return &table;
 }

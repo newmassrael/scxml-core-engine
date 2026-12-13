@@ -135,12 +135,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_tail_source_ref_optional, codec_present_if_tail_source_ref_t)
 
 /* The `flags` of the codec_present_if_tail_t at `ctx`. */
-static inline uint8_t codec_present_if_tail_value_flags(const void *ctx) {
+static inline uint8_t codec_present_if_tail_field_flags(const void *ctx) {
     return ((const codec_present_if_tail_t *)ctx)->flags;
 }
 
 /* The `payload` of the codec_present_if_tail_t at `ctx`. */
-static inline codec_present_if_tail_payload_bytes_optional_t codec_present_if_tail_value_payload(const void *ctx) {
+static inline codec_present_if_tail_payload_bytes_optional_t codec_present_if_tail_field_payload(const void *ctx) {
     const codec_present_if_tail_t *self = (const codec_present_if_tail_t *)ctx;
     if (!self->payload.present) {
         return codec_present_if_tail_payload_bytes_optional_none();
@@ -156,8 +156,8 @@ static inline codec_present_if_tail_payload_bytes_optional_t codec_present_if_ta
  * memory. */
 static inline const codec_present_if_tail_source_t *codec_present_if_tail_value_source(void) {
     static const codec_present_if_tail_source_t table = {
-        codec_present_if_tail_value_flags,
-        codec_present_if_tail_value_payload,
+        codec_present_if_tail_field_flags,
+        codec_present_if_tail_field_payload,
     };
     return &table;
 }

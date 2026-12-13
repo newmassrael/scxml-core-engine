@@ -134,12 +134,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_length_ref_dotted_basic_source_ref_optional, codec_length_ref_dotted_basic_source_ref_t)
 
 /* The `carrier` of the codec_length_ref_dotted_basic_t at `ctx`. */
-static inline uint8_t codec_length_ref_dotted_basic_value_carrier(const void *ctx) {
+static inline uint8_t codec_length_ref_dotted_basic_field_carrier(const void *ctx) {
     return ((const codec_length_ref_dotted_basic_t *)ctx)->carrier;
 }
 
 /* The `payload` of the codec_length_ref_dotted_basic_t at `ctx`. */
-static inline codec_length_ref_dotted_basic_payload_bytes_t codec_length_ref_dotted_basic_value_payload(const void *ctx) {
+static inline codec_length_ref_dotted_basic_payload_bytes_t codec_length_ref_dotted_basic_field_payload(const void *ctx) {
     const codec_length_ref_dotted_basic_t *self = (const codec_length_ref_dotted_basic_t *)ctx;
     codec_length_ref_dotted_basic_payload_bytes_t view;
     view.data = self->payload;
@@ -152,8 +152,8 @@ static inline codec_length_ref_dotted_basic_payload_bytes_t codec_length_ref_dot
  * memory. */
 static inline const codec_length_ref_dotted_basic_source_t *codec_length_ref_dotted_basic_value_source(void) {
     static const codec_length_ref_dotted_basic_source_t table = {
-        codec_length_ref_dotted_basic_value_carrier,
-        codec_length_ref_dotted_basic_value_payload,
+        codec_length_ref_dotted_basic_field_carrier,
+        codec_length_ref_dotted_basic_field_payload,
     };
     return &table;
 }

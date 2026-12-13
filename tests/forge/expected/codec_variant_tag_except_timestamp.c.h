@@ -102,7 +102,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_variant_tag_except_timestamp_source_ref_optional, codec_variant_tag_except_timestamp_source_ref_t)
 
 /* The `value` of the codec_variant_tag_except_timestamp_t at `ctx`. */
-static inline codec_variant_tag_except_timestamp_value_bytes_t codec_variant_tag_except_timestamp_value_value(const void *ctx) {
+static inline codec_variant_tag_except_timestamp_value_bytes_t codec_variant_tag_except_timestamp_field_value(const void *ctx) {
     const codec_variant_tag_except_timestamp_t *self = (const codec_variant_tag_except_timestamp_t *)ctx;
     codec_variant_tag_except_timestamp_value_bytes_t view;
     view.data = self->value;
@@ -115,7 +115,7 @@ static inline codec_variant_tag_except_timestamp_value_bytes_t codec_variant_tag
  * memory. */
 static inline const codec_variant_tag_except_timestamp_source_t *codec_variant_tag_except_timestamp_value_source(void) {
     static const codec_variant_tag_except_timestamp_source_t table = {
-        codec_variant_tag_except_timestamp_value_value,
+        codec_variant_tag_except_timestamp_field_value,
     };
     return &table;
 }

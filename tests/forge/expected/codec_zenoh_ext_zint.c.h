@@ -69,7 +69,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_ext_zint_source_ref_optional, codec_zenoh_ext_zint_source_ref_t)
 
 /* The `value` of the codec_zenoh_ext_zint_t at `ctx`. */
-static inline uint64_t codec_zenoh_ext_zint_value_value(const void *ctx) {
+static inline uint64_t codec_zenoh_ext_zint_field_value(const void *ctx) {
     return ((const codec_zenoh_ext_zint_t *)ctx)->value;
 }
 
@@ -78,7 +78,7 @@ static inline uint64_t codec_zenoh_ext_zint_value_value(const void *ctx) {
  * memory. */
 static inline const codec_zenoh_ext_zint_source_t *codec_zenoh_ext_zint_value_source(void) {
     static const codec_zenoh_ext_zint_source_t table = {
-        codec_zenoh_ext_zint_value_value,
+        codec_zenoh_ext_zint_field_value,
     };
     return &table;
 }

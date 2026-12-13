@@ -179,17 +179,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_hello_source_ref_optional, codec_zenoh_hello_source_ref_t)
 
 /* The `version` of the codec_zenoh_hello_t at `ctx`. */
-static inline uint8_t codec_zenoh_hello_value_version(const void *ctx) {
+static inline uint8_t codec_zenoh_hello_field_version(const void *ctx) {
     return ((const codec_zenoh_hello_t *)ctx)->version;
 }
 
 /* The `cbyte` of the codec_zenoh_hello_t at `ctx`. */
-static inline uint8_t codec_zenoh_hello_value_cbyte(const void *ctx) {
+static inline uint8_t codec_zenoh_hello_field_cbyte(const void *ctx) {
     return ((const codec_zenoh_hello_t *)ctx)->cbyte;
 }
 
 /* The `zid` of the codec_zenoh_hello_t at `ctx`. */
-static inline codec_zenoh_hello_zid_bytes_t codec_zenoh_hello_value_zid(const void *ctx) {
+static inline codec_zenoh_hello_zid_bytes_t codec_zenoh_hello_field_zid(const void *ctx) {
     const codec_zenoh_hello_t *self = (const codec_zenoh_hello_t *)ctx;
     codec_zenoh_hello_zid_bytes_t view;
     view.data = self->zid;
@@ -199,24 +199,24 @@ static inline codec_zenoh_hello_zid_bytes_t codec_zenoh_hello_value_zid(const vo
 
 /* The first entry of the `locators` of the codec_zenoh_hello_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_zenoh_hello_value_locators_begin(const void *ctx) {
+static inline const void *codec_zenoh_hello_walk_locators_begin(const void *ctx) {
     const codec_zenoh_hello_t *self = (const codec_zenoh_hello_t *)ctx;
     return self->locators.value.len > 0u ? (const void *)&self->locators.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `locators` of the codec_zenoh_hello_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_zenoh_hello_value_locators_next(const void *ctx, const void *entry) {
+static inline const void *codec_zenoh_hello_walk_locators_next(const void *ctx, const void *entry) {
     const codec_zenoh_hello_t *self = (const codec_zenoh_hello_t *)ctx;
     const codec_zenoh_locator_t *at = (const codec_zenoh_locator_t *)entry + 1;
     return at < self->locators.value.data + self->locators.value.len ? (const void *)at : NULL;
 }
 
 /* The `locators` of the codec_zenoh_hello_t at `ctx`. */
-static inline codec_zenoh_hello_locators_list_optional_t codec_zenoh_hello_value_locators(const void *ctx) {
+static inline codec_zenoh_hello_locators_list_optional_t codec_zenoh_hello_field_locators(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_zenoh_hello_value_locators_begin,
-        codec_zenoh_hello_value_locators_next,
+        codec_zenoh_hello_walk_locators_begin,
+        codec_zenoh_hello_walk_locators_next,
     };
     const codec_zenoh_hello_t *self = (const codec_zenoh_hello_t *)ctx;
     if (!self->locators.present) {
@@ -235,10 +235,10 @@ static inline codec_zenoh_hello_locators_list_optional_t codec_zenoh_hello_value
  * memory. */
 static inline const codec_zenoh_hello_source_t *codec_zenoh_hello_value_source(void) {
     static const codec_zenoh_hello_source_t table = {
-        codec_zenoh_hello_value_version,
-        codec_zenoh_hello_value_cbyte,
-        codec_zenoh_hello_value_zid,
-        codec_zenoh_hello_value_locators,
+        codec_zenoh_hello_field_version,
+        codec_zenoh_hello_field_cbyte,
+        codec_zenoh_hello_field_zid,
+        codec_zenoh_hello_field_locators,
     };
     return &table;
 }

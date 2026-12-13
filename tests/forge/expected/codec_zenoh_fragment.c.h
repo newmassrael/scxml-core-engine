@@ -105,12 +105,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_fragment_source_ref_optional, codec_zenoh_fragment_source_ref_t)
 
 /* The `sn` of the codec_zenoh_fragment_t at `ctx`. */
-static inline uint64_t codec_zenoh_fragment_value_sn(const void *ctx) {
+static inline uint64_t codec_zenoh_fragment_field_sn(const void *ctx) {
     return ((const codec_zenoh_fragment_t *)ctx)->sn;
 }
 
 /* The `payload` of the codec_zenoh_fragment_t at `ctx`. */
-static inline codec_zenoh_fragment_payload_bytes_t codec_zenoh_fragment_value_payload(const void *ctx) {
+static inline codec_zenoh_fragment_payload_bytes_t codec_zenoh_fragment_field_payload(const void *ctx) {
     const codec_zenoh_fragment_t *self = (const codec_zenoh_fragment_t *)ctx;
     codec_zenoh_fragment_payload_bytes_t view;
     view.data = self->payload;
@@ -123,8 +123,8 @@ static inline codec_zenoh_fragment_payload_bytes_t codec_zenoh_fragment_value_pa
  * memory. */
 static inline const codec_zenoh_fragment_source_t *codec_zenoh_fragment_value_source(void) {
     static const codec_zenoh_fragment_source_t table = {
-        codec_zenoh_fragment_value_sn,
-        codec_zenoh_fragment_value_payload,
+        codec_zenoh_fragment_field_sn,
+        codec_zenoh_fragment_field_payload,
     };
     return &table;
 }

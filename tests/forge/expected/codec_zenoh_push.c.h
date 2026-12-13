@@ -125,13 +125,13 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_push_source_ref_optional, codec_zenoh_push_source_ref_t)
 
 /* The `header` of the codec_zenoh_push_t at `ctx`. */
-static inline uint8_t codec_zenoh_push_value_header(const void *ctx) {
+static inline uint8_t codec_zenoh_push_field_header(const void *ctx) {
     return ((const codec_zenoh_push_t *)ctx)->header;
 }
 
 /* The arm of the variant of the codec_zenoh_push_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_zenoh_push_body_ref_t codec_zenoh_push_value_body(const void *ctx) {
+static inline codec_zenoh_push_body_ref_t codec_zenoh_push_field_body(const void *ctx) {
     const codec_zenoh_push_t *self = (const codec_zenoh_push_t *)ctx;
     codec_zenoh_push_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -157,8 +157,8 @@ static inline codec_zenoh_push_body_ref_t codec_zenoh_push_value_body(const void
  * memory. */
 static inline const codec_zenoh_push_source_t *codec_zenoh_push_value_source(void) {
     static const codec_zenoh_push_source_t table = {
-        codec_zenoh_push_value_header,
-        codec_zenoh_push_value_body,
+        codec_zenoh_push_field_header,
+        codec_zenoh_push_field_body,
     };
     return &table;
 }

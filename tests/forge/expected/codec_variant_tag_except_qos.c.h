@@ -69,7 +69,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_variant_tag_except_qos_source_ref_optional, codec_variant_tag_except_qos_source_ref_t)
 
 /* The `value` of the codec_variant_tag_except_qos_t at `ctx`. */
-static inline uint64_t codec_variant_tag_except_qos_value_value(const void *ctx) {
+static inline uint64_t codec_variant_tag_except_qos_field_value(const void *ctx) {
     return ((const codec_variant_tag_except_qos_t *)ctx)->value;
 }
 
@@ -78,7 +78,7 @@ static inline uint64_t codec_variant_tag_except_qos_value_value(const void *ctx)
  * memory. */
 static inline const codec_variant_tag_except_qos_source_t *codec_variant_tag_except_qos_value_source(void) {
     static const codec_variant_tag_except_qos_source_t table = {
-        codec_variant_tag_except_qos_value_value,
+        codec_variant_tag_except_qos_field_value,
     };
     return &table;
 }

@@ -118,12 +118,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_source_info_source_ref_optional, codec_zenoh_source_info_source_ref_t)
 
 /* The `header` of the codec_zenoh_source_info_t at `ctx`. */
-static inline uint8_t codec_zenoh_source_info_value_header(const void *ctx) {
+static inline uint8_t codec_zenoh_source_info_field_header(const void *ctx) {
     return ((const codec_zenoh_source_info_t *)ctx)->header;
 }
 
 /* The `zid` of the codec_zenoh_source_info_t at `ctx`. */
-static inline codec_zenoh_source_info_zid_bytes_t codec_zenoh_source_info_value_zid(const void *ctx) {
+static inline codec_zenoh_source_info_zid_bytes_t codec_zenoh_source_info_field_zid(const void *ctx) {
     const codec_zenoh_source_info_t *self = (const codec_zenoh_source_info_t *)ctx;
     codec_zenoh_source_info_zid_bytes_t view;
     view.data = self->zid;
@@ -132,12 +132,12 @@ static inline codec_zenoh_source_info_zid_bytes_t codec_zenoh_source_info_value_
 }
 
 /* The `eid` of the codec_zenoh_source_info_t at `ctx`. */
-static inline uint32_t codec_zenoh_source_info_value_eid(const void *ctx) {
+static inline uint32_t codec_zenoh_source_info_field_eid(const void *ctx) {
     return ((const codec_zenoh_source_info_t *)ctx)->eid;
 }
 
 /* The `sn` of the codec_zenoh_source_info_t at `ctx`. */
-static inline uint32_t codec_zenoh_source_info_value_sn(const void *ctx) {
+static inline uint32_t codec_zenoh_source_info_field_sn(const void *ctx) {
     return ((const codec_zenoh_source_info_t *)ctx)->sn;
 }
 
@@ -146,10 +146,10 @@ static inline uint32_t codec_zenoh_source_info_value_sn(const void *ctx) {
  * memory. */
 static inline const codec_zenoh_source_info_source_t *codec_zenoh_source_info_value_source(void) {
     static const codec_zenoh_source_info_source_t table = {
-        codec_zenoh_source_info_value_header,
-        codec_zenoh_source_info_value_zid,
-        codec_zenoh_source_info_value_eid,
-        codec_zenoh_source_info_value_sn,
+        codec_zenoh_source_info_field_header,
+        codec_zenoh_source_info_field_zid,
+        codec_zenoh_source_info_field_eid,
+        codec_zenoh_source_info_field_sn,
     };
     return &table;
 }

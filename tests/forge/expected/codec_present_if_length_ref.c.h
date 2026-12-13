@@ -205,13 +205,13 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_length_ref_source_ref_optional, codec_present_if_length_ref_source_ref_t)
 
 /* The `flags` of the codec_present_if_length_ref_t at `ctx`. */
-static inline uint8_t codec_present_if_length_ref_value_flags(const void *ctx) {
+static inline uint8_t codec_present_if_length_ref_field_flags(const void *ctx) {
     return ((const codec_present_if_length_ref_t *)ctx)->flags;
 }
 
 /* The `flags_has_payload` group of the codec_present_if_length_ref_t at `ctx`, each member presented
  * where the value holds it. */
-static inline codec_present_if_length_ref_flags_has_payload_ref_t codec_present_if_length_ref_value_flags_has_payload(const void *ctx) {
+static inline codec_present_if_length_ref_flags_has_payload_ref_t codec_present_if_length_ref_field_flags_has_payload(const void *ctx) {
     const codec_present_if_length_ref_t *self = (const codec_present_if_length_ref_t *)ctx;
     codec_present_if_length_ref_flags_has_payload_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -231,8 +231,8 @@ static inline codec_present_if_length_ref_flags_has_payload_ref_t codec_present_
  * memory. */
 static inline const codec_present_if_length_ref_source_t *codec_present_if_length_ref_value_source(void) {
     static const codec_present_if_length_ref_source_t table = {
-        codec_present_if_length_ref_value_flags,
-        codec_present_if_length_ref_value_flags_has_payload,
+        codec_present_if_length_ref_field_flags,
+        codec_present_if_length_ref_field_flags_has_payload,
     };
     return &table;
 }

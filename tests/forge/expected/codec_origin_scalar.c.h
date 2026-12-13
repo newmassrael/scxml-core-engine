@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_origin_scalar_source_ref_optional, codec_origin_scalar_source_ref_t)
 
 /* The `value` of the codec_origin_scalar_t at `ctx`. */
-static inline uint8_t codec_origin_scalar_value_value(const void *ctx) {
+static inline uint8_t codec_origin_scalar_field_value(const void *ctx) {
     return ((const codec_origin_scalar_t *)ctx)->value;
 }
 
@@ -64,7 +64,7 @@ static inline uint8_t codec_origin_scalar_value_value(const void *ctx) {
  * memory. */
 static inline const codec_origin_scalar_source_t *codec_origin_scalar_value_source(void) {
     static const codec_origin_scalar_source_t table = {
-        codec_origin_scalar_value_value,
+        codec_origin_scalar_field_value,
     };
     return &table;
 }

@@ -110,12 +110,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_timestamp_source_ref_optional, codec_zenoh_timestamp_source_ref_t)
 
 /* The `time` of the codec_zenoh_timestamp_t at `ctx`. */
-static inline uint64_t codec_zenoh_timestamp_value_time(const void *ctx) {
+static inline uint64_t codec_zenoh_timestamp_field_time(const void *ctx) {
     return ((const codec_zenoh_timestamp_t *)ctx)->time;
 }
 
 /* The `zid` of the codec_zenoh_timestamp_t at `ctx`. */
-static inline codec_zenoh_timestamp_zid_bytes_t codec_zenoh_timestamp_value_zid(const void *ctx) {
+static inline codec_zenoh_timestamp_zid_bytes_t codec_zenoh_timestamp_field_zid(const void *ctx) {
     const codec_zenoh_timestamp_t *self = (const codec_zenoh_timestamp_t *)ctx;
     codec_zenoh_timestamp_zid_bytes_t view;
     view.data = self->zid;
@@ -128,8 +128,8 @@ static inline codec_zenoh_timestamp_zid_bytes_t codec_zenoh_timestamp_value_zid(
  * memory. */
 static inline const codec_zenoh_timestamp_source_t *codec_zenoh_timestamp_value_source(void) {
     static const codec_zenoh_timestamp_source_t table = {
-        codec_zenoh_timestamp_value_time,
-        codec_zenoh_timestamp_value_zid,
+        codec_zenoh_timestamp_field_time,
+        codec_zenoh_timestamp_field_zid,
     };
     return &table;
 }

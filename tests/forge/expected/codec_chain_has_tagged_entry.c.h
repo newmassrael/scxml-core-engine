@@ -61,17 +61,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_chain_has_tagged_entry_source_ref_optional, codec_chain_has_tagged_entry_source_ref_t)
 
 /* The `entry_type` of the codec_chain_has_tagged_entry_t at `ctx`. */
-static inline uint8_t codec_chain_has_tagged_entry_value_entry_type(const void *ctx) {
+static inline uint8_t codec_chain_has_tagged_entry_field_entry_type(const void *ctx) {
     return ((const codec_chain_has_tagged_entry_t *)ctx)->entry_type;
 }
 
 /* The `ctl` of the codec_chain_has_tagged_entry_t at `ctx`. */
-static inline uint8_t codec_chain_has_tagged_entry_value_ctl(const void *ctx) {
+static inline uint8_t codec_chain_has_tagged_entry_field_ctl(const void *ctx) {
     return ((const codec_chain_has_tagged_entry_t *)ctx)->ctl;
 }
 
 /* The `body` of the codec_chain_has_tagged_entry_t at `ctx`. */
-static inline uint8_t codec_chain_has_tagged_entry_value_body(const void *ctx) {
+static inline uint8_t codec_chain_has_tagged_entry_field_body(const void *ctx) {
     return ((const codec_chain_has_tagged_entry_t *)ctx)->body;
 }
 
@@ -80,9 +80,9 @@ static inline uint8_t codec_chain_has_tagged_entry_value_body(const void *ctx) {
  * memory. */
 static inline const codec_chain_has_tagged_entry_source_t *codec_chain_has_tagged_entry_value_source(void) {
     static const codec_chain_has_tagged_entry_source_t table = {
-        codec_chain_has_tagged_entry_value_entry_type,
-        codec_chain_has_tagged_entry_value_ctl,
-        codec_chain_has_tagged_entry_value_body,
+        codec_chain_has_tagged_entry_field_entry_type,
+        codec_chain_has_tagged_entry_field_ctl,
+        codec_chain_has_tagged_entry_field_body,
     };
     return &table;
 }

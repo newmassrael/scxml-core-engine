@@ -117,24 +117,24 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_repeat_basic_source_ref_optional, codec_repeat_
 
 /* The first entry of the `frags` of the codec_repeat_basic_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_repeat_basic_value_frags_begin(const void *ctx) {
+static inline const void *codec_repeat_basic_walk_frags_begin(const void *ctx) {
     const codec_repeat_basic_t *self = (const codec_repeat_basic_t *)ctx;
     return self->frags_len > 0u ? (const void *)&self->frags[0] : NULL;
 }
 
 /* The entry after `entry` of the `frags` of the codec_repeat_basic_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_repeat_basic_value_frags_next(const void *ctx, const void *entry) {
+static inline const void *codec_repeat_basic_walk_frags_next(const void *ctx, const void *entry) {
     const codec_repeat_basic_t *self = (const codec_repeat_basic_t *)ctx;
     const codec_repeat_elem_t *at = (const codec_repeat_elem_t *)entry + 1;
     return at < self->frags + self->frags_len ? (const void *)at : NULL;
 }
 
 /* The `frags` of the codec_repeat_basic_t at `ctx`. */
-static inline codec_repeat_basic_frags_list_t codec_repeat_basic_value_frags(const void *ctx) {
+static inline codec_repeat_basic_frags_list_t codec_repeat_basic_field_frags(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_repeat_basic_value_frags_begin,
-        codec_repeat_basic_value_frags_next,
+        codec_repeat_basic_walk_frags_begin,
+        codec_repeat_basic_walk_frags_next,
     };
     const codec_repeat_basic_t *self = (const codec_repeat_basic_t *)ctx;
     codec_repeat_basic_frags_list_t list;
@@ -150,7 +150,7 @@ static inline codec_repeat_basic_frags_list_t codec_repeat_basic_value_frags(con
  * memory. */
 static inline const codec_repeat_basic_source_t *codec_repeat_basic_value_source(void) {
     static const codec_repeat_basic_source_t table = {
-        codec_repeat_basic_value_frags,
+        codec_repeat_basic_field_frags,
     };
     return &table;
 }

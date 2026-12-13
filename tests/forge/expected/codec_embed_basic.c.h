@@ -77,12 +77,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_embed_basic_source_ref_optional, codec_embed_basic_source_ref_t)
 
 /* The `tag` of the codec_embed_basic_t at `ctx`. */
-static inline uint8_t codec_embed_basic_value_tag(const void *ctx) {
+static inline uint8_t codec_embed_basic_field_tag(const void *ctx) {
     return ((const codec_embed_basic_t *)ctx)->tag;
 }
 
 /* The `locator` of the codec_embed_basic_t at `ctx`. */
-static inline codec_zenoh_locator_source_ref_t codec_embed_basic_value_locator(const void *ctx) {
+static inline codec_zenoh_locator_source_ref_t codec_embed_basic_field_locator(const void *ctx) {
     const codec_embed_basic_t *self = (const codec_embed_basic_t *)ctx;
     codec_zenoh_locator_source_ref_t body;
     body.table = codec_zenoh_locator_value_source();
@@ -95,8 +95,8 @@ static inline codec_zenoh_locator_source_ref_t codec_embed_basic_value_locator(c
  * memory. */
 static inline const codec_embed_basic_source_t *codec_embed_basic_value_source(void) {
     static const codec_embed_basic_source_t table = {
-        codec_embed_basic_value_tag,
-        codec_embed_basic_value_locator,
+        codec_embed_basic_field_tag,
+        codec_embed_basic_field_locator,
     };
     return &table;
 }

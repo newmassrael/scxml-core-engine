@@ -153,17 +153,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_dma_aligned_basic_source_ref_optional, codec_dma_aligned_basic_source_ref_t)
 
 /* The `msg_id` of the codec_dma_aligned_basic_t at `ctx`. */
-static inline uint8_t codec_dma_aligned_basic_value_msg_id(const void *ctx) {
+static inline uint8_t codec_dma_aligned_basic_field_msg_id(const void *ctx) {
     return ((const codec_dma_aligned_basic_t *)ctx)->msg_id;
 }
 
 /* The `reserved` of the codec_dma_aligned_basic_t at `ctx`. */
-static inline uint8_t codec_dma_aligned_basic_value_reserved(const void *ctx) {
+static inline uint8_t codec_dma_aligned_basic_field_reserved(const void *ctx) {
     return ((const codec_dma_aligned_basic_t *)ctx)->reserved;
 }
 
 /* The `aligned_payload` of the codec_dma_aligned_basic_t at `ctx`. */
-static inline codec_dma_aligned_basic_aligned_payload_bytes_t codec_dma_aligned_basic_value_aligned_payload(const void *ctx) {
+static inline codec_dma_aligned_basic_aligned_payload_bytes_t codec_dma_aligned_basic_field_aligned_payload(const void *ctx) {
     const codec_dma_aligned_basic_t *self = (const codec_dma_aligned_basic_t *)ctx;
     codec_dma_aligned_basic_aligned_payload_bytes_t view;
     view.data = self->aligned_payload;
@@ -176,9 +176,9 @@ static inline codec_dma_aligned_basic_aligned_payload_bytes_t codec_dma_aligned_
  * memory. */
 static inline const codec_dma_aligned_basic_source_t *codec_dma_aligned_basic_value_source(void) {
     static const codec_dma_aligned_basic_source_t table = {
-        codec_dma_aligned_basic_value_msg_id,
-        codec_dma_aligned_basic_value_reserved,
-        codec_dma_aligned_basic_value_aligned_payload,
+        codec_dma_aligned_basic_field_msg_id,
+        codec_dma_aligned_basic_field_reserved,
+        codec_dma_aligned_basic_field_aligned_payload,
     };
     return &table;
 }

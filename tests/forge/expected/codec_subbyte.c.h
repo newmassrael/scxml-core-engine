@@ -61,17 +61,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_subbyte_source_ref_optional, codec_subbyte_source_ref_t)
 
 /* The `priority` of the codec_subbyte_t at `ctx`. */
-static inline uint8_t codec_subbyte_value_priority(const void *ctx) {
+static inline uint8_t codec_subbyte_field_priority(const void *ctx) {
     return ((const codec_subbyte_t *)ctx)->priority;
 }
 
 /* The `channel` of the codec_subbyte_t at `ctx`. */
-static inline uint8_t codec_subbyte_value_channel(const void *ctx) {
+static inline uint8_t codec_subbyte_field_channel(const void *ctx) {
     return ((const codec_subbyte_t *)ctx)->channel;
 }
 
 /* The `direction` of the codec_subbyte_t at `ctx`. */
-static inline uint8_t codec_subbyte_value_direction(const void *ctx) {
+static inline uint8_t codec_subbyte_field_direction(const void *ctx) {
     return ((const codec_subbyte_t *)ctx)->direction;
 }
 
@@ -80,9 +80,9 @@ static inline uint8_t codec_subbyte_value_direction(const void *ctx) {
  * memory. */
 static inline const codec_subbyte_source_t *codec_subbyte_value_source(void) {
     static const codec_subbyte_source_t table = {
-        codec_subbyte_value_priority,
-        codec_subbyte_value_channel,
-        codec_subbyte_value_direction,
+        codec_subbyte_field_priority,
+        codec_subbyte_field_channel,
+        codec_subbyte_field_direction,
     };
     return &table;
 }

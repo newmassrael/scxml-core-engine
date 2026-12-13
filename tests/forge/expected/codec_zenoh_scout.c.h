@@ -140,17 +140,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_scout_source_ref_optional, codec_zenoh_scout_source_ref_t)
 
 /* The `version` of the codec_zenoh_scout_t at `ctx`. */
-static inline uint8_t codec_zenoh_scout_value_version(const void *ctx) {
+static inline uint8_t codec_zenoh_scout_field_version(const void *ctx) {
     return ((const codec_zenoh_scout_t *)ctx)->version;
 }
 
 /* The `cbyte` of the codec_zenoh_scout_t at `ctx`. */
-static inline uint8_t codec_zenoh_scout_value_cbyte(const void *ctx) {
+static inline uint8_t codec_zenoh_scout_field_cbyte(const void *ctx) {
     return ((const codec_zenoh_scout_t *)ctx)->cbyte;
 }
 
 /* The `zid` of the codec_zenoh_scout_t at `ctx`. */
-static inline codec_zenoh_scout_zid_bytes_optional_t codec_zenoh_scout_value_zid(const void *ctx) {
+static inline codec_zenoh_scout_zid_bytes_optional_t codec_zenoh_scout_field_zid(const void *ctx) {
     const codec_zenoh_scout_t *self = (const codec_zenoh_scout_t *)ctx;
     if (!self->zid.present) {
         return codec_zenoh_scout_zid_bytes_optional_none();
@@ -166,9 +166,9 @@ static inline codec_zenoh_scout_zid_bytes_optional_t codec_zenoh_scout_value_zid
  * memory. */
 static inline const codec_zenoh_scout_source_t *codec_zenoh_scout_value_source(void) {
     static const codec_zenoh_scout_source_t table = {
-        codec_zenoh_scout_value_version,
-        codec_zenoh_scout_value_cbyte,
-        codec_zenoh_scout_value_zid,
+        codec_zenoh_scout_field_version,
+        codec_zenoh_scout_field_cbyte,
+        codec_zenoh_scout_field_zid,
     };
     return &table;
 }

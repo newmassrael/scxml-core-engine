@@ -7857,3 +7857,19 @@ Landing: the commit that adds this section. No generated tree moves, and no byte
 - **The feature `optimize-for-size`** of `sce-forge-runtime` builds the smaller form of each runtime body that has a
   smaller and a faster one: a ZInt decoded by one loop, and a bounded sink storing only a one-byte VLE in line. An
   image built for its size turns it on; the bytes and refusals are those of the default form.
+
+## A printed C11 codec's readers are `{codec}_field_<member>`, and its walks `{codec}_walk_<list>` (ADR 0081 step 4)
+
+Landing: the commit that adds this section; every C11 tree is regenerated after it. No byte a codec writes or reads
+moves.
+
+- **The value's readers are renamed.** The function of `{codec}_source_t` that `{codec}_value_source()` puts in the
+  table for a member of `{codec}_t` (an element, a group, the variant's arm `body`) was `{codec}_value_<member>`
+  and is `{codec}_field_<member>`; the walk of a list the value holds was `{codec}_value_<list>_begin` and `_next`
+  and is `{codec}_walk_<list>_begin` and `_next` (a list of a group: `{codec}_walk_<group>_..._<list>`). A call of
+  an old name fails with an implicit declaration: write the new one. `{codec}_value_source`, the table, keeps its
+  name, and so do the table's members, which are the members' own names.
+- **A field may be named as a function of the codec.** A field `source` gave its reader the table's name, and the
+  header declared `{codec}_value_source` twice; it is now read by `{codec}_field_source`. A name of yours that
+  collides with `{codec}_field_<member>` or `{codec}_walk_<list>_begin` now collides with the header, as a name
+  that collided with the old ones did.

@@ -129,12 +129,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_chain_flag_entry_source_ref_optional, codec_chain_flag_entry_source_ref_t)
 
 /* The `header` of the codec_chain_flag_entry_t at `ctx`. */
-static inline uint8_t codec_chain_flag_entry_value_header(const void *ctx) {
+static inline uint8_t codec_chain_flag_entry_field_header(const void *ctx) {
     return ((const codec_chain_flag_entry_t *)ctx)->header;
 }
 
 /* The `wide` group of the codec_chain_flag_entry_t at `ctx`. */
-static inline codec_chain_flag_entry_wide_t codec_chain_flag_entry_value_wide(const void *ctx) {
+static inline codec_chain_flag_entry_wide_t codec_chain_flag_entry_field_wide(const void *ctx) {
     return ((const codec_chain_flag_entry_t *)ctx)->wide;
 }
 
@@ -143,8 +143,8 @@ static inline codec_chain_flag_entry_wide_t codec_chain_flag_entry_value_wide(co
  * memory. */
 static inline const codec_chain_flag_entry_source_t *codec_chain_flag_entry_value_source(void) {
     static const codec_chain_flag_entry_source_t table = {
-        codec_chain_flag_entry_value_header,
-        codec_chain_flag_entry_value_wide,
+        codec_chain_flag_entry_field_header,
+        codec_chain_flag_entry_field_wide,
     };
     return &table;
 }

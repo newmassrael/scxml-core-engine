@@ -131,24 +131,24 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_query_value_source_ref_optional, codec_ze
 
 /* The first entry of the `exts` of the codec_zenoh_query_value_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_zenoh_query_value_value_exts_begin(const void *ctx) {
+static inline const void *codec_zenoh_query_value_walk_exts_begin(const void *ctx) {
     const codec_zenoh_query_value_t *self = (const codec_zenoh_query_value_t *)ctx;
     return self->exts_len > 0u ? (const void *)&self->exts[0] : NULL;
 }
 
 /* The entry after `entry` of the `exts` of the codec_zenoh_query_value_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_zenoh_query_value_value_exts_next(const void *ctx, const void *entry) {
+static inline const void *codec_zenoh_query_value_walk_exts_next(const void *ctx, const void *entry) {
     const codec_zenoh_query_value_t *self = (const codec_zenoh_query_value_t *)ctx;
     const codec_zenoh_value_entry_t *at = (const codec_zenoh_value_entry_t *)entry + 1;
     return at < self->exts + self->exts_len ? (const void *)at : NULL;
 }
 
 /* The `exts` of the codec_zenoh_query_value_t at `ctx`. */
-static inline codec_zenoh_query_value_exts_list_t codec_zenoh_query_value_value_exts(const void *ctx) {
+static inline codec_zenoh_query_value_exts_list_t codec_zenoh_query_value_field_exts(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_zenoh_query_value_value_exts_begin,
-        codec_zenoh_query_value_value_exts_next,
+        codec_zenoh_query_value_walk_exts_begin,
+        codec_zenoh_query_value_walk_exts_next,
     };
     const codec_zenoh_query_value_t *self = (const codec_zenoh_query_value_t *)ctx;
     codec_zenoh_query_value_exts_list_t list;
@@ -164,7 +164,7 @@ static inline codec_zenoh_query_value_exts_list_t codec_zenoh_query_value_value_
  * memory. */
 static inline const codec_zenoh_query_value_source_t *codec_zenoh_query_value_value_source(void) {
     static const codec_zenoh_query_value_source_t table = {
-        codec_zenoh_query_value_value_exts,
+        codec_zenoh_query_value_field_exts,
     };
     return &table;
 }
@@ -202,7 +202,7 @@ static inline sce_forge_codec_status_t codec_zenoh_query_value_check_value(const
         SCE_FORGE_TRY_WRITE(codec_zenoh_value_entry_check_value(&self->exts[_i]));
     }
     {
-        const codec_zenoh_query_value_exts_list_t _l = codec_zenoh_query_value_value_exts(self);
+        const codec_zenoh_query_value_exts_list_t _l = codec_zenoh_query_value_field_exts(self);
         codec_zenoh_query_value_exts_list_t _made;
         SCE_FORGE_TRY_WRITE(codec_zenoh_query_value_exts_list_make(&_made, _l.walk, _l.ctx, _l.entry));
     }

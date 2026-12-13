@@ -110,12 +110,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_chain_has_marker_slice_source_ref_optional, codec_chain_has_marker_slice_source_ref_t)
 
 /* The `kind` of the codec_chain_has_marker_slice_t at `ctx`. */
-static inline uint16_t codec_chain_has_marker_slice_value_kind(const void *ctx) {
+static inline uint16_t codec_chain_has_marker_slice_field_kind(const void *ctx) {
     return ((const codec_chain_has_marker_slice_t *)ctx)->kind;
 }
 
 /* The `data` of the codec_chain_has_marker_slice_t at `ctx`. */
-static inline codec_chain_has_marker_slice_data_bytes_t codec_chain_has_marker_slice_value_data(const void *ctx) {
+static inline codec_chain_has_marker_slice_data_bytes_t codec_chain_has_marker_slice_field_data(const void *ctx) {
     const codec_chain_has_marker_slice_t *self = (const codec_chain_has_marker_slice_t *)ctx;
     codec_chain_has_marker_slice_data_bytes_t view;
     view.data = self->data;
@@ -128,8 +128,8 @@ static inline codec_chain_has_marker_slice_data_bytes_t codec_chain_has_marker_s
  * memory. */
 static inline const codec_chain_has_marker_slice_source_t *codec_chain_has_marker_slice_value_source(void) {
     static const codec_chain_has_marker_slice_source_t table = {
-        codec_chain_has_marker_slice_value_kind,
-        codec_chain_has_marker_slice_value_data,
+        codec_chain_has_marker_slice_field_kind,
+        codec_chain_has_marker_slice_field_data,
     };
     return &table;
 }

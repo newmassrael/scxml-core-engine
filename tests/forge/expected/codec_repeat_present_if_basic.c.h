@@ -131,30 +131,30 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_repeat_present_if_basic_source_ref_optional, codec_repeat_present_if_basic_source_ref_t)
 
 /* The `carrier` of the codec_repeat_present_if_basic_t at `ctx`. */
-static inline uint8_t codec_repeat_present_if_basic_value_carrier(const void *ctx) {
+static inline uint8_t codec_repeat_present_if_basic_field_carrier(const void *ctx) {
     return ((const codec_repeat_present_if_basic_t *)ctx)->carrier;
 }
 
 /* The first entry of the `elems` of the codec_repeat_present_if_basic_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_repeat_present_if_basic_value_elems_begin(const void *ctx) {
+static inline const void *codec_repeat_present_if_basic_walk_elems_begin(const void *ctx) {
     const codec_repeat_present_if_basic_t *self = (const codec_repeat_present_if_basic_t *)ctx;
     return self->elems.value.len > 0u ? (const void *)&self->elems.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `elems` of the codec_repeat_present_if_basic_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_repeat_present_if_basic_value_elems_next(const void *ctx, const void *entry) {
+static inline const void *codec_repeat_present_if_basic_walk_elems_next(const void *ctx, const void *entry) {
     const codec_repeat_present_if_basic_t *self = (const codec_repeat_present_if_basic_t *)ctx;
     const codec_repeat_elem_t *at = (const codec_repeat_elem_t *)entry + 1;
     return at < self->elems.value.data + self->elems.value.len ? (const void *)at : NULL;
 }
 
 /* The `elems` of the codec_repeat_present_if_basic_t at `ctx`. */
-static inline codec_repeat_present_if_basic_elems_list_optional_t codec_repeat_present_if_basic_value_elems(const void *ctx) {
+static inline codec_repeat_present_if_basic_elems_list_optional_t codec_repeat_present_if_basic_field_elems(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_repeat_present_if_basic_value_elems_begin,
-        codec_repeat_present_if_basic_value_elems_next,
+        codec_repeat_present_if_basic_walk_elems_begin,
+        codec_repeat_present_if_basic_walk_elems_next,
     };
     const codec_repeat_present_if_basic_t *self = (const codec_repeat_present_if_basic_t *)ctx;
     if (!self->elems.present) {
@@ -173,8 +173,8 @@ static inline codec_repeat_present_if_basic_elems_list_optional_t codec_repeat_p
  * memory. */
 static inline const codec_repeat_present_if_basic_source_t *codec_repeat_present_if_basic_value_source(void) {
     static const codec_repeat_present_if_basic_source_t table = {
-        codec_repeat_present_if_basic_value_carrier,
-        codec_repeat_present_if_basic_value_elems,
+        codec_repeat_present_if_basic_field_carrier,
+        codec_repeat_present_if_basic_field_elems,
     };
     return &table;
 }

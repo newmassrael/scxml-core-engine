@@ -146,12 +146,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_string_source_ref_optional, codec_present_if_string_source_ref_t)
 
 /* The `carrier` of the codec_present_if_string_t at `ctx`. */
-static inline uint8_t codec_present_if_string_value_carrier(const void *ctx) {
+static inline uint8_t codec_present_if_string_field_carrier(const void *ctx) {
     return ((const codec_present_if_string_t *)ctx)->carrier;
 }
 
 /* The `text` of the codec_present_if_string_t at `ctx`. */
-static inline codec_present_if_string_text_text_optional_t codec_present_if_string_value_text(const void *ctx) {
+static inline codec_present_if_string_text_text_optional_t codec_present_if_string_field_text(const void *ctx) {
     const codec_present_if_string_t *self = (const codec_present_if_string_t *)ctx;
     if (!self->text.present) {
         return codec_present_if_string_text_text_optional_none();
@@ -167,8 +167,8 @@ static inline codec_present_if_string_text_text_optional_t codec_present_if_stri
  * memory. */
 static inline const codec_present_if_string_source_t *codec_present_if_string_value_source(void) {
     static const codec_present_if_string_source_t table = {
-        codec_present_if_string_value_carrier,
-        codec_present_if_string_value_text,
+        codec_present_if_string_field_carrier,
+        codec_present_if_string_field_text,
     };
     return &table;
 }

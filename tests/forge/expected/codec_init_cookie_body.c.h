@@ -148,12 +148,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_init_cookie_body_source_ref_optional, codec_init_cookie_body_source_ref_t)
 
 /* The `version` of the codec_init_cookie_body_t at `ctx`. */
-static inline uint8_t codec_init_cookie_body_value_version(const void *ctx) {
+static inline uint8_t codec_init_cookie_body_field_version(const void *ctx) {
     return ((const codec_init_cookie_body_t *)ctx)->version;
 }
 
 /* The `cookie` of the codec_init_cookie_body_t at `ctx`. */
-static inline codec_init_cookie_body_cookie_bytes_optional_t codec_init_cookie_body_value_cookie(const void *ctx) {
+static inline codec_init_cookie_body_cookie_bytes_optional_t codec_init_cookie_body_field_cookie(const void *ctx) {
     const codec_init_cookie_body_t *self = (const codec_init_cookie_body_t *)ctx;
     if (!self->cookie.present) {
         return codec_init_cookie_body_cookie_bytes_optional_none();
@@ -169,8 +169,8 @@ static inline codec_init_cookie_body_cookie_bytes_optional_t codec_init_cookie_b
  * memory. */
 static inline const codec_init_cookie_body_source_t *codec_init_cookie_body_value_source(void) {
     static const codec_init_cookie_body_source_t table = {
-        codec_init_cookie_body_value_version,
-        codec_init_cookie_body_value_cookie,
+        codec_init_cookie_body_field_version,
+        codec_init_cookie_body_field_cookie,
     };
     return &table;
 }

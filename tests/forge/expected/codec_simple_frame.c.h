@@ -61,17 +61,17 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_simple_frame_source_ref_optional, codec_simple_frame_source_ref_t)
 
 /* The `msg_id` of the codec_simple_frame_t at `ctx`. */
-static inline uint8_t codec_simple_frame_value_msg_id(const void *ctx) {
+static inline uint8_t codec_simple_frame_field_msg_id(const void *ctx) {
     return ((const codec_simple_frame_t *)ctx)->msg_id;
 }
 
 /* The `length` of the codec_simple_frame_t at `ctx`. */
-static inline uint8_t codec_simple_frame_value_length(const void *ctx) {
+static inline uint8_t codec_simple_frame_field_length(const void *ctx) {
     return ((const codec_simple_frame_t *)ctx)->length;
 }
 
 /* The `payload` of the codec_simple_frame_t at `ctx`. */
-static inline uint16_t codec_simple_frame_value_payload(const void *ctx) {
+static inline uint16_t codec_simple_frame_field_payload(const void *ctx) {
     return ((const codec_simple_frame_t *)ctx)->payload;
 }
 
@@ -80,9 +80,9 @@ static inline uint16_t codec_simple_frame_value_payload(const void *ctx) {
  * memory. */
 static inline const codec_simple_frame_source_t *codec_simple_frame_value_source(void) {
     static const codec_simple_frame_source_t table = {
-        codec_simple_frame_value_msg_id,
-        codec_simple_frame_value_length,
-        codec_simple_frame_value_payload,
+        codec_simple_frame_field_msg_id,
+        codec_simple_frame_field_length,
+        codec_simple_frame_field_payload,
     };
     return &table;
 }

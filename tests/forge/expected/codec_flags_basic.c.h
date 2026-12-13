@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_flags_basic_source_ref_optional, codec_flags_basic_source_ref_t)
 
 /* The `header` of the codec_flags_basic_t at `ctx`. */
-static inline uint8_t codec_flags_basic_value_header(const void *ctx) {
+static inline uint8_t codec_flags_basic_field_header(const void *ctx) {
     return ((const codec_flags_basic_t *)ctx)->header;
 }
 
@@ -64,7 +64,7 @@ static inline uint8_t codec_flags_basic_value_header(const void *ctx) {
  * memory. */
 static inline const codec_flags_basic_source_t *codec_flags_basic_value_source(void) {
     static const codec_flags_basic_source_t table = {
-        codec_flags_basic_value_header,
+        codec_flags_basic_field_header,
     };
     return &table;
 }

@@ -89,12 +89,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_undecl_subscriber_source_ref_optional, codec_zenoh_undecl_subscriber_source_ref_t)
 
 /* The `id` of the codec_zenoh_undecl_subscriber_t at `ctx`. */
-static inline uint32_t codec_zenoh_undecl_subscriber_value_id(const void *ctx) {
+static inline uint32_t codec_zenoh_undecl_subscriber_field_id(const void *ctx) {
     return ((const codec_zenoh_undecl_subscriber_t *)ctx)->id;
 }
 
 /* The `ext_keyexpr` of the codec_zenoh_undecl_subscriber_t at `ctx`. */
-static inline codec_zenoh_decl_ext_keyexpr_source_ref_optional_t codec_zenoh_undecl_subscriber_value_ext_keyexpr(const void *ctx) {
+static inline codec_zenoh_decl_ext_keyexpr_source_ref_optional_t codec_zenoh_undecl_subscriber_field_ext_keyexpr(const void *ctx) {
     const codec_zenoh_undecl_subscriber_t *self = (const codec_zenoh_undecl_subscriber_t *)ctx;
     if (!self->ext_keyexpr.present) {
         return codec_zenoh_decl_ext_keyexpr_source_ref_optional_none();
@@ -110,8 +110,8 @@ static inline codec_zenoh_decl_ext_keyexpr_source_ref_optional_t codec_zenoh_und
  * memory. */
 static inline const codec_zenoh_undecl_subscriber_source_t *codec_zenoh_undecl_subscriber_value_source(void) {
     static const codec_zenoh_undecl_subscriber_source_t table = {
-        codec_zenoh_undecl_subscriber_value_id,
-        codec_zenoh_undecl_subscriber_value_ext_keyexpr,
+        codec_zenoh_undecl_subscriber_field_id,
+        codec_zenoh_undecl_subscriber_field_ext_keyexpr,
     };
     return &table;
 }

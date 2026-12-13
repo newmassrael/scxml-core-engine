@@ -192,12 +192,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_err_source_ref_optional, codec_zenoh_err_source_ref_t)
 
 /* The `header` of the codec_zenoh_err_t at `ctx`. */
-static inline uint8_t codec_zenoh_err_value_header(const void *ctx) {
+static inline uint8_t codec_zenoh_err_field_header(const void *ctx) {
     return ((const codec_zenoh_err_t *)ctx)->header;
 }
 
 /* The `encoding` of the codec_zenoh_err_t at `ctx`. */
-static inline codec_zenoh_encoding_source_ref_optional_t codec_zenoh_err_value_encoding(const void *ctx) {
+static inline codec_zenoh_encoding_source_ref_optional_t codec_zenoh_err_field_encoding(const void *ctx) {
     const codec_zenoh_err_t *self = (const codec_zenoh_err_t *)ctx;
     if (!self->encoding.present) {
         return codec_zenoh_encoding_source_ref_optional_none();
@@ -210,24 +210,24 @@ static inline codec_zenoh_encoding_source_ref_optional_t codec_zenoh_err_value_e
 
 /* The first entry of the `extensions` of the codec_zenoh_err_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_zenoh_err_value_extensions_begin(const void *ctx) {
+static inline const void *codec_zenoh_err_walk_extensions_begin(const void *ctx) {
     const codec_zenoh_err_t *self = (const codec_zenoh_err_t *)ctx;
     return self->extensions.value.len > 0u ? (const void *)&self->extensions.value.data[0] : NULL;
 }
 
 /* The entry after `entry` of the `extensions` of the codec_zenoh_err_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_zenoh_err_value_extensions_next(const void *ctx, const void *entry) {
+static inline const void *codec_zenoh_err_walk_extensions_next(const void *ctx, const void *entry) {
     const codec_zenoh_err_t *self = (const codec_zenoh_err_t *)ctx;
     const codec_zenoh_ext_entry_t *at = (const codec_zenoh_ext_entry_t *)entry + 1;
     return at < self->extensions.value.data + self->extensions.value.len ? (const void *)at : NULL;
 }
 
 /* The `extensions` of the codec_zenoh_err_t at `ctx`. */
-static inline codec_zenoh_err_extensions_list_optional_t codec_zenoh_err_value_extensions(const void *ctx) {
+static inline codec_zenoh_err_extensions_list_optional_t codec_zenoh_err_field_extensions(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_zenoh_err_value_extensions_begin,
-        codec_zenoh_err_value_extensions_next,
+        codec_zenoh_err_walk_extensions_begin,
+        codec_zenoh_err_walk_extensions_next,
     };
     const codec_zenoh_err_t *self = (const codec_zenoh_err_t *)ctx;
     if (!self->extensions.present) {
@@ -242,7 +242,7 @@ static inline codec_zenoh_err_extensions_list_optional_t codec_zenoh_err_value_e
 }
 
 /* The `payload` of the codec_zenoh_err_t at `ctx`. */
-static inline codec_zenoh_err_payload_bytes_t codec_zenoh_err_value_payload(const void *ctx) {
+static inline codec_zenoh_err_payload_bytes_t codec_zenoh_err_field_payload(const void *ctx) {
     const codec_zenoh_err_t *self = (const codec_zenoh_err_t *)ctx;
     codec_zenoh_err_payload_bytes_t view;
     view.data = self->payload;
@@ -255,10 +255,10 @@ static inline codec_zenoh_err_payload_bytes_t codec_zenoh_err_value_payload(cons
  * memory. */
 static inline const codec_zenoh_err_source_t *codec_zenoh_err_value_source(void) {
     static const codec_zenoh_err_source_t table = {
-        codec_zenoh_err_value_header,
-        codec_zenoh_err_value_encoding,
-        codec_zenoh_err_value_extensions,
-        codec_zenoh_err_value_payload,
+        codec_zenoh_err_field_header,
+        codec_zenoh_err_field_encoding,
+        codec_zenoh_err_field_extensions,
+        codec_zenoh_err_field_payload,
     };
     return &table;
 }

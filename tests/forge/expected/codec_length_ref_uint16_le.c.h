@@ -137,7 +137,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_length_ref_uint16_le_source_ref_optional, codec_length_ref_uint16_le_source_ref_t)
 
 /* The `payload` of the codec_length_ref_uint16_le_t at `ctx`. */
-static inline codec_length_ref_uint16_le_payload_bytes_t codec_length_ref_uint16_le_value_payload(const void *ctx) {
+static inline codec_length_ref_uint16_le_payload_bytes_t codec_length_ref_uint16_le_field_payload(const void *ctx) {
     const codec_length_ref_uint16_le_t *self = (const codec_length_ref_uint16_le_t *)ctx;
     codec_length_ref_uint16_le_payload_bytes_t view;
     view.data = self->payload;
@@ -150,7 +150,7 @@ static inline codec_length_ref_uint16_le_payload_bytes_t codec_length_ref_uint16
  * memory. */
 static inline const codec_length_ref_uint16_le_source_t *codec_length_ref_uint16_le_value_source(void) {
     static const codec_length_ref_uint16_le_source_t table = {
-        codec_length_ref_uint16_le_value_payload,
+        codec_length_ref_uint16_le_field_payload,
     };
     return &table;
 }

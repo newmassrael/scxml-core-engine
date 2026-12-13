@@ -108,7 +108,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_ext_zbuf_source_ref_optional, codec_zenoh_ext_zbuf_source_ref_t)
 
 /* The `value` of the codec_zenoh_ext_zbuf_t at `ctx`. */
-static inline codec_zenoh_ext_zbuf_value_bytes_t codec_zenoh_ext_zbuf_value_value(const void *ctx) {
+static inline codec_zenoh_ext_zbuf_value_bytes_t codec_zenoh_ext_zbuf_field_value(const void *ctx) {
     const codec_zenoh_ext_zbuf_t *self = (const codec_zenoh_ext_zbuf_t *)ctx;
     codec_zenoh_ext_zbuf_value_bytes_t view;
     view.data = self->value;
@@ -121,7 +121,7 @@ static inline codec_zenoh_ext_zbuf_value_bytes_t codec_zenoh_ext_zbuf_value_valu
  * memory. */
 static inline const codec_zenoh_ext_zbuf_source_t *codec_zenoh_ext_zbuf_value_source(void) {
     static const codec_zenoh_ext_zbuf_source_t table = {
-        codec_zenoh_ext_zbuf_value_value,
+        codec_zenoh_ext_zbuf_field_value,
     };
     return &table;
 }

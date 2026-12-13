@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_zenoh_put_source_ref_optional, codec_zenoh_put_source_ref_t)
 
 /* The `payload` of the codec_zenoh_put_t at `ctx`. */
-static inline uint8_t codec_zenoh_put_value_payload(const void *ctx) {
+static inline uint8_t codec_zenoh_put_field_payload(const void *ctx) {
     return ((const codec_zenoh_put_t *)ctx)->payload;
 }
 
@@ -64,7 +64,7 @@ static inline uint8_t codec_zenoh_put_value_payload(const void *ctx) {
  * memory. */
 static inline const codec_zenoh_put_source_t *codec_zenoh_put_value_source(void) {
     static const codec_zenoh_put_source_t table = {
-        codec_zenoh_put_value_payload,
+        codec_zenoh_put_field_payload,
     };
     return &table;
 }

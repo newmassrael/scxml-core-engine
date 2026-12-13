@@ -142,12 +142,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_tlv_entry_source_ref_optional, codec_tlv_entry_source_ref_t)
 
 /* The `entry_type` of the codec_tlv_entry_t at `ctx`. */
-static inline uint8_t codec_tlv_entry_value_entry_type(const void *ctx) {
+static inline uint8_t codec_tlv_entry_field_entry_type(const void *ctx) {
     return ((const codec_tlv_entry_t *)ctx)->entry_type;
 }
 
 /* The `entry_body` of the codec_tlv_entry_t at `ctx`. */
-static inline codec_tlv_entry_entry_body_bytes_t codec_tlv_entry_value_entry_body(const void *ctx) {
+static inline codec_tlv_entry_entry_body_bytes_t codec_tlv_entry_field_entry_body(const void *ctx) {
     const codec_tlv_entry_t *self = (const codec_tlv_entry_t *)ctx;
     codec_tlv_entry_entry_body_bytes_t view;
     view.data = self->entry_body;
@@ -160,8 +160,8 @@ static inline codec_tlv_entry_entry_body_bytes_t codec_tlv_entry_value_entry_bod
  * memory. */
 static inline const codec_tlv_entry_source_t *codec_tlv_entry_value_source(void) {
     static const codec_tlv_entry_source_t table = {
-        codec_tlv_entry_value_entry_type,
-        codec_tlv_entry_value_entry_body,
+        codec_tlv_entry_field_entry_type,
+        codec_tlv_entry_field_entry_body,
     };
     return &table;
 }

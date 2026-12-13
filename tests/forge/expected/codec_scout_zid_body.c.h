@@ -137,7 +137,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_scout_zid_body_source_ref_optional, codec_scout_zid_body_source_ref_t)
 
 /* The `zid` of the codec_scout_zid_body_t at `ctx`. */
-static inline codec_scout_zid_body_zid_bytes_t codec_scout_zid_body_value_zid(const void *ctx) {
+static inline codec_scout_zid_body_zid_bytes_t codec_scout_zid_body_field_zid(const void *ctx) {
     const codec_scout_zid_body_t *self = (const codec_scout_zid_body_t *)ctx;
     codec_scout_zid_body_zid_bytes_t view;
     view.data = self->zid;
@@ -150,7 +150,7 @@ static inline codec_scout_zid_body_zid_bytes_t codec_scout_zid_body_value_zid(co
  * memory. */
 static inline const codec_scout_zid_body_source_t *codec_scout_zid_body_value_source(void) {
     static const codec_scout_zid_body_source_t table = {
-        codec_scout_zid_body_value_zid,
+        codec_scout_zid_body_field_zid,
     };
     return &table;
 }

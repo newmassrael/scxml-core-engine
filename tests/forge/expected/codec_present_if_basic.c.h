@@ -80,12 +80,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_basic_source_ref_optional, codec_present_if_basic_source_ref_t)
 
 /* The `flags` of the codec_present_if_basic_t at `ctx`. */
-static inline uint8_t codec_present_if_basic_value_flags(const void *ctx) {
+static inline uint8_t codec_present_if_basic_field_flags(const void *ctx) {
     return ((const codec_present_if_basic_t *)ctx)->flags;
 }
 
 /* The `seq` of the codec_present_if_basic_t at `ctx`. */
-static inline sce_optional_uint16_t codec_present_if_basic_value_seq(const void *ctx) {
+static inline sce_optional_uint16_t codec_present_if_basic_field_seq(const void *ctx) {
     return ((const codec_present_if_basic_t *)ctx)->seq;
 }
 
@@ -94,8 +94,8 @@ static inline sce_optional_uint16_t codec_present_if_basic_value_seq(const void 
  * memory. */
 static inline const codec_present_if_basic_source_t *codec_present_if_basic_value_source(void) {
     static const codec_present_if_basic_source_t table = {
-        codec_present_if_basic_value_flags,
-        codec_present_if_basic_value_seq,
+        codec_present_if_basic_field_flags,
+        codec_present_if_basic_field_seq,
     };
     return &table;
 }

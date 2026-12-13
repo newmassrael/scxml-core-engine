@@ -117,24 +117,24 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_nested_body_source_ref_optional, codec_nested_b
 
 /* The first entry of the `locs` of the codec_nested_body_t at `ctx`, or NULL where
  * it holds none. */
-static inline const void *codec_nested_body_value_locs_begin(const void *ctx) {
+static inline const void *codec_nested_body_walk_locs_begin(const void *ctx) {
     const codec_nested_body_t *self = (const codec_nested_body_t *)ctx;
     return self->locs_len > 0u ? (const void *)&self->locs[0] : NULL;
 }
 
 /* The entry after `entry` of the `locs` of the codec_nested_body_t at `ctx`, or
  * NULL where `entry` is its last. */
-static inline const void *codec_nested_body_value_locs_next(const void *ctx, const void *entry) {
+static inline const void *codec_nested_body_walk_locs_next(const void *ctx, const void *entry) {
     const codec_nested_body_t *self = (const codec_nested_body_t *)ctx;
     const codec_zenoh_locator_t *at = (const codec_zenoh_locator_t *)entry + 1;
     return at < self->locs + self->locs_len ? (const void *)at : NULL;
 }
 
 /* The `locs` of the codec_nested_body_t at `ctx`. */
-static inline codec_nested_body_locs_list_t codec_nested_body_value_locs(const void *ctx) {
+static inline codec_nested_body_locs_list_t codec_nested_body_field_locs(const void *ctx) {
     static const sce_forge_walk_t walk = {
-        codec_nested_body_value_locs_begin,
-        codec_nested_body_value_locs_next,
+        codec_nested_body_walk_locs_begin,
+        codec_nested_body_walk_locs_next,
     };
     const codec_nested_body_t *self = (const codec_nested_body_t *)ctx;
     codec_nested_body_locs_list_t list;
@@ -150,7 +150,7 @@ static inline codec_nested_body_locs_list_t codec_nested_body_value_locs(const v
  * memory. */
 static inline const codec_nested_body_source_t *codec_nested_body_value_source(void) {
     static const codec_nested_body_source_t table = {
-        codec_nested_body_value_locs,
+        codec_nested_body_field_locs,
     };
     return &table;
 }

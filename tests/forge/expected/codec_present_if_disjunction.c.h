@@ -135,12 +135,12 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_present_if_disjunction_source_ref_optional, codec_present_if_disjunction_source_ref_t)
 
 /* The `flags` of the codec_present_if_disjunction_t at `ctx`. */
-static inline uint8_t codec_present_if_disjunction_value_flags(const void *ctx) {
+static inline uint8_t codec_present_if_disjunction_field_flags(const void *ctx) {
     return ((const codec_present_if_disjunction_t *)ctx)->flags;
 }
 
 /* The `flags_wants_a_or_wants_b` group of the codec_present_if_disjunction_t at `ctx`. */
-static inline codec_present_if_disjunction_flags_wants_a_or_wants_b_optional_t codec_present_if_disjunction_value_flags_wants_a_or_wants_b(const void *ctx) {
+static inline codec_present_if_disjunction_flags_wants_a_or_wants_b_optional_t codec_present_if_disjunction_field_flags_wants_a_or_wants_b(const void *ctx) {
     return ((const codec_present_if_disjunction_t *)ctx)->flags_wants_a_or_wants_b;
 }
 
@@ -149,8 +149,8 @@ static inline codec_present_if_disjunction_flags_wants_a_or_wants_b_optional_t c
  * memory. */
 static inline const codec_present_if_disjunction_source_t *codec_present_if_disjunction_value_source(void) {
     static const codec_present_if_disjunction_source_t table = {
-        codec_present_if_disjunction_value_flags,
-        codec_present_if_disjunction_value_flags_wants_a_or_wants_b,
+        codec_present_if_disjunction_field_flags,
+        codec_present_if_disjunction_field_flags_wants_a_or_wants_b,
     };
     return &table;
 }

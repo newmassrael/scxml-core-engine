@@ -132,7 +132,7 @@ SCE_OPTIONAL_DECLARE_NAMED(codec_origin_choice_source_ref_optional, codec_origin
 
 /* The arm of the variant of the codec_origin_choice_t at `ctx`: its kind, the tag the
  * catch-all holds, and its body as a source of the arm's codec. */
-static inline codec_origin_choice_body_ref_t codec_origin_choice_value_body(const void *ctx) {
+static inline codec_origin_choice_body_ref_t codec_origin_choice_field_body(const void *ctx) {
     const codec_origin_choice_t *self = (const codec_origin_choice_t *)ctx;
     codec_origin_choice_body_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -162,7 +162,7 @@ static inline codec_origin_choice_body_ref_t codec_origin_choice_value_body(cons
  * memory. */
 static inline const codec_origin_choice_source_t *codec_origin_choice_value_source(void) {
     static const codec_origin_choice_source_t table = {
-        codec_origin_choice_value_body,
+        codec_origin_choice_field_body,
     };
     return &table;
 }

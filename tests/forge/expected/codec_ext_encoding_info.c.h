@@ -205,13 +205,13 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_ext_encoding_info_source_ref_optional, codec_ext_encoding_info_source_ref_t)
 
 /* The `combined_id` of the codec_ext_encoding_info_t at `ctx`. */
-static inline uint32_t codec_ext_encoding_info_value_combined_id(const void *ctx) {
+static inline uint32_t codec_ext_encoding_info_field_combined_id(const void *ctx) {
     return ((const codec_ext_encoding_info_t *)ctx)->combined_id;
 }
 
 /* The `combined_id_has_schema` group of the codec_ext_encoding_info_t at `ctx`, each member presented
  * where the value holds it. */
-static inline codec_ext_encoding_info_combined_id_has_schema_ref_t codec_ext_encoding_info_value_combined_id_has_schema(const void *ctx) {
+static inline codec_ext_encoding_info_combined_id_has_schema_ref_t codec_ext_encoding_info_field_combined_id_has_schema(const void *ctx) {
     const codec_ext_encoding_info_t *self = (const codec_ext_encoding_info_t *)ctx;
     codec_ext_encoding_info_combined_id_has_schema_ref_t ref;
     memset(&ref, 0, sizeof ref);
@@ -231,8 +231,8 @@ static inline codec_ext_encoding_info_combined_id_has_schema_ref_t codec_ext_enc
  * memory. */
 static inline const codec_ext_encoding_info_source_t *codec_ext_encoding_info_value_source(void) {
     static const codec_ext_encoding_info_source_t table = {
-        codec_ext_encoding_info_value_combined_id,
-        codec_ext_encoding_info_value_combined_id_has_schema,
+        codec_ext_encoding_info_field_combined_id,
+        codec_ext_encoding_info_field_combined_id_has_schema,
     };
     return &table;
 }

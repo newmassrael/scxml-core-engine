@@ -55,7 +55,7 @@ typedef struct {
 SCE_OPTIONAL_DECLARE_NAMED(codec_repeat_elem_source_ref_optional, codec_repeat_elem_source_ref_t)
 
 /* The `seq` of the codec_repeat_elem_t at `ctx`. */
-static inline uint16_t codec_repeat_elem_value_seq(const void *ctx) {
+static inline uint16_t codec_repeat_elem_field_seq(const void *ctx) {
     return ((const codec_repeat_elem_t *)ctx)->seq;
 }
 
@@ -64,7 +64,7 @@ static inline uint16_t codec_repeat_elem_value_seq(const void *ctx) {
  * memory. */
 static inline const codec_repeat_elem_source_t *codec_repeat_elem_value_source(void) {
     static const codec_repeat_elem_source_t table = {
-        codec_repeat_elem_value_seq,
+        codec_repeat_elem_field_seq,
     };
     return &table;
 }
