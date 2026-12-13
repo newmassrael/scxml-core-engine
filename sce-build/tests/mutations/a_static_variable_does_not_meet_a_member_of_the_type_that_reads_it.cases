@@ -29,8 +29,8 @@ mutation_oracles sce-build/tests/a_static_datamodel_holds_every_variable_to_a_ty
 
 mutation_case "no backend asks the members a type carries, only its keywords" <<'PY'
 edit("sce-build/src/reader_names.rs",
-     "    is_reserved_word(language, spelled) || reserved(language).covers(spelled, machine)",
-     "    is_reserved_word(language, spelled) || (false && reserved(language).covers(spelled, machine))")
+     "    is_reserved_word(language, spelled) || reader_meets_a_member(language, spelled, machine)",
+     "    is_reserved_word(language, spelled) || (false && reader_meets_a_member(language, spelled, machine))")
 PY
 
 # Each backend mutant discards `machine` by name: a reader that asks only the

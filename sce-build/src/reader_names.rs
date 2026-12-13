@@ -1045,14 +1045,41 @@ pub(crate) fn is_reserved_word(language: Language, spelled: &str) -> bool {
 
 /// Whether a reader function spelled `spelled` cannot be written on the type
 /// generated for `machine` in `language`: a word the language reserves, or a
-/// member the type already carries (`reserved`). The decision a
+/// member the type already carries ([`reader_meets_a_member`]). The decision a
 /// `datamodel="sce-static"` machine takes for the readers of its published
 /// variables is the one [`assign`] takes for every other document's, so a
 /// variable called `initial_state` or `accept_params` is refused a reader here
 /// as it is there, and not given one that redeclares the policy's own method
 /// (Go, C++) or replaces it without a word (Python).
 pub(crate) fn reader_is_taken(language: Language, spelled: &str, machine: &str) -> bool {
-    is_reserved_word(language, spelled) || reserved(language).covers(spelled, machine)
+    is_reserved_word(language, spelled) || reader_meets_a_member(language, spelled, machine)
+}
+
+/// Whether a reader spelled `spelled` lands on a member the type generated for
+/// `machine` in `language` already carries. [`assign`] asks it of a reader
+/// under a script data model and [`reader_is_taken`] of a published
+/// `datamodel="sce-static"` variable's, so the two cannot answer apart.
+///
+/// A reader is a function of the type that holds the machine. Rust keeps a
+/// type's functions apart from its fields and from every other type's
+/// functions, so there a reader meets the policy's own functions alone
+/// ([`rust_policy_holds_method`], docs/adr/0213, D4 and D6): `taken`, a
+/// function of the host handles' door, is no member of the policy, and a
+/// variable of that name keeps its reader in every backend. Asked of
+/// [`reserved`], which holds every function any Rust template declares, it
+/// was withheld in all of them, and the C++ and C11 hosts that read the
+/// variable back no longer compiled. Every other backend is asked of
+/// [`reserved`].
+pub(crate) fn reader_meets_a_member(language: Language, spelled: &str, machine: &str) -> bool {
+    match language {
+        Language::Rust => rust_policy_holds_method(spelled),
+        Language::Cpp
+        | Language::Kotlin
+        | Language::Go
+        | Language::Python
+        | Language::C11
+        | Language::Swift => reserved(language).covers(spelled, machine),
+    }
 }
 
 /// One way a backend folds a declared name into an identifier — the folds a
@@ -1594,10 +1621,10 @@ fn rust_policy_blocks(code: &str) -> (Vec<&str>, String) {
 ///
 /// Rust keeps a type's functions apart from its fields and from the functions
 /// of every other type, so [`reserved`], which reads every function of every
-/// template, holds more than a reader of a `datamodel="sce-static"` variable
-/// can meet: `taken` is a function of the host handles' door, and a policy
-/// reads a variable of that name through `taken()`. Read from the two sources
-/// [`reserved`] reads, so a function the policy gains is held here by itself.
+/// template, holds more than a reader can meet, under any data model: `taken`
+/// is a function of the host handles' door, and a policy reads a variable of
+/// that name through `taken()`. Read from the two sources [`reserved`] reads,
+/// so a function the policy gains is held here by itself.
 pub fn rust_policy_methods() -> &'static Reserved {
     static METHODS: LazyLock<Reserved> = LazyLock::new(|| {
         let syntax = crate::template_lexing::Syntax::of_language(Language::Rust);
@@ -1776,7 +1803,7 @@ pub fn assign(
                 Spelling::Refused(reason, spelling) => Some((reason, spelling, None)),
                 Spelling::Name(name) => {
                     let bare = declared(&name);
-                    if reserved(language).covers(bare, machine)
+                    if reader_meets_a_member(language, bare, machine)
                         || emitted
                             .get(language.canonical_name())
                             .is_some_and(|names| names.contains(bare))
@@ -2088,6 +2115,38 @@ mod tests {
                 reserved(Language::Rust).prefixes.contains(prefix),
                 "`{prefix}` is read off a template `reserved` does not read"
             );
+        }
+    }
+
+    /// A reader meets, on Rust, the functions of the policy alone, and on every
+    /// other backend what [`reserved`] holds: the one answer [`assign`] and
+    /// [`reader_is_taken`] take. `taken` is a function of the host handles'
+    /// door, which every Rust template is read for, and no function of the
+    /// policy, so it keeps its reader. Turns red where a Rust reader is asked of
+    /// every function a Rust template declares.
+    #[test]
+    fn a_rust_reader_meets_the_policys_functions_and_no_other_types() {
+        let m = "inbox_probe";
+        assert!(reserved(Language::Rust).covers("taken", m));
+        assert!(!reader_meets_a_member(Language::Rust, "taken", m));
+        assert!(!reader_is_taken(Language::Rust, "taken", m));
+        for held in ["new", "initial_state", "sce_rebuild_view_board"] {
+            assert!(
+                reader_meets_a_member(Language::Rust, held, m),
+                "`{held}` is a function of the Rust policy"
+            );
+        }
+        for &language in Language::ALL {
+            if language == Language::Rust {
+                continue;
+            }
+            for name in ["taken", "start", "initial_state", "initialize", "count"] {
+                assert_eq!(
+                    reader_meets_a_member(language, name, m),
+                    reserved(language).covers(name, m),
+                    "{language:?}: `{name}`"
+                );
+            }
         }
     }
 

@@ -27,7 +27,7 @@ use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
 use sce_build::reader_names::{
     c_type_names, c_type_names_written, emitted_members, rendered_members, reserved, reserved_in,
-    Case, Spellings, NOT_DECLARED,
+    rust_policy_methods, Case, Spellings, NOT_DECLARED,
 };
 
 fn repo_root() -> PathBuf {
@@ -168,6 +168,141 @@ fn every_member_a_generated_type_defines_is_reserved() {
         "generated output defines members `reader_names::reserved` does not know of, so a \
          reader could be given one of these names:\n  {}",
         unreserved.into_iter().collect::<Vec<_>>().join("\n  ")
+    );
+}
+
+/// docs/adr/0213, D6: a variable named as a function of another generated Rust
+/// type keeps its reader in every backend. `taken` of
+/// `tests/integration/inbox_probe.scxml` is a function of the Rust host
+/// handles' door and none of the policy's. While a Rust reader was asked of
+/// every function the Rust templates declare, the variable had no reader in
+/// any backend, and the C++ and C11 hosts that read it back through `taken()`
+/// and `inbox_probe_taken()` did not compile.
+#[test]
+fn a_variable_named_as_a_function_of_another_rust_type_keeps_its_reader() {
+    // What makes the case: some generated Rust type has the function, and the
+    // policy does not.
+    assert!(reserved(Language::Rust).covers("taken", "inbox_probe"));
+    assert!(!rust_policy_methods().covers("taken", ""));
+
+    let fixture = repo_root().join("tests/integration/inbox_probe.scxml");
+    let model = model(&fixture);
+    assert!(
+        model.unreadable_variables.is_empty(),
+        "{:?}",
+        model.unreadable_variables
+    );
+    let reader = model
+        .readable_variables
+        .iter()
+        .find(|v| v.id == "taken")
+        .and_then(|v| v.reader.clone())
+        .expect("`taken` has a reader");
+    assert_eq!(reader.rust, "taken");
+    assert_eq!(reader.cpp, "taken");
+    assert_eq!(reader.c11, "taken");
+
+    for (language, defined) in [
+        (
+            Language::Cpp,
+            "::std::optional<::std::string> taken() const {",
+        ),
+        (Language::Rust, "pub fn taken(&self) -> Option<String> {"),
+        (Language::C11, "inbox_probe_taken("),
+    ] {
+        let (manifest, artifacts) = generate(
+            &fixture,
+            language,
+            &["--host-invoker", "x-sce-host"],
+            &format!("taken-{}", language.canonical_name()),
+        );
+        assert!(
+            manifest
+                .get("unreadable_variables")
+                .is_none_or(|refused| refused.as_array().is_some_and(Vec::is_empty)),
+            "{}: {manifest}",
+            language.canonical_name()
+        );
+        let written: String = artifacts
+            .iter()
+            .map(|artifact| std::fs::read_to_string(artifact).expect("artifact reads"))
+            .collect();
+        assert!(
+            written.contains(defined),
+            "{}: the reader `{defined}` is not written",
+            language.canonical_name()
+        );
+    }
+}
+
+/// The functions each `impl` of a generated Rust policy defines.
+#[derive(Default)]
+struct PolicyFunctions(BTreeSet<String>);
+
+impl<'ast> syn::visit::Visit<'ast> for PolicyFunctions {
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let of = match item.self_ty.as_ref() {
+            syn::Type::Path(path) => path.path.segments.last().map(|last| last.ident.to_string()),
+            _ => None,
+        };
+        if of.is_some_and(|of| of.ends_with("Policy")) {
+            for member in &item.items {
+                if let syn::ImplItem::Fn(function) = member {
+                    let name = function.sig.ident.to_string();
+                    self.0.insert(name.trim_start_matches("r#").to_string());
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+}
+
+/// docs/adr/0213, D6, read off what is written: every function a generated
+/// Rust policy defines is one `reader_names::rust_policy_methods` holds, a
+/// reader of the document's variables, or one the generator spells beside the
+/// templates for the document. A Rust reader is asked of the policy's functions
+/// alone, so a function the policy gains that the scan of its templates does
+/// not see fails here, by name, rather than as a reader that declares it twice.
+#[test]
+fn every_function_a_rust_policy_defines_is_one_a_reader_is_asked_of() {
+    let mut unheld: BTreeSet<String> = BTreeSet::new();
+    for (index, (fixture, extra)) in fixtures().into_iter().enumerate() {
+        let model = model(&fixture);
+        let readers: BTreeSet<String> = model
+            .readable_variables
+            .iter()
+            .filter_map(|v| v.reader.as_ref())
+            .map(|r| r.rust.trim_start_matches("r#").to_string())
+            .collect();
+        let emitted = emitted_members(Language::Rust, &model);
+        let (_, artifacts) = generate(&fixture, Language::Rust, &extra, &format!("policy-{index}"));
+        for artifact in artifacts
+            .iter()
+            .filter(|artifact| artifact.extension().is_some_and(|ext| ext == "rs"))
+        {
+            let source = std::fs::read_to_string(artifact).expect("artifact reads");
+            let tree = syn::parse_file(&source).expect("the generated machine parses as Rust");
+            let mut functions = PolicyFunctions::default();
+            syn::visit::Visit::visit_file(&mut functions, &tree);
+            for name in functions.0 {
+                if !readers.contains(&name)
+                    && !name.starts_with("sce_")
+                    && !rust_policy_methods().covers(&name, "")
+                    && !emitted.contains(&name)
+                {
+                    unheld.insert(format!(
+                        "`{name}` in {}",
+                        artifact.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        unheld.is_empty(),
+        "a generated Rust policy defines functions `reader_names::rust_policy_methods` does \
+         not hold, so a reader could be given one of these names:\n  {}",
+        unheld.into_iter().collect::<Vec<_>>().join("\n  ")
     );
 }
 

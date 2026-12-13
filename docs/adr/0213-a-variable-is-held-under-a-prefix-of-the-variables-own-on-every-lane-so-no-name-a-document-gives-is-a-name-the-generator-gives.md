@@ -1342,3 +1342,26 @@ The tests, each of which reads the generator's names from the generator:
   document replaces `Math`. `a_language_object_is_proved_before_its_vocabulary.cases` takes away each fact.
 - Migration: none. No name a host writes changes, and a document the frontend refused for a variable of one of
   these names now generates.
+
+## Amendment, 2026-12-13: a reader under a script data model on Rust (D6)
+
+- Requested by: the C++ suites on main, which stopped compiling: `WhatAnotherThreadPostsEntersThroughTheInboxAotTest`
+  reads `tests/integration/inbox_probe.scxml`'s `<data id="taken">` through `getPolicy().taken()`, and the policy
+  had no such function. The C11 drivers of the same machine and of `a_script_machine_owns_each_event_text` read
+  `<machine>_taken()` and lost it the same way.
+- Cause: the door of host handles (2026-12-06) writes `fn taken` on `<Machine>HostHandles`. D6 asks a Rust
+  reader of the policy's own functions (`rust_policy_methods`), and the readers of a `sce-static` variable were
+  asked so; `reader_names::assign`, which names the readers under a script data model, still asked `reserved`,
+  every function any Rust template declares. It refused `taken` on Rust as a `member-collision`, and since a
+  reader exists in every backend or in none, it was withheld from all seven.
+- **D6 holds under every data model.** One function, `reader_names::reader_meets_a_member`, answers whether a
+  reader lands on a member of the type that holds the machine: on Rust the policy's functions and the `sce_`
+  shape, on every other backend `reserved`. `assign` and `reader_is_taken` both ask it.
+- What moves: a variable under a script data model whose name only some other generated Rust type has as a
+  function gets its reader again in every backend (`taken`, `flush`, `end_run` and `machine_end` of the door,
+  among others). No refusal another backend makes changes. Of the tracked documents under a script data model,
+  the ones that declare `taken` are the only ones that move, and no committed generated tree holds one of them.
+- Tests: `a_rust_reader_meets_the_policys_functions_and_no_other_types` (`reader_names.rs`);
+  `a_variable_named_as_a_function_of_another_rust_type_keeps_its_reader`, which generates the C++, Rust and C11
+  of `inbox_probe.scxml` and reads each reader in it, and `every_function_a_rust_policy_defines_is_one_a_reader_is_asked_of`,
+  which holds every function a rendered Rust policy defines to the set D6 asks (`sce-build/tests/reader_names.rs`).
