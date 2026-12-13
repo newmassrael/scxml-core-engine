@@ -3195,6 +3195,8 @@ fn emit_lifted_artifacts<D: variant_dialect::Dialect>(
         files,
         deps,
         requires,
+        // A statechart shares no codec body.
+        shared: Vec::new(),
     })
 }
 
@@ -6434,6 +6436,38 @@ pub fn compile_rust_deployment(
     Ok(generator::GeneratedOutput {
         files: vec![(forge::deployment::file_name(&deployment.name), text)],
         deps,
+        ..Default::default()
+    })
+}
+
+/// The file of the module of a set's shared bodies (docs/adr/0225, D6): every
+/// item the Rust outputs of the set's codecs hand up
+/// ([`generator::GeneratedOutput::shared`]), each once, in the order of their
+/// names. A codec of the set read or written alike with others calls an item of
+/// it, so the file goes beside the codec modules, which name it as
+/// `super::shared_bodies` ([`forge::shared_bodies::MODULE`]); a build declares
+/// it under no codec's feature, so each codec compiles beside it whatever other
+/// codec the build leaves out. A set whose codecs hand up no item has no file
+/// to write, and the output then holds none. `options` gives the template
+/// source.
+pub fn compile_rust_shared_bodies<'a>(
+    items: impl IntoIterator<Item = &'a forge::shared_bodies::SharedItem>,
+    options: &ForgeCompileOptions,
+) -> Result<generator::GeneratedOutput, forge::error::ForgeError> {
+    let items = forge::shared_bodies::SharedItems::of(items).map_err(|conflict| {
+        forge::error::ForgeError::from(forge::error::GenerateError::TemplateRender(
+            conflict.to_string(),
+        ))
+    })?;
+    if items.is_empty() {
+        return Ok(generator::GeneratedOutput::default());
+    }
+    let template_base = locate_template_base().map_err(|missing| {
+        forge::error::ForgeError::from(forge::error::GenerateError::from(missing))
+    })?;
+    let text = forge::generator::render_rust_shared_bodies(&template_base, options, &items)?;
+    Ok(generator::GeneratedOutput {
+        files: vec![(forge::shared_bodies::file_name(), text)],
         ..Default::default()
     })
 }

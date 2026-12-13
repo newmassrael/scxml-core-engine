@@ -22572,6 +22572,7 @@ fn generate_files_for_codec_set_with(
     opts: sce_build::ForgeCompileOptions,
 ) -> Result<Vec<(String, String)>, String> {
     let mut all_files: Vec<(String, String)> = Vec::new();
+    let mut shared = Vec::new();
     for filename in scxml_filenames {
         let src = std::fs::read_to_string(dir.join(filename))
             .map_err(|e| format!("read {filename}: {e}"))?;
@@ -22585,7 +22586,13 @@ fn generate_files_for_codec_set_with(
         )
         .map_err(|e| format!("codegen {filename}: {e:?}"))?;
         all_files.extend(output.files);
+        shared.extend(output.shared);
     }
+    // docs/adr/0225, D6: the bodies the set's codecs share are one module of the
+    // set beside its codec modules, which a set whose codecs share none has not.
+    let module = sce_build::compile_rust_shared_bodies(&shared, &opts)
+        .map_err(|e| format!("the set's shared bodies: {e}"))?;
+    all_files.extend(module.files);
     Ok(all_files)
 }
 

@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- docs/adr/0225, D6: the module of a set's shared bodies, beside the set's
+    codec modules. Each item is a body two codecs or more of the set read or
+    write alike, printed once, named by the digest of its text; it names the
+    codecs it reads and writes by their sibling paths and nothing of a codec
+    that calls it, so a build compiles it with any codec of the set. #}
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
+// Do not edit — regenerate from the source SCXML files.
+//
+// The bodies the codecs of the set read or write alike, each printed once
+// (docs/adr/0225, D6). A crate that compiles the set's codecs compiles this
+// module beside them, under no feature of a codec's: each codec names its
+// items as `super::shared_bodies::<item>`. The codecs an item reads or writes
+// are compiled wherever this module is.
+{% for stmt in uses %}
+{{ stmt }}
+{% endfor %}
+{% for item in items %}
+
+{{ item }}
+{%- endfor %}

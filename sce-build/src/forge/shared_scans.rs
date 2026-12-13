@@ -24,8 +24,6 @@
 
 use std::collections::BTreeMap;
 
-use sha2::{Digest as _, Sha256};
-
 use crate::forge::body_reads::SetCodec;
 use crate::forge::model::BitSize;
 use crate::forge::shared_admissions::{reads_a_body_by_a_set, SetAdmissions, SharedAdmission};
@@ -98,14 +96,11 @@ impl SharedScan {
     }
 
     /// The first 64 bits of the SHA-256 of the table's value, in upper-case
-    /// hexadecimal, which names its `static`.
+    /// hexadecimal, the case a static's name takes it in
+    /// ([`crate::forge::shared_bodies::upper_digest`]), which names its
+    /// `static`.
     fn digest(&self) -> String {
-        use std::fmt::Write as _;
-        let mut hex = String::with_capacity(16);
-        for byte in Sha256::digest(self.canonical().as_bytes()).iter().take(8) {
-            let _ = write!(hex, "{byte:02X}");
-        }
-        hex
+        crate::forge::shared_bodies::upper_digest(&self.canonical())
     }
 
     /// The name of the `static` the table is printed as in its entry codec's

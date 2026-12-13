@@ -50,6 +50,7 @@ pub mod runtime_tables;
 pub mod rust_policy;
 pub mod rust_runtime;
 pub mod rust_source;
+pub mod shared_set;
 pub mod source_lexing;
 pub mod string_literal;
 pub mod template_registration;

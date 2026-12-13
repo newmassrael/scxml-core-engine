@@ -96,6 +96,9 @@ pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
 pub use seam_harness_c11::{C11Harness, C11HarnessFunction, C11HarnessTarget, C11_HARNESS_INIT};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use seam_interface::{seam_c_names, seam_rust_names};
+// docs/adr/0225, D6: the module of a set's shared bodies prints the use lines
+// of the codecs that print its items.
+pub(crate) use rust_view::{naming_code, NamedUse};
 #[cfg(not(target_arch = "wasm32"))]
 pub use seam_interface::{SeamBelowNames, SeamCNames, SeamRustNames};
 #[cfg(not(target_arch = "wasm32"))]
@@ -3021,13 +3024,6 @@ fn load_forge_templates(
     // A forge template writes a document's text through its language's literal
     // door as a statechart's does (a text template's literal parts).
     filters::register_literal_door(env, language);
-    // docs/adr/0225, D4: the one body of the views a set reads alike is named
-    // by the digest of its text, which each view that calls it reads off its
-    // own.
-    env.add_filter(
-        "shape_digest",
-        crate::forge::shared_view_reads::shape_digest,
-    );
     if !options.embedded_templates {
         return generator::load_templates(env, directory, language);
     }
@@ -3126,14 +3122,17 @@ pub fn generate_cpp_with_imports_and_externs(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Cpp)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::Cpp,
-            CodecForms::default(),
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::Cpp,
+                CodecForms::default(),
+                options,
+            )?
+            .text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Cpp)?
         }
@@ -16875,33 +16874,30 @@ fn body_read_attribute(table: bool, every: bool, sites: u32) -> &'static str {
     }
 }
 
-/// The views of a generated set read alike with the view of `m`, by the one
-/// body the first of them prints (docs/adr/0225, D4): where the view is one.
-struct RustViewShape {
-    /// Whether `m` is the first of them, which prints the body.
-    canonical: bool,
-    /// The path of the view that prints the body.
-    canon_view: String,
-}
-
 /// Whether the head of `m`, whose bodies are printed as `own` says, is written
 /// by the one body of the heads of its set written alike with it
-/// (docs/adr/0225, D5), and by whose. The codecs of its shape
+/// (docs/adr/0225, D5), a function of the set's module of shared bodies
+/// (docs/adr/0225, D6). The codecs of its shape
 /// ([`crate::forge::body_reads::BodyReadSites::head_shape_group`]) that its
 /// build writes alike share the body: none of them a table, each printed in
 /// this unit's crate, its fields written at one site (each cold, or none), and
 /// no write asked inlined (`--inline-encode`), which shares nothing. Each part
-/// is a fact of the set, so every codec of the shape answers it alike. A codec
-/// whose build merges a feature's two texts shares none.
-fn rust_head_shape(
+/// is a fact of the set, so every codec of the shape answers it alike; and as
+/// each codec names the body by the digest of its own text and hands it up, a
+/// codec that answers otherwise writes its head by a body of its own and reads
+/// none of another's. A codec whose build merges a feature's two texts shares
+/// none.
+fn rust_head_shared(
     m: &CodecModel,
     options: &crate::ForgeCompileOptions,
     own: crate::forge::body_reads::BodyReadForms,
-) -> Option<rust_source::HeadShape> {
+) -> bool {
     if options.inline_encode || m.group_feature().is_some() || own.table {
-        return None;
+        return false;
     }
-    let group = options.body_reads.head_shape_group(&m.name)?;
+    let Some(group) = options.body_reads.head_shape_group(&m.name) else {
+        return false;
+    };
     let alike = |name: &str| {
         let other = options
             .inline_decode
@@ -16909,6 +16905,19 @@ fn rust_head_shape(
             .with_cold_codecs(options.cold_codecs);
         !other.table && other.cold_fields == own.cold_fields
     };
+    rust_shares_with(group, options, alike, &m.name)
+}
+
+/// Whether `codec` is one of two codecs or more of `group` that this build
+/// prints in its crate (no extern unit) and `alike` says it prints alike with
+/// `codec`: the codecs a body of the set's module of shared bodies is written
+/// for (docs/adr/0225, D6). A body one codec alone calls stays its own.
+fn rust_shares_with(
+    group: &std::collections::BTreeSet<String>,
+    options: &crate::ForgeCompileOptions,
+    alike: impl Fn(&str) -> bool,
+    codec: &str,
+) -> bool {
     let live: Vec<&String> = group
         .iter()
         .filter(|name| {
@@ -16916,38 +16925,29 @@ fn rust_head_shape(
         })
         .filter(|name| alike(name.as_str()))
         .collect();
-    if live.len() < 2 || !live.iter().any(|name| **name == m.name) {
-        return None;
-    }
-    let canon = live[0];
-    let identity = forge_import_identity(canon, &crate::generator::Language::Rust, true, options);
-    Some(rust_source::HeadShape {
-        canonical: *canon == m.name,
-        canon_wire: format!(
-            "{}::{}",
-            identity.module,
-            rust_source::wire_name(&identity.type_name)
-        ),
-    })
+    live.len() >= 2 && live.iter().any(|name| *name == codec)
 }
 
 /// Whether the view of `m`, whose body reads are printed as `own` says, is
 /// read by the one body of the views of its set read alike with it
-/// (docs/adr/0225, D4), and by whose. The views of its shape
+/// (docs/adr/0225, D4), a type of the set's module of shared bodies
+/// (docs/adr/0225, D6). The views of its shape
 /// ([`crate::forge::body_reads::BodyReadSites::view_shape_group`]) that its
 /// build prints alike share the body: none of them hot, a table or inlined at
 /// every site, each printed in this unit's crate and their fields read in one
 /// form. Each part is a fact of the set, so every view of the shape answers it
 /// alike. A codec whose build merges a feature's two texts shares none.
-fn rust_view_shape(
+fn rust_view_shared(
     m: &CodecModel,
     options: &crate::ForgeCompileOptions,
     own: crate::forge::body_reads::BodyReadForms,
-) -> Option<RustViewShape> {
+) -> bool {
     if m.group_feature().is_some() || own.hot || own.table || own.every {
-        return None;
+        return false;
     }
-    let group = options.body_reads.view_shape_group(&m.name)?;
+    let Some(group) = options.body_reads.view_shape_group(&m.name) else {
+        return false;
+    };
     let alike = |name: &str| {
         let other = options
             .inline_decode
@@ -16960,22 +16960,7 @@ fn rust_view_shape(
             && other.model_printed == own.model_printed
             && other.every == own.every
     };
-    let live: Vec<&String> = group
-        .iter()
-        .filter(|name| {
-            crate::forge::extern_unit::path_of(&options.externs, name.as_str()).is_none()
-        })
-        .filter(|name| alike(name.as_str()))
-        .collect();
-    if live.len() < 2 || !live.iter().any(|name| **name == m.name) {
-        return None;
-    }
-    let canon = live[0];
-    let identity = forge_import_identity(canon, &crate::generator::Language::Rust, true, options);
-    Some(RustViewShape {
-        canonical: *canon == m.name,
-        canon_view: format!("{}::{}View", identity.module, identity.type_name),
-    })
+    rust_shares_with(group, options, alike, &m.name)
 }
 
 /// The text of the codec `m` for `lang`, for every build of it.
@@ -16988,7 +16973,8 @@ fn rust_view_shape(
 /// its fields bring, its accessors, its read, its write and its size are each
 /// compiled where the feature is on. Every other codec, and a codec with a
 /// feature arm on a backend that refuses it by name
-/// ([`prints_feature_group_arm`]), is printed once ([`render_codec`]).
+/// ([`prints_feature_group_arm`]), is printed once
+/// ([`render_codec_sharing_bodies`]).
 fn render_codec_in_every_build(
     env: &minijinja::Environment,
     m: &CodecModel,
@@ -16996,11 +16982,11 @@ fn render_codec_in_every_build(
     lang: crate::generator::Language,
     forms: CodecForms,
     options: &crate::ForgeCompileOptions,
-) -> Result<String, ForgeError> {
+) -> Result<RenderedCodec, ForgeError> {
     match m.group_feature() {
         Some(feature) if prints_feature_group_arm(lang) => {
-            let with = render_codec(env, m, imports, lang, forms, options)?;
-            let without = render_codec(
+            let with = render_codec_sharing_bodies(env, m, imports, lang, forms, options)?;
+            let without = render_codec_sharing_bodies(
                 env,
                 &m.without_feature(feature),
                 imports,
@@ -17008,9 +16994,15 @@ fn render_codec_in_every_build(
                 forms,
                 options,
             )?;
-            rust_merge_feature_builds(&m.name, feature, &with, &without)
+            // Each body a build names is an item of the set's module of
+            // shared bodies whole, whatever build names it (docs/adr/0225,
+            // D6), so the merged text names those of both.
+            let text = rust_merge_feature_builds(&m.name, feature, &with.text, &without.text)?;
+            let mut shared = with.shared;
+            shared.extend(without.shared);
+            Ok(RenderedCodec { text, shared })
         }
-        _ => render_codec(env, m, imports, lang, forms, options),
+        _ => render_codec_sharing_bodies(env, m, imports, lang, forms, options),
     }
 }
 
@@ -17074,8 +17066,60 @@ fn rust_merge_feature_builds(
     Ok(merged)
 }
 
+/// The text of a codec for one build, and the bodies of the set's module of
+/// shared bodies the text names (docs/adr/0225, D6), which its generation
+/// hands up ([`crate::generator::GeneratedOutput::shared`]). Only a Rust codec
+/// names any.
+pub(crate) struct RenderedCodec {
+    /// The codec's text.
+    pub(crate) text: String,
+    /// The items of the set's module of shared bodies the text names.
+    pub(crate) shared: Vec<crate::forge::shared_bodies::SharedItem>,
+}
+
+impl From<String> for RenderedCodec {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            shared: Vec::new(),
+        }
+    }
+}
+
 /// The text of the codec `m` for `lang` in one build: the model holds the
 /// fields that build compiles ([`render_codec_in_every_build`]).
+///
+/// A body the codec's set reads or writes alike with this codec's is printed
+/// in the set's module of shared bodies (docs/adr/0225, D6), where it names
+/// nothing of the codec's module: no item the module declares or brings in by
+/// a line the body does not carry, and no `Self` outside a type of its own
+/// ([`crate::forge::shared_bodies::SharedItem::foreign_name`]). A body that
+/// would name one is no body of the set's: the codec is printed again with
+/// each of its bodies its own, so the module never holds a body that does not
+/// compile there.
+fn render_codec_sharing_bodies(
+    env: &minijinja::Environment,
+    m: &CodecModel,
+    imports: &[ImportContext],
+    lang: crate::generator::Language,
+    forms: CodecForms,
+    options: &crate::ForgeCompileOptions,
+) -> Result<RenderedCodec, ForgeError> {
+    let rendered = render_codec(env, m, imports, lang, forms, options, true)?;
+    if rendered
+        .shared
+        .iter()
+        .all(|item| item.foreign_name(&rendered.text).is_none())
+    {
+        return Ok(rendered);
+    }
+    render_codec(env, m, imports, lang, forms, options, false)
+}
+
+/// The text of the codec `m` for `lang` in one build
+/// ([`render_codec_sharing_bodies`]): with each body the set shares printed in
+/// its module of shared bodies where `share` holds, and with every body the
+/// codec's own where it does not.
 // The compile options reach the renderer for the import identity, which a
 // CBOR codec's lines of the documents it reaches are written by
 // (docs/adr/0174, D1); what is printed is chosen by `forms`.
@@ -17086,7 +17130,8 @@ fn render_codec(
     lang: crate::generator::Language,
     forms: CodecForms,
     options: &crate::ForgeCompileOptions,
-) -> Result<String, ForgeError> {
+    share: bool,
+) -> Result<RenderedCodec, ForgeError> {
     let CodecForms {
         owned_origin,
         views,
@@ -17132,7 +17177,8 @@ fn render_codec(
             m,
             crate::forge::standard_host::HostLane::Generated(lang),
         )?;
-        return crate::forge::grammar_codec::render_rust(env, m, imports, options);
+        return crate::forge::grammar_codec::render_rust(env, m, imports, options)
+            .map(RenderedCodec::from);
     }
     // docs/adr/0222: a byte string or a text whose bound the build that compiles
     // the tree fixes is read from a constant that build supplies, which only Rust
@@ -17211,7 +17257,7 @@ fn render_codec(
                 text.push_str(&origin);
             }
         }
-        return Ok(text);
+        return Ok(text.into());
     }
     // SCE_FORGE.md §4.6.4: so is a content-line codec, for the same reason.
     if m.encoding == CodecEncoding::ContentLine {
@@ -17243,7 +17289,7 @@ fn render_codec(
                 },
             ));
         }
-        return Ok(text);
+        return Ok(text.into());
     }
     // RFC §synth-5-B "MCU-only codec sub-features" — codec-content-level MCU
     // classification. After the all-backend closures only DMA alignment (item B3)
@@ -17510,13 +17556,12 @@ fn render_codec(
     );
     // ADR 0049: a Rust codec is also rendered as `{Codec}View` when asked to.
     let emit_views = views && matches!(lang, crate::generator::Language::Rust);
-    // docs/adr/0225, D4: the views of the set read alike with this one, whose
-    // one body the first of them prints and every other calls.
-    let view_shape = if emit_views {
-        rust_view_shape(m, options, body_read)
-    } else {
-        None
-    };
+    // docs/adr/0225, D4 and D6: whether the view is read alike with others of
+    // its set, by one body of the set's module of shared bodies.
+    let view_shared = share && emit_views && rust_view_shared(m, options, body_read);
+    // The bodies of the set's module of shared bodies this codec names
+    // (docs/adr/0225, D6), each handed up with the text.
+    let mut shared_items: Vec<crate::forge::shared_bodies::SharedItem> = Vec::new();
     // What a value presents and derives, which says which list is held to the
     // law of its entries' inputs (docs/adr/0065 §6 R8).
     let roles = crate::forge::codec_roles::classify(m, imports);
@@ -18515,12 +18560,12 @@ fn render_codec(
                                 "view_tlv_chain_decode_stmt".into(),
                                 view_chain.notes.around(view_stmt).into(),
                             );
-                            // docs/adr/0225, D4: the scan the one body of the
-                            // views the set reads alike with this one prints,
-                            // handed the site as the body's parameter. Only a
-                            // chain the set's shared table scans has one, which
-                            // every view of the shape names alike.
-                            if let (Some(_), Some(scan)) = (&view_shape, shared_scan.as_deref()) {
+                            // docs/adr/0225, D4 and D6: the scan of the one
+                            // body of the views the set reads alike with this
+                            // one, handed the site as the body's parameter.
+                            // Only a chain the set's shared table scans has
+                            // one, which every view of the shape names alike.
+                            if let (true, Some(scan)) = (view_shared, shared_scan.as_deref()) {
                                 let param = rust_view::chain_site_param(&f.id);
                                 let shaped = rust_view::ViewChain {
                                     by: rust_view::ScanBy::Table { scan, site: &param },
@@ -21321,7 +21366,7 @@ fn render_codec(
                 table_refusals,
                 // docs/adr/0225, D5: the one body the heads of the set written
                 // alike with this one's are written by, where it is one.
-                head_shape: rust_head_shape(m, options, body_read),
+                head_shared: share && rust_head_shared(m, options, body_read),
                 // docs/adr/0219, amendment of 2026-12-13: the sites of the set
                 // that write the codec, which place its printed write.
                 write_sites: options.body_reads.write_sites(&m.name),
@@ -21336,6 +21381,12 @@ fn render_codec(
                 ))
             })?;
             ctx.insert("source_block".into(), rendered.text.into());
+            // The head's body names the runtime's names bare and every codec it
+            // writes by its path (docs/adr/0225, D6).
+            shared_items.extend(rendered.shared.map(|mut item| {
+                item.uses = vec![crate::forge::shared_bodies::codec_runtime_use()];
+                item
+            }));
             ctx.insert("write_over_param".into(), rendered.write_over_param.into());
             ctx.insert("write_over_arg".into(), rendered.write_over_arg.into());
             ctx.insert("table_write".into(), rendered.table_write.into());
@@ -21538,12 +21589,24 @@ fn render_codec(
             "view_read_attr".into(),
             body_read_attribute(view_table_route, body_read.every, body_read.entry.view).into(),
         );
-        // docs/adr/0225, D4: where the view is read alike with others of its
-        // set, its printed body is the one body of the shape, which the first
-        // view of the shape prints and each view calls, handed the site of each
-        // of its chains. Each fact read here is of the model, the imports and
-        // the set, so every view of the shape reads it alike.
-        if let Some(shape) = &view_shape {
+        // docs/adr/0225, D4 and D6: where the view is read alike with others of
+        // its set, its printed body is the one body of the shape, a type of the
+        // set's module of shared bodies each view calls, handed the site of
+        // each of its chains, and whose read asks its hook for the bounds of
+        // the view's hook trait, which names no item of the view's module.
+        // Each fact read here is of the model, the imports and the set, so
+        // every view of the shape reads it alike.
+        let hook_lifetime = if codec_self_view_borrowed(m, imports) {
+            "'a"
+        } else {
+            "'f"
+        };
+        let neutral_hook = if view_shared && import_cfgs.is_empty() {
+            rust_view::hook_bounds(m, imports, &import_cfgs, hook_lifetime)
+        } else {
+            None
+        };
+        if let Some(bounds) = neutral_hook {
             let declared = ctx
                 .get("fields")
                 .and_then(serde_json::Value::as_array)
@@ -21572,11 +21635,20 @@ fn render_codec(
                         })
                     })
                     .collect();
+                let hook = if bounds.is_empty() {
+                    "H".to_string()
+                } else {
+                    format!("H: {}", bounds.join(" + "))
+                };
+                let generics = if hook_lifetime == "'a" {
+                    format!("<{hook}>")
+                } else {
+                    format!("<'f, {hook}>")
+                };
                 ctx.insert(
                     "view_shape".into(),
                     serde_json::json!({
-                        "canonical": shape.canonical,
-                        "canon_view": shape.canon_view,
+                        "generics": generics,
                         "sites": sites,
                     }),
                 );
@@ -21956,8 +22028,53 @@ fn render_codec(
         );
     }
 
+    // docs/adr/0225, D6: the one read of the views of the set read alike with
+    // this one, a type of the set's module of shared bodies, named by the
+    // digest of its text.
+    if ctx.contains_key("view_shape") {
+        shared_items.push(rust_shared_view(env, &l, &mut ctx, &view_uses)?);
+    }
     let text = l.render(env, "codec", ctx)?;
-    Ok(rust_view::keep_named_uses(text, &view_uses))
+    Ok(RenderedCodec {
+        text: rust_view::keep_named_uses(text, &view_uses),
+        shared: shared_items,
+    })
+}
+
+/// The one read of the views of a set read alike with the view `ctx` renders
+/// (docs/adr/0225, D4 and D6): the type `ShapedView<DIGEST>` of the set's
+/// module of shared bodies, the fields the read reads and its `read_with`,
+/// named by the digest of its text printed under the name `ShapedView`, and
+/// the view's `read_with` calls it by its path (`view_shape.path`). It
+/// brings the names it names bare in by the lines the view's own text does,
+/// `view_uses` beside the runtime's, which the module keeps where an item
+/// names them.
+fn rust_shared_view(
+    env: &minijinja::Environment,
+    l: &LangCtx,
+    ctx: &mut serde_json::Map<String, serde_json::Value>,
+    view_uses: &[rust_view::NamedUse],
+) -> Result<crate::forge::shared_bodies::SharedItem, ForgeError> {
+    use crate::forge::shared_bodies;
+    let name_it = |ctx: &mut serde_json::Map<String, serde_json::Value>, name: &str| {
+        if let Some(shape) = ctx
+            .get_mut("view_shape")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            shape.insert("type".into(), name.into());
+            shape.insert("path".into(), shared_bodies::path_of(name).into());
+        }
+    };
+    name_it(ctx, "ShapedView");
+    let unnamed = l.render(env, "shared_view", ctx.clone())?;
+    let name = shared_bodies::view_type_name(&shared_bodies::digest(&unnamed));
+    name_it(ctx, &name);
+    let text = l.render(env, "shared_view", ctx.clone())?;
+    let mut item = shared_bodies::SharedItem::with_impl(name, text);
+    item.uses = std::iter::once(shared_bodies::codec_runtime_use())
+        .chain(view_uses.iter().cloned())
+        .collect();
+    Ok(item)
 }
 
 /// RFC §synth-5-B variant primitive (item B1): map a variant arm's body alias
@@ -35441,14 +35558,17 @@ pub fn generate_kotlin_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Kotlin)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::Kotlin,
-            CodecForms::default(),
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::Kotlin,
+                CodecForms::default(),
+                options,
+            )?
+            .text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Kotlin)?
         }
@@ -35668,6 +35788,43 @@ pub(crate) fn render_rust_deployment(
     LangCtx::new(crate::generator::Language::Rust, &[]).render(&env, "deployment", ctx)
 }
 
+/// The text of the module of a set's shared bodies (docs/adr/0225, D6), from
+/// the templates under `template_dir`: each item the set's codecs name, in
+/// the order of their names, and the `use` lines the items name a name of,
+/// each once.
+pub(crate) fn render_rust_shared_bodies(
+    template_dir: &Path,
+    options: &crate::ForgeCompileOptions,
+    items: &crate::forge::shared_bodies::SharedItems,
+) -> Result<String, ForgeError> {
+    let mut env = generator::new_env();
+    load_forge_templates(
+        &mut env,
+        &template_dir.join("forge/rust"),
+        crate::generator::Language::Rust,
+        options,
+    )?;
+    let uses = items.uses();
+    let mut ctx = serde_json::Map::new();
+    ctx.insert(
+        "uses".into(),
+        serde_json::Value::Array(uses.iter().map(|u| u.stmt().into()).collect()),
+    );
+    ctx.insert(
+        "items".into(),
+        serde_json::Value::Array(
+            items
+                .items()
+                .iter()
+                .map(|item| item.text().into())
+                .collect(),
+        ),
+    );
+    let text =
+        LangCtx::new(crate::generator::Language::Rust, &[]).render(&env, "shared_bodies", ctx)?;
+    Ok(rust_view::keep_named_uses(text, &uses))
+}
+
 /// The Kani harness of `target`, an implementation of the seam `m`
 /// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
 /// rendered from `forge/rust/seam_harness.rs.jinja2` with the seam's imports
@@ -35797,6 +35954,9 @@ pub fn generate_rust_with_imports_and_externs(
     inject_source_location_global(&mut env, doc);
     inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Rust);
 
+    // docs/adr/0225, D6: the bodies of the set's module of shared bodies a
+    // codec names, which the output hands up beside its files.
+    let mut shared = Vec::new();
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
         // (`classify_document` routes `sce:kind="statechart"` to
@@ -35817,26 +35977,30 @@ pub fn generate_rust_with_imports_and_externs(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Rust)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::Rust,
-            CodecForms {
-                owned_origin: options.owned_origin,
-                // A form past its capacity is judged by the view where the
-                // tree has views and by its lent form where it has none
-                // (docs/adr/0077 §7). Which, is the build's choice: the tree
-                // serves every deployment, so the deploy input does not make it.
-                views: options.views,
-                inline_encode: options.inline_encode,
-                body_read: options
-                    .inline_decode
-                    .forms(&m.name, &options.body_reads)
-                    .with_cold_codecs(options.cold_codecs),
-            },
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            let rendered = render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::Rust,
+                CodecForms {
+                    owned_origin: options.owned_origin,
+                    // A form past its capacity is judged by the view where the
+                    // tree has views and by its lent form where it has none
+                    // (docs/adr/0077 §7). Which, is the build's choice: the tree
+                    // serves every deployment, so the deploy input does not make it.
+                    views: options.views,
+                    inline_encode: options.inline_encode,
+                    body_read: options
+                        .inline_decode
+                        .forms(&m.name, &options.body_reads)
+                        .with_cold_codecs(options.cold_codecs),
+                },
+                options,
+            )?;
+            shared = rendered.shared;
+            rendered.text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Rust)?
         }
@@ -35992,6 +36156,7 @@ pub fn generate_rust_with_imports_and_externs(
     }
     Ok(GeneratedOutput {
         files,
+        shared,
         ..Default::default()
     })
 }
@@ -40787,14 +40952,17 @@ pub fn generate_go_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Go)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::Go,
-            CodecForms::default(),
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::Go,
+                CodecForms::default(),
+                options,
+            )?
+            .text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Go)?
         }
@@ -41101,14 +41269,17 @@ pub fn generate_python_with_imports(
         ForgeDocument::Condition(m) => {
             render_condition(&env, m, imports, crate::generator::Language::Python)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::Python,
-            CodecForms::default(),
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::Python,
+                CodecForms::default(),
+                options,
+            )?
+            .text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Python)?
         }
@@ -42506,14 +42677,17 @@ pub fn generate_c11_with_imports_and_externs(
         ForgeDocument::Lookup(m) => {
             render_lookup(&env, m, imports, crate::generator::Language::C11)?
         }
-        ForgeDocument::Codec(m) => render_codec_in_every_build(
-            &env,
-            m,
-            imports,
-            crate::generator::Language::C11,
-            CodecForms::default(),
-            options,
-        )?,
+        ForgeDocument::Codec(m) => {
+            render_codec_in_every_build(
+                &env,
+                m,
+                imports,
+                crate::generator::Language::C11,
+                CodecForms::default(),
+                options,
+            )?
+            .text
+        }
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::C11)?
         }

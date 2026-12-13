@@ -141,6 +141,10 @@ fn main() {
     // layout in the table form.
     let mut form_codes: BTreeMap<String, String> = BTreeMap::new();
     let mut laid_out: BTreeSet<String> = BTreeSet::new();
+    // The bodies each form's codecs share, which the form's module of shared
+    // bodies holds beside its codec modules (docs/adr/0225, D6).
+    let mut form_shared: BTreeMap<&str, Vec<sce_build::forge::shared_bodies::SharedItem>> =
+        BTreeMap::new();
 
     for fixture in &manifest.fixtures {
         // A fixture Rust refuses by name is not scheduled for it, and the harness
@@ -230,6 +234,10 @@ fn main() {
                     fixture.name
                 )
             });
+            form_shared
+                .entry(*form)
+                .or_default()
+                .extend(generated.shared);
             for (filename, code) in generated.files {
                 let Some(stem) = filename
                     .strip_suffix(".rs")
@@ -374,8 +382,26 @@ fn main() {
     codec_modules.sort();
     codec_modules.dedup();
     write_source_sweeps(&out_dir, &codec_modules, &sweeps);
-    // Step 2b output: the two forms' trees and one line for each codec the
-    // table form lays out, of those the sweeps drive.
+    // Step 2b output: each form's module of the bodies its codecs share
+    // (docs/adr/0225, D6), a module of the form whichever codec names it; the
+    // two forms' trees; and one line for each codec the table form lays out,
+    // of those the sweeps drive.
+    for (form, form_options) in &table_form_options {
+        let items = form_shared.remove(form).unwrap_or_default();
+        let module = sce_build::compile_rust_shared_bodies(&items, form_options)
+            .unwrap_or_else(|e| panic!("the shared bodies of the {form} form print: {e}"));
+        let code: String = module.files.into_iter().map(|(_, text)| text).collect();
+        let stem = sce_build::forge::shared_bodies::MODULE;
+        form_codes
+            .entry(stem.to_string())
+            .or_default()
+            .push_str(&code);
+        let target = table_forms_dir
+            .join(form)
+            .join(sce_build::forge::shared_bodies::file_name());
+        std::fs::write(&target, strip_inner_doc(&code))
+            .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+    }
     write_table_forms(&table_forms_dir, &sweeps, &laid_out, &form_codes);
 
     // The documents of this crate's own tests that the catalog does not list.
