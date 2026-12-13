@@ -935,7 +935,7 @@ unsafe impl<St: SlotStore + Send> Sync for {{ pascal_name }}<St> {}
 // stand as they are; `frame` answers where the slot lies in the store, whose
 // base is not null, and the length it was lent at, neither of which moves
 // while it is lent.
-unsafe impl<St: SlotStore + Send> ::sce_portable_bytes::FramePool for {{ pascal_name }}<St> {
+unsafe impl<St: SlotStore + Send> ::sce_forge_runtime::portable::FramePool for {{ pascal_name }}<St> {
     fn hold(&self, index: SlotIndex) -> bool {
         {{ pascal_name }}::hold(self, index)
     }
