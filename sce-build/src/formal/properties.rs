@@ -58,6 +58,10 @@
 //! of the operations conditions read that the steps of a macrostep tell, and
 //! the observation at its end holds them as `called`. A machine whose
 //! conditions read no call keeps no such variable, so its search is as it was.
+//! It is how a condition reads what the machine does in a state it leaves in
+//! the macrostep that enters it: an observation is made only where the
+//! machine is at rest, so `In()` of such a state holds of none, and is
+//! refused by name (D25).
 //!
 //! An assumption that ties what comes to what the machine sent (an answer
 //! comes only to a question, once each) reads counts of what crossed the
@@ -2305,6 +2309,7 @@ fn empty_facts() -> Facts {
         enums: BTreeMap::new(),
         rows: Vec::new(),
         events: Vec::new(),
+        passing: BTreeSet::new(),
     }
 }
 
@@ -3902,10 +3907,23 @@ struct Observed<'a> {
 }
 
 impl Observed<'_> {
-    /// Whether the observation holds the state `state`.
+    /// Whether the observation holds the state `state`. A state the
+    /// machine leaves in the macrostep that enters it is held by no
+    /// observation, which is made only where the machine is at rest, so
+    /// `In()` of it is refused by name rather than read as never true
+    /// (docs/adr/0214, the amendment of 2026-12-14, D25).
     fn state(&self, state: &str) -> Result<Typed<Tla>, String> {
+        let whose = self.whose;
         if !self.world.facts.states.iter().any(|known| known == state) {
-            return Err(format!("`{state}` is no state of {}", self.whose));
+            return Err(format!("`{state}` is no state of {whose}"));
+        }
+        if self.world.facts.passing.contains(state) {
+            return Err(format!(
+                "`{state}` is a state {whose} leaves in the macrostep that enters it, by a \
+                 transition that waits for no event and no condition, and an observation is \
+                 made only where the machine is at rest, so In() of it holds of none: what the \
+                 machine does on the way is read by sent() and called()"
+            ));
         }
         Ok(reads(
             Tla {
@@ -8308,6 +8326,57 @@ mod tests {
             ),
             "{refusals:?}"
         );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-14, D25: `In()` of a state
+    /// the machine leaves in the macrostep that enters it holds of no
+    /// observation, and is refused by name wherever a condition reads it,
+    /// never read as a state never reached (which would let a possibility
+    /// over it fail, or a guarantee that it is never held pass, for
+    /// nothing). Turns red if `Facts::passing` leaves out a state an
+    /// eventless transition with no condition leaves (reinit, and cause_gate,
+    /// which another eventless transition leaves under a condition), or
+    /// counts one only an event leaves (held), or if `Observed::state` reads
+    /// such a state.
+    #[test]
+    fn in_of_a_state_the_machine_never_rests_in_is_refused_by_name() {
+        let cause = written_of(
+            "common_cause_properties.scxml",
+            "common_cause_exploration.scxml",
+        );
+        assert_eq!(
+            cause.facts.passing,
+            BTreeSet::from(["cause_gate".to_string(), "reinit".to_string()])
+        );
+        let (kind, refusals) = refusals_of(write(&common_cause_with(
+            r#"<sce:assume><sce:arrival when="settled"/></sce:assume>
+            <sce:guarantee>
+                <sce:possible req="P-1" cond="In('reinit')"/>
+                <sce:always req="P-2" cond="!In('cause_gate') || In('held')"/>
+                <sce:possible req="P-3" cond="In('held')"/>
+            </sce:guarantee>
+            <sce:invariant id="stays" cond="!In('reinit')"/>"#,
+        )));
+        assert_eq!(kind, "no-translation", "{refusals:?}");
+        let never = |state: &str| {
+            format!(
+                "`{state}` is a state the machine leaves in the macrostep that enters it, by a \
+                 transition that waits for no event and no condition, and an observation is made \
+                 only where the machine is at rest, so In() of it holds of none: what the machine \
+                 does on the way is read by sent() and called()"
+            )
+        };
+        assert_eq!(refusals.len(), 3, "{refusals:?}");
+        for expected in [
+            format!("`P-1` (<sce:possible>): {}", never("reinit")),
+            format!("`P-2` (<sce:always>): {}", never("cause_gate")),
+            format!("`stays` (<sce:invariant>): {}", never("reinit")),
+        ] {
+            assert!(
+                refusals.contains(&expected),
+                "missing {expected:?} in\n{refusals:#?}"
+            );
+        }
     }
 
     /// docs/adr/0214, the amendment of 2026-12-14: `called()` reads a call

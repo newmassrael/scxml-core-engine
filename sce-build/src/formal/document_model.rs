@@ -961,6 +961,15 @@ pub(super) struct Facts {
     /// The name of every event of the module's table of names, the event of
     /// no name among them (the empty name).
     pub(super) events: Vec<String>,
+    /// The id of each state the machine leaves in the macrostep that enters
+    /// it, so that no observation holds it (docs/adr/0214, the amendment of
+    /// 2026-12-14, D25): one that, or an ancestor of which, has a transition
+    /// present in every variant that waits for no event, no condition and no
+    /// guard of the host's. Such a transition is enabled wherever the state
+    /// is active, so the eventless transitions a macrostep selects there are
+    /// never none and the macrostep goes on. A state left so only under a
+    /// condition is not among them, though it may never be rested in too.
+    pub(super) passing: BTreeSet<String>,
 }
 
 impl Facts {
@@ -998,8 +1007,46 @@ impl Facts {
                 })
                 .collect(),
             events: writer.events.iter().cloned().collect(),
+            passing: passing_states(writer.model, tables.states.iter().map(|row| &row.id)),
         }
     }
+}
+
+/// Each of `states` that `model` leaves in the macrostep that enters it
+/// ([`Facts::passing`]).
+fn passing_states<'s>(
+    model: &SCXMLModel,
+    states: impl Iterator<Item = &'s String>,
+) -> BTreeSet<String> {
+    let leaves_at_once = |id: &str| {
+        model.states.get(id).is_some_and(|state| {
+            state.transitions.iter().any(|transition| {
+                transition.event.trim().is_empty()
+                    && transition.cond.trim().is_empty()
+                    && transition.native_guard.trim().is_empty()
+                    && transition.presence.is_none()
+                    && transition.requires.is_none()
+                    && transition.test_branch.is_none()
+                    && transition.snapshot_branch.is_none()
+            })
+        })
+    };
+    states
+        .filter(|id| {
+            let mut at = Some(id.as_str());
+            while let Some(state) = at {
+                if leaves_at_once(state) {
+                    return true;
+                }
+                at = model
+                    .states
+                    .get(state)
+                    .and_then(|held| held.parent.as_deref());
+            }
+            false
+        })
+        .cloned()
+        .collect()
 }
 
 /// [`write()`], and the [`Facts`] of the document a module beside the model

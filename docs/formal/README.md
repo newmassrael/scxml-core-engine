@@ -423,7 +423,10 @@ observation at its end holds them (`called`): a condition reads one as `called('
 the call must carry after it where it names any (`called('announce', {name: flavour})`), each compared with what is
 written for it as a field of a send's data is. A machine whose conditions read no call keeps no such variable. It is
 what reads an action done in a state the machine passes inside a macrostep and never rests in, which `In()` of that
-state cannot read, since an observation is made only where the machine is at rest: the fixture's
+state cannot read, since an observation is made only where the machine is at rest: `In()` of a state the machine
+leaves in the macrostep that enters it, by a transition of its own or of an ancestor's that waits for no event, no
+condition and no guard of the host's, is refused by name wherever a condition reads it (`formal/no-translation`,
+D25), rather than read as a state never reached. The fixture's
 `common_cause.scxml` takes a fault, publishes the cause and, in the same macrostep, passes reinit, whose entry calls
 `reinit_deserializer`, and CAUSE-1 asks that from wherever the cause is published an observation whose macrostep
 made that call can be reached (`common_cause_properties.scxml`, no count of the calls kept in a `<data>`). It is

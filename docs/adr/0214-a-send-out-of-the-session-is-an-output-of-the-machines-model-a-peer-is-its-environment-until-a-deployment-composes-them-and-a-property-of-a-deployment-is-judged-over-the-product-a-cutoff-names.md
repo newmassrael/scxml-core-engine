@@ -1624,7 +1624,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   value as a string holds it as its code points. No fixture of this repository held one. A `sent()` field that was
   an integer or a boolean is written as before, inside the parentheses a comparison is written in.
 
-## Amendment, 2026-12-14: a call of the host the macrostep made, read as what it sent is (D23, D24)
+## Amendment, 2026-12-14: a call of the host the macrostep made, read as what it sent is (D23, D24, D25)
 
 - Requested by: a downstream consumer, 2026-12-14. A machine of its takes a fault, publishes the common cause it
   names and, in the same macrostep, passes a state whose entry calls the host's operation that acts on it
@@ -1655,6 +1655,17 @@ said by TLC's account alone, which names actions and variables and no line of a 
   assumption that ties what comes to what the machine sent, discharged by a peer's guarantee over the wire between
   them; a call of the host goes to no peer and no event answers it, so no assumption could read such a count and no
   discharge could rest on it. Whether a macrostep made a call is what `called()` reads.
+- **D25. `In()` of a state the machine leaves in the macrostep that enters it is refused by name.** A state that, or
+  an ancestor of which, has a transition present in every variant that waits for no event, no condition and no guard
+  of the host's is left wherever it is entered: that transition is enabled wherever the state is active, so the
+  eventless transitions the macrostep selects there are never none, and no observation, made only where the machine is
+  at rest, holds the state (`Facts::passing`). `In()` of it would be false of every observation, so a possibility
+  over it would fail and a guarantee that it is never held would pass, each for nothing; it is refused,
+  `formal/no-translation` as a state the machine does not have is, by the one reading every condition reads a state by
+  (`Observed::state`): of one machine, of a member of a deployment, in a map of a refinement and in an invariant. A
+  state left so only under a condition, or by a transition that waits for an event, is read as before, though some
+  of them are rested in by no run either: deciding those is the search's, and the search says so of a possibility
+  that fails.
 - Why: an observation is made only where the machine is at rest, so what a state passed inside a macrostep does is
   read by its outputs or not at all; reading it by a `<data>` written for the purpose puts the proof's state into the
   product. The outputs of a step are the interface of an open system (Abadi and Lamport 1993), and a call of the host
@@ -1666,7 +1677,9 @@ said by TLC's account alone, which names actions and variables and no line of a 
   (`formal/properties.rs`); `a_property_of_a_deployment_reads_a_call_a_member_made`
   (`formal/properties/deployment.rs`); `a_map_reads_a_call_of_the_host_as_a_guarantee_does`
   (`formal/properties/refinement.rs`); `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name`
-  (`formal/properties/composition.rs`); and the fixture's `common_cause_properties.scxml` and
+  (`formal/properties/composition.rs`); `in_of_a_state_the_machine_never_rests_in_is_refused_by_name`
+  (`formal/properties.rs`, D25); and the fixture's `common_cause_properties.scxml` and
   `common_cause_deployed_properties.scxml`, which `scripts/gates/formal-models.sh` judges under TLC to hold.
 - Migration: none. A condition that wrote `called()` was refused before as a call with no translation, and the
-  refusal of another call now names `called()` among those with one.
+  refusal of another call now names `called()` among those with one. No properties document of this repository reads
+  `In()` of a state D25 refuses.

@@ -5585,11 +5585,12 @@ mod tests {
     /// `<member>.called()`, as a property of the member alone does: the
     /// member's module gathers the calls of each operation the product's
     /// conditions read of it (`calls_read_of`), and an operation the member
-    /// never calls is refused by name. Turns red if the member's module is
-    /// written without `calling` though the product reads it, the product
-    /// reads a call otherwise than over the member's observation, or
-    /// `called()` on a member is refused or read of an operation the member
-    /// never calls.
+    /// never calls is refused by name, as `In()` of a state the member never
+    /// rests in is (D25). Turns red if the member's module is written without
+    /// `calling` though the product reads it, the product reads a call
+    /// otherwise than over the member's observation, `called()` on a member
+    /// is refused or read of an operation the member never calls, or
+    /// `<member>.In()` reads a state the member passes inside a macrostep.
     #[test]
     fn a_property_of_a_deployment_reads_a_call_a_member_made() {
         let documents = deployed(
@@ -5630,8 +5631,26 @@ mod tests {
             untranslated(&never),
             [
                 "`CAUSES-2` (<sce:always>): the machine `cause` makes no call of the host's \
-              operation `nobody`, so called() of it reads nothing"
+                 operation `nobody`, so called() of it reads nothing"
             ]
+        );
+
+        // D25: a state the member leaves in the macrostep that enters it is
+        // held by none of its observations, and In() of it is refused by name.
+        let passed = rewritten(
+            never,
+            "common_cause_deployed_properties",
+            "common_cause_deploy.yaml",
+            r#"<sce:guarantee><sce:always req="CAUSES-3" cond="!cause.In('reinit')"/></sce:guarantee>"#,
+        );
+        let refused = untranslated(&passed);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with(
+                "`CAUSES-3` (<sce:always>): `reinit` is a state the machine `cause` leaves in \
+                 the macrostep that enters it"
+            ),
+            "{refused:?}"
         );
     }
 
