@@ -179,6 +179,7 @@ parse_properties talk_properties.scxml talk_eager_exploration.scxml 0
 parse_properties talk_properties.scxml talk_composed_exploration.scxml 0
 parse_properties talk_properties.scxml talk_composed_eager_exploration.scxml 0
 parse_properties published_values_invariant_coverage_properties.scxml published_values_exploration.scxml 0
+parse_properties keeper_refines_properties.scxml keeper_exploration.scxml 0
 
 # Every pair formal-models runs the properties judge on is read above: a pair
 # added there alone would be judged only after landing, as the modules were
