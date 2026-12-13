@@ -52,15 +52,15 @@ public enum TensorGraphGather {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphGather(_ v: [Int8], _ g: [Int32], _ p: [Bool], _ h: [Int32], _ w: [Int16], _ u: [Int16], _ d: [Int32], _ e: [Int32], _ f: [Int32]) throws(AlgorithmError) -> Outputs {
-        precondition(v.count == 24, "the input v holds 24 elements")
-        precondition(g.count == 4, "the input g holds 4 elements")
-        precondition(p.count == 6, "the input p holds 6 elements")
-        precondition(h.count == 4, "the input h holds 4 elements")
-        precondition(w.count == 10, "the input w holds 10 elements")
-        precondition(u.count == 8, "the input u holds 8 elements")
-        precondition(d.count == 6, "the input d holds 6 elements")
-        precondition(e.count == 4, "the input e holds 4 elements")
-        precondition(f.count == 4, "the input f holds 4 elements")
+        Swift.precondition(v.count == 24, "the input v holds 24 elements")
+        Swift.precondition(g.count == 4, "the input g holds 4 elements")
+        Swift.precondition(p.count == 6, "the input p holds 6 elements")
+        Swift.precondition(h.count == 4, "the input h holds 4 elements")
+        Swift.precondition(w.count == 10, "the input w holds 10 elements")
+        Swift.precondition(u.count == 8, "the input u holds 8 elements")
+        Swift.precondition(d.count == 6, "the input d holds 6 elements")
+        Swift.precondition(e.count == 4, "the input e holds 4 elements")
+        Swift.precondition(f.count == 4, "the input f holds 4 elements")
         for sce_e in 0..<4 {
             if g[sce_e] < 0 || g[sce_e] > 2 {
                 throw AlgorithmError.precondition

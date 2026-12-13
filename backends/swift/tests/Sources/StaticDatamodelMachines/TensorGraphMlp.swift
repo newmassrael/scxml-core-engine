@@ -46,8 +46,8 @@ public enum TensorGraphMlp {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphMlp(_ x: [Int8], _ offset: [Int32]) throws(AlgorithmError) -> Outputs {
-        precondition(x.count == 4, "the input x holds 4 elements")
-        precondition(offset.count == 3, "the input offset holds 3 elements")
+        Swift.precondition(x.count == 4, "the input x holds 4 elements")
+        Swift.precondition(offset.count == 3, "the input offset holds 3 elements")
         for sce_e in 0..<4 {
             if x[sce_e] < -100 || x[sce_e] > 100 {
                 throw AlgorithmError.precondition

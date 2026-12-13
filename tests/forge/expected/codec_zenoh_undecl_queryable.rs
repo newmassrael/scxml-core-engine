@@ -355,6 +355,21 @@ impl<'a> CodecZenohUndeclQueryableParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohUndeclQueryableParts<'a> {
+    /// The least value of `CodecZenohUndeclQueryable`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        id: 0,
+        ext_keyexpr: ::sce_forge_runtime::codec::Maybe::none(),
+    };
+}
+
 impl<S: CodecZenohUndeclQueryableWrite> ::sce_forge_runtime::__private::Form for CodecZenohUndeclQueryableOwned<S> {}
 
 impl<S: CodecZenohUndeclQueryableWrite> CodecZenohUndeclQueryableForm for CodecZenohUndeclQueryableOwned<S> {
@@ -624,7 +639,6 @@ pub struct CodecZenohUndeclQueryableView<'a> {
     pub id: u32,
     pub ext_keyexpr: ::sce_forge_runtime::codec::Maybe<CodecZenohDeclExtKeyexprView<'a>>,
 }
-
 #[allow(dead_code)]
 impl<'a> CodecZenohUndeclQueryableView<'a> {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -650,51 +664,16 @@ impl<'a> CodecZenohUndeclQueryableView<'a> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out, z))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>, z: u8) -> Self {
-        let _hook = &mut ();
-        // Declared-but-unconsumed flag inputs: defensive suppress per declared
-        // `<sce:flag-input>` so codecs that haven't (yet) consumed an
-        // input via `present-if` compile cleanly. The validator enforces
-        // declaration; consumption is a per-codec design choice.
-        let _ = z;
-        // Streaming decode (SSOT selection: `needs_streaming`).
-        // The positional `raw[byte_off]` path is valid only when every
-        // field's absolute offset is fixed at codegen time; this branch
-        // handles every codec where it is not — present-if-gated fields
-        // (runtime presence), VLE / repeat / TLV-chain / embed fields
-        // (runtime width), string fields (UTF-8 decode), and a fixed field
-        // after a variable-length payload (offset depends on the payload
-        // length). Each field reads its own bytes from the reader and
-        // consumes exactly what it read. Per-field `is_repeat` /
-        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
-        // every other field flows through `present_if_decode_stmt`, whose
-        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
-        let id = cursor.read_vle_u32();
-        #[allow(clippy::needless_late_init)]
-        let ext_keyexpr: Option<CodecZenohDeclExtKeyexprView<'a>>;
-        if (z & 0x01u8) != 0 {
-            ext_keyexpr = Some(CodecZenohDeclExtKeyexprView::read_with(cursor, _hook));
-        } else {
-            ext_keyexpr = Default::default();
-        }
-        Self {
-            id,
-            ext_keyexpr: ext_keyexpr.into(),
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out, z);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -710,10 +689,12 @@ impl<'a> CodecZenohUndeclQueryableView<'a> {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -739,11 +720,7 @@ impl<'a> CodecZenohUndeclQueryableView<'a> {
         // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
         let id = cursor.read_vle_u32();
         if (z & 0x01u8) != 0 {
-            if let Some(_b) = _out.ext_keyexpr.as_option_mut() {
-                CodecZenohDeclExtKeyexprView::read_into_with(cursor, _b, _hook);
-            } else {
-                _out.ext_keyexpr.set(CodecZenohDeclExtKeyexprView::read_with(cursor, _hook));
-            }
+            CodecZenohDeclExtKeyexprView::read_into_with(cursor, _out.ext_keyexpr.get_or_insert_with(CodecZenohDeclExtKeyexprView::default), _hook);
         } else {
             _out.ext_keyexpr = Default::default();
         }

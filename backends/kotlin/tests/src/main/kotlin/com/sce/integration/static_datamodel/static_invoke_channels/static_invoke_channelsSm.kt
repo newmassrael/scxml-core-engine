@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e589bef0ca3e15750cfad00a44e69f0ee452a1fb67ade0a1759c81c0644d7fbf
+// source-hash: 0c6463c4d99edc4354dedcb08a2fa95791b09ab94ea59375a95bcd720f115a4b
 // source: static_invoke_channels.scxml
 
 // GENERATED CODE — DO NOT EDIT

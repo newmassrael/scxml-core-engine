@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "sce/seam_call.h"
 #include "lend_outcome.h"
 #include "init_outcome.h"
@@ -150,7 +151,18 @@ typedef struct link_lend_state {
 
 /* The abstract state before the first operation, each field's `initial`. */
 static inline link_lend_state_t link_lend_initial_state(void) {
-    link_lend_state_t state = { .busy = UINT32_C(0), .first = UINT32_C(0), .slots = { { UINT32_C(0), UINT32_C(0), UINT32_C(0), UINT32_C(0) } }, .generations = { { UINT64_C(0), UINT64_C(0), UINT64_C(0), UINT64_C(0) } } };
+    link_lend_state_t state;
+    memset(&state, 0, sizeof(state));
+    state.busy = UINT32_C(0);
+    state.first = UINT32_C(0);
+    state.slots.items[0] = UINT32_C(0);
+    state.slots.items[1] = UINT32_C(0);
+    state.slots.items[2] = UINT32_C(0);
+    state.slots.items[3] = UINT32_C(0);
+    state.generations.items[0] = UINT64_C(0);
+    state.generations.items[1] = UINT64_C(0);
+    state.generations.items[2] = UINT64_C(0);
+    state.generations.items[3] = UINT64_C(0);
     return state;
 }
 

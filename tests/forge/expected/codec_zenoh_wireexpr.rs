@@ -397,6 +397,21 @@ impl<'a> CodecZenohWireexprParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohWireexprParts<'a> {
+    /// The least value of `CodecZenohWireexpr`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        id: 0,
+        suffix: ::sce_forge_runtime::codec::Maybe::none(),
+    };
+}
+
 impl<S: CodecZenohWireexprWrite> ::sce_forge_runtime::__private::Form for CodecZenohWireexprOwned<S> {}
 
 impl<S: CodecZenohWireexprWrite> CodecZenohWireexprForm for CodecZenohWireexprOwned<S> {
@@ -440,6 +455,7 @@ impl CodecZenohWireexprWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecZenohWireexprForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let n: u8 = u8::from(CodecZenohWireexprForm::suffix(src).is_some());
         let _n_d_suffix_len_0: usize = match src.suffix() {

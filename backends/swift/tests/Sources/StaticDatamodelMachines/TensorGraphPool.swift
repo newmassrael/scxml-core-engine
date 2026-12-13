@@ -31,8 +31,8 @@ public enum TensorGraphPool {
     /// - `a`: `a`, i8_t of shape [1, 5, 5, 2], 50 elements.
     /// - `b`: `b`, i16_t of shape [2, 4, 4, 1], 32 elements.
     public static func tensorGraphPool(_ a: [Int8], _ b: [Int16]) -> Outputs {
-        precondition(a.count == 50, "the input a holds 50 elements")
-        precondition(b.count == 32, "the input b holds 32 elements")
+        Swift.precondition(a.count == 50, "the input a holds 50 elements")
+        Swift.precondition(b.count == 32, "the input b holds 32 elements")
         // AVG_POOL2D `averaged`
         var averaged = [Int8](repeating: 0, count: 18)
         for sce_o in 0..<18 {

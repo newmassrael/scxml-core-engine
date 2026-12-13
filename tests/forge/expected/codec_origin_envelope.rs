@@ -473,6 +473,24 @@ impl<'a> CodecOriginEnvelopeParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecOriginEnvelopeParts<'a> {
+    /// The least value of `CodecOriginEnvelope`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        hdr: 0,
+        note: <::sce_forge_runtime::codec::Text<'a, 16>>::empty(),
+        required: <super::codec_origin_leaf::CodecOriginLeafParts<'a>>::VACANT,
+        optional: ::sce_forge_runtime::codec::Maybe::none(),
+        items: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_origin_leaf::CodecOriginLeafParts<'a>>, 3>>::empty(),
+    };
+}
+
 impl<S: CodecOriginEnvelopeWrite> ::sce_forge_runtime::__private::Form for CodecOriginEnvelopeOwned<S> {}
 
 impl<S: CodecOriginEnvelopeWrite> CodecOriginEnvelopeForm for CodecOriginEnvelopeOwned<S> {

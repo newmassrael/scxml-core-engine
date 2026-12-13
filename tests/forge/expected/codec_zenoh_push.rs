@@ -464,6 +464,21 @@ impl CodecZenohPushEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl CodecZenohPushParts {
+    /// The least value of `CodecZenohPush`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        header: 0,
+        body: CodecZenohPushPartsBody::CodecZenohPushBody(<super::codec_zenoh_push_body::CodecZenohPushBodyParts>::VACANT),
+    };
+}
+
 impl ::sce_forge_runtime::__private::Form for CodecZenohPush {}
 
 impl CodecZenohPushEnvelopeForm for CodecZenohPush {
@@ -844,7 +859,6 @@ impl Default for CodecZenohPushView {
         }
     }
 }
-
 #[allow(dead_code)]
 impl CodecZenohPushView {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -870,42 +884,16 @@ impl CodecZenohPushView {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'_>) -> Self {
-        let _hook = &mut ();
-        // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
-        // sit before the variant suffix on the wire).
-        let raw = cursor.take_array::<1>();
-        let header = raw[0];
-        // Dispatch on the tag field; each arm reads its body's view as a value
-        // from the reader and is made of it once, so no arm is installed
-        // holding a default body before its body is read (docs/adr/0128). The
-        // default arm (when declared) carries the runtime tag value so encode
-        // can round-trip it back onto the wire.
-        let body = match header & 0x1F {
-            29u8 => CodecZenohPushViewVariant::CodecZenohPushBody(CodecZenohPushBodyView::read_with(cursor, _hook)),
-            other => CodecZenohPushViewVariant::Default {
-                tag: CodecZenohPushUnknownTag(other),
-                body: CodecZenohPushBodyView::read_with(cursor, _hook),
-            },
-        };
-        Self {
-            header,
-            body,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -921,10 +909,12 @@ impl CodecZenohPushView {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -936,29 +926,34 @@ impl CodecZenohPushView {
         let raw = cursor.take_array::<1>();
         let header = raw[0];
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match header & 0x1F {
             29u8 => {
+                if !matches!(_out.body, CodecZenohPushViewVariant::CodecZenohPushBody(_)) {
+                    _out.body = CodecZenohPushViewVariant::CodecZenohPushBody(CodecZenohPushBodyView::default());
+                }
                 if let CodecZenohPushViewVariant::CodecZenohPushBody(_b) = &mut _out.body {
                     CodecZenohPushBodyView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohPushViewVariant::CodecZenohPushBody(CodecZenohPushBodyView::read_with(cursor, _hook));
                 }
             }
             other => {
-                if let CodecZenohPushViewVariant::Default { tag: _t, body: _b } = &mut _out.body {
+                if let CodecZenohPushViewVariant::Default { tag: _t, .. } = &mut _out.body {
                     *_t = CodecZenohPushUnknownTag(other);
-                    CodecZenohPushBodyView::read_into_with(cursor, _b, _hook);
                 } else {
                     _out.body = CodecZenohPushViewVariant::Default {
                         tag: CodecZenohPushUnknownTag(other),
-                        body: CodecZenohPushBodyView::read_with(cursor, _hook),
+                        body: CodecZenohPushBodyView::default(),
                     };
+                }
+                if let CodecZenohPushViewVariant::Default { body: _b, .. } = &mut _out.body {
+                    CodecZenohPushBodyView::read_into_with(cursor, _b, _hook);
                 }
             }
         }

@@ -394,6 +394,7 @@ impl CodecChainFlagEntryWire {
     /// [`Self::write_printed`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed_in<S: CodecChainFlagEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainFlagEntryOverrides) -> Result<(), K::Error> {
         let (_m_long_value, _m_short_value) = match src.wide() {
             CodecChainFlagEntryWide::Wide { long_value } => (Some(long_value), None),

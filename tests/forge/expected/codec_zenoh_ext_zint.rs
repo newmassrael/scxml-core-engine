@@ -256,6 +256,20 @@ impl CodecZenohExtZintParts {
     }
 }
 
+#[allow(dead_code)]
+impl CodecZenohExtZintParts {
+    /// The least value of `CodecZenohExtZint`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        value: 0,
+    };
+}
+
 impl ::sce_forge_runtime::__private::Form for CodecZenohExtZint {}
 
 impl CodecZenohExtZintForm for CodecZenohExtZint {
@@ -300,6 +314,7 @@ impl CodecZenohExtZintWire {
 
     /// The wire of `src`, the one form every form of this codec is read
     /// into: one writer for each sink, however many forms are written.
+    #[inline(never)]
     fn write_parts<K: SceSink>(src: &CodecZenohExtZintParts, w: &mut K) -> Result<(), K::Error> {
         w.write_vle_u64(src.value())?;
         Ok(())

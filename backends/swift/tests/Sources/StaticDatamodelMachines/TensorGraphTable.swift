@@ -38,8 +38,8 @@ public enum TensorGraphTable {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphTable(_ x: [Int8], _ w: [Int16]) throws(AlgorithmError) -> Outputs {
-        precondition(x.count == 4, "the input x holds 4 elements")
-        precondition(w.count == 4, "the input w holds 4 elements")
+        Swift.precondition(x.count == 4, "the input x holds 4 elements")
+        Swift.precondition(w.count == 4, "the input w holds 4 elements")
         for sce_e in 0..<4 {
             if x[sce_e] < -100 || x[sce_e] > 100 {
                 throw AlgorithmError.precondition

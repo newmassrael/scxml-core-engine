@@ -542,6 +542,20 @@ impl CodecVariantTagExceptByEncEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecVariantTagExceptByEncParts<'a> {
+    /// The least value of `CodecVariantTagExceptByEnc`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        body: CodecVariantTagExceptByEncPartsBody::CodecVariantTagExceptUnit(<super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts>::VACANT),
+    };
+}
+
 impl<S: CodecVariantTagExceptByEncWrite> ::sce_forge_runtime::__private::Form for CodecVariantTagExceptByEncOwned<S> {}
 
 impl<S: CodecVariantTagExceptByEncWrite> CodecVariantTagExceptByEncEnvelopeForm for CodecVariantTagExceptByEncOwned<S> {
@@ -588,6 +602,7 @@ impl CodecVariantTagExceptByEncWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         match src.body() {
             CodecVariantTagExceptByEncVariantForm::CodecVariantTagExceptUnit(_b) => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitForm::write_form(_b, w)?,

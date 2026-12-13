@@ -426,6 +426,7 @@ impl CodecChainPrevEntryWire {
     /// [`Self::write_printed`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed_in<S: CodecChainPrevEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecChainPrevEntryOverrides) -> Result<(), K::Error> {
         let (_m_long_value, _m_short_value) = match src.after_marker() {
             CodecChainPrevEntryAfterMarker::AfterMarker { long_value } => (Some(long_value), None),

@@ -378,7 +378,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "order", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'order' with expr
             try {
-                engine.setVariable(sid, "order", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "order", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='order'> expr failed to evaluate")
             }
@@ -387,7 +387,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "innerInternal", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'innerInternal' with expr
             try {
-                engine.setVariable(sid, "innerInternal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "innerInternal", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='innerInternal'> expr failed to evaluate")
             }
@@ -396,7 +396,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "lateOk", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'lateOk' with expr
             try {
-                engine.setVariable(sid, "lateOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "lateOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='lateOk'> expr failed to evaluate")
             }
@@ -405,7 +405,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "lateCount", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'lateCount' with expr
             try {
-                engine.setVariable(sid, "lateCount", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "lateCount", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='lateCount'> expr failed to evaluate")
             }
@@ -414,7 +414,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "pongOk", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'pongOk' with expr
             try {
-                engine.setVariable(sid, "pongOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "pongOk", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='pongOk'> expr failed to evaluate")
             }
@@ -423,7 +423,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "commErrors", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'commErrors' with expr
             try {
-                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='commErrors'> expr failed to evaluate")
             }
@@ -432,7 +432,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "lostArrived", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'lostArrived' with expr
             try {
-                engine.setVariable(sid, "lostArrived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "lostArrived", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='lostArrived'> expr failed to evaluate")
             }
@@ -441,7 +441,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "afterStranger", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterStranger' with expr
             try {
-                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterStranger", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterStranger'> expr failed to evaluate")
             }
@@ -450,7 +450,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         if (!declareHandedValue(engine, sid, "hellos", ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'hellos' with expr
             try {
-                engine.setVariable(sid, "hellos", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "hellos", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='hellos'> expr failed to evaluate")
             }
@@ -653,7 +653,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         event is ADelayedSendReachesWhatItsTargetNamesEvent.Inner -> TransitionsPart0.transitionRunAt1
         event is ADelayedSendReachesWhatItsTargetNamesEvent.Early -> TransitionsPart0.transitionRunAt2
         event is ADelayedSendReachesWhatItsTargetNamesEvent.Late -> TransitionsPart0.transitionRunAt3
-        event is ADelayedSendReachesWhatItsTargetNamesEvent.Hello && safeEvaluateGuard(com.sce.runtime.ScriptSource.ecmascript("hellos === 1")) -> TransitionsPart0.transitionRunAt4
+        event is ADelayedSendReachesWhatItsTargetNamesEvent.Hello && safeEvaluateGuard(com.sce.runtime.ScriptSource.lua("(hellos == 1)", "hellos === 1")) -> TransitionsPart0.transitionRunAt4
         event is ADelayedSendReachesWhatItsTargetNamesEvent.Hello -> TransitionsPart0.transitionRunAt5
         event is ADelayedSendReachesWhatItsTargetNamesEvent.LostReached -> TransitionsPart0.transitionRunAt6
         event is ADelayedSendReachesWhatItsTargetNamesEvent.Pong -> TransitionsPart0.transitionRunAt7
@@ -755,7 +755,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterStranger"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterStranger", "afterStranger"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -876,7 +876,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:114 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("commErrors"), com.sce.runtime.ScriptSource.ecmascript("commErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("commErrors", "commErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(commErrors, 1)", "commErrors + 1"))) {
                 return
             }
     }
@@ -885,16 +885,16 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:117 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("order"), com.sce.runtime.ScriptSource.ecmascript("order * 10 + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("order", "order"), com.sce.runtime.ScriptSource.lua("_scxml_add((order * 10), 1)", "order * 10 + 1"))) {
                 return
             }
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.type === 'internal'")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.type == \"internal\")", "_event.type === 'internal'")) { ifCondFailed1 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("innerInternal"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("innerInternal", "innerInternal"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return
             }
             }
@@ -907,7 +907,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:123 :: run :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("order"), com.sce.runtime.ScriptSource.ecmascript("order * 10 + 3"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("order", "order"), com.sce.runtime.ScriptSource.lua("_scxml_add((order * 10), 3)", "order * 10 + 3"))) {
                 return
             }
     }
@@ -916,16 +916,16 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:126 :: run :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("lateCount"), com.sce.runtime.ScriptSource.ecmascript("lateCount + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("lateCount", "lateCount"), com.sce.runtime.ScriptSource.lua("_scxml_add(lateCount, 1)", "lateCount + 1"))) {
                 return
             }
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.data === 5")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.data == 5)", "_event.data === 5")) { ifCondFailed2 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("lateOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("lateOk", "lateOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return
             }
             }
@@ -938,7 +938,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:132 :: run :: _transition_4
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("hellos"), com.sce.runtime.ScriptSource.ecmascript("2"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("hellos", "hellos"), com.sce.runtime.ScriptSource.lua("2", "2"))) {
                 return
             }
 
@@ -954,7 +954,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
             assertScriptSession()
             val sendData = try {
                 val sendContentValue = (scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)"))
-                    .evaluateExpr(scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)"), com.sce.runtime.ScriptSource.ecmascript("7"))
+                    .evaluateExpr(scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)"), com.sce.runtime.ScriptSource.lua("7", "7"))
                 if (sendContentValue != null) valueToJson(sendContentValue) else ""
             } catch (_: Exception) {
                 raisePlatformError(ADelayedSendReachesWhatItsTargetNamesEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_0")
@@ -1008,7 +1008,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:140 :: run :: _transition_5
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("hellos"), com.sce.runtime.ScriptSource.ecmascript("hellos + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("hellos", "hellos"), com.sce.runtime.ScriptSource.lua("_scxml_add(hellos, 1)", "hellos + 1"))) {
                 return
             }
     }
@@ -1017,7 +1017,7 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
                 // SCE-MAP: a_delayed_send_reaches_what_its_target_names.scxml:143 :: run :: _transition_6
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("lostArrived"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("lostArrived", "lostArrived"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return
             }
     }
@@ -1027,10 +1027,10 @@ ADelayedSendReachesWhatItsTargetNamesEvent.Lost,
 
 
             var ifCondFailed3 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("_event.data === 8")) { ifCondFailed3 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(_event.data == 8)", "_event.data === 8")) { ifCondFailed3 = true }) {
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("pongOk"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("pongOk", "pongOk"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return
             }
             }

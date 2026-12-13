@@ -50,10 +50,10 @@ public enum TensorGraphShape {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphShape(_ x: [Int8], _ p: [Bool], _ w: [Int16], _ d: [Int32]) throws(AlgorithmError) -> Outputs {
-        precondition(x.count == 6, "the input x holds 6 elements")
-        precondition(p.count == 3, "the input p holds 3 elements")
-        precondition(w.count == 4, "the input w holds 4 elements")
-        precondition(d.count == 12, "the input d holds 12 elements")
+        Swift.precondition(x.count == 6, "the input x holds 6 elements")
+        Swift.precondition(p.count == 3, "the input p holds 3 elements")
+        Swift.precondition(w.count == 4, "the input w holds 4 elements")
+        Swift.precondition(d.count == 12, "the input d holds 12 elements")
         for sce_e in 0..<6 {
             if x[sce_e] < -100 || x[sce_e] > 100 {
                 throw AlgorithmError.precondition

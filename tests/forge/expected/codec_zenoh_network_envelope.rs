@@ -609,6 +609,20 @@ impl CodecZenohNetworkEnvelopeEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohNetworkEnvelopeParts<'a> {
+    /// The least value of `CodecZenohNetworkEnvelope`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        body: CodecZenohNetworkEnvelopePartsBody::CodecZenohOam(<super::codec_zenoh_oam::CodecZenohOamParts<'a>>::VACANT),
+    };
+}
+
 impl<S: CodecZenohNetworkEnvelopeWrite> ::sce_forge_runtime::__private::Form for CodecZenohNetworkEnvelopeOwned<S> {}
 
 impl<S: CodecZenohNetworkEnvelopeWrite> CodecZenohNetworkEnvelopeEnvelopeForm for CodecZenohNetworkEnvelopeOwned<S> {
@@ -1221,7 +1235,6 @@ impl<'a> Default for CodecZenohNetworkEnvelopeViewVariant<'a> {
 pub struct CodecZenohNetworkEnvelopeView<'a> {
     pub body: CodecZenohNetworkEnvelopeViewVariant<'a>,
 }
-
 #[allow(dead_code)]
 impl<'a> CodecZenohNetworkEnvelopeView<'a> {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -1247,12 +1260,12 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>) -> Self {
         Self::read_with(cursor, &mut ())
     }
@@ -1260,41 +1273,13 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
     /// [`Self::read`], each entry of every chain the frame holds, this view's
     /// and those of every body it reads, shown to `_hook` right after the entry
     /// is read (docs/adr/0130). What the hook refuses is the frame's refusal.
-    /// The hook is generic, so a read with `()` is [`Self::read`] itself. A
-    /// view that embeds, dispatches to or lists this one reads it through this
-    /// one function, out of line where the set reads it from two sites or more
-    /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
+    /// The view's default is read into by [`Self::read_into_with`], the one
+    /// body of a view that holds a body (docs/adr/0227, amendment of
+    /// 2026-12-13), so no second copy of the body is printed here.
     pub fn read_with<H: CodecZenohNetworkEnvelopeHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
-        // RFC §synth-5-B peek-byte / streaming-prefix:
-        // streaming prefix decode (variable-length fields supported via
-        // per-field present_if/tlv-chain/embed/repeat helpers). Peek-byte
-        // mode additionally peeks the cursor's next byte for the variant
-        // tag without advancing — the arm body decoder reads the peeked
-        // byte as its own header byte (Zenoh response/request body MID
-        // dispatch shape per network.c:347-364 + 220-235).
-        let _peek = cursor.peek_u8();
-        // Dispatch on the tag field; each arm reads its body's view as a value
-        // from the reader and is made of it once, so no arm is installed
-        // holding a default body before its body is read (docs/adr/0128). The
-        // default arm (when declared) carries the runtime tag value so encode
-        // can round-trip it back onto the wire.
-        let body = match _peek & 0x1F {
-            25u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohInterest(CodecZenohInterestView::read_with(cursor, _hook)),
-            26u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponseFinal(CodecZenohResponseFinalView::read_with(cursor, _hook)),
-            27u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponse(CodecZenohResponseView::read_with(cursor, _hook)),
-            28u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohRequest(CodecZenohRequestView::read_with(cursor, _hook)),
-            29u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohPush(CodecZenohPushView::read_with(cursor, _hook)),
-            30u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohDeclare(CodecZenohDeclareView::read_with(cursor, _hook)),
-            31u8 => CodecZenohNetworkEnvelopeViewVariant::CodecZenohOam(CodecZenohOamView::read_with(cursor, _hook)),
-            other => CodecZenohNetworkEnvelopeViewVariant::Default {
-                tag: CodecZenohNetworkEnvelopeUnknownTag(other),
-                body: CodecZenohOamView::read_with(cursor, _hook),
-            },
-        };
-        Self {
-            body,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into_with(cursor, &mut _out, _hook);
+        _out
     }
 
     /// [`Self::read_into_with`] with `()` for the hook, which is shown
@@ -1307,10 +1292,12 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     pub fn read_into_with<H: CodecZenohNetworkEnvelopeHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, _hook: &mut H) {
         // RFC §synth-5-B peek-byte / streaming-prefix:
         // streaming prefix decode (variable-length fields supported via
@@ -1321,71 +1308,82 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
         // dispatch shape per network.c:347-364 + 220-235).
         let _peek = cursor.peek_u8();
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match _peek & 0x1F {
             25u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohInterest(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohInterest(CodecZenohInterestView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohInterest(_b) = &mut _out.body {
                     CodecZenohInterestView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohInterest(CodecZenohInterestView::read_with(cursor, _hook));
                 }
             }
             26u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponseFinal(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponseFinal(CodecZenohResponseFinalView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponseFinal(_b) = &mut _out.body {
                     CodecZenohResponseFinalView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponseFinal(CodecZenohResponseFinalView::read_with(cursor, _hook));
                 }
             }
             27u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponse(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponse(CodecZenohResponseView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponse(_b) = &mut _out.body {
                     CodecZenohResponseView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohResponse(CodecZenohResponseView::read_with(cursor, _hook));
                 }
             }
             28u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohRequest(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohRequest(CodecZenohRequestView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohRequest(_b) = &mut _out.body {
                     CodecZenohRequestView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohRequest(CodecZenohRequestView::read_with(cursor, _hook));
                 }
             }
             29u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohPush(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohPush(CodecZenohPushView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohPush(_b) = &mut _out.body {
                     CodecZenohPushView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohPush(CodecZenohPushView::read_with(cursor, _hook));
                 }
             }
             30u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohDeclare(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohDeclare(CodecZenohDeclareView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohDeclare(_b) = &mut _out.body {
                     CodecZenohDeclareView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohDeclare(CodecZenohDeclareView::read_with(cursor, _hook));
                 }
             }
             31u8 => {
+                if !matches!(_out.body, CodecZenohNetworkEnvelopeViewVariant::CodecZenohOam(_)) {
+                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohOam(CodecZenohOamView::default());
+                }
                 if let CodecZenohNetworkEnvelopeViewVariant::CodecZenohOam(_b) = &mut _out.body {
                     CodecZenohOamView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohNetworkEnvelopeViewVariant::CodecZenohOam(CodecZenohOamView::read_with(cursor, _hook));
                 }
             }
             other => {
-                if let CodecZenohNetworkEnvelopeViewVariant::Default { tag: _t, body: _b } = &mut _out.body {
+                if let CodecZenohNetworkEnvelopeViewVariant::Default { tag: _t, .. } = &mut _out.body {
                     *_t = CodecZenohNetworkEnvelopeUnknownTag(other);
-                    CodecZenohOamView::read_into_with(cursor, _b, _hook);
                 } else {
                     _out.body = CodecZenohNetworkEnvelopeViewVariant::Default {
                         tag: CodecZenohNetworkEnvelopeUnknownTag(other),
-                        body: CodecZenohOamView::read_with(cursor, _hook),
+                        body: CodecZenohOamView::default(),
                     };
+                }
+                if let CodecZenohNetworkEnvelopeViewVariant::Default { body: _b, .. } = &mut _out.body {
+                    CodecZenohOamView::read_into_with(cursor, _b, _hook);
                 }
             }
         }

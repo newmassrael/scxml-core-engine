@@ -324,6 +324,20 @@ impl CodecQosByteParts {
     }
 }
 
+#[allow(dead_code)]
+impl CodecQosByteParts {
+    /// The least value of `CodecQosByte`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        qos: 0,
+    };
+}
+
 impl ::sce_forge_runtime::__private::Form for CodecQosByte {}
 
 impl CodecQosByteForm for CodecQosByte {

@@ -384,6 +384,21 @@ impl<'a> CodecLengthRefParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecLengthRefParts<'a> {
+    /// The least value of `CodecLengthRef`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        msg_id: 0,
+        payload: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 32>>::empty(),
+    };
+}
+
 impl<S: CodecLengthRefWrite> ::sce_forge_runtime::__private::Form for CodecLengthRefOwned<S> {}
 
 impl<S: CodecLengthRefWrite> CodecLengthRefForm for CodecLengthRefOwned<S> {

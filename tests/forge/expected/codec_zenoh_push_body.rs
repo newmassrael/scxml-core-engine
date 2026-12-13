@@ -464,6 +464,21 @@ impl CodecZenohPushBodyEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl CodecZenohPushBodyParts {
+    /// The least value of `CodecZenohPushBody`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        header: 0,
+        body: CodecZenohPushBodyPartsBody::CodecZenohPut(<super::codec_zenoh_put::CodecZenohPutParts>::VACANT),
+    };
+}
+
 impl ::sce_forge_runtime::__private::Form for CodecZenohPushBody {}
 
 impl CodecZenohPushBodyEnvelopeForm for CodecZenohPushBody {
@@ -534,6 +549,7 @@ impl CodecZenohPushBodyWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecZenohPushBodyForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = src.body().tag();
         let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
@@ -883,7 +899,6 @@ pub struct CodecZenohPushBodyView {
     pub header: u8,
     pub body: CodecZenohPushBodyViewVariant,
 }
-
 #[allow(dead_code)]
 impl CodecZenohPushBodyView {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -909,44 +924,16 @@ impl CodecZenohPushBodyView {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
-    #[inline(never)]
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'_>) -> Self {
-        let _hook = &mut ();
-        // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
-        // sit before the variant suffix on the wire).
-        let raw = cursor.take_array::<1>();
-        let header = raw[0];
-        // Dispatch on the tag field; each arm reads its body's view as a value
-        // from the reader and is made of it once, so no arm is installed
-        // holding a default body before its body is read (docs/adr/0128). The
-        // default arm (when declared) carries the runtime tag value so encode
-        // can round-trip it back onto the wire.
-        let body = match header & 0x1F {
-            1u8 => CodecZenohPushBodyViewVariant::CodecZenohPut(CodecZenohPutView::read_with(cursor, _hook)),
-            2u8 => CodecZenohPushBodyViewVariant::CodecZenohDel(CodecZenohDelView::read_with(cursor, _hook)),
-            other => CodecZenohPushBodyViewVariant::Default {
-                tag: CodecZenohPushBodyUnknownTag(other),
-                body: CodecZenohPutView::read_with(cursor, _hook),
-            },
-        };
-        Self {
-            header,
-            body,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -962,10 +949,12 @@ impl CodecZenohPushBodyView {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -978,36 +967,42 @@ impl CodecZenohPushBodyView {
         let raw = cursor.take_array::<1>();
         let header = raw[0];
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match header & 0x1F {
             1u8 => {
+                if !matches!(_out.body, CodecZenohPushBodyViewVariant::CodecZenohPut(_)) {
+                    _out.body = CodecZenohPushBodyViewVariant::CodecZenohPut(CodecZenohPutView::default());
+                }
                 if let CodecZenohPushBodyViewVariant::CodecZenohPut(_b) = &mut _out.body {
                     CodecZenohPutView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohPushBodyViewVariant::CodecZenohPut(CodecZenohPutView::read_with(cursor, _hook));
                 }
             }
             2u8 => {
+                if !matches!(_out.body, CodecZenohPushBodyViewVariant::CodecZenohDel(_)) {
+                    _out.body = CodecZenohPushBodyViewVariant::CodecZenohDel(CodecZenohDelView::default());
+                }
                 if let CodecZenohPushBodyViewVariant::CodecZenohDel(_b) = &mut _out.body {
                     CodecZenohDelView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohPushBodyViewVariant::CodecZenohDel(CodecZenohDelView::read_with(cursor, _hook));
                 }
             }
             other => {
-                if let CodecZenohPushBodyViewVariant::Default { tag: _t, body: _b } = &mut _out.body {
+                if let CodecZenohPushBodyViewVariant::Default { tag: _t, .. } = &mut _out.body {
                     *_t = CodecZenohPushBodyUnknownTag(other);
-                    CodecZenohPutView::read_into_with(cursor, _b, _hook);
                 } else {
                     _out.body = CodecZenohPushBodyViewVariant::Default {
                         tag: CodecZenohPushBodyUnknownTag(other),
-                        body: CodecZenohPutView::read_with(cursor, _hook),
+                        body: CodecZenohPutView::default(),
                     };
+                }
+                if let CodecZenohPushBodyViewVariant::Default { body: _b, .. } = &mut _out.body {
+                    CodecZenohPutView::read_into_with(cursor, _b, _hook);
                 }
             }
         }

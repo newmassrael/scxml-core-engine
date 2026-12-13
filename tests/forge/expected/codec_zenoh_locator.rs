@@ -377,6 +377,20 @@ impl<'a> CodecZenohLocatorParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohLocatorParts<'a> {
+    /// The least value of `CodecZenohLocator`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        locator: <::sce_forge_runtime::codec::Text<'a, 255>>::empty(),
+    };
+}
+
 impl<S: CodecZenohLocatorWrite> ::sce_forge_runtime::__private::Form for CodecZenohLocatorOwned<S> {}
 
 impl<S: CodecZenohLocatorWrite> CodecZenohLocatorForm for CodecZenohLocatorOwned<S> {
@@ -421,6 +435,7 @@ impl CodecZenohLocatorWire {
 
     /// The wire of `src`, the one form every form of this codec is read
     /// into: one writer for each sink, however many forms are written.
+    #[inline(never)]
     fn write_parts<K: SceSink>(src: &CodecZenohLocatorParts<'_>, w: &mut K) -> Result<(), K::Error> {
         let _n_d_locator_len_0: usize = src.locator().len();
         let _d_locator_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_locator_len_0);

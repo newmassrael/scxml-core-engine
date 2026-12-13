@@ -499,6 +499,23 @@ impl<'a> CodecZenohQueryParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohQueryParts<'a> {
+    /// The least value of `CodecZenohQuery`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        header: 0,
+        consolidation: ::sce_forge_runtime::codec::Maybe::none(),
+        parameters: ::sce_forge_runtime::codec::Maybe::none(),
+        extensions: ::sce_forge_runtime::codec::Maybe::none(),
+    };
+}
+
 impl<S: CodecZenohQueryWrite> ::sce_forge_runtime::__private::Form for CodecZenohQueryOwned<S> {}
 
 impl<S: CodecZenohQueryWrite> CodecZenohQueryForm for CodecZenohQueryOwned<S> {
@@ -562,6 +579,7 @@ impl CodecZenohQueryWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecZenohQueryForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
         let _p_header_c_0: bool = src.consolidation().is_some();
@@ -824,10 +842,10 @@ pub const CODEC_ZENOH_QUERY_EXTENSIONS_SITE: ::sce_forge_runtime::codec::ChainSi
 pub type CodecZenohQueryExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
 /// How a view scans the chain `extensions` (docs/adr/0173): where it ends,
-/// its depth, the bits of its entry's carrier that end it and the site its
-/// entries are shown to a hook at, as data the runtime's one scan reads.
+/// its depth and the bits of its entry's carrier that end it, as data the
+/// runtime's one scan reads, handed beside the site its entries are shown to a
+/// hook at.
 static CODEC_ZENOH_QUERY_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    CODEC_ZENOH_QUERY_EXTENSIONS_SITE,
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::Frame,
         None,
@@ -859,7 +877,6 @@ impl<'a> Default for CodecZenohQueryView<'a> {
         }
     }
 }
-
 #[allow(dead_code)]
 impl<'a> CodecZenohQueryView<'a> {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -877,10 +894,10 @@ impl<'a> CodecZenohQueryView<'a> {
         cursor.read_frame(Self::read)
     }
 
-    /// [`Self::decode`] into a destination the caller owns, read where it
-    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
-    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
-    /// frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns: the view its one
+    /// read builds, stored there ([`Self::read_into`], docs/adr/0227). On
+    /// `Err`, `_out` holds what the reads made of the frame and is not to be
+    /// read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
@@ -943,7 +960,7 @@ impl<'a> CodecZenohQueryView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, None);
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, CODEC_ZENOH_QUERY_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, None);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;
@@ -965,65 +982,16 @@ impl<'a> CodecZenohQueryView<'a> {
     }
 
     /// [`Self::read_with`] into `_out`, the place the caller names
-    /// (docs/adr/0227): each field is written there once and each body the
-    /// view holds, an arm of its variant or an embedded body, is read where it
-    /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
-    #[inline(never)]
+    /// (docs/adr/0227): the view its one read builds, stored whole. On a
+    /// refusal `_out` holds what the reads made of the frame and is not to
+    /// be read.
+    ///
+    /// The view holds no body: it is a value of a few words, and its value read
+    /// is its one body (docs/adr/0128; docs/adr/0227, amendment of
+    /// 2026-12-13).
+    #[inline(always)]
     pub fn read_into_with<H: CodecZenohQueryHook<'a>>(cursor: &mut SceReader<'a>, _out: &mut Self, _hook: &mut H) {
-        // Streaming decode (SSOT selection: `needs_streaming`).
-        // The positional `raw[byte_off]` path is valid only when every
-        // field's absolute offset is fixed at codegen time; this branch
-        // handles every codec where it is not — present-if-gated fields
-        // (runtime presence), VLE / repeat / TLV-chain / embed fields
-        // (runtime width), string fields (UTF-8 decode), and a fixed field
-        // after a variable-length payload (offset depends on the payload
-        // length). Each field reads its own bytes from the reader and
-        // consumes exactly what it read. Per-field `is_repeat` /
-        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
-        // every other field flows through `present_if_decode_stmt`, whose
-        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
-        let header = {
-            let raw = cursor.take_array::<1>();
-            raw[0]
-        };
-        let consolidation = if (header & 0x20u8) != 0 {
-            let raw = cursor.take_array::<1>();
-            Some(raw[0])
-        } else {
-            None
-        };
-        let parameters_len = if (header & 0x40u8) != 0 {
-            let _v = cursor.read_vle_u64();
-            Some(_v)
-        } else {
-            None
-        };
-        let parameters = if let Some(_len) = parameters_len {
-            let _n = cursor.settle(usize::try_from(_len).map_err(|_| CodecError::NeedMoreBytes));
-            Some(cursor.take_slice(_n))
-        } else {
-            None
-        };
-        let parameters = cursor.settle(parameters.map(|_v| ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(_v)).ok_or(CodecError::LengthOutOfRange)).transpose());
-        #[allow(clippy::needless_late_init)]
-        let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }>>;
-        if (header & 0x80u8) != 0 {
-            let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, None);
-            extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
-        } else {
-            extensions = None;
-        }
-        _out.header = header;
-        _out.consolidation = consolidation.into();
-        _out.parameters_len = parameters_len.into();
-        _out.parameters = parameters.into();
-        _out.extensions = extensions.into();
-
+        *_out = Self::read_with(cursor, _hook);
     }
 
     /// [`Self::decode_into`] with each chain entry shown to `hook`

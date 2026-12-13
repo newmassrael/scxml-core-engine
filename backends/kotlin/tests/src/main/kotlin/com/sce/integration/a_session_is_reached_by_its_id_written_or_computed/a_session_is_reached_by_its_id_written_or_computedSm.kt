@@ -537,7 +537,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "selfBare", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfBare' with expr
             try {
-                engine.setVariable(sid, "selfBare", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "selfBare", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfBare'> expr failed to evaluate")
             }
@@ -546,7 +546,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "selfNamed", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfNamed' with expr
             try {
-                engine.setVariable(sid, "selfNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "selfNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfNamed'> expr failed to evaluate")
             }
@@ -555,7 +555,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "selfLocated", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'selfLocated' with expr
             try {
-                engine.setVariable(sid, "selfLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "selfLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='selfLocated'> expr failed to evaluate")
             }
@@ -564,7 +564,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "parentNamed", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentNamed' with expr
             try {
-                engine.setVariable(sid, "parentNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "parentNamed", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentNamed'> expr failed to evaluate")
             }
@@ -573,7 +573,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "parentLocated", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentLocated' with expr
             try {
-                engine.setVariable(sid, "parentLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "parentLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentLocated'> expr failed to evaluate")
             }
@@ -582,7 +582,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "childLocated", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'childLocated' with expr
             try {
-                engine.setVariable(sid, "childLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "childLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='childLocated'> expr failed to evaluate")
             }
@@ -591,7 +591,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "siblingRefused", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'siblingRefused' with expr
             try {
-                engine.setVariable(sid, "siblingRefused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "siblingRefused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='siblingRefused'> expr failed to evaluate")
             }
@@ -600,7 +600,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "siblingReached", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'siblingReached' with expr
             try {
-                engine.setVariable(sid, "siblingReached", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "siblingReached", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='siblingReached'> expr failed to evaluate")
             }
@@ -609,7 +609,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "commErrors", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'commErrors' with expr
             try {
-                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "commErrors", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='commErrors'> expr failed to evaluate")
             }
@@ -618,7 +618,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterMissing", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterMissing' with expr
             try {
-                engine.setVariable(sid, "afterMissing", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterMissing", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterMissing'> expr failed to evaluate")
             }
@@ -627,7 +627,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterMissingLocated", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterMissingLocated' with expr
             try {
-                engine.setVariable(sid, "afterMissingLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterMissingLocated", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterMissingLocated'> expr failed to evaluate")
             }
@@ -636,7 +636,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterNonAscii", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterNonAscii' with expr
             try {
-                engine.setVariable(sid, "afterNonAscii", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterNonAscii", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterNonAscii'> expr failed to evaluate")
             }
@@ -645,7 +645,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterNotText", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterNotText' with expr
             try {
-                engine.setVariable(sid, "afterNotText", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterNotText", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterNotText'> expr failed to evaluate")
             }
@@ -654,7 +654,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterBarePrefix", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterBarePrefix' with expr
             try {
-                engine.setVariable(sid, "afterBarePrefix", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterBarePrefix", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterBarePrefix'> expr failed to evaluate")
             }
@@ -663,7 +663,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "afterInvokeName", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'afterInvokeName' with expr
             try {
-                engine.setVariable(sid, "afterInvokeName", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "afterInvokeName", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='afterInvokeName'> expr failed to evaluate")
             }
@@ -672,7 +672,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "greetings", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'greetings' with expr
             try {
-                engine.setVariable(sid, "greetings", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "greetings", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='greetings'> expr failed to evaluate")
             }
@@ -681,7 +681,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "addrA", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'addrA' with expr
             try {
-                engine.setVariable(sid, "addrA", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
+                engine.setVariable(sid, "addrA", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='addrA'> expr failed to evaluate")
             }
@@ -690,7 +690,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedStateMachine(
         if (!declareHandedValue(engine, sid, "addrB", ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'addrB' with expr
             try {
-                engine.setVariable(sid, "addrB", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
+                engine.setVariable(sid, "addrB", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='addrB'> expr failed to evaluate")
             }
@@ -976,7 +976,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.SelfBare,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("'#_scxml_' + _sessionid")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("(\"#_scxml_\" .. _scxml_tostring(_sessionid))", "'#_scxml_' + _sessionid")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_4")
                 return@send true
@@ -1068,7 +1068,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.SelfNamed,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml'].location")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml'].location")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_5")
                 return@send true
@@ -1194,7 +1194,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterMissing"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterMissing", "afterMissing"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1240,7 +1240,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterMissingLocated"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterMissingLocated", "afterMissingLocated"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1286,7 +1286,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterNonAscii"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterNonAscii", "afterNonAscii"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1332,7 +1332,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterNotText"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterNotText", "afterNotText"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1378,7 +1378,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterBarePrefix"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterBarePrefix", "afterBarePrefix"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1393,7 +1393,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("'#_scxml_kidA'")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("\"#_scxml_kidA\"", "'#_scxml_kidA'")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_11")
                 return@send true
@@ -1478,7 +1478,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("afterInvokeName"), com.sce.runtime.ScriptSource.ecmascript("1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("afterInvokeName", "afterInvokeName"), com.sce.runtime.ScriptSource.lua("1", "1"))) {
                 return@run
             }
                 }
@@ -1529,7 +1529,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["parentName"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("_sessionid"))
+                            invokeParams["parentName"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("_sessionid", "_sessionid"))
                         } catch (_: Exception) {
                             raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='parentName'> could not be read")
                         }
@@ -1538,7 +1538,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                         // child still starts. The map insert is inside the `try`, so a
                         // failure leaves the name absent.
                         try {
-                            invokeParams["parentAddr"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.ecmascript("_ioprocessors['scxml'].location"))
+                            invokeParams["parentAddr"] = engineInv.evaluateExpr(sidInv, com.sce.runtime.ScriptSource.lua("_ioprocessors.scxml.location", "_ioprocessors['scxml'].location"))
                         } catch (_: Exception) {
                             raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<invoke> <param name='parentAddr'> could not be read")
                         }
@@ -1629,7 +1629,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:137 :: run :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("commErrors"), com.sce.runtime.ScriptSource.ecmascript("commErrors + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("commErrors", "commErrors"), com.sce.runtime.ScriptSource.lua("_scxml_add(commErrors, 1)", "commErrors + 1"))) {
                 return
             }
     }
@@ -1638,7 +1638,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:140 :: run :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfBare"), com.sce.runtime.ScriptSource.ecmascript("selfBare + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfBare", "selfBare"), com.sce.runtime.ScriptSource.lua("_scxml_add(selfBare, 1)", "selfBare + 1"))) {
                 return
             }
     }
@@ -1647,7 +1647,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:143 :: run :: _transition_2
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfNamed"), com.sce.runtime.ScriptSource.ecmascript("selfNamed + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfNamed", "selfNamed"), com.sce.runtime.ScriptSource.lua("_scxml_add(selfNamed, 1)", "selfNamed + 1"))) {
                 return
             }
     }
@@ -1656,7 +1656,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:146 :: run :: _transition_3
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("selfLocated"), com.sce.runtime.ScriptSource.ecmascript("selfLocated + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("selfLocated", "selfLocated"), com.sce.runtime.ScriptSource.lua("_scxml_add(selfLocated, 1)", "selfLocated + 1"))) {
                 return
             }
     }
@@ -1665,7 +1665,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:149 :: run :: _transition_4
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("parentNamed"), com.sce.runtime.ScriptSource.ecmascript("parentNamed + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("parentNamed", "parentNamed"), com.sce.runtime.ScriptSource.lua("_scxml_add(parentNamed, 1)", "parentNamed + 1"))) {
                 return
             }
     }
@@ -1674,7 +1674,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:152 :: run :: _transition_5
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("parentLocated"), com.sce.runtime.ScriptSource.ecmascript("parentLocated + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("parentLocated", "parentLocated"), com.sce.runtime.ScriptSource.lua("_scxml_add(parentLocated, 1)", "parentLocated + 1"))) {
                 return
             }
     }
@@ -1683,7 +1683,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:155 :: run :: _transition_6
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("childLocated"), com.sce.runtime.ScriptSource.ecmascript("childLocated + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("childLocated", "childLocated"), com.sce.runtime.ScriptSource.lua("_scxml_add(childLocated, 1)", "childLocated + 1"))) {
                 return
             }
     }
@@ -1692,7 +1692,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:158 :: run :: _transition_7
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("siblingRefused"), com.sce.runtime.ScriptSource.ecmascript("siblingRefused + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("siblingRefused", "siblingRefused"), com.sce.runtime.ScriptSource.lua("_scxml_add(siblingRefused, 1)", "siblingRefused + 1"))) {
                 return
             }
     }
@@ -1701,7 +1701,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:161 :: run :: _transition_8
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("siblingReached"), com.sce.runtime.ScriptSource.ecmascript("siblingReached + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("siblingReached", "siblingReached"), com.sce.runtime.ScriptSource.lua("_scxml_add(siblingReached, 1)", "siblingReached + 1"))) {
                 return
             }
     }
@@ -1710,18 +1710,18 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:164 :: run :: _transition_9
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("addrA"), com.sce.runtime.ScriptSource.ecmascript("_event.origin"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("addrA", "addrA"), com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("greetings"), com.sce.runtime.ScriptSource.ecmascript("greetings + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("greetings", "greetings"), com.sce.runtime.ScriptSource.lua("_scxml_add(greetings, 1)", "greetings + 1"))) {
                 return
             }
 
 
             var ifCondFailed1 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("greetings === 2")) { ifCondFailed1 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(greetings == 2)", "greetings === 2")) { ifCondFailed1 = true }) {
 
             raiseInternal(ASessionIsReachedByItsIdWrittenOrComputedEvent.Greeted)
             }
@@ -1734,18 +1734,18 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
                 // SCE-MAP: a_session_is_reached_by_its_id_written_or_computed.scxml:171 :: run :: _transition_10
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("addrB"), com.sce.runtime.ScriptSource.ecmascript("_event.origin"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("addrB", "addrB"), com.sce.runtime.ScriptSource.lua("_event.origin", "_event.origin"))) {
                 return
             }
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("greetings"), com.sce.runtime.ScriptSource.ecmascript("greetings + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("greetings", "greetings"), com.sce.runtime.ScriptSource.lua("_scxml_add(greetings, 1)", "greetings + 1"))) {
                 return
             }
 
 
             var ifCondFailed2 = false
-            if (evaluateIfCond(com.sce.runtime.ScriptSource.ecmascript("greetings === 2")) { ifCondFailed2 = true }) {
+            if (evaluateIfCond(com.sce.runtime.ScriptSource.lua("(greetings == 2)", "greetings === 2")) { ifCondFailed2 = true }) {
 
             raiseInternal(ASessionIsReachedByItsIdWrittenOrComputedEvent.Greeted)
             }
@@ -1765,7 +1765,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Lost,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("addrA")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("addrA", "addrA")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -1857,7 +1857,7 @@ ASessionIsReachedByItsIdWrittenOrComputedEvent.Down,
             val payloadSid = scriptSessionId ?: error("scriptSessionId is established by the start (codegen invariant)")
             val sendPayload = mutableMapOf<String, Any?>()
             try {
-                putParam(sendPayload, "addr", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.ecmascript("addrB")))
+                putParam(sendPayload, "addr", payloadEngine.evaluateExpr(payloadSid, com.sce.runtime.ScriptSource.lua("addrB", "addrB")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='addr'> could not be read")
                 paramFailed = true

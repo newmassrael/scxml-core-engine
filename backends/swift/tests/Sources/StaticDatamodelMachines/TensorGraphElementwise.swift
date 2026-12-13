@@ -95,13 +95,13 @@ public enum TensorGraphElementwise {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphElementwise(_ a: [Int32], _ b: [Int32], _ m: [Int32], _ x: [Int8], _ s: [Int8], _ w: [Int16], _ p: [Bool]) throws(AlgorithmError) -> Outputs {
-        precondition(a.count == 4, "the input a holds 4 elements")
-        precondition(b.count == 4, "the input b holds 4 elements")
-        precondition(m.count == 2, "the input m holds 2 elements")
-        precondition(x.count == 4, "the input x holds 4 elements")
-        precondition(s.count == 4, "the input s holds 4 elements")
-        precondition(w.count == 4, "the input w holds 4 elements")
-        precondition(p.count == 4, "the input p holds 4 elements")
+        Swift.precondition(a.count == 4, "the input a holds 4 elements")
+        Swift.precondition(b.count == 4, "the input b holds 4 elements")
+        Swift.precondition(m.count == 2, "the input m holds 2 elements")
+        Swift.precondition(x.count == 4, "the input x holds 4 elements")
+        Swift.precondition(s.count == 4, "the input s holds 4 elements")
+        Swift.precondition(w.count == 4, "the input w holds 4 elements")
+        Swift.precondition(p.count == 4, "the input p holds 4 elements")
         for sce_e in 0..<4 {
             if a[sce_e] < -1000 || a[sce_e] > 1000 {
                 throw AlgorithmError.precondition

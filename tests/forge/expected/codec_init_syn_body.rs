@@ -323,6 +323,7 @@ impl CodecInitSynBodyWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecInitSynBodyForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let (_m_sn_res, _m_batch_size) = match src.s() {
             Some(CodecInitSynBodyS { sn_res, batch_size }) => (Some(sn_res), Some(batch_size)),

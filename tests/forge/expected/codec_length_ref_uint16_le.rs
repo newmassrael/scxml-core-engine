@@ -367,6 +367,20 @@ impl<'a> CodecLengthRefUint16LeParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecLengthRefUint16LeParts<'a> {
+    /// The least value of `CodecLengthRefUint16Le`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        payload: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 1024>>::empty(),
+    };
+}
+
 impl<S: CodecLengthRefUint16LeWrite> ::sce_forge_runtime::__private::Form for CodecLengthRefUint16LeOwned<S> {}
 
 impl<S: CodecLengthRefUint16LeWrite> CodecLengthRefUint16LeForm for CodecLengthRefUint16LeOwned<S> {

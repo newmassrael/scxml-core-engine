@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "sce/seam_call.h"
 
 #ifdef __cplusplus
@@ -80,7 +81,8 @@ typedef struct badge_state {
 
 /* The abstract state before the first operation, each field's `initial`. */
 static inline badge_state_t badge_initial_state(void) {
-    badge_state_t state = { .holder = { { 0 } } };
+    badge_state_t state;
+    memset(&state, 0, sizeof(state));
     return state;
 }
 

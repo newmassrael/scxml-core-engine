@@ -218,7 +218,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaStateMachin
         if (!declareHandedValue(engine, sid, "parentName", ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentName' with expr
             try {
-                engine.setVariable(sid, "parentName", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
+                engine.setVariable(sid, "parentName", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentName'> expr failed to evaluate")
             }
@@ -227,7 +227,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaStateMachin
         if (!declareHandedValue(engine, sid, "parentAddr", ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'parentAddr' with expr
             try {
-                engine.setVariable(sid, "parentAddr", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("''")))
+                engine.setVariable(sid, "parentAddr", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"\"", "''")))
             } catch (e: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='parentAddr'> expr failed to evaluate")
             }
@@ -476,7 +476,7 @@ class ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaStateMachin
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("'#_scxml_' + parentName")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("(\"#_scxml_\" .. _scxml_tostring(parentName))", "'#_scxml_' + parentName")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_4")
                 return@send true
@@ -568,7 +568,7 @@ ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.UpNamed,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("parentAddr")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("parentAddr", "parentAddr")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_5")
                 return@send true
@@ -727,7 +727,7 @@ ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.UpLocated,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("_event.data.addr")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("_event.data.addr", "_event.data.addr")))
             } catch (_: Exception) {
                 raisePlatformError(ASessionIsReachedByItsIdWrittenOrComputedSceSynthInvoke0zkidzuaEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_1")
                 return@send true

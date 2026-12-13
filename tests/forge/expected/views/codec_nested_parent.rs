@@ -432,6 +432,23 @@ impl<'a> CodecNestedParentParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecNestedParentParts<'a> {
+    /// The least value of `CodecNestedParent`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        hdr: 0,
+        required_body: <super::codec_nested_body::CodecNestedBodyParts<'a>>::VACANT,
+        optional_body: ::sce_forge_runtime::codec::Maybe::none(),
+        body_list: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_nested_body::CodecNestedBodyParts<'a>>, 4>>::empty(),
+    };
+}
+
 impl<S: CodecNestedParentWrite> ::sce_forge_runtime::__private::Form for CodecNestedParentOwned<S> {}
 
 impl<S: CodecNestedParentWrite> CodecNestedParentForm for CodecNestedParentOwned<S> {
@@ -734,7 +751,6 @@ pub struct CodecNestedParentView<'a> {
     pub optional_body: ::sce_forge_runtime::codec::Maybe<CodecNestedBodyView<'a>>,
     pub body_list: Bounded<ListView<'a, super::codec_nested_body::CodecNestedBodyWalk, 0>, 4>,
 }
-
 #[allow(dead_code)]
 impl<'a> CodecNestedParentView<'a> {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -760,79 +776,16 @@ impl<'a> CodecNestedParentView<'a> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>) -> Self {
-        let _hook = &mut ();
-        // Streaming decode (SSOT selection: `needs_streaming`).
-        // The positional `raw[byte_off]` path is valid only when every
-        // field's absolute offset is fixed at codegen time; this branch
-        // handles every codec where it is not — present-if-gated fields
-        // (runtime presence), VLE / repeat / TLV-chain / embed fields
-        // (runtime width), string fields (UTF-8 decode), and a fixed field
-        // after a variable-length payload (offset depends on the payload
-        // length). Each field reads its own bytes from the reader and
-        // consumes exactly what it read. Per-field `is_repeat` /
-        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
-        // every other field flows through `present_if_decode_stmt`, whose
-        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
-        let hdr = {
-            let raw = cursor.take_array::<1>();
-            raw[0]
-        };
-        let m = {
-            let raw = cursor.take_array::<1>();
-            raw[0]
-        };
-        #[allow(clippy::needless_late_init)]
-        let required_body: CodecNestedBodyView<'a>;
-        required_body = CodecNestedBodyView::read_with(cursor, _hook);
-        #[allow(clippy::needless_late_init)]
-        let optional_body: Option<CodecNestedBodyView<'a>>;
-        if (hdr & 0x01u8) != 0 {
-            optional_body = Some(CodecNestedBodyView::read_with(cursor, _hook));
-        } else {
-            optional_body = Default::default();
-        }
-        #[allow(clippy::needless_late_init)]
-        let body_list: Bounded<ListView<'a, super::codec_nested_body::CodecNestedBodyWalk, 0>, 4>;
-        {
-            if m > 4 {
-                cursor.fail(CodecError::TooManyElements);
-            }
-            let _rest = cursor.rest();
-            let mut _count: u32 = 0;
-            for _ in 0..m {
-                if cursor.failed() {
-                    break;
-                }
-                if _count == 4 {
-                    cursor.fail(CodecError::TooManyElements);
-                }
-                CodecNestedBodyView::read_with(cursor, _hook);
-                _count += u32::from(!cursor.failed());
-            }
-            body_list = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements));
-        }
-        Self {
-            hdr,
-            m,
-            required_body,
-            optional_body: optional_body.into(),
-            body_list,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -848,10 +801,12 @@ impl<'a> CodecNestedParentView<'a> {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -880,11 +835,7 @@ impl<'a> CodecNestedParentView<'a> {
         };
         CodecNestedBodyView::read_into_with(cursor, &mut _out.required_body, _hook);
         if (hdr & 0x01u8) != 0 {
-            if let Some(_b) = _out.optional_body.as_option_mut() {
-                CodecNestedBodyView::read_into_with(cursor, _b, _hook);
-            } else {
-                _out.optional_body.set(CodecNestedBodyView::read_with(cursor, _hook));
-            }
+            CodecNestedBodyView::read_into_with(cursor, _out.optional_body.get_or_insert_with(CodecNestedBodyView::default), _hook);
         } else {
             _out.optional_body = Default::default();
         }

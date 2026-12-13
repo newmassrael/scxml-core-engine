@@ -410,6 +410,21 @@ impl<'a> CodecZenohEncodingParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohEncodingParts<'a> {
+    /// The least value of `CodecZenohEncoding`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        packed_id: 0,
+        schema: ::sce_forge_runtime::codec::Maybe::none(),
+    };
+}
+
 impl<S: CodecZenohEncodingWrite> ::sce_forge_runtime::__private::Form for CodecZenohEncodingOwned<S> {}
 
 impl<S: CodecZenohEncodingWrite> CodecZenohEncodingForm for CodecZenohEncodingOwned<S> {
@@ -446,6 +461,7 @@ impl CodecZenohEncodingWire {
 
     /// [`Self::encode_form`] without the guard a parent has already made.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn write_printed<S: CodecZenohEncodingForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _p_packed_id_has_schema_0: bool = src.schema().is_some();
         let _n_d_schema_len_0: usize = match src.schema() {

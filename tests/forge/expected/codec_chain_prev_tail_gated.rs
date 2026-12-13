@@ -465,6 +465,21 @@ impl<'a> CodecChainPrevTailGatedParts<'a> {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecChainPrevTailGatedParts<'a> {
+    /// The least value of `CodecChainPrevTailGated`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        head: 0,
+        entries: ::sce_forge_runtime::codec::Maybe::none(),
+    };
+}
+
 impl<S: CodecChainPrevTailGatedWrite> ::sce_forge_runtime::__private::Form for CodecChainPrevTailGatedOwned<S> {}
 
 impl<S: CodecChainPrevTailGatedWrite> CodecChainPrevTailGatedForm for CodecChainPrevTailGatedOwned<S> {

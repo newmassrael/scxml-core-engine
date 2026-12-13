@@ -54,10 +54,10 @@ public enum TensorGraphReduceCast {
     /// Throws `AlgorithmError.precondition` where an element of an input is
     /// outside its domain.
     public static func tensorGraphReduceCast(_ x: [Int8], _ s: [Int32], _ w: [Int32], _ p: [Bool]) throws(AlgorithmError) -> Outputs {
-        precondition(x.count == 6, "the input x holds 6 elements")
-        precondition(s.count == 6, "the input s holds 6 elements")
-        precondition(w.count == 4, "the input w holds 4 elements")
-        precondition(p.count == 6, "the input p holds 6 elements")
+        Swift.precondition(x.count == 6, "the input x holds 6 elements")
+        Swift.precondition(s.count == 6, "the input s holds 6 elements")
+        Swift.precondition(w.count == 4, "the input w holds 4 elements")
+        Swift.precondition(p.count == 6, "the input p holds 6 elements")
         for sce_e in 0..<6 {
             if s[sce_e] < -1000 || s[sce_e] > 1000 {
                 throw AlgorithmError.precondition

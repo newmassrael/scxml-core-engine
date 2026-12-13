@@ -226,7 +226,7 @@ class APeerNamedAtRunTimeReachesTheRouterStateMachine(
         if (!declareHandedValue(engine, sid, "peer", APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'peer' with expr
             try {
-                engine.setVariable(sid, "peer", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#hmi'")))
+                engine.setVariable(sid, "peer", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#hmi\"", "'#hmi'")))
             } catch (e: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='peer'> expr failed to evaluate")
             }
@@ -235,7 +235,7 @@ class APeerNamedAtRunTimeReachesTheRouterStateMachine(
         if (!declareHandedValue(engine, sid, "here", APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'here' with expr
             try {
-                engine.setVariable(sid, "here", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("'#_internal'")))
+                engine.setVariable(sid, "here", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("\"#_internal\"", "'#_internal'")))
             } catch (e: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='here'> expr failed to evaluate")
             }
@@ -244,7 +244,7 @@ class APeerNamedAtRunTimeReachesTheRouterStateMachine(
         if (!declareHandedValue(engine, sid, "refused", APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'refused' with expr
             try {
-                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "refused", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='refused'> expr failed to evaluate")
             }
@@ -253,7 +253,7 @@ class APeerNamedAtRunTimeReachesTheRouterStateMachine(
         if (!declareHandedValue(engine, sid, "looped", APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'looped' with expr
             try {
-                engine.setVariable(sid, "looped", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.ecmascript("0")))
+                engine.setVariable(sid, "looped", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("0", "0")))
             } catch (e: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='looped'> expr failed to evaluate")
             }
@@ -490,7 +490,7 @@ class APeerNamedAtRunTimeReachesTheRouterStateMachine(
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("peer")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("peer", "peer")))
             } catch (_: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_0")
                 return@send true
@@ -582,7 +582,7 @@ APeerNamedAtRunTimeReachesTheRouterEvent.Ping,
             // §scxml-C-1: a target expression's value is read as text — the
             // same reading C++ `resultToString` gives it.
             val _rt = try {
-                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.ecmascript("here")))
+                valueToWireString(argEngine.evaluateExpr(argSid, com.sce.runtime.ScriptSource.lua("here", "here")))
             } catch (_: Exception) {
                 raisePlatformError(APeerNamedAtRunTimeReachesTheRouterEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> targetexpr could not be evaluated", "__send_1")
                 return@send true
@@ -716,7 +716,7 @@ APeerNamedAtRunTimeReachesTheRouterEvent.Loopback,
                 // SCE-MAP: a_peer_named_at_run_time_reaches_the_router.scxml:37 :: s0 :: _transition_0
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("refused"), com.sce.runtime.ScriptSource.ecmascript("refused + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("refused", "refused"), com.sce.runtime.ScriptSource.lua("_scxml_add(refused, 1)", "refused + 1"))) {
                 return
             }
     }
@@ -725,7 +725,7 @@ APeerNamedAtRunTimeReachesTheRouterEvent.Loopback,
                 // SCE-MAP: a_peer_named_at_run_time_reaches_the_router.scxml:40 :: s0 :: _transition_1
 
 
-            if (!executeAssign(com.sce.runtime.ScriptSource.ecmascript("looped"), com.sce.runtime.ScriptSource.ecmascript("looped + 1"))) {
+            if (!executeAssign(com.sce.runtime.ScriptSource.lua("looped", "looped"), com.sce.runtime.ScriptSource.lua("_scxml_add(looped, 1)", "looped + 1"))) {
                 return
             }
     }

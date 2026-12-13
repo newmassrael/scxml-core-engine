@@ -63,8 +63,8 @@ public enum TensorGraphConv {
     /// - `a`: `a`, i8_t of shape [1, 4, 4, 2], 32 elements.
     /// - `c`: `c`, i8_t of shape [1, 3, 3, 3, 1], 27 elements.
     public static func tensorGraphConv(_ a: [Int8], _ c: [Int8]) -> Outputs {
-        precondition(a.count == 32, "the input a holds 32 elements")
-        precondition(c.count == 27, "the input c holds 27 elements")
+        Swift.precondition(a.count == 32, "the input a holds 32 elements")
+        Swift.precondition(c.count == 27, "the input c holds 27 elements")
         // CONV2D `convolved`
         var convolved = [Int32](repeating: 0, count: 48)
         for sce_o in 0..<48 {

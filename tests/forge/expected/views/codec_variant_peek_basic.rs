@@ -369,6 +369,20 @@ impl CodecVariantPeekBasicEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl CodecVariantPeekBasicParts {
+    /// The least value of `CodecVariantPeekBasic`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        body: CodecVariantPeekBasicPartsBody::CodecPeekArmA(<super::codec_peek_arm_a::CodecPeekArmAParts>::VACANT),
+    };
+}
+
 impl ::sce_forge_runtime::__private::Form for CodecVariantPeekBasic {}
 
 impl CodecVariantPeekBasicEnvelopeForm for CodecVariantPeekBasic {
@@ -722,7 +736,6 @@ impl Default for CodecVariantPeekBasicViewVariant {
 pub struct CodecVariantPeekBasicView {
     pub body: CodecVariantPeekBasicViewVariant,
 }
-
 #[allow(dead_code)]
 impl CodecVariantPeekBasicView {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -748,51 +761,16 @@ impl CodecVariantPeekBasicView {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'_>) -> Self {
-        let _hook = &mut ();
-        // RFC §synth-5-B peek-byte / streaming-prefix:
-        // streaming prefix decode (variable-length fields supported via
-        // per-field present_if/tlv-chain/embed/repeat helpers). Peek-byte
-        // mode additionally peeks the cursor's next byte for the variant
-        // tag without advancing — the arm body decoder reads the peeked
-        // byte as its own header byte (Zenoh response/request body MID
-        // dispatch shape per network.c:347-364 + 220-235).
-        let _peek = cursor.peek_u8();
-        // Dispatch on the tag field; each arm reads its body's view as a value
-        // from the reader and is made of it once, so no arm is installed
-        // holding a default body before its body is read (docs/adr/0128). The
-        // default arm (when declared) carries the runtime tag value so encode
-        // can round-trip it back onto the wire.
-        let body = match _peek & 0x01 {
-            0u8 => CodecVariantPeekBasicViewVariant::CodecPeekArmA(CodecPeekArmAView::read_with(cursor, _hook)),
-            1u8 => CodecVariantPeekBasicViewVariant::CodecPeekArmB(CodecPeekArmBView::read_with(cursor, _hook)),
-            // Build-time `codec/variant-arm-unreachable` proves the
-            // arm set covers the tag domain without a default, so no tag
-            // read from its bits reaches here; a tag outside the arms is a
-            // value the tag's set does not hold, recorded as that refusal,
-            // and the view is the arm the reader's verdict discards.
-            _ => {
-                cursor.fail(CodecError::UndeclaredEnumValue);
-                CodecVariantPeekBasicViewVariant::default()
-            }
-        };
-        Self {
-            body,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -808,10 +786,12 @@ impl CodecVariantPeekBasicView {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -827,25 +807,29 @@ impl CodecVariantPeekBasicView {
         // dispatch shape per network.c:347-364 + 220-235).
         let _peek = cursor.peek_u8();
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match _peek & 0x01 {
             0u8 => {
+                if !matches!(_out.body, CodecVariantPeekBasicViewVariant::CodecPeekArmA(_)) {
+                    _out.body = CodecVariantPeekBasicViewVariant::CodecPeekArmA(CodecPeekArmAView::default());
+                }
                 if let CodecVariantPeekBasicViewVariant::CodecPeekArmA(_b) = &mut _out.body {
                     CodecPeekArmAView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecVariantPeekBasicViewVariant::CodecPeekArmA(CodecPeekArmAView::read_with(cursor, _hook));
                 }
             }
             1u8 => {
+                if !matches!(_out.body, CodecVariantPeekBasicViewVariant::CodecPeekArmB(_)) {
+                    _out.body = CodecVariantPeekBasicViewVariant::CodecPeekArmB(CodecPeekArmBView::default());
+                }
                 if let CodecVariantPeekBasicViewVariant::CodecPeekArmB(_b) = &mut _out.body {
                     CodecPeekArmBView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecVariantPeekBasicViewVariant::CodecPeekArmB(CodecPeekArmBView::read_with(cursor, _hook));
                 }
             }
             // Build-time `codec/variant-arm-unreachable` proves the

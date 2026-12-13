@@ -25,6 +25,22 @@ use super::codec_zenoh_ext_unit::CodecZenohExtUnitView;
 use super::codec_zenoh_ext_zint::CodecZenohExtZintView;
 use super::codec_zenoh_ext_zbuf::CodecZenohExtZbufView;
 
+/// How the chains of the set over this codec that state it alike are scanned
+/// (docs/adr/0173, docs/adr/0225 D3): where they end, their depth and the bits
+/// of the entry's carrier that end them, as data the runtime's one scan reads,
+/// handed beside the site of each chain.
+#[allow(dead_code)]
+pub(super) static CHAIN_SCAN_0C22E35667DEEFA5: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::Flag,
+        None,
+        ::sce_forge_runtime::codec::Span::range(7, 1),
+        &[],
+        0,
+    ),
+    0,
+);
+
 /// A tag `CodecZenohExtEntry` names no arm for, which its default arm holds: a
 /// value inside the 2 bits the tag is read from and outside
 /// every arm's tag (docs/adr/0065 §6 R3). A default arm is written with the tag
@@ -656,6 +672,21 @@ impl CodecZenohExtEntryEnvelopeParts {
     }
 }
 
+#[allow(dead_code)]
+impl<'a> CodecZenohExtEntryParts<'a> {
+    /// The least value of `CodecZenohExtEntry`'s parts: every number zero, every
+    /// element a gate decides absent, every list, byte string and text
+    /// empty, each body its own least value and the arm of the variant
+    /// whose body has one (docs/adr/0180, amendment of 2026-12-13). A
+    /// constant, which a writer fills a place no read reads with, as a
+    /// slot of a list it stages: the build decided each fact a
+    /// constructor of it would check.
+    pub const VACANT: Self = Self {
+        header: 0,
+        body: CodecZenohExtEntryPartsBody::CodecZenohExtUnit(<super::codec_zenoh_ext_unit::CodecZenohExtUnitParts>::VACANT),
+    };
+}
+
 impl<S: CodecZenohExtEntryWrite> ::sce_forge_runtime::__private::Form for CodecZenohExtEntryOwned<S> {}
 
 impl<S: CodecZenohExtEntryWrite> CodecZenohExtEntryEnvelopeForm for CodecZenohExtEntryOwned<S> {
@@ -1173,7 +1204,6 @@ pub struct CodecZenohExtEntryView<'a> {
     pub header: u8,
     pub body: CodecZenohExtEntryViewVariant<'a>,
 }
-
 #[allow(dead_code)]
 impl<'a> CodecZenohExtEntryView<'a> {
     /// A view with every field at its own type's [`Default`]: the destination
@@ -1199,45 +1229,16 @@ impl<'a> CodecZenohExtEntryView<'a> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view built
-    /// once from what its reads return (docs/adr/0128): a view is a value of a
-    /// few words, so no field of it is written first with a default and then
-    /// with what the frame says, and no arm's body is installed before it is
-    /// read. Every read is total, each refusal is recorded in the reader and the
-    /// first of them is the frame's verdict.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook [`Self::read_with`] is
-    /// handed (docs/adr/0195), and a view that embeds, dispatches to or lists
-    /// this one reads it through this one function, out of line where the set
-    /// reads it from two sites or more so that no site holds a copy
-    /// (docs/adr/0136, docs/adr/0137).
-    #[inline(never)]
+    /// Read the frame through `cursor`, the frame's reader, as a view: the
+    /// view's default read into by [`Self::read_into`], the one body of a view
+    /// that holds a body, an arm of its variant or an embedded body, read where
+    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
+    /// each refusal is recorded in the reader and the first of them is the
+    /// frame's verdict.
     pub fn read(cursor: &mut SceReader<'a>) -> Self {
-        let _hook = &mut ();
-        // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
-        // sit before the variant suffix on the wire).
-        let raw = cursor.take_array::<1>();
-        let header = raw[0];
-        // Dispatch on the tag field; each arm reads its body's view as a value
-        // from the reader and is made of it once, so no arm is installed
-        // holding a default body before its body is read (docs/adr/0128). The
-        // default arm (when declared) carries the runtime tag value so encode
-        // can round-trip it back onto the wire.
-        let body = match (header >> 5) & 0x03 {
-            0u8 => CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook)),
-            1u8 => CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook)),
-            2u8 => CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::read_with(cursor, _hook)),
-            other => CodecZenohExtEntryViewVariant::Default {
-                tag: CodecZenohExtEntryUnknownTag(other),
-                body: CodecZenohExtUnitView::read_with(cursor, _hook),
-            },
-        };
-        Self {
-            header,
-            body,
-        }
-
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -1253,10 +1254,12 @@ impl<'a> CodecZenohExtEntryView<'a> {
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
     /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does, and
-    /// otherwise read as a value and moved in once. No default is written
-    /// first (docs/adr/0128). On a refusal `_out` holds what the reads made of
-    /// the frame and is not to be read.
+    /// body already, as a destination read into frame after frame does. An arm
+    /// `_out` does not hold, or a gated body it holds none of, is first made
+    /// holding its body's default, so each body is read by one call, and this
+    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// On a refusal `_out` holds what the reads made of the frame and is not
+    /// to be read.
     ///
     /// No read of this view reaches a chain, so no hook is shown an entry: the
     /// body is read here, one function whatever hook
@@ -1269,43 +1272,50 @@ impl<'a> CodecZenohExtEntryView<'a> {
         let raw = cursor.take_array::<1>();
         let header = raw[0];
         // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227): in place where it holds that
-        // arm, as a destination read into frame after frame does, and as a
-        // value moved in once where it holds another, so no arm is installed
-        // holding a default body (docs/adr/0128). The default arm (when
-        // declared) carries the runtime tag value so encode can round-trip it
-        // back onto the wire.
+        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
+        // another arm, the arm is first made holding its body's default, as
+        // the eager form installs it, so the body is read in place by its read
+        // into place alone and no value read of it is reached from here
+        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
+        // frame after frame holds the arm already and is read as it is. The
+        // default arm (when declared) carries the runtime tag value so encode
+        // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
             0u8 => {
+                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtUnit(_)) {
+                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::default());
+                }
                 if let CodecZenohExtEntryViewVariant::CodecZenohExtUnit(_b) = &mut _out.body {
                     CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook));
                 }
             }
             1u8 => {
+                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtZint(_)) {
+                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::default());
+                }
                 if let CodecZenohExtEntryViewVariant::CodecZenohExtZint(_b) = &mut _out.body {
                     CodecZenohExtZintView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::read_with(cursor, _hook));
                 }
             }
             2u8 => {
+                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(_)) {
+                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::default());
+                }
                 if let CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(_b) = &mut _out.body {
                     CodecZenohExtZbufView::read_into_with(cursor, _b, _hook);
-                } else {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZbuf(CodecZenohExtZbufView::read_with(cursor, _hook));
                 }
             }
             other => {
-                if let CodecZenohExtEntryViewVariant::Default { tag: _t, body: _b } = &mut _out.body {
+                if let CodecZenohExtEntryViewVariant::Default { tag: _t, .. } = &mut _out.body {
                     *_t = CodecZenohExtEntryUnknownTag(other);
-                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
                 } else {
                     _out.body = CodecZenohExtEntryViewVariant::Default {
                         tag: CodecZenohExtEntryUnknownTag(other),
-                        body: CodecZenohExtUnitView::read_with(cursor, _hook),
+                        body: CodecZenohExtUnitView::default(),
                     };
+                }
+                if let CodecZenohExtEntryViewVariant::Default { body: _b, .. } = &mut _out.body {
+                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
                 }
             }
         }
