@@ -13819,8 +13819,10 @@ policy says why no depth is proven. The standard shared list
 (`sce:std/shared/record_list.scxml`) is such a document: a change is taken in by
 an event for each of its operations, queued at once, and each can lead to the
 telling of every register the change moved to the parent, a message for each
-value, so what one close leads to multiplies past 65535 as the bound reads it,
-and a bare-metal build of the list is refused (docs/adr/0076, the amendment of
+value, so what one close leads to multiplies past 65535 as the bound reads it.
+A bare-metal build of the list is refused before its queue is read, for its
+`<send targetexpr>` (docs/adr/0005, decision 3), which the no_std runtime has
+no routing for (`generate/unsupported-feature`; docs/adr/0076, the amendment of
 2026-12-09, sixth).
 
 ---

@@ -277,8 +277,9 @@ does (docs/SCE_ACCEPTED_SUBSET.md, "An event schema that grows").
   bare-metal Rust machine's, which holds only the depth its generator proves from the document and
   stops the program on a push past it (ADR 0076, the fourth amendment). The list's depth is not
   proven, and no telling that keeps section 5's protocol makes it so (ADR 0076, the sixth
-  amendment), so a `--no-std` Rust build of the list is refused,
-  `codegen/no-std-internal-queue-unbounded`.
+  amendment), so its queue alone refuses a `--no-std` Rust build of the list; the build is refused
+  before the queue is read, for the list's `<send targetexpr>` (ADR 0005, decision 3), which the
+  no_std runtime has no routing for (`generate/unsupported-feature`, ADR 0076, the sixth amendment).
 
 ### 7. The protocol, ADR 0042's two copies, and the saved shape
 

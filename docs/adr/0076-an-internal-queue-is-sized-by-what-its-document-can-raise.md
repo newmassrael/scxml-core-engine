@@ -83,8 +83,8 @@
   event where it has one) can exit its state and enter what does not lie beside it
   (`sce-build/src/internal_queue_bound.rs`, `co_selected`).
 - Amended (2026-12-09, sixth): the standard shared list (`stdlib/shared/record_list.scxml`, ADR 0046) is not built for
-  bare metal, and the refusal of the fourth amendment is its answer there: its depth is not proven, and no telling
-  that keeps the list's protocol can make it so. The list takes a change in by one `record_list.take` for each
+  bare metal, and its internal queue is one reason: its depth is not proven, and no telling that keeps the list's
+  protocol can make it so. The list takes a change in by one `record_list.take` for each
   operation, all queued at once (ADR 0046, sections 1 and 3: no copy holds half a change), in four blocks (the close,
   the verdict, the delivery of a peer's or a recalled change, and a restore), each over `taking`, of `shared_parts`
   (64). So `R` holds at least `4 x 64`, and a close, which a command queues, is an event of the first generation whose
@@ -101,9 +101,19 @@
   telling and a refusal raise. A run holds far fewer (ADR 0046, section 6, measured about four events for each
   operation), and no bare-metal statechart invokes the list (`codegen/no-std-invoke-not-supported`), so there its
   `announce` stays false and it tells no one; but the bound reads no condition, and a depth the author declares is
-  what the fourth amendment refuses. So a `--no-std` build of the list is `codegen/no-std-internal-queue-unbounded`,
-  naming the count past 65535 (`sce-build/tests/a_bare_metal_build_of_the_shared_list_is_refused.rs`); its hosted
-  builds, whose queues grow, are what they were.
+  what the fourth amendment refuses. So the queue alone refuses a `--no-std` build of the list, its bound naming the
+  count past 65535 (`sce-build/tests/a_peer_macrostep_is_held_to_a_budget_of_its_limits.rs`). The command refuses the
+  build before it reads that bound: the list tells its parent by `<send targetexpr>` chosen among a declared set
+  (ADR 0005, decision 3), which the no_std runtime has no routing for, and the command's no_std check refuses the
+  first such send, `generate/unsupported-feature`
+  (`sce-build/tests/a_bare_metal_build_of_the_shared_list_is_refused.rs`). The bound reads the lowered model, which
+  only the generator holds, so it does not run ahead of that check; a no_std lowering of decision 3 leaves the queue's
+  refusal as the list's answer there. A document whose one bare-metal fault is its queue is refused
+  `codegen/no-std-internal-queue-unbounded`
+  (`sce-build/tests/a_bare_metal_build_with_no_proven_queue_depth_is_refused.rs`). The list's hosted builds, whose
+  queues grow, are what they were. *Corrected 2026-12-13:* this amendment named
+  `codegen/no-std-internal-queue-unbounded` as the refusal the command gives the list, which the command never
+  reaches for it.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
