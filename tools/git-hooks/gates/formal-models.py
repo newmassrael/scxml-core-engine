@@ -67,8 +67,32 @@
             "each_verdict_of_a_judgement_is_tlcs_of_its_check_alone",
             # The fairness to the first send pending of each kind, judged
             # against the fairness to each send by its mark (docs/adr/0115,
-            # the amendment of 2026-12-14).
-            "the_first_of_each_kind_is_owed_as_each_send_is",
+            # the amendment of 2026-12-14): a test for each pair of a
+            # properties document and an exploration, at the most delayed
+            # sends the machine holds pending at once there.
+            "owed_by_kind_as_by_mark_turnstile",
+            "owed_by_kind_as_by_mark_turnstile_broken",
+            "owed_by_kind_as_by_mark_turnstile_vacuous",
+            "owed_by_kind_as_by_mark_turnstile_unreachable",
+            "owed_by_kind_as_by_mark_turnstile_refines",
+            "owed_by_kind_as_by_mark_turnstile_still_refines",
+            "owed_by_kind_as_by_mark_turnstile_unpaid_refines",
+            "owed_by_kind_as_by_mark_bounded_wait",
+            "owed_by_kind_as_by_mark_bounded_wait_open",
+            "owed_by_kind_as_by_mark_supply",
+            "owed_by_kind_as_by_mark_supply_rearmed",
+            "owed_by_kind_as_by_mark_pulse",
+            "owed_by_kind_as_by_mark_timer_errors",
+            "owed_by_kind_as_by_mark_internal_timer",
+            "owed_by_kind_as_by_mark_internal_timer_external",
+            "owed_by_kind_as_by_mark_deployed_delay",
+            "owed_by_kind_as_by_mark_beacon",
+            "owed_by_kind_as_by_mark_deployed_reads",
+            "owed_by_kind_as_by_mark_cantp",
+            "owed_by_kind_as_by_mark_cantp_relay",
+            "owed_by_kind_as_by_mark_watch",
+            "owed_by_kind_as_by_mark_watch_unarmed",
+            "owed_by_kind_as_by_mark_watch_stale",
         ],
         "sce-build/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
