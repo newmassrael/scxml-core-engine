@@ -589,8 +589,9 @@ fn a_rust_build_without_the_feature_refuses_the_gated_arms_tag() {
         refusals.len(),
         "a refusal of a gated tag outside an arm the reader knows"
     );
-    // The builder's decode and the view's, each refusing tags 1 and 2.
-    let expected: Vec<String> = ["1u8", "2u8", "1u8", "2u8"]
+    // The builder's decode, the view's read of a value and its read into the
+    // place that holds one (docs/adr/0128), each refusing tags 1 and 2.
+    let expected: Vec<String> = ["1u8", "2u8", "1u8", "2u8", "1u8", "2u8"]
         .iter()
         .map(|tag| tag.to_string())
         .collect();
