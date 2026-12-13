@@ -445,6 +445,20 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     (Language::Go, "forge kind `seam`", Why::Design(SEAM_LANES)),
     (Language::Python, "forge kind `seam`", Why::Design(SEAM_LANES)),
     (Language::Swift, "forge kind `seam`", Why::Design(SEAM_LANES)),
+    // A view (docs/adr/0151, D11): lowered by the lane of `VIEW_BACKENDS`.
+    (Language::C11, "forge kind `view`", Why::Design(VIEW_LANE)),
+    (Language::Cpp, "forge kind `view`", Why::Design(VIEW_LANE)),
+    (Language::Go, "forge kind `view`", Why::Design(VIEW_LANE)),
+    (Language::Kotlin, "forge kind `view`", Why::Design(VIEW_LANE)),
+    (Language::Python, "forge kind `view`", Why::Design(VIEW_LANE)),
+    (Language::Swift, "forge kind `view`", Why::Design(VIEW_LANE)),
+    // The store binding (docs/adr/0182): the Rust host core's alone.
+    (Language::C11, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    (Language::Cpp, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    (Language::Go, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    (Language::Kotlin, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    (Language::Python, "host Mesh core over `store`", Why::Design(STORE_CORE)),
+    (Language::Swift, "host Mesh core over `store`", Why::Design(STORE_CORE)),
     // Swift, which is decided at every site that decides per backend and writes a
     // statechart in part. Every entry below closes as its emitter grows, and the
     // stale check removes it then; the list is what is left of the backend.
@@ -513,6 +527,17 @@ const SEAM_LANES: &str =
     "the interface of a seam is generated for Rust and C11, the languages of the checkers that \
      prove its bodies (Kani, CBMC); every other backend reads and checks a seam and refuses to \
      generate it by name (docs/adr/0170, D2)";
+
+/// A view is lowered by one lane alone (`codegen_matrix::VIEW_BACKENDS`).
+const VIEW_LANE: &str =
+    "a view is lowered by the Rust lane alone, with the operators of its forge runtime; every \
+     other backend, and the Interpreter, reads and checks a view and refuses it by name \
+     (view/backend-unsupported, docs/adr/0151, D11)";
+
+/// The store binding is carried by one host core (`mesh::transport::host_core_languages`).
+const STORE_CORE: &str =
+    "the store binding is carried by the Rust host core, the one core that keeps a keyed pool; \
+     every other backend refuses it as mesh/codegen-unsupported-transport (docs/adr/0182)";
 
 /// Swift writes the Forge kinds in part (`codegen_matrix::ships_in_part`).
 const SWIFT_NO_FORGE: &str =
