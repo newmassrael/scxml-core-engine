@@ -1427,6 +1427,69 @@ fn a_generation_that_defines_refines_twice_is_refused_by_sany() {
     );
 }
 
+/// docs/adr/0115, D15, "Labelled by the alias": the pinned Apalache's type
+/// checker types Values.tla, whose strict folds give their step an operator
+/// of its own with its type, and refuses the same step written as a
+/// `LAMBDA`, which it cannot type: nothing in the step says whether what
+/// `EXCEPT` replaces a field of is a record or a function (`Annotation
+/// required`, a status of 120). Values.tla is staged as every run stages
+/// the semantics, and Snowcat types every definition of a module it reads,
+/// used or not. Turns red if Values.tla holds a definition the pinned
+/// Apalache cannot type, which every symbolic run over the semantics would
+/// end with status 120 for, or if a refusal of the type checker is read as a
+/// module typed. The gate formal-parse runs it by name with `--ignored`,
+/// where the pinned tools are (`ignored_tests` in its registry entry).
+#[test]
+#[ignore = "needs the pinned Java and Apalache: sce-codegen formal install"]
+fn apalache_types_the_values_and_refuses_a_fold_step_it_cannot_type() {
+    use sce_build::formal::{apalache, tlc, toolchain};
+
+    let pins = toolchain::pinned();
+    let tool = toolchain::admitted_apalache(&pins.apalache).expect("the pinned Apalache");
+    let java_home = toolchain::admitted_java(&pins.java).expect("the pinned Java runtime");
+    let tools = apalache::Tools {
+        tool: &tool,
+        java_home: &java_home,
+    };
+    let sources = tempfile::tempdir().expect("a directory");
+    let typed = |module: &str, text: &str| {
+        apalache::typecheck(
+            tools,
+            tlc::Memory::of_total(2048),
+            sources.path(),
+            &[(format!("{module}.tla"), text.to_string())],
+            module,
+        )
+        .expect("the pinned Apalache runs")
+    };
+
+    let values = typed(
+        "TypedValues",
+        "---- MODULE TypedValues ----\nEXTENDS Values\n====\n",
+    );
+    assert_eq!(
+        apalache::typecheck_judged(&values),
+        None,
+        "{}",
+        values.output
+    );
+
+    let untyped = typed(
+        "UntypedFoldStep",
+        "---- MODULE UntypedFoldStep ----\n\
+         EXTENDS Integers, Iteration\n\
+         \n\
+         \\* @type: ((a, Int) => a, Int, a) => a;\n\
+         UntypedRepeat(Step(_, _), n, start) ==\n    \
+         FoldUpTo(LAMBDA held, pass: [held EXCEPT !.value = Step(@, pass)],\n             \
+         n, [value |-> start]).value\n\
+         ====\n",
+    );
+    assert_eq!(untyped.status, apalache::TYPE_ERROR, "{}", untyped.output);
+    let why = apalache::typecheck_judged(&untyped).expect("refused");
+    assert!(why.contains("[UntypedFoldStep.tla:"), "{why}");
+}
+
 /// An assumption about the machine itself would excuse the machine of anything:
 /// it is refused by its name before any search (docs/adr/0115, D15).
 #[test]
