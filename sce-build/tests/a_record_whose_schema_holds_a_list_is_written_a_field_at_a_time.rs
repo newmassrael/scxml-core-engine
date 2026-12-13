@@ -98,8 +98,9 @@ fn holds(language: &str, code: &str, writes: &[&str]) {
 
 /// Pinned by `write_place` (`sce-build/src/forge/static_lowering.rs`), which writes a
 /// field through the record the machine reaches by its variable's name, `self.last`
-/// on Rust: the byte string and the text held to their schema's bounds, the list
-/// copied whole out of the payload, the number and the optional number as they are.
+/// on Rust: the byte string and the text written where the field stands, held to
+/// their schema's bounds (docs/adr/0175, D10), the list copied whole out of the
+/// payload into the field, the number and the optional number as they are.
 #[test]
 fn rust_writes_every_field_of_a_record_whose_schema_holds_a_list_through_self() {
     let code = machine(Language::Rust).unwrap_or_else(|e| {
@@ -109,9 +110,9 @@ fn rust_writes_every_field_of_a_record_whose_schema_holds_a_list_through_self() 
         "Rust",
         &code,
         &[
-            "self.v_last.code = ",
-            "self.v_last.label = ",
-            "self.v_last.tags = ",
+            "self.v_last.code.assign_from_slice(",
+            "self.v_last.label.assign_within::<16>(",
+            "self.v_last.tags.clone_from(",
             "self.v_last.weight = ",
             "self.v_last.due = ",
             "self.v_weighed = self.v_last.weight",

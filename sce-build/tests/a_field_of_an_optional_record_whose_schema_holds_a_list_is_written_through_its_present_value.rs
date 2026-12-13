@@ -140,8 +140,9 @@ fn holds(language: &str, code: &str, writes: &[&str]) {
 /// Pinned by `write_field` and `write_copy` (`sce-build/src/forge/static_lowering.rs`)
 /// over `field_location`, which tells a field of the present value of every optional
 /// record variable, a record whose schema holds a list among them: on Rust each field
-/// is written through the runtime's `proven_mut` of the variable, and the list of a
-/// place of its very type is copied where the field stands by `clone_from`.
+/// is written through the runtime's `proven_mut` of the variable, the byte string and
+/// the text where the field stands (docs/adr/0175, D10), and the list of a place of
+/// its very type is copied where the field stands by `clone_from`.
 #[test]
 fn rust_writes_every_field_of_the_present_record_through_proven_mut() {
     let (_dir, path) = writes_every_field();
@@ -152,8 +153,8 @@ fn rust_writes_every_field_of_the_present_record_through_proven_mut() {
         "Rust",
         &code,
         &[
-            "proven_mut(&mut self.v_kept).code = ",
-            "proven_mut(&mut self.v_kept).label = ",
+            "proven_mut(&mut self.v_kept).code.assign_from_slice(",
+            "proven_mut(&mut self.v_kept).label.assign_within::<16>(",
             "proven_mut(&mut self.v_kept).tags",
             "proven_mut(&mut self.v_kept).weight = ",
             "proven_mut(&mut self.v_kept).tags.clone_from(",
