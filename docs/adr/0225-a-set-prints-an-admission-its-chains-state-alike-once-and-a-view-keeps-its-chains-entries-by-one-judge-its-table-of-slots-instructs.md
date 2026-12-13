@@ -12,7 +12,7 @@
   `sce-build/src/forge/generator/rust_view.rs`), the count of a generated set
   (`sce-build/src/forge/body_reads.rs`, `sce-build/src/forge/shared_admissions.rs`), the Rust codec template
   (`tools/codegen/templates/forge/rust/codec.rs.jinja2`) and the Rust runtime's chain scan
-  (`backends/rust/forge-runtime/src/chain.rs`).
+  (`backends/rust/forge-runtime/src/chain.rs`, `backends/rust/forge-runtime/src/table/walker.rs`).
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
   chain's admission is printed).
 - Related: docs/adr/0137 (a fact of the set is counted once and handed to each generation); docs/adr/0140 (a hot
@@ -86,6 +86,16 @@ also judges by the list's law or notes a later gate's kind declares `Noted` as b
 field and hands it each entry. A view's read and its form held in place hand the one judge, so the
 answer to the second question is that both places keep by one function, and nothing is left to remove.
 
+### D3. A chain's scan is handed its site beside its table
+
+Amendment of 2026-12-13, at the same consumer's request: the scan tables of ten chains of one image differed only
+in the site they named. A chain's site, the codec and field a hook is shown each entry at (docs/adr/0171), is a
+value of the read that scans the chain, not of the chain's rule. `ChainScanTable` holds the rule alone, how the
+chain ends, its depth, the bits of its entry's carrier that end it and its admission, and `walk_chain_with` is
+handed the site as a value beside it. A chain a table states names its site in its row (`Form::Chain`'s `site`),
+which the walker hands each entry's show and admission. No answer of a scan moves: the hook is shown each entry at
+the site it was, and a refusal names the codec it named.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -115,6 +125,8 @@ answer to the second question is that both places keep by one function, and noth
 - `sce-build/tests/a_chain_states_which_entries_it_admits.rs` and
   `sce-build/tests/a_chain_is_admitted_by_a_set_its_reader_chooses.rs`: a view that only keeps declares no judge,
   and its keep's table holds each kept identity whole, in its slot, a featured one under its `cfg`.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests`, and `table/walker_tests.rs`: a scan is handed the site
+  its hook is shown each entry at, and the table's row names it.
 - `backends/rust/forge-conformance`'s `forge_chain_admission` and `forge_chain_admission_sets` read the views
   that keep, with and without the `gated-known` feature.
 
@@ -125,5 +137,7 @@ answer to the second question is that both places keep by one function, and noth
 - Every printed view that keeps an entry moves: its `Noted` is gone or holds the keep, and its kept locals are
   slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
   the site neither judges by a law nor notes a kind, and holds `KeepFirst` where it does.
+- Every generated Rust codec with a chain its view scans or its table states moves: its scan table names no site,
+  and its scan or its row names it.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.

@@ -1034,8 +1034,9 @@ const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_ta
 
 {% endif %}
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
-/// its depth, the bits of its entry's carrier that end it and the site its
-/// entries are shown to a hook at, as data the runtime's one scan reads.
+/// its depth and the bits of its entry's carrier that end it, as data the
+/// runtime's one scan reads, handed beside the site its entries are shown to a
+/// hook at.
 {% if s.admit and not s.admit.shared %}
 /// What the chain `{{ s.field }}` admits of the entries it reads (docs/adr/0173):
 /// the identities it knows, ascending, each with what a second entry of it does;

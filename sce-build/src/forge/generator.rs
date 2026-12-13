@@ -18302,10 +18302,14 @@ fn render_codec(
                                 admit,
                                 entry: &entry_view,
                             };
+                            let site = rust_view::chain_site_name(&m.name, &f.id);
                             let view_chain = rust_view::ViewChain {
                                 walk: &scan.name,
                                 by: match scan_plan {
-                                    Ok(_) => rust_view::ScanBy::Table(&scan_table),
+                                    Ok(_) => rust_view::ScanBy::Table {
+                                        scan: &scan_table,
+                                        site: &site,
+                                    },
                                     Err(_) => rust_view::ScanBy::Rule(&chain_rule),
                                 },
                                 notes,

@@ -71,7 +71,8 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let code = rust_of(name);
         let upper = name.to_uppercase();
         let call = format!(
-            "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, _hook, \
+            "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, \
+             {upper}_EXTENSIONS_SITE, _hook, \
              {RUNTIME}ChainScan {{ args: [] }}, None)"
         );
         assert!(
@@ -88,7 +89,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
             );
         }
         // docs/adr/0199, D6: the site is a public constant of the module,
-        // which the scan table names.
+        // which the scan is handed beside its table (docs/adr/0225).
         let site = format!(
             "pub const {upper}_EXTENSIONS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"{name}\", field: \"extensions\" }};"
@@ -99,12 +100,12 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         );
         let table = format!(
             "static {upper}_EXTENSIONS_SCAN: {RUNTIME}ChainScanTable = \
-             {RUNTIME}ChainScanTable::new( {upper}_EXTENSIONS_SITE, \
+             {RUNTIME}ChainScanTable::new( \
              {RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Flag, "
         );
         assert!(
             code.contains(&table),
-            "{name} does not hold its chain's site and end in its scan table:\n{code}"
+            "{name} does not hold its chain's end in its scan table:\n{code}"
         );
         // The flag `Z` is bit 7 of the header, the entry's carrier at its first
         // place, and the chain carries nothing.
@@ -124,7 +125,7 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
     for said in [
         format!(
             "{RUNTIME}walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, 0>(cursor, \
-             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, _hook,"
+             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, _hook,"
         ),
         format!(
             "{RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Frame, Some(8), \

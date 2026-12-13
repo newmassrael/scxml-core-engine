@@ -659,6 +659,7 @@ unsafe fn decode_row<'f>(
         }
         Form::Chain {
             scan,
+            site,
             admit,
             entry,
             held,
@@ -668,9 +669,15 @@ unsafe fn decode_row<'f>(
                 held,
                 element: entry.layout(),
             };
+            let link = Link {
+                scan,
+                site,
+                admit,
+                entry,
+            };
             // SAFETY: the caller's contract: the place is a list of `entry`'s
             // type in the storage `held` says, in the value at `value`.
-            unsafe { decode_chain(Link { scan, admit, entry }, list, value, reader, hook) }
+            unsafe { decode_chain(link, list, value, reader, hook) }
         }
         Form::Variant { tag, arms } => {
             let named = numbers.of(tag);
@@ -682,11 +689,12 @@ unsafe fn decode_row<'f>(
     }
 }
 
-/// A chain a table reads: its rule, what it admits where its document states
-/// it, and its entry's table.
+/// A chain a table reads: its rule, the site its entries are shown to a hook
+/// at, what it admits where its document states it, and its entry's table.
 #[derive(Clone, Copy)]
 struct Link {
     scan: &'static ChainScanTable,
+    site: &'static ChainSite,
     admit: Option<&'static ChainAdmit>,
     entry: &'static CodecTable,
 }
@@ -893,7 +901,7 @@ unsafe fn chain_entry<'f>(
     let admitted = match link.admit {
         Some(admit) if hook.admits(link.entry.key()) => {
             let key = link.entry.key();
-            let site = link.scan.site();
+            let site = *link.site;
             let set = hook.admission(key, site);
             let bytes = reader.since(at);
             match admit.admit(reader, set, site, carrier, bytes, seen) {
@@ -910,7 +918,7 @@ unsafe fn chain_entry<'f>(
         // SAFETY: the slot holds a value of the entry's type, read from the
         // frame of `'f`, live and not written while the hook is shown it.
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
-        show_entry(reader, &mut Shown(hook), link.scan.site(), &entry, at);
+        show_entry(reader, &mut Shown(hook), *link.site, &entry, at);
     }
     let kept = link.admit.and_then(|admit| admit.kept_of(carrier));
     if let (Some(kept), false) = (kept, reader.failed()) {
@@ -2075,6 +2083,7 @@ unsafe fn emit_row(
         }
         Form::Chain {
             scan,
+            site,
             admit,
             entry,
             held,
@@ -2084,9 +2093,15 @@ unsafe fn emit_row(
                 held,
                 element: entry.layout(),
             };
+            let link = Link {
+                scan,
+                site,
+                admit,
+                entry,
+            };
             // SAFETY: the caller's contract: an initialised list of the
             // entry's type in the storage `held` says.
-            unsafe { emit_chain(Link { scan, admit, entry }, list, sink) }
+            unsafe { emit_chain(link, list, sink) }
         }
         Form::Variant { arms, .. } => {
             // SAFETY: the caller's contract: an initialised enum, its

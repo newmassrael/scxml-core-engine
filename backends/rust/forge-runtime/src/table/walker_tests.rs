@@ -2206,7 +2206,6 @@ const EXTS_SITE: ChainSite = ChainSite {
 /// A chain closed by its entries' high bit, three entries deep, whose carrier
 /// is the entry's header.
 const EXTS_SCAN: ChainScanTable = ChainScanTable::new(
-    EXTS_SITE,
     ChainTable::new(ChainEnd::Flag, Some(3), Span::range(7, 1), &[], 0),
     0,
 );
@@ -2234,6 +2233,7 @@ const EXTS_ROWS: [CodecRow; 2] = [
         offset_of!(Exts, exts),
         Form::Chain {
             scan: &EXTS_SCAN,
+            site: &EXTS_SITE,
             admit: None,
             entry: &EXT,
             held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
@@ -2320,7 +2320,6 @@ fn an_empty_chain_closed_by_a_flag_is_not_written() {
 
 /// A chain one entry deep.
 const ONE_SCAN: ChainScanTable = ChainScanTable::new(
-    EXTS_SITE,
     ChainTable::new(ChainEnd::Flag, Some(1), Span::range(7, 1), &[], 0),
     0,
 );
@@ -2335,6 +2334,7 @@ const SINGLE_ROWS: [CodecRow; 1] = [CodecRow::new(
     offset_of!(Single, exts),
     Form::Chain {
         scan: &ONE_SCAN,
+        site: &EXTS_SITE,
         admit: None,
         entry: &EXT,
         held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
@@ -2416,6 +2416,7 @@ const JUDGED_ROWS: [CodecRow; 2] = [
         offset_of!(Judged, exts),
         Form::Chain {
             scan: &EXTS_SCAN,
+            site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             entry: &EXT,
             held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
@@ -2498,6 +2499,7 @@ const HOPS_ROWS: [CodecRow; 2] = [
         offset_of!(Hops<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
+            site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             entry: &HOP,
             held: <HopChain<'static> as StatedContainer>::HELD,
@@ -2672,6 +2674,7 @@ const KEPT_HOPS_ROWS: [CodecRow; 2] = [
         offset_of!(KeptHops<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
+            site: &EXTS_SITE,
             admit: Some(&KEPT_HOPS_ADMIT),
             entry: &HOP,
             held: <HopChain<'static> as StatedContainer>::HELD,
@@ -2886,6 +2889,7 @@ const HOPPED_ROWS: [CodecRow; 3] = [
         offset_of!(Hopped<'static>, hops),
         Form::Chain {
             scan: &EXTS_SCAN,
+            site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
             entry: &HOP,
             held: <HopRun<'static> as StatedContainer>::HELD,

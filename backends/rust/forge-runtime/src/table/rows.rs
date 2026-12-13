@@ -14,8 +14,8 @@
 //! ([`Source::Input`]).
 //!
 //! A chain ([`Form::Chain`]) is a row that names its rule, the chain scan's
-//! own [`ChainScanTable`], what it admits where its document states it, and
-//! its entry's table; a variant ([`Form::Variant`]) is a row over the value's
+//! own [`ChainScanTable`], the site its entries are shown to a hook at, what
+//! it admits where its document states it, and its entry's table; a variant ([`Form::Variant`]) is a row over the value's
 //! `#[repr(C, u8)]` enum, each arm the tag it is named by and the table and
 //! offset of its body ([`VariantRows`], docs/adr/0180, D4).
 //!
@@ -32,6 +32,7 @@ use sce_portable_bytes::raw;
 use super::layout::{FrameRun, FrameSlice};
 use super::{Bits, Gate, Source, ROW_INPUTS};
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable};
+use crate::records::ChainSite;
 
 /// How many numbers the walker keeps for the rows after the ones that read
 /// them: the slots a row's [`CodecRow::keep`] names. A codec that keeps more is
@@ -460,9 +461,12 @@ pub enum Form {
     /// entry but the last, in place of what the entry holds (docs/adr/0065 §6
     /// R7).
     Chain {
-        /// The chain's rule: its site, how it ends, its depth and its
-        /// carrier.
+        /// The chain's rule: how it ends, its depth and its carrier.
         scan: &'static ChainScanTable,
+        /// The site its entries are shown to a hook at (docs/adr/0130), no
+        /// part of the rule, so chains of one rule name one table
+        /// (docs/adr/0225).
+        site: &'static ChainSite,
         /// What the chain admits of the entries it reads, where its document
         /// states it.
         admit: Option<&'static ChainAdmit>,
@@ -1454,6 +1458,7 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
             admit,
             entry,
             held,
+            ..
         } => {
             check_chain(scan, entry, held);
             if let Some(admit) = admit {

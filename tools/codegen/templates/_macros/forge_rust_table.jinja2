@@ -44,11 +44,12 @@
 
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it
     ends, its depth, the bits of its entry's carrier that end it, the inputs
-    each entry is handed, the carrier's place among the entry's fields and the
-    site its entries are shown to a hook at. #}
+    each entry is handed and the carrier's place among the entry's fields. The
+    site its entries are shown to a hook at is no part of it: a scan is handed
+    its site and a row holds it, so chains of one rule share one table
+    (docs/adr/0225). #}
 {%- macro chain_scan_new(s) -%}
 ::sce_forge_runtime::codec::ChainScanTable::new(
-    {{ s.site }},
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::{{ s.end }},
         {{ s.depth }},
@@ -103,8 +104,7 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
 
 {% endif %}
     /// How the table scans the chain `{{ chain.field }}` (docs/adr/0180, D4):
-    /// where it ends, its depth, the bits of its entry's carrier that end it and
-    /// the site its entries are shown to a hook at.
+    /// where it ends, its depth and the bits of its entry's carrier that end it.
     const {{ chain.name }}: &'static ::sce_forge_runtime::codec::ChainScanTable = &{{ chain_scan_new(chain) | indent(4) }};
 
 {% endfor %}

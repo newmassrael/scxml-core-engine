@@ -1609,8 +1609,15 @@ impl ChainNotes<'_> {
 pub(super) enum ScanBy<'a> {
     /// As data: the `static` of the chain's scan table ([`ChainScanPlan`]), read
     /// by the runtime's `walk_chain_with`, one function for every chain of one
-    /// entry walk, hook and admission.
-    Table(&'a str),
+    /// entry walk, hook and admission, and the site its entries are shown to a
+    /// hook at, which the scan is handed beside its table (docs/adr/0225).
+    Table {
+        /// The path of the scan table.
+        scan: &'a str,
+        /// The expression of the site the scan is handed: the chain's public
+        /// constant ([`chain_site_name`]).
+        site: &'a str,
+    },
     /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its
     /// depth and the flag that ends it read off the entry the walk reads
     /// ([`chain_scan_rule_item`]), at which the runtime's `walk_chain` is
@@ -2241,8 +2248,8 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let headed = list.headed();
     let (noted, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
     let call = match *by {
-        ScanBy::Table(table) => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
+        ScanBy::Table { scan: table, site } => format!(
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
         ),
         ScanBy::Rule(rule) => format!(

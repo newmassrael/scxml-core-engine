@@ -7873,3 +7873,16 @@ moves.
   header declared `{codec}_value_source` twice; it is now read by `{codec}_field_source`. A name of yours that
   collides with `{codec}_field_<member>` or `{codec}_walk_<list>_begin` now collides with the header, as a name
   that collided with the old ones did.
+## A chain's scan is handed its site beside its table (ADR 0225, D3)
+
+Landing: the commit that adds this section. Every generated Rust codec with a chain its view scans, or a chain its
+table states, moves when it is regenerated.
+
+- **`ChainScanTable::new(chain, carrier)`** takes no `ChainSite`, and `ChainScanTable::site` is gone: a scan
+  table is a value of the chain's rule alone, so two chains of one rule may hold one. A consumer that built one
+  drops its first argument.
+- **`walk_chain_with` takes the site after the rule**: `walk_chain_with::<W, H, A, K>(reader, rule, site, hook,
+  scan, judge)`. The site is the one a hook is shown each entry at, as it was the table's.
+- **`table::Form::Chain` gains `site: &'static ChainSite`**, the site its entries are shown at, which a table's
+  row names where the scan table named it before. A consumer that matches the form by its fields adds `..` or the
+  field.

@@ -623,13 +623,14 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
 
 /// docs/adr/0199, D2, D4 and D6: a chain that reserves a value and reads a
 /// body names both in one `ChainRules` its admission is ruled by, the body
-/// read by a function that reads the body codec's view, and the scan table
-/// names the chain's site by the public constant of the module.
+/// read by a function that reads the body codec's view, and the scan is handed
+/// the chain's site by the public constant of the module.
 ///
 /// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` or the
 /// `rules` of `ChainScanPlan::context` change the rules, where
 /// `chain_admit_new` leaves out `.ruled`, where `chain_body_reads_item` reads
-/// another view, or where `chain_site_item` or `chain_scan_new` spell the site.
+/// another view, or where `chain_site_item` or `tlv_chain_decode_stmt` spell
+/// the site.
 #[test]
 fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
@@ -655,7 +656,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
         ),
-        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
+        "(cursor, &PUSH_MESSAGE_EXTS_SCAN, PUSH_MESSAGE_EXTS_SITE, _hook,".to_string(),
     ] {
         assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
     }
@@ -863,7 +864,7 @@ fn push_message_dir(xml: &str) -> PathBuf {
 
 /// docs/adr/0199 on a view read by its table (docs/adr/0180): the rules are a
 /// constant of the value's table its admission names through `Self`, a kept
-/// entry of a featured identity is under the feature's cfg, the scan table
+/// entry of a featured identity is under the feature's cfg, the chain's row
 /// names the site's constant, and the hook the table is handed answers the
 /// set and the refusal by the `ChainHook` of the entry's type.
 ///
@@ -888,7 +889,7 @@ fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
         ),
         ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
         format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
-        format!("{RUNTIME}ChainScanTable::new( PUSH_MESSAGE_EXTS_SITE,"),
+        "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
         format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::admission(self, site));"),
         format!("<Self as {RUNTIME}ChainHook<'f, {entry}>>::refused(self, site, refused);"),
         format!(

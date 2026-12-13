@@ -22,10 +22,12 @@
 //! A view's scan of a chain is one routine per entry walk, hook and admission
 //! ([`walk_chain_with`], docs/adr/0173 decision 4): its rule is data, a
 //! [`ChainScanTable`] the generated codec holds in a `static`, whose ranges are
-//! bits of a number the entry answers ([`EntryCarriers`]). Every chain of one
-//! entry read with one hook is scanned by one instance of it, whatever its
-//! site, end, depth and flag, and what the rule decides is made out of that loop,
-//! one copy for every instance (`RuleScan`). Whether a chain states which
+//! bits of a number the entry answers ([`EntryCarriers`]), and its site is a
+//! value the scan is handed beside it, so chains that state one rule share one
+//! table (docs/adr/0225). Every chain of one entry read with one hook is scanned
+//! by one instance of it, whatever its site, end, depth and flag, and what the
+//! rule decides is made out of that loop, one copy for every instance
+//! (`RuleScan`). Whether a chain states which
 //! entries it admits is the type of its table's admission ([`Admits`]), so a
 //! program none of whose chains states it links no judgement of it. What a
 //! scan hands each entry it counts beside the count, a law's judgement or what
@@ -259,19 +261,22 @@ pub trait EntryCarriers {
 }
 
 /// The rule of a view's scan of one chain, as data (docs/adr/0173 decision 4):
-/// the site its entries are shown to a hook at (docs/adr/0171), compared by
-/// value; the chain's [`ChainTable`] (docs/adr/0180, D4), which says how
-/// it ends, its depth and the range of the entry's carrier that says another
-/// entry follows; the place, among the entry codec's fields, of the carrier
-/// that range is bits of ([`EntryCarriers`]); and what the chain admits of the
-/// entries it reads, `A` ([`Admits`]): [`AdmitsEvery`] where its document states
-/// nothing of it, `&'static ChainAdmit` where it states the chain's admission
-/// (docs/adr/0173 decision 5). A generated codec holds one per scanned chain in
-/// a `static`, made by [`ChainScanTable::new`].
+/// the chain's [`ChainTable`] (docs/adr/0180, D4), which says how it ends, its
+/// depth and the range of the entry's carrier that says another entry follows;
+/// the place, among the entry codec's fields, of the carrier that range is bits
+/// of ([`EntryCarriers`]); and what the chain admits of the entries it reads,
+/// `A` ([`Admits`]): [`AdmitsEvery`] where its document states nothing of it,
+/// `&'static ChainAdmit` where it states the chain's admission (docs/adr/0173
+/// decision 5). A generated codec holds one in a `static`, made by
+/// [`ChainScanTable::new`].
+///
+/// The site the chain's entries are shown to a hook at (docs/adr/0171) is no
+/// part of the rule: the scan is handed it ([`walk_chain_with`]) and a table
+/// row holds it beside the rule, so the chains of a set that state one rule,
+/// whichever codec and field each is, are scanned by one table, printed once
+/// (docs/adr/0225).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainScanTable<A = AdmitsEvery> {
-    /// The chain each entry is shown to a hook as.
-    site: ChainSite,
     /// How the chain ends, its depth and its flag.
     chain: ChainTable,
     /// The place of the entry's identifier carrier among its codec's fields.
@@ -281,30 +286,24 @@ pub struct ChainScanTable<A = AdmitsEvery> {
 }
 
 impl ChainScanTable<AdmitsEvery> {
-    /// The scan of the chain `site` by the rule `chain`, whose ranges are bits
-    /// of the entry's carrier at the place `carrier` among its codec's fields,
+    /// The scan of a chain by the rule `chain`, whose ranges are bits of the
+    /// entry's carrier at the place `carrier` among its codec's fields,
     /// admitting every entry it reads.
     ///
     /// The scan hands each entry what its walk's `advance` carries, as every
     /// later walk of the list does, so `chain` states no carry: a rule that
     /// states one would say the carry a second time, and is refused where the
     /// `static` that holds it is made, so it does not compile.
-    pub const fn new(site: ChainSite, chain: ChainTable, carrier: u8) -> Self {
+    pub const fn new(chain: ChainTable, carrier: u8) -> Self {
         assert!(
             chain.carries_nothing(),
             "a view's scan carries what its walk advances, and its rule states no carry"
         );
         Self {
-            site,
             chain,
             carrier,
             admit: AdmitsEvery,
         }
-    }
-
-    /// The chain each entry is shown to a hook as.
-    pub(crate) const fn site(&self) -> ChainSite {
-        self.site
     }
 
     /// How the chain ends, its depth and its flag.
@@ -326,7 +325,6 @@ impl ChainScanTable<AdmitsEvery> {
         admit: &'static ChainAdmit,
     ) -> ChainScanTable<&'static ChainAdmit> {
         ChainScanTable {
-            site: self.site,
             chain: self.chain,
             carrier: self.carrier,
             admit,
@@ -1155,8 +1153,11 @@ impl RuleScan {
 ///
 /// It is [`walk_chain`] with the rule read off `rule`: each entry answers its
 /// identifier carrier ([`EntryCarriers`]), whose range the rule names says
-/// whether another entry follows, and is shown to `hook` at the rule's site,
-/// compared by value as the typed rule's constant is. The values the chain
+/// whether another entry follows, and is shown to `hook` at `site`, the site
+/// of the chain the caller reads, compared by value as the typed rule's
+/// constant is. The site is a value the scan is handed and no part of its
+/// rule, so chains of one rule share one table and one instance whatever
+/// codec and field each is (docs/adr/0225). The values the chain
 /// carries are rewritten by the walk's own `advance`, as [`walk_chain`] and
 /// every later walk of the list rewrite them, so the scan counts the entries
 /// that walk yields.
@@ -1185,6 +1186,7 @@ impl RuleScan {
 pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     rule: &'static ChainScanTable<A>,
+    site: ChainSite,
     hook: &mut H,
     scan: ChainScan<K>,
     mut judge: Option<&mut dyn Judge<W::Entry<'f>>>,
@@ -1215,21 +1217,21 @@ where
         // participant's hook chooses the set of rules the chain is judged by
         // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
         let shown = !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS || {
-            let set = <H as ChainHook<'f, W::Entry<'f>>>::admission(hook, rule.site);
+            let set = <H as ChainHook<'f, W::Entry<'f>>>::admission(hook, site);
             let bytes = reader.since(at);
             match rule
                 .admit
-                .admits(reader, set, rule.site, carrier, bytes, &mut seen)
+                .admits(reader, set, site, carrier, bytes, &mut seen)
             {
                 Ok(shown) => shown,
                 Err(refused) => {
-                    <H as ChainHook<'f, W::Entry<'f>>>::refused(hook, rule.site, refused);
+                    <H as ChainHook<'f, W::Entry<'f>>>::refused(hook, site, refused);
                     false
                 }
             }
         };
         if shown {
-            show_entry(reader, hook, rule.site, &entry, at);
+            show_entry(reader, hook, site, &entry, at);
         }
         // Counted where its read and its show are whole, and judged where it
         // is counted, as [`walk_chain`] counts and judges.
@@ -1850,7 +1852,6 @@ mod tests {
     /// table a generated codec holds for such a chain.
     const fn scan_table(end: ChainEnd, depth: Option<u32>) -> ChainScanTable {
         ChainScanTable::new(
-            SITE,
             ChainTable::new(end, depth, crate::table::Span::range(7, 1), &[], 1),
             0,
         )
@@ -1865,7 +1866,6 @@ mod tests {
     /// A chain of [`Entry`] whose flag is the high bit of the byte after the
     /// head, the entry's carrier at its second place.
     static FLAG_OF_EXTRA: ChainScanTable = ChainScanTable::new(
-        SITE,
         ChainTable::new(
             ChainEnd::Flag,
             None,
@@ -1876,15 +1876,15 @@ mod tests {
         1,
     );
 
-    /// Scan `bytes` by the rule `rule` with `hook`: the count and the
-    /// reader's verdict and what it left.
+    /// Scan `bytes` by the rule `rule` with `hook`, at [`SITE`]: the count
+    /// and the reader's verdict and what it left.
     fn scan_by<A: Admits, H: for<'f> ChainHook<'f, Entry>>(
         rule: &'static ChainScanTable<A>,
         bytes: &'static [u8],
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
         let mut r = SceReader::new(bytes);
-        let count = walk_chain_with::<Walk, _, _, 1>(&mut r, rule, hook, scan(), None).count;
+        let count = walk_chain_with::<Walk, _, _, 1>(&mut r, rule, SITE, hook, scan(), None).count;
         (count, r.verdict(), r.remaining())
     }
 
@@ -2191,6 +2191,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut below_all(),
             scan(),
             Some(&mut keep),
@@ -2205,6 +2206,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut below_all(),
             scan(),
             Some(&mut keep),
@@ -2254,6 +2256,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut below_all(),
             scan(),
             Some(&mut keep),
@@ -2275,6 +2278,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut below_all(),
             scan(),
             Some(&mut keep),
@@ -2335,7 +2339,6 @@ mod tests {
             span: Span::range(1, 1),
         }];
         let _ = ChainScanTable::new(
-            SITE,
             ChainTable::new(ChainEnd::Frame, None, Span::range(7, 1), SECOND_BIT, 1),
             0,
         );
@@ -2361,7 +2364,6 @@ mod tests {
     /// A chain of [`Entry`] to the end of its frame, admitting by [`MANY_ADMIT`]
     /// off the entry's carrier at its second place.
     static EXTRA_ADMITTING: ChainScanTable<&'static ChainAdmit> = ChainScanTable::new(
-        SITE,
         ChainTable::new(ChainEnd::Frame, None, Span::range(0, 0), &[], 1),
         1,
     )
@@ -2472,6 +2474,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut hook,
             scan(),
             Some(&mut judge),
@@ -2487,6 +2490,7 @@ mod tests {
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
             &FRAME_ADMITTING,
+            SITE,
             &mut below_all(),
             scan(),
             Some(&mut judge),
@@ -2509,6 +2513,7 @@ mod tests {
     type ScanByData = fn(
         &mut SceReader<'static>,
         &'static ChainScanTable,
+        ChainSite,
         &mut (),
         ChainScan<1>,
         Option<&mut dyn Judge<Entry>>,
@@ -2536,16 +2541,35 @@ mod tests {
         let mut counted = Counts(0);
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &FRAME_ANY, &mut (), scan(), Some(&mut tallied)).count,
+            by_data(
+                &mut r,
+                &FRAME_ANY,
+                SITE,
+                &mut (),
+                scan(),
+                Some(&mut tallied)
+            )
+            .count,
             3
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &FRAME_ANY, &mut (), scan(), Some(&mut counted)).count,
+            by_data(
+                &mut r,
+                &FRAME_ANY,
+                SITE,
+                &mut (),
+                scan(),
+                Some(&mut counted)
+            )
+            .count,
             3
         );
         let mut r = SceReader::new(frame);
-        assert_eq!(by_data(&mut r, &FRAME_ANY, &mut (), scan(), None).count, 3);
+        assert_eq!(
+            by_data(&mut r, &FRAME_ANY, SITE, &mut (), scan(), None).count,
+            3
+        );
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
         assert_eq!(counted.0, 3);
         let mut tallied = tally();
