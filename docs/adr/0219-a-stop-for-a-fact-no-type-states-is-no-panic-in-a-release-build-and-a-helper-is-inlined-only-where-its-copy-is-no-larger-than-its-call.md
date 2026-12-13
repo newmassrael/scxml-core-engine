@@ -13,6 +13,9 @@
   larger than its call is split into a shell no larger than a call, inlined, and a core out of line; the inliner,
   which judges each call site alone, is left only bodies no larger than their call (D4 as amended, and the section
   "Amendment, 2026-12-12").
+- Amended (2026-12-13, on the same consumer's census of its writes): a generated codec's printed write its set
+  writes from two sites or more, and larger than its call, is out of line; one written from one site, or no larger
+  than its call, is left to the compiler (the section "Amendment, 2026-12-13").
 - Scope: `backends/rust/forge-runtime/src/stop.rs` (new: the one stop), `algorithm.rs` (`proven`), `bounded.rs`
   (`CountedEntries`, the write of a walked run), `law.rs`, `codec.rs` (`Measured::write_into`, the slot a list
   gives up); the hint the Rust templates of an algorithm, a transform and a condition print
@@ -426,3 +429,63 @@ decided; a new case is found by the census of a consumer's image, as these were.
 - Expected at the consumer's next census: each copy of `FrameRun::len` and of the run's write is the match alone,
   beside one `laid_len` and one `write_laid` for each sink; each copy of `ArrayBytes::as_slice` is about a call's
   size; the other rows as they were.
+
+## Amendment, 2026-12-13: a generated write its set writes from two sites is placed by the generator
+
+### Context
+
+The same consumer's census of its image measured the write side of its generated codecs. The body of a codec
+written from several places of the set, the encoding of a value, a byte buffer, an entry of a chain of extensions,
+was copied into each parent's write: one envelope's printed write held 1,896 bytes, and the layouts a request and a
+response write held about 2,080, 1,813 and 1,250 bytes, most of them copies of bodies another write held too. Each
+such body is a codec's printed write, `write_printed` or `write_printed_in`, or, for a codec whose forms are lowered
+to its parts (docs/adr/0058, amendment of 2026-11-25), its `write_parts`. Each carried no attribute unless the build
+asked every write inlined (`--inline-encode`, docs/adr/0136), so the inliner judged each call alone and copied a
+body it judged cheap at each site, where the copies together cost more than one body and its calls.
+
+### Decision
+
+The generator places the function that holds a codec's printed write by the sites of its set that write it,
+counted once with the set (`BodyReadSites`, docs/adr/0137), each place a parent holds the codec, a list's entries
+by one walk, as one site:
+
+- written from two sites or more, and larger than its call, the function is `#[inline(never)]`: one body for each
+  type of sink and of form it is handed, which every site calls, as a walked list's write is one body for each sink
+  (docs/adr/0204, D8) and a body read from two sites is out of line (docs/adr/0137);
+- written from one site, the function carries no attribute, and the compiler copies a body of one caller with no
+  copy left over;
+- no larger than its call, the function carries no attribute either. A call costs its arguments, the call, and the
+  test of the `Result` it answers, judged with its full cost as the amendment of 2026-12-12 judges a runtime body's:
+  a write of one value of a fixed width, nothing derived before it and no input handed in, costs no more in place;
+- asked inlined (`--inline-encode`), every write is inlined as before.
+
+A delegating write, `write_printed` that calls `write_printed_in` with no flag set or reads the form into its parts,
+keeps its own attribute: it is a call, no larger than one. A lowered codec's `write_parts_in` stays out of line, as
+it was. A document generated alone, counted as a set of one, writes no codec from two sites and moves nothing.
+
+What a write writes does not move: each byte, each refusal and the order of each chain's entries are what they were.
+Where a body is placed is all that moves.
+
+### What holds the decision
+
+`sce-build/tests/a_body_write_is_out_of_line_where_its_set_writes_it_twice.rs` generates a set of two parents, one
+body both write, one body one writes, and one both write that is no larger than its call: the first is out of line,
+the others carry no attribute, and the first generated alone carries none.
+
+### Rejected
+
+- **Mark every printed write `#[inline(never)]`.** A body one site writes would cost a call it need not, and a body
+  no larger than its call a call larger than itself.
+- **Count the sites of each form and sink apart.** The set's count reads the import graph, which names where a
+  codec is held, not which form a parent's value holds it in; each site is a call of one body per form and sink
+  the compiler instantiates, so the count of places is the count of callers of each instance at most.
+- **Leave the placement to the inliner, with a lower threshold in the consumer's build.** It is a property of every
+  crate of the image, as the amendment of 2026-12-12 found, and the inliner judges one call at a time, not the set.
+
+### Consequences
+
+- Every generated Rust codec its set writes from two sites or more, and whose write is larger than its call, moves:
+  its printed write gains `#[inline(never)]`. The goldens of `tests/forge/expected` are generated as one set, so
+  each of their codecs held at two places or more moves, and they are regenerated with this change.
+- A generated tree whose set is counted (the trees a build generates with its set's sites) moves the same way; a
+  document generated alone does not.

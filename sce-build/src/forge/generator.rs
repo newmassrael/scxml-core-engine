@@ -21307,6 +21307,9 @@ fn render_codec(
                 // docs/adr/0225, D5: the one body the heads of the set written
                 // alike with this one's are written by, where it is one.
                 head_shape: rust_head_shape(m, options, body_read),
+                // docs/adr/0219, amendment of 2026-12-13: the sites of the set
+                // that write the codec, which place its printed write.
+                write_sites: options.body_reads.write_sites(&m.name),
             })
             .map_err(|rust_source::Unsupported(why)| {
                 ForgeError::from(GenerateError::unsupported_at(

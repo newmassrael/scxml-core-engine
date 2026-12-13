@@ -90,6 +90,9 @@ pub(super) struct Input<'a> {
     /// this one's are written by (docs/adr/0225, D5), where the codec's head
     /// is one of them: `None` for a codec whose head is its own.
     pub(super) head_shape: Option<HeadShape>,
+    /// The sites of the set that write the codec (docs/adr/0219, amendment of
+    /// 2026-12-13), which place the function its printed write is.
+    pub(super) write_sites: u32,
 }
 
 /// The codecs of a set whose heads, the writes before their variants' bodies,
@@ -101,6 +104,28 @@ pub(super) struct HeadShape {
     /// The path of the wire of the codec that prints the body
     /// (`super::<module>::<Codec>Wire`).
     pub(super) canon_wire: String,
+}
+
+/// The attribute of the function that holds a codec's printed write, written
+/// from `sites` sites of its set (docs/adr/0219, amendment of 2026-12-13):
+/// inlined where the build asks every write inlined (`--inline-encode`); out
+/// of line where two sites or more write the codec and its body is larger than
+/// its call (`call_sized` false), so the body is one function, for each type of
+/// sink and of form it is handed, that every site calls; and none otherwise,
+/// which leaves a body one site writes, or one no larger than its call, to the
+/// compiler, which copies a body of one caller with no copy left over.
+pub(super) fn body_write_attribute(
+    inline_encode: bool,
+    sites: u32,
+    call_sized: bool,
+) -> &'static str {
+    if inline_encode {
+        "\x20   #[inline(always)]\n"
+    } else if sites >= 2 && !call_sized {
+        "\x20   #[inline(never)]\n"
+    } else {
+        ""
+    }
 }
 
 /// Whether the writes `m`, whose imports are `imports`, makes before its
@@ -6747,11 +6772,14 @@ impl<'a> Plan<'a> {
         if self.lowers_to_parts() {
             return self.lowered_write_functions(body);
         }
+        // docs/adr/0219, amendment of 2026-12-13: the function that holds the
+        // body is placed by the sites of the set that write the codec.
+        let body_mark = self.body_write_mark();
         if self.overridable().is_empty() {
             return format!(
                 "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
                  \x20   #[doc(hidden)]\n\
-                 {inline}\
+                 {body_mark}\
                  \x20   pub fn write_printed<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}) -> {result} {{\n\
                  {body}\
                  \x20   }}\n"
@@ -6768,7 +6796,7 @@ impl<'a> Plan<'a> {
              \x20   /// [`Self::write_printed`] with the flags a parent sets in place of the\n\
              \x20   /// ones `src` holds.\n\
              \x20   #[doc(hidden)]\n\
-             {inline}\
+             {body_mark}\
              \x20   pub fn write_printed_in<S: {form} + ?Sized, K: SceSink>(src: &S, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
              {body}\
              \x20   }}\n"
@@ -6816,9 +6844,11 @@ impl<'a> Plan<'a> {
         let parts = self.parts_anon();
         let inline = write_attribute(self.input.inline_encode);
         if self.overridable().is_empty() {
-            // A codec no parent sets a flag of: its parts writer is marked as
-            // the build marks every write, and is one function for each sink
-            // whatever form it is handed.
+            // A codec no parent sets a flag of: its parts writer is one
+            // function for each sink whatever form it is handed, placed by the
+            // sites of the set that write the codec (docs/adr/0219, amendment
+            // of 2026-12-13).
+            let parts_mark = self.body_write_mark();
             return format!(
                 "\x20   /// [`Self::encode_form`] without the guard a parent has already made.\n\
                  \x20   /// `src` is read once into its parts, whatever form it is in, and the\n\
@@ -6830,7 +6860,7 @@ impl<'a> Plan<'a> {
                  \x20   }}\n\n\
                  \x20   /// The wire of `src`, the one form every form of this codec is read\n\
                  \x20   /// into: one writer for each sink, however many forms are written.\n\
-                 {inline}\
+                 {parts_mark}\
                  \x20   fn write_parts<K: SceSink>(src: &{parts}, w: &mut K{params}) -> {result} {{\n\
                  {body}\
                  \x20   }}\n"
@@ -7185,6 +7215,28 @@ impl<'a> Plan<'a> {
             .iter()
             .position(|f| f.id == field.id)
             .expect("a field the head reads is a field of the codec")
+    }
+
+    /// Whether the codec's printed write is no larger than its call
+    /// (docs/adr/0219, amendment of 2026-12-13): one write of a fixed width,
+    /// nothing derived before it and no input handed in. A call costs its
+    /// arguments, the call and the test of the `Result` it answers, which is
+    /// what such a write costs in place.
+    fn call_sized(&self) -> bool {
+        let program = &self.encode.program;
+        program.len() == 1
+            && matches!(program[0], Write::Whole(_) | Write::Byte { .. })
+            && self.encode.derivations.is_empty()
+            && self.given_inputs().next().is_none()
+    }
+
+    /// [`body_write_attribute`] of this codec's printed write.
+    fn body_write_mark(&self) -> &'static str {
+        body_write_attribute(
+            self.input.inline_encode,
+            self.input.write_sites,
+            self.call_sized(),
+        )
     }
 
     /// The suffix: the body of the arm the value holds, or, in the entry of an

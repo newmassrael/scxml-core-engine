@@ -142,6 +142,11 @@ pub struct BodyReadSites {
     /// The codecs of the set whose views are read alike, each shape read by
     /// one body (docs/adr/0225, D4).
     view_reads: SetViewReads,
+    /// The sites of the set that write each codec, by its name: each arm and
+    /// default arm of a variant, each embedded body and each list that holds
+    /// it (docs/adr/0219, amendment of 2026-12-13). A codec no site writes has
+    /// no entry.
+    writes: BTreeMap<String, u32>,
     /// The codecs of the set whose heads are written alike, each shape written
     /// by one body (docs/adr/0225, D5).
     head_writes: SetHeadWrites,
@@ -354,6 +359,7 @@ impl BodyReadSites {
             .map(|member| (member.codec.name.as_str(), member.codec.has_own_view()))
             .collect();
         let mut sites: BTreeMap<String, BodyReads> = BTreeMap::new();
+        let mut writes: BTreeMap<String, u32> = BTreeMap::new();
         let mut children: BTreeMap<String, BTreeMap<String, BodyReads>> = BTreeMap::new();
         let mut aliases: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for parent in set {
@@ -407,6 +413,9 @@ impl BodyReadSites {
                 };
                 let total = sites.entry(name.clone()).or_default();
                 *total = total.and(read_at(view_sites));
+                // The parent's printed write writes the codec once at each place
+                // that holds it, a list's entries by one walk.
+                *writes.entry(name.clone()).or_default() += 1;
                 let held = children
                     .entry(codec.name.clone())
                     .or_default()
@@ -426,8 +435,16 @@ impl BodyReadSites {
             view_reads: SetViewReads::count(set, &scans),
             scans,
             admissions,
+            writes,
             head_writes: SetHeadWrites::count(set),
         }
+    }
+
+    /// The sites of the set that write the codec named `codec`: none where the
+    /// set writes it nowhere, or holds no codec of that name
+    /// (docs/adr/0219, amendment of 2026-12-13).
+    pub(crate) fn write_sites(&self, codec: &str) -> u32 {
+        self.writes.get(codec).copied().unwrap_or_default()
     }
 
     /// The codecs of the set whose heads are written alike with `codec`'s,
