@@ -20,6 +20,8 @@
   `read_with` a call of it inlined where it is read; a fact of the set counted beside the sites.
 - Amended 2026-12-13 (section "Amendment of 2026-12-13" below): a codec whose document states that it is exchanged per
   link (`sce:frequency="per-link"`) has each Rust entry point that reads a whole frame of it cold and out of line.
+- Amended by ADR 0227, amendment of 2026-12-13: a view is read by one body, so the sites of a view count the callers of
+  that body, and each body a view holds is read by one call.
 - Related: ADR 0049 (a decoded Rust codec is a view over its wire bytes), ADR 0061 (`generate --inline-encode`),
   ADR 0077 §7 (a value past a capacity).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.

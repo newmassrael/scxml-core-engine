@@ -10,6 +10,12 @@
   moved in once, never a default.
 - Amended by: ADR 0225, D4 (2026-12-13): a view its set reads alike with others by one body is read into its place
   as a value stored whole, as a view read by its table is, so the body is printed once for the set.
+- Amended 2026-12-13 (section "Amendment of 2026-12-13" below): a view that holds a body it reads where it stands
+  is read by one body, its read into place, and its value read is that read into its default; a view that holds none
+  is read by its value read, which its read into place stores whole. An arm the place does not hold, and a gated body
+  it holds absent, is made holding the body's default and read into, so each body a view holds is read by one call.
+  D2's value read on an arm change, D3 for a view, D4's "a site of a body is still one site" and the refusal of
+  "Install a default arm and read into it" are withdrawn.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -187,3 +193,69 @@ codec off the hot path.
 Accepted on all of these: the tests of D5 pass; the view goldens and the committed trees, generated again, pass
 `cargo clippy -D warnings` with `alloc` on; their round trips pass; the consumer measures the two copies gone from the
 push's path.
+
+## Amendment of 2026-12-13: a view is read by one body, each body it holds by one call
+
+### Context
+
+The consumer moved its pin from `ed24b34eeb8` to `7ea81952366`, which holds this record (`fd0e2e9e648`), and
+measured its generated codecs grow: its no_std image by 2,520 bytes, two other builds by 816 and 1,232. The symbols that
+grew are the views' reads into place, each new beside the view's value read, which stayed: `MsgPutView::read_into_with`
+by 1,646 bytes, `ReplyView`'s by 717, `MsgDelView`'s by 543, `QueryView`'s by 451, `WireexprView::read_into` by 179,
+`DeclFinalView`'s by 144, and the consumer's `read_declare` by 299 and `WireexprLocalIn::read_into` by 292, which a
+read into place now reaches out of line.
+
+The cause is two of this record's own sentences. The Consequences say "a view's body is printed once more", and D4 says
+"a site of a body is still one site". Neither holds where the build links both reads. The read into place calls a
+body's read into place where the arm is held, and its value read where the arm changes, a gated body is absent, or the
+body is an entry of a list, so every body on the path is linked twice: each view on the consumer's path, reached by
+`decode_with` alone, kept its value read for the arm change and gained its read into place. ADR 0219's rule is that a
+read is printed where it costs least in the whole image, not on the path one call takes; a second body of every view
+is the cost that rule counts, and this record did not count it. ADR 0225, D4 (2026-12-13) removes it only for views a
+set reads alike, and views read by their table store whole already; the views that grew (an admission set, variants,
+unique views with embedded bodies) are neither.
+
+### Decision
+
+- **A view that holds a body it reads where it stands is read by one body, its read into place.** Such a view has a
+  variant, or an embedded body that is a view read in place. Its read into place (`read_into_with` where a read of it
+  reaches a chain, `read_into` where none does, ADR 0195) is the body, placed by its sites as before (ADR 0137). Its
+  value read (`read_with`, `read`) is that read into the view's default:
+  `let mut _out = Self::default(); Self::read_into_with(cursor, &mut _out, .., _hook); _out`.
+- **A view that holds none is read by its value read**, and its read into place stores that value whole,
+  `#[inline(always)]`, as a view read by its table or by the shared body of its set already does. A view of scalars
+  and lists writes the same bytes either way.
+- **Each body the view holds is read by one call.** Where `_out.body` holds the arm the tag names, its body is read in
+  place, as D2 says. Where it holds another, the arm is made holding the body's default and the body is read into it:
+  `if !matches!(_out.body, V::Arm(_)) { _out.body = V::Arm(BodyView::default()); }`, then the read in place. The
+  default arm sets its tag where the place holds it, and is made holding the tag and the body's default where it does
+  not. A gated embedded body absent from the place is made present holding the body's default and read into it, by
+  `get_or_insert_with(BodyView::default)` on its `Maybe`.
+
+The read into place is the textbook form for a decoder into a reused destination: one body, the value read a call of
+it over a fresh value, as the eager form already prints (ADR 0128, section 5). The withdrawn refusal of "Install a
+default arm and read into it" weighed one write of a default on an arm change against nothing; its cost is now weighed
+against a second body of every view in the image, and a default of a view is a few words of zeroes.
+
+### Consequences
+
+- A view's body is printed once. A build that reads a view only by `decode` links its read into place where it linked
+  its value read; one that reads by `decode_with` links the same, and links no value read of a body it holds.
+- A value read of a view that holds a body writes its default first, and an arm change writes the body's default
+  before it reads the body in place, where D2 moved a body read as a value. A frame that keeps the arm, as a stream of
+  puts does, writes every byte of the view once, where it stands, as before.
+- The bytes each read accepts, its refusals and their texts are unchanged. On a refused frame a value read returns what
+  its read into place made of the default, where it returned the default; the verdict discards it as before, and
+  `decode_into` has always said a refused destination is not to be read.
+- Every view golden and every committed tree of generated Rust codecs with views is generated again.
+
+### How the result is held
+
+- `a_frame_is_read_through_one_reader_and_answers_once`: a view that holds a body is read by one body, its read into
+  place, and its value read is that read into its default, while a view that holds none is read by its value read,
+  stored whole (`a_view_is_read_by_one_body`); an arm is read by one call of its read into place, made holding its
+  default only where the place holds another (`a_views_arm_is_read_where_its_place_holds_it`); a gated embedded body
+  is read into the place made present (`a_views_embedded_body_is_read_where_its_place_holds_it`).
+- `a_body_read_is_out_of_line_where_its_set_reads_it_twice`: a view is read by one body, placed by its sites.
+- `a_view_shows_each_chain_entry_to_its_hook`: the one body hands its hook to every body it reads.
+- The consumer generates its set again and measures the growth gone.

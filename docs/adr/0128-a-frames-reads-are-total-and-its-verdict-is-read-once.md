@@ -14,6 +14,9 @@
   `read_into`, `read_into_with`) writes each field there once and reads each body it holds where it stands, in place
   where the place holds it and as a value moved in once where it holds another arm or none, never a default
   (sections 4 and 5).
+- Amended by: ADR 0227, amendment of 2026-12-13: a view that holds a body it reads where it stands is read by one
+  body, its read into place, and its value read is that read into its default; an arm the place does not hold is made
+  holding its body's default and read into (section 4).
 - Requested by: a downstream bare-metal consumer, 2026-11-25.
 
 ## Context
