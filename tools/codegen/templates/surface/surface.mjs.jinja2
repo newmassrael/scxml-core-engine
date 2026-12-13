@@ -59,9 +59,13 @@ export const VALUES = Object.freeze([
  * The surface over port, the machine the page holds: port.raise(name, data) hands it the
  * event name with data, the JSON text of its payload or null for an event that carries none,
  * and port.subscribe(listener) calls listener with the JSON text of each snapshot and answers
- * a function that stops it. For a machine that subscribes to values, port.subscribeValue(name,
+{% if values %}
+ * a function that stops it. The machine subscribes to values, so port.subscribeValue(name,
  * listener) calls listener with the JSON text of the whole value name each time its version
  * moves, and answers a function that stops it.
+{% else %}
+ * a function that stops it.
+{% endif %}
  */
 export function bind(port) {
   if (
