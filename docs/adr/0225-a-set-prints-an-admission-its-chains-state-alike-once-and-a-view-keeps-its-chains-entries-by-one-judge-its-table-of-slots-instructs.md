@@ -18,6 +18,8 @@
   `shared_view.rs.jinja2` and `shared_bodies.rs.jinja2`.
 - Amended: 2026-12-14 (D6: a body a set shares is printed in a module of the set no codec's gate covers, its
   signature names no codec of its group, and a function's name holds its digest in lower case).
+- Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
+  constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
   chain's admission is printed); docs/adr/0227 (a view a set reads alike with others is stored whole, D4);
   docs/adr/0126 (a head a set writes alike with others is written by one body, D5).

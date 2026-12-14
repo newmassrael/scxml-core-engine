@@ -1,0 +1,139 @@
+# ADR 0229 — A read carries the admission its reader names in its cursor, and each backend judges a chain's entries by the one judge of its runtime
+
+- Status: Accepted (2026-12-14), under the owner's standing rule: the most long-term correct, textbook structure, cost
+  ignored; decided, not asked.
+- Requested by: a downstream consumer, 2026-12-14 (SR17 and SR18 of its requests): the admission of a chain
+  (ADR 0173 decision 5, ADR 0199) is printed only by the Rust backend, so a node built on C, C++, Go, Kotlin, Swift or
+  Python judges every extension chain by hand, and a Query whose chain carries the flag of a shared memory marker and
+  states its admission is refused on every backend.
+- Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
+  them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
+  print each set and each chain's rules as constants of the codec's own header, D3 below).
+- Related: ADR 0077 section 7 (a node holds less than a frame says; the capacity is answered after every other
+  refusal), ADR 0081 (a codec is planned once and each backend prints the plan), ADR 0128 (one reader per frame, its
+  first refusal the frame's), ADR 0130 (a chain's entries are shown at a site), ADR 0180 D6 (a view keeps an entry by
+  identity).
+
+## Context
+
+ADR 0199 lets a reader hand a read the set it judges a chain by, makes an identity known only in a build with a
+feature, reads a known identity's body by a codec, reserves a value of the carrier, and places a chain's entries in the
+parts by identity. Each of these the Rust backend prints through its scan table (ADR 0225), and every other backend
+refuses the codec by name (`own_chain_admission_refusal`), because ADR 0199 tied the judgement to the hook a Rust view
+shows each entry to.
+
+The judgement does not need a hook. It needs, for each entry a read walks, the entry's carrier and its bytes, the
+chain's rules, the set the reader named, and what the chain has read before it. Every backend's decode walks a chain
+entry by entry over a cursor, and each has a value that holds the entries read.
+
+A second gap is narrower. A zenoh Query's extensions carry the flag of a shared memory marker to the entry after it
+(`<sce:entry-flag-bind input previous-entry-id>`) and state their admission. The Rust scan held the state an entry
+hands the next as its own, and was written for none, so the document was refused.
+
+## Decision
+
+### D1 (R-C). A chain that states its admission carries one flag from one entry to the next
+
+The scan that judges a chain hands each entry the flag it carries from the entry before, as the walk that decodes it
+does, so a chain that states its admission and binds one entry flag is admitted and its view keeps its entries. A
+chain that states its admission and binds two is refused by its binds on every backend
+(`chain_admission_carry_refusal`): the state one entry hands the next would be two flags, which no document states,
+and a chain that states no admission binds as many as it did.
+
+### D2. The admission of a read is carried in its cursor
+
+A read is a participant's when its reader hands it a set, and an observer's otherwise (ADR 0199). On a backend whose
+decode is a walk over a cursor, the cursor holds the participant's admission: the set it judges by and the entry it
+refused once it refused one. An observer's cursor holds none, and its read judges nothing and reads every frame whole,
+as the decode always did.
+
+- A codec whose chains state which entries they admit prints a participant's read beside its decode,
+  `<codec>_decode_admitting(cursor, out, set, refused)` on C11: it hands the cursor the admission of `set` (the
+  document's own rules where `set` is none), decodes, and puts back the admission the cursor held.
+- A decode that reads a part of the frame through a cursor of its own (a body bounded by a length) makes that cursor
+  from its parent's (`sce_forge_cursor_part`), which inherits the admission. A body embedded in place is read by the
+  parent's cursor. So one read judges every chain it reads, the chains of the bodies it holds among them, by the one
+  set its reader named, in the order the frame holds them, and its first refusal is the frame's (ADR 0128).
+- The read refuses with a status of its own (`SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` on C11), and the refused entry
+  is its chain's site (the codec's name and the chain's), its place among the chain's entries, its identity, whole,
+  its mark and why (ADR 0199, D5), and the status the body's codec answered where that is why.
+
+The cursor is the one value every decode of a frame is handed and hands on, so it is where a fact of the whole read
+belongs: no decode signature changes, and a codec that holds no chain that states its admission reads exactly as
+before.
+
+### D3. One judge per runtime, the rules of each chain data of its codec
+
+Each runtime has one function that judges an entry (`sce_forge_chain_admit` of `sce/c/forge/codec.h`, as
+`ChainAdmit` is the Rust runtime's). The walk of each chain that states its admission calls it after each entry it
+reads, with the chain's rules, the entry's carrier, the bytes the entry occupies, its place and the known identities
+the chain has read (`sce_forge_cursor_admit`, which passes where the cursor holds no admission).
+
+- The rules of a chain are a constant of its codec: its known identities, whole and ascending, each whether a second
+  entry of it refuses the frame and the read of its body where a codec of the document reads it; the range of the
+  carrier an identity is read off; the bit that marks an entry mandatory; the reserved value; and the byte a body
+  starts at (`AdmissionSpans`, one reading of the document for every backend, `admission_plan.rs`).
+- An identity known under a feature (ADR 0199, D3) is a row of the table compiled under that feature's macro, so in a
+  build without it the identity is unknown; the table ends with a row of no identity, so a table whose every row a
+  build leaves out is still an array.
+- A set is a constant of the codec whose document names it, and a body it reads by a codec of its own is named by its
+  chain's site and the identity, whole.
+- The judge reads in the order D5 of ADR 0199 fixes. A body is read from the entry's bytes after its carrier; a body
+  whose codec refuses for the capacity a deployment gives its value (ADR 0077 section 7) is no refusal of the entry,
+  as the frame is well formed and the node holds less than it.
+
+### D4. A value holds every entry; what a participant is shown and keeps is read off it
+
+The eager value of a codec holds every entry its read walked, so its encode writes the frame it read, the entries a
+participant does not know among them. What a participant's read shows and keeps is a pure function of the value:
+
+- an entry is shown where this build of the chain knows its identity (`<codec>_<chain>_shows` on C11);
+- the entry a kept identity's member names (ADR 0180, D6) is the last entry of that identity the chain holds, none
+  where it holds none or where this build does not know the identity (`<codec>_kept_<keep>` on C11).
+
+A value read by a read that refused is no value a participant keeps.
+
+### D5. A chain placed by identity stays the Rust backend's
+
+A chain whose parts place its entries by identity (ADR 0199, D7) changes the parts, not the read: its parts hold the
+entry of each known identity in a member of its own and the entries forwarded unread. Only the Rust backend's parts
+are written that way, so every other backend refuses such a chain by its place
+(`placed_chain_refusal`, `prints_placed_chain`), a backend that prints a chain's admission among them, until its
+parts are written so.
+
+### D6. Every backend is held to the one corpus of verdicts
+
+`tests/forge/conformance/binary_model.py` states, for each frame of each codec whose chains state their admission,
+what a participant's read answers by the document's rules and by each set the document names: the entry it refuses, or
+the places of the entries it shows of each of the codec's own chains and the place of the entry each kept identity
+names. The Rust harness reads the oracle's rows itself; for every other backend the conformance render folds them
+(`fold_admission_cases`) into `admissions`, spelled with the names that backend's header gives the set, the read and
+the chain's functions, and the backend's harness fragment runs each.
+
+### D7. The backends print it one at a time
+
+`prints_chain_admission` names the backends that print a chain's admission; each joins it in the commit that prints
+it, its refusal sweeps and the acceptance document's section 2.24 changed with it, in this order: C11, then C++, Go,
+Kotlin, Swift and Python. A backend that has not joined refuses the codec by name, and the conformance schedule reads
+the same sentence (`codec_construct_refusal`), so no lane runs a case its backend refuses.
+
+## Consequences
+
+- A C11 node reads a frame as a participant through `<codec>_decode_admitting` and as an observer through
+  `<codec>_decode`, which reads as it did. The C11 cursor gains a member, which `sce_forge_cursor_init` sets to
+  none; a consumer that writes a cursor by hand starts it from `sce_forge_cursor_init`.
+- The rules of a chain are printed per codec on C11 rather than shared by a set's codecs as the Rust backend's are
+  (ADR 0225, D1): a C11 image holds each codec's header as one translation unit's static data, and sharing them would
+  need a unit of the set no C11 tree has.
+- The C11 decode of a chain that states its admission notes where each entry starts and calls the judge once an entry
+  is read: one test of the cursor for an observer's read.
+
+## Alternatives considered
+
+- **A hook on every backend, as the Rust view has.** Rejected: a hook is a Rust view's way to show a chain's entries
+  to a reader that keeps none of them; a backend whose value holds every entry has them, and the judgement needs the
+  set, not a callback.
+- **An admission parameter on every decode.** Rejected: every decode signature, and every call of a held codec's,
+  would change for a fact only some reads have; the cursor already travels with the read.
+- **A judge printed per chain.** Rejected for the reason ADR 0225 gives for Rust: the judgement is one algorithm over
+  data, and printing it per chain multiplies the code by the chains and lets two printers disagree.

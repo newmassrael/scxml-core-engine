@@ -6,6 +6,8 @@
   document's admission (ADR 0173 decision 5) states one rule per chain and cannot state the rest of its rule.
 - Amends: ADR 0173 decision 5 (which entries a chain admits), ADR 0180 D6 (a view keeps an entry by identity).
 - Amended: 2026-12-10, a known identity is whole and a set reads a body by a codec of its own (below).
+- Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
+  carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
 - Related: ADR 0072 (a variant arm may name a build feature), ADR 0128 (one reader per frame, its first refusal the
   frame's), ADR 0130 and ADR 0171 (a chain's entries are shown to a hook at a site), ADR 0195 (a scan is handed
   what it judges by as a value).
