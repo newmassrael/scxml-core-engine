@@ -20,6 +20,10 @@
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, the class of
 //!   the case around the record's payload class.
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and Python closes its body the
+//!   same way.
 //!
 //! What the generated modules do when they run is not run here, as on the
 //! other lanes: no generated tree holds these documents.
@@ -114,6 +118,25 @@ fn a_python_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     holds(
         &text,
         "\n    raise AssertionError(\"algorithm_shape_extent: its tests returned on every variant \
+         before the end of its body\")",
+    );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14). Pinned by
+/// `algorithm_end::check_algorithm`, which admits the body, and the Python arm
+/// of `unreached_end` (`sce-build/src/forge/generator.rs`).
+#[test]
+fn a_python_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "algorithm_kind_corners.py");
+    holds(&text, "from . import shape_kind as sce_shape_kind\n");
+    holds(&text, "ShapeKind.DOT");
+    holds(&text, "ShapeKind.CIRCLE");
+    holds(&text, "ShapeKind.RECT");
+    holds(
+        &text,
+        "\n    raise AssertionError(\"algorithm_kind_corners: its tests returned on every variant \
          before the end of its body\")",
     );
 }

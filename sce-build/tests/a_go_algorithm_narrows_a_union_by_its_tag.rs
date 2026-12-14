@@ -15,9 +15,13 @@
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, by the
 //!   constructor of the case around the record's payload struct.
-//! * Both build with `go` beside the union's unit and the units it names, with
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and Go closes its body the
+//!   same way.
+//! * They build with `go` beside the union's unit and the units it names, with
 //!   a package that hands the one's union to the other, whose test holds what
-//!   each case's extent is.
+//!   each case's extent is, and what each kind's corners are.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,6 +113,27 @@ fn a_go_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     );
 }
 
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14). Pinned by
+/// `algorithm_end::check_algorithm`, which admits the body, and the Go arm of
+/// `unreached_end` (`sce-build/src/forge/generator.rs`).
+#[test]
+fn a_go_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "algorithm_kind_corners.go");
+    holds(
+        &text,
+        &format!("\tsce_shape_kind \"{PREFIX}/shape_kind\"\n"),
+    );
+    holds(&text, "kind == sce_shape_kind.ShapeKindDot");
+    holds(&text, "kind == sce_shape_kind.ShapeKindRect");
+    holds(
+        &text,
+        "\n    panic(\"algorithm_kind_corners: its tests returned on every variant before the end \
+         of its body\")\n}",
+    );
+}
+
 /// Pinned by the Go arms of `algorithm_union_case` and of the union local's
 /// lowering (`lower_algorithm_stmt`, `sce-build/src/forge/generator.rs`).
 #[test]
@@ -172,6 +197,30 @@ func TestEachCaseHasTheExtentItsRecordGives(t *testing.T) {
 		if got := GrownExtent(rect); got != c.want {
 			t.Errorf("a rect of %d by %d has the extent %d", c.width, c.height, got)
 		}
+	}
+}
+"#;
+
+/// The test of the algorithm over a value of an enum: each kind's corners, the
+/// first two answered by one test.
+const CORNERS_TEST: &str = r#"package probe
+
+import (
+	"testing"
+
+	"example.com/generated/algorithm_kind_corners"
+	"example.com/generated/shape_kind"
+)
+
+func TestEachKindHasTheCornersItsTestGives(t *testing.T) {
+	if got := algorithm_kind_corners.AlgorithmKindCorners(shape_kind.ShapeKindDot); got != 0 {
+		t.Errorf("a dot has %d corners", got)
+	}
+	if got := algorithm_kind_corners.AlgorithmKindCorners(shape_kind.ShapeKindCircle); got != 0 {
+		t.Errorf("a circle has %d corners", got)
+	}
+	if got := algorithm_kind_corners.AlgorithmKindCorners(shape_kind.ShapeKindRect); got != 4 {
+		t.Errorf("a rect has %d corners", got)
 	}
 }
 "#;
@@ -304,6 +353,7 @@ fn the_go_of_an_algorithm_over_a_union_builds_and_answers_each_case() {
         "algorithm_shape_at.scxml",
         "algorithm_shapes_widest.scxml",
         "algorithm_shapes_kept.scxml",
+        "algorithm_kind_corners.scxml",
     ] {
         let (file, text) = unit(name);
         let package = dir.path().join(file.trim_end_matches(".go"));
@@ -317,6 +367,7 @@ fn the_go_of_an_algorithm_over_a_union_builds_and_answers_each_case() {
     std::fs::write(probe.join("lists.go"), LIST_PROBE).expect("write the list probe");
     std::fs::write(probe.join("lists_test.go"), LIST_PROBE_TEST)
         .expect("write the list probe's test");
+    std::fs::write(probe.join("corners_test.go"), CORNERS_TEST).expect("write the corners' test");
     let out = Command::new(&go_bin)
         .args(["test", "./..."])
         .current_dir(dir.path())

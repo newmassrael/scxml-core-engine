@@ -15,8 +15,12 @@
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, a `let` of the
 //!   enum's type holding the case around the record's payload struct.
-//! * Both type-check under `swiftc -warnings-as-errors` beside the union's unit
-//!   and the units it names, with a file that calls each.
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and Swift closes its body the
+//!   same way.
+//! * They type-check under `swiftc -warnings-as-errors` beside the union's unit
+//!   and the units it names, with a file that calls the first two.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,6 +88,24 @@ fn a_swift_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     holds(
         &text,
         "\n        Swift.preconditionFailure(\"algorithm_shape_extent: its tests returned on every \
+         variant before the end of its body\")",
+    );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14). Pinned by
+/// `algorithm_end::check_algorithm`, which admits the body, and the Swift arm
+/// of `unreached_end` (`sce-build/src/forge/generator.rs`).
+#[test]
+fn a_swift_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "AlgorithmKindCorners.swift");
+    holds(&text, "ShapeKind.dot");
+    holds(&text, "ShapeKind.circle");
+    holds(&text, "ShapeKind.rect");
+    holds(
+        &text,
+        "\n        Swift.preconditionFailure(\"algorithm_kind_corners: its tests returned on every \
          variant before the end of its body\")",
     );
 }
@@ -182,6 +204,7 @@ fn the_swift_of_an_algorithm_over_a_union_type_checks_under_warnings_as_errors()
         "union_shape_minimal.scxml",
         "algorithm_shape_extent.scxml",
         "algorithm_shape_grown.scxml",
+        "algorithm_kind_corners.scxml",
         // A loop over a list of unions names nothing of the runtime the stand-in
         // leaves out; the copy from an index reads `Checked.at`.
         "algorithm_shapes_widest.scxml",

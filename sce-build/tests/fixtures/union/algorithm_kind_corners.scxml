@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The corners of a kind of shape: an algorithm that tests a value of an enum
+     it imports as a union's tag is tested (docs/adr/0092, section 6.1 item 4,
+     and its amendment of 2026-12-14). Every variant is tested and returned, the
+     first two by one test, so no variant is left after the last test and the
+     body needs no return there; a variant the enum gains is left there, and
+     the body is refused until it returns that variant too. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="algorithm_kind_corners" version="1.0">
+  <sce:import kind="enum" src="shape_kind.scxml" as="ShapeKind"/>
+  <sce:signature>
+    <sce:param name="kind" type="enum:ShapeKind"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="kind === ShapeKind.dot || ShapeKind.circle === kind">
+      <sce:return expr="0"/>
+    </sce:if>
+    <sce:if cond="kind === ShapeKind.rect">
+      <sce:return expr="4"/>
+    </sce:if>
+  </sce:body>
+</scxml>

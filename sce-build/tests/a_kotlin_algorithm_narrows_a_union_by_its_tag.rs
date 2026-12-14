@@ -16,8 +16,12 @@
 //!   name, or a union local it builds as the case its tag names, a `val` of the
 //!   interface's type holding the case's class around the record's payload
 //!   class.
-//! * Both compile under `kotlinc -Werror` beside the union's unit and the units
-//!   it names, with a file that calls each.
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and Kotlin closes its body the
+//!   same way.
+//! * They compile under `kotlinc -Werror` beside the union's unit and the units
+//!   it names, with a file that calls the first two.
 
 mod common;
 
@@ -92,6 +96,24 @@ fn a_kotlin_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     holds(
         &text,
         "\n    throw IllegalStateException(\"algorithm_shape_extent: its tests returned on every \
+         variant before the end of its body\")",
+    );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14). Pinned by
+/// `algorithm_end::check_algorithm`, which admits the body, and the Kotlin arm
+/// of `unreached_end` (`sce-build/src/forge/generator.rs`).
+#[test]
+fn a_kotlin_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "AlgorithmKindCorners.kt");
+    holds(&text, "ShapeKind.DOT");
+    holds(&text, "ShapeKind.CIRCLE");
+    holds(&text, "ShapeKind.RECT");
+    holds(
+        &text,
+        "\n    throw IllegalStateException(\"algorithm_kind_corners: its tests returned on every \
          variant before the end of its body\")",
     );
 }
@@ -185,6 +207,7 @@ fn the_kotlin_of_an_algorithm_over_a_union_compiles_under_werror() {
         "union_shape_minimal.scxml",
         "algorithm_shape_extent.scxml",
         "algorithm_shape_grown.scxml",
+        "algorithm_kind_corners.scxml",
         // A loop over a list of unions needs no runtime; the copy from an
         // index and the built list read the runtime's checked read.
         "algorithm_shapes_widest.scxml",

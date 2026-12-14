@@ -2461,6 +2461,63 @@ mod tests {
         translate(&model, dir.path(), "Doc", &mut fresh)
     }
 
+    /// A body whose tests name every variant of the enum it takes ends where no
+    /// path reaches (docs/adr/0092, section 6.1 item 4, and its amendment of
+    /// 2026-12-14), and its operator answers no value there: the body's value
+    /// where it returned, and `Beyond` where it did not, never the start's
+    /// `ret`, which no lane computes. A body whose last statement returns
+    /// answers its value where its state says it is done, as it always has.
+    /// Turns red if the operator's end reads `ret` whether or not the body
+    /// returned.
+    #[test]
+    fn a_body_that_ends_unreached_answers_no_value_past_its_end() {
+        let fixtures = format!("{}/tests/fixtures/union", env!("CARGO_MANIFEST_DIR"));
+        let read = |name: &str| {
+            std::fs::read_to_string(format!("{fixtures}/{name}")).expect("a union fixture")
+        };
+        let kinds = read("shape_kind.scxml");
+        let corners = read("algorithm_kind_corners.scxml");
+        let written = translated_beside(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_kind_corners">
+  <sce:import kind="enum" src="shape_kind.scxml" as="ShapeKind"/>
+  <sce:import kind="algorithm" src="algorithm_kind_corners.scxml" as="Corners"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:ShapeKind" expr="ShapeKind.rect" sce:direction="out"/>
+    <data id="corners" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="probe.corners" type="internal">
+      <assign location="corners" expr="Corners(kind)"/>
+    </transition>
+  </state>
+</scxml>"#,
+            &[
+                ("shape_kind.scxml", kinds.as_str()),
+                ("algorithm_kind_corners.scxml", corners.as_str()),
+            ],
+        );
+        assert_eq!(
+            operator(&written, "Corners"),
+            "DocAlgorithm_algorithm_kind_corners"
+        );
+        let at = written
+            .text
+            .find("The algorithm `algorithm_kind_corners`")
+            .expect("the operator is defined");
+        let defined = &written.text[at..];
+        let defined = &defined[..defined.find("\n\n").unwrap_or(defined.len())];
+        for expected in [
+            ".done THEN Ok(ValueOf(",
+            ".ret) ELSE Beyond) ELSE IF IsFail(",
+        ] {
+            assert!(
+                defined.contains(expected),
+                "missing {expected:?} in\n{defined}"
+            );
+        }
+    }
+
     /// An algorithm that returns the first three elements of the list it is lent.
     const TAIL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_tail" version="1.0">

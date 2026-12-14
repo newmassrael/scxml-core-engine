@@ -10,11 +10,16 @@
 //!   (section 6.1 item 4): Rust closes the body with `unreachable!`.
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the case its tag names.
-//! * Both compile under `rustc -D warnings` beside the union's unit and the
-//!   units it names.
+//! * `algorithm_kind_corners.scxml` takes a value of the enum the union's tag
+//!   is and tests it as a tag is tested (section 6.1 item 4 and its amendment
+//!   of 2026-12-14): its tests name every variant, two by one `||`, so its
+//!   body needs no return after them either, and Rust closes it the same way.
+//! * All three compile under `rustc -D warnings` beside the union's unit and
+//!   the units it names.
 //!
 //! A body that leaves a case unreturned is refused with
-//! `algorithm/return-missing`, a case's field read where no test proves its case
+//! `algorithm/return-missing`, as one whose tests leave a variant of an enum
+//! (`algorithm_kind_corners_missing.scxml`) or test an open enum is, a case's field read where no test proves its case
 //! with `expression/union-read-unproven`, a union taken as a value, a write of a
 //! union local and a tag that is no variant literal each by name; every backend
 //! of `ALGORITHM_UNION_BACKENDS` generates the algorithm, and one not listed
@@ -93,6 +98,102 @@ fn an_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
         &text,
         "unreachable!(\"algorithm_shape_extent: its tests returned on every variant before the \
          end of its body\")",
+    );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14): a test of every
+/// variant, two of them by one `||` and one written variant first, leaves none
+/// after the chain, and the body is closed where no path reaches. Pinned by
+/// `algorithm_end::check_algorithm`, which admits the body, and the Rust arm of
+/// `unreached_end` (`sce-build/src/forge/generator.rs`).
+#[test]
+fn an_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (_, text) = unit("algorithm_kind_corners.scxml");
+    holds(
+        &text,
+        "use super::shape_kind;
+",
+    );
+    holds(
+        &text,
+        "pub fn algorithm_kind_corners(kind: shape_kind::ShapeKind) -> u8",
+    );
+    holds(&text, "shape_kind::ShapeKind::Dot");
+    holds(&text, "shape_kind::ShapeKind::Circle");
+    holds(&text, "shape_kind::ShapeKind::Rect");
+    holds(
+        &text,
+        "unreachable!(\"algorithm_kind_corners: its tests returned on every variant before the \
+         end of its body\")",
+    );
+}
+
+/// What refuses the document at `path` on Rust: the code of its first record,
+/// the line it is located at, and its text.
+fn refusal_of(path: &Path) -> (DiagnosticCode, Option<u32>, String) {
+    let err = match generated(path, Language::Rust) {
+        Ok(_) => panic!("{} generated", path.display()),
+        Err(refusal) => refusal,
+    };
+    let record = err.error.to_diagnostics().remove(0);
+    (record.code, err.location.line, err.error.to_string())
+}
+
+/// A chain of tests that leaves a variant of an enum untested reaches the end
+/// of the body, which then needs a return: refused at the condition of the
+/// last test, past which the path leaves the body (docs/adr/0092, section 6.1
+/// item 4, and its amendment of 2026-12-14). Pinned by the placement in
+/// `algorithm_end::check_algorithm`.
+#[test]
+fn a_body_whose_tests_leave_a_variant_is_refused_at_its_last_test() {
+    let (code, line, why) = refusal_of(&fixtures().join("algorithm_kind_corners_missing.scxml"));
+    assert!(
+        matches!(code, DiagnosticCode::AlgorithmReturnMissing),
+        "{code:?}: {why}"
+    );
+    // The `<sce:if>` that tests `ShapeKind.circle`, the fixture's last test.
+    assert_eq!(line, Some(19), "{why}");
+}
+
+/// A value of an open enum (`sce:strict-variants="false"`) is any number of
+/// its underlying type, so a test of each variant it names leaves the others:
+/// the path reaches the end of the body, which needs a return. Pinned by the
+/// `strict` of `algorithm_end::exhausted`.
+#[test]
+fn a_body_that_tests_every_variant_of_an_open_enum_still_needs_a_return() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::copy(
+        fixtures().join("shape_kind_open.scxml"),
+        dir.path().join("shape_kind_open.scxml"),
+    )
+    .expect("copy the open enum");
+    let path = dir.path().join("probe_open.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_open" version="1.0">
+  <sce:import kind="enum" src="shape_kind_open.scxml" as="OpenKind"/>
+  <sce:signature>
+    <sce:param name="kind" type="enum:OpenKind"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="kind === OpenKind.dot || kind === OpenKind.circle">
+      <sce:return expr="0"/>
+    </sce:if>
+    <sce:if cond="kind === OpenKind.rect">
+      <sce:return expr="4"/>
+    </sce:if>
+  </sce:body>
+</scxml>
+"#,
+    )
+    .expect("write the probe");
+    let (code, _, why) = refusal_of(&path);
+    assert!(
+        matches!(code, DiagnosticCode::AlgorithmReturnMissing),
+        "{code:?}: {why}"
     );
 }
 
@@ -187,6 +288,7 @@ fn the_rust_of_an_algorithm_over_a_union_compiles_under_deny_warnings() {
         "union_shape_minimal.scxml",
         "algorithm_shape_extent.scxml",
         "algorithm_shape_grown.scxml",
+        "algorithm_kind_corners.scxml",
         // A loop over a list of unions needs no runtime; the copy from an index
         // and the list built are may-fail, read through the runtime's checked
         // read and destination, and compile where the forge runtime is linked

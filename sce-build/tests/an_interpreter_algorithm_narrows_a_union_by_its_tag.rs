@@ -13,6 +13,11 @@
 //!   is closed there by a throw that says the point is not reached.
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the object of the case its tag names.
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and the function is closed the
+//!   same way; `algorithm_kind_corners_missing.scxml`, whose tests leave one,
+//!   is refused.
 //! * A statechart calls an algorithm whose union is a local of its own, and the
 //!   function travels in the lowered statechart.
 //! * The judge every backend's route runs refuses a body that leaves a case
@@ -74,6 +79,52 @@ fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested
         "throw new $SceStatic.Error('algorithm_shape_extent: its tests returned on every variant \
          before the end of its body'); };",
     );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14): the value is the
+/// declared name of its variant, and the function is closed past the tests
+/// that name every one. Pinned by `judge` and the end `lower` closes
+/// (`ends_unreached`) in `sce-build/src/forge/static_js_algorithm.rs`.
+#[test]
+fn an_interpreter_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let text = installed("algorithm_kind_corners.scxml");
+    holds(
+        &text,
+        "$SceStatic.algorithms.algorithm_kind_corners = function (kind) { ",
+    );
+    holds(&text, "kind === 'dot'");
+    holds(&text, "'circle' === kind");
+    holds(&text, "kind === 'rect'");
+    holds(
+        &text,
+        "throw new $SceStatic.Error('algorithm_kind_corners: its tests returned on every variant \
+         before the end of its body'); };",
+    );
+}
+
+/// A chain of tests that leaves a variant of an enum untested reaches the end
+/// of the body, which then needs a return: the judge every route runs refuses
+/// it in the algorithm's own document, at the condition of its last test.
+/// Pinned by `judge` (`sce-build/src/forge/static_js_algorithm.rs`) and the
+/// placement in `algorithm_end::check_algorithm`.
+#[test]
+fn an_interpreter_algorithm_whose_tests_leave_a_variant_is_refused() {
+    let path = fixtures().join("algorithm_kind_corners_missing.scxml");
+    let refusal = lower_algorithm_document(path.to_str().expect("a utf-8 path"))
+        .expect_err("a variant is left untested");
+    let line = refusal.location.line;
+    let (code, file, why) = refused(refusal);
+    assert!(
+        matches!(code, DiagnosticCode::AlgorithmReturnMissing),
+        "{code:?}: {why}"
+    );
+    assert!(
+        file.ends_with("algorithm_kind_corners_missing.scxml"),
+        "{file}: {why}"
+    );
+    // The `<sce:if>` that tests `ShapeKind.circle`, the fixture's last test.
+    assert_eq!(line, Some(19), "{why}");
 }
 
 /// A list of unions (docs/adr/0099, "Still open" item 2) is an array of the

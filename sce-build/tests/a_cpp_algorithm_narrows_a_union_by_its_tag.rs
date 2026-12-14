@@ -18,6 +18,10 @@
 //! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, the
 //!   alternative of the case around the record's payload struct.
+//! * `algorithm_kind_corners.scxml` tests a value of the enum the union's tag
+//!   is as a tag is tested (section 6.1 item 4 and its amendment of
+//!   2026-12-14): its tests name every variant, and C++ closes its body the
+//!   same way, its header including `<cstdlib>` for `std::abort` itself.
 //!
 //! What the generated units do when they run is not run here, as on the other
 //! lanes: no committed tree and no CMake target holds these documents.
@@ -107,6 +111,31 @@ fn a_cpp_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
         "\n    ::std::abort(); // algorithm_shape_extent: its tests returned on every variant \
          before the end of its body\n}",
     );
+}
+
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14): the header includes
+/// `<cstdlib>` for the `std::abort` that closes the body, as no union's unit
+/// does it here. Pinned by `algorithm_end::check_algorithm`, the C++ arm of
+/// `unreached_end` and `ends_unreached` in the context of the algorithm's
+/// template (`sce-build/src/forge/generator.rs`,
+/// `tools/codegen/templates/forge/cpp/algorithm.h.jinja2`).
+#[test]
+fn a_cpp_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "algorithm_kind_corners.h");
+    holds(&text, "#include \"shape_kind.h\"\n");
+    holds(&text, "#include <cstdlib>");
+    holds(&text, "ShapeKind::Dot");
+    holds(&text, "ShapeKind::Rect");
+    holds(
+        &text,
+        "\n    ::std::abort(); // algorithm_kind_corners: its tests returned on every variant \
+         before the end of its body\n}",
+    );
+    // A body whose last statement returns includes nothing for an end.
+    let (_, grown) = unit("algorithm_shape_grown.scxml");
+    assert!(!grown.contains("#include <cstdlib>"), "{grown}");
 }
 
 /// Pinned by the C++ arms of `algorithm_union_case` and of the union local's

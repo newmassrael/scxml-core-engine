@@ -117,6 +117,27 @@ fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     );
 }
 
+/// A value of an enum is narrowed by its tests as a union's tag is (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14): the header includes
+/// `sce/portability.h` for the `SCE_UNREACHED` that closes the body, as no
+/// union's unit does it here. Pinned by `algorithm_end::check_algorithm`, the
+/// C11 arm of `unreached_end` and `ends_unreached` in the context of the
+/// algorithm's template (`sce-build/src/forge/generator.rs`,
+/// `tools/codegen/templates/forge/c/algorithm.h.jinja2`).
+#[test]
+fn a_c11_algorithm_whose_tests_name_every_variant_of_an_enum_ends_unreached() {
+    let (file, text) = unit("algorithm_kind_corners.scxml");
+    assert_eq!(file, "algorithm_kind_corners.h");
+    holds(&text, "#include \"sce/portability.h\"");
+    holds(&text, "SHAPE_KIND_DOT");
+    holds(&text, "SHAPE_KIND_RECT");
+    holds(
+        &text,
+        "SCE_UNREACHED(); /* algorithm_kind_corners: its tests returned on every variant before \
+         the end of its body */\n}",
+    );
+}
+
 /// Pinned by the C11 arms of `algorithm_union_case` and of the union local's
 /// lowering (`lower_algorithm_stmt`, `sce-build/src/forge/generator.rs`), and
 /// by `c11_returned_in_place`.

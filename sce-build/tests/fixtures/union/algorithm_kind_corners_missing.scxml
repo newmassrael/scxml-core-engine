@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The corners of a kind of shape whose tests leave a variant: `rect` is
+     tested by none, so a path reaches the end of the body past the last test,
+     and the body, which does not end in a return, is refused with
+     `algorithm/return-missing` at that test's condition (docs/adr/0092,
+     section 6.1 item 4, and its amendment of 2026-12-14). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="algorithm_kind_corners_missing" version="1.0">
+  <sce:import kind="enum" src="shape_kind.scxml" as="ShapeKind"/>
+  <sce:signature>
+    <sce:param name="kind" type="enum:ShapeKind"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="kind === ShapeKind.dot">
+      <sce:return expr="0"/>
+    </sce:if>
+    <sce:if cond="kind === ShapeKind.circle">
+      <sce:return expr="0"/>
+    </sce:if>
+  </sce:body>
+</scxml>
