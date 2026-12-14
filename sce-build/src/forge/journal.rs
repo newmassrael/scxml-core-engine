@@ -967,6 +967,7 @@ pub(crate) fn derived_field(id: &str, ty: ValueType) -> crate::forge::model::Sch
         sensitivity: None,
         valid_time: false,
         link: None,
+        lent: false,
         line: None,
     }
 }

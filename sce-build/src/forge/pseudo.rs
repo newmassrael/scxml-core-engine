@@ -353,7 +353,7 @@
 //! A `<field-clause>` is any of `max-size <n>`,
 //! `quantity <scale> <offset> <unit>`, `retain <scope>`, `initial <value>`,
 //! `since <n>`, `optional-since <n>`, `default <text>`, `sensitivity <mark>`,
-//! `default-covers <a> <b> ...`, `= <expr>`, each written only when the
+//! `lent`, `default-covers <a> <b> ...`, `= <expr>`, each written only when the
 //! model carries it, always in that order. A retained field carries both
 //! of the middle two (`retain nvm initial 7`); a field a transform reads
 //! through `previous()` carries `initial` alone.
@@ -1949,6 +1949,11 @@ fn render_typed_field<T>(f: &ForgeField<T>, ty: &str, out: &mut Out<'_>) {
     // durable log (docs/adr/0109, D14), its own clause.
     if let Some(mark) = f.sensitivity {
         let _ = write!(line, " sensitivity {}", mark.name());
+    }
+    // A field that holds a slot a pool lent in place of its bytes
+    // (docs/adr/0111, D7), a clause of one word.
+    if f.lent {
+        line.push_str(" lent");
     }
     if !f.default_covers.is_empty() {
         let covers: Vec<String> = f.default_covers.iter().map(|c| word(c)).collect();
@@ -4770,8 +4775,11 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
                         Part::Text(text(&a.native_action_released_by).into_owned()),
                     ]);
                 }
+                // An argument that lends is its own word, so the page keeps
+                // what the call hands the host (docs/adr/0111, D7).
                 for p in &a.params {
-                    render_param_into(Word::Arg, p, out);
+                    let keyword = if p.lent { Word::Lend } else { Word::Arg };
+                    render_param_into(keyword, p, out);
                 }
             });
         }

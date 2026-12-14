@@ -5923,6 +5923,25 @@ pub(crate) fn references_event_data_lexically(expr: &str) -> bool {
     })
 }
 
+/// `true` iff `expr` reads the field `field` of the data of the event a
+/// transition takes, `_event.data.<field>`, alone or as the head of a longer
+/// place, decided on the token stream for the reasons
+/// [`references_event_data_lexically`] gives. What a slot lent on is held to
+/// (docs/adr/0111, D7, `crate::forge::lent`): a read of the field that does not
+/// lend it is found wherever the expression writes it.
+pub(crate) fn references_event_data_field_lexically(expr: &str, field: &str) -> bool {
+    let Ok(tokens) = tokenize(expr.trim()) else {
+        return false;
+    };
+    tokens.windows(5).any(|w| {
+        matches!(&w[0], Token::Ident(s) if s == "_event")
+            && w[1] == Token::Dot
+            && matches!(&w[2], Token::Ident(s) if s == "data")
+            && w[3] == Token::Dot
+            && matches!(&w[4], Token::Ident(s) if s == field)
+    })
+}
+
 /// `true` iff `expr` names `_event` itself — any member of it, or the event
 /// whole — decided on the token stream for the reasons
 /// [`references_event_data_lexically`] gives: a `_event` inside a string

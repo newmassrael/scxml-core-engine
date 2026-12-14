@@ -431,6 +431,11 @@ pub fn arguments_that_may_be_absent(scxml: &SCXMLModel) -> BTreeMap<String, Vec<
 /// How [`canonical_argument_type`] begins the name of a type that may be absent.
 const OPTIONAL_PREFIX: &str = "optional<";
 
+/// The type of an argument that lends (`<sce:arg lent="true">`, docs/adr/0111,
+/// D7), as a signature writes it: the view that holds the slot a byte string
+/// lies in, which a host reads as the bytes and may keep the slot of.
+pub(crate) const LENT_BYTES: &str = "lent bytes";
+
 /// The document-wide signature table of `scxml`'s host operations, each name
 /// registered at its first call site and every later call held to it.
 fn collect_signatures(
@@ -1298,7 +1303,14 @@ fn static_signature(
                 ),
             ),
         })?;
-        sig.push(canonical_argument_type(&ty));
+        // An argument that lends hands the host the view that holds a slot in
+        // place of the bytes (docs/adr/0111, D7), a parameter of its own type:
+        // a call that lends and one that copies are two signatures.
+        sig.push(if arg.lent {
+            LENT_BYTES.to_string()
+        } else {
+            canonical_argument_type(&ty)
+        });
     }
     Ok(sig)
 }
@@ -4747,6 +4759,7 @@ mod tests {
                     sensitivity: None,
                     valid_time: false,
                     link: None,
+                    lent: false,
                     line: None,
                 },
                 EntryField {
@@ -4770,6 +4783,7 @@ mod tests {
                     sensitivity: None,
                     valid_time: false,
                     link: None,
+                    lent: false,
                     line: None,
                 },
             ],

@@ -65083,6 +65083,7 @@ mod tests {
             sensitivity: None,
             valid_time: false,
             link: None,
+            lent: false,
             line: None,
         };
         let optional = |elem: ValueType| ValueType::Optional {
@@ -65201,6 +65202,7 @@ mod tests {
             sensitivity: None,
             valid_time: false,
             link: None,
+            lent: false,
             line: None,
         };
         let mut model = crate::model::SCXMLModel {
@@ -65430,6 +65432,7 @@ mod tests {
             sensitivity: None,
             valid_time: false,
             link: None,
+            lent: false,
             line: None,
         };
         // Bytes with no annotation → default-capacity buffer + length sibling.

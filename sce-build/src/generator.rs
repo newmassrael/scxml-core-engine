@@ -2463,6 +2463,52 @@ fn reject_host_handles_in_unsupported_lang(
     ))
 }
 
+/// The lanes whose machine is lent a slot and lends it on (docs/adr/0111, D7):
+/// whose runtime holds a view of a lent slot by a hold of the pool's book (Rust's
+/// `sce_rust_runtime::portable::FrameBytes`, C11's `sce/lent_bytes.h`) and
+/// whose templates write the member that holds one, the argument that lends it
+/// and the drive that hands a lent-on link's frame to its coupling. A lane joins
+/// in the change that lands those and the fixtures that drive them.
+const LENT_LANES: &[Language] = &[];
+
+/// Whether `language`'s machine is lent a slot and lends it on ([`LENT_LANES`]).
+pub fn serves_lent(language: Language) -> bool {
+    LENT_LANES.contains(&language)
+}
+
+/// Refuse, on a backend whose machine holds no view of a lent slot, a document
+/// that is lent one (docs/adr/0111, D7): an imported event schema's field that
+/// says `sce:lent="true"`, or an `<sce:arg lent="true">`. Such a machine would
+/// hold the bytes or a copy of them, which is the copy the document asked not
+/// to make, so the document is refused by the backend's name.
+fn reject_lent_in_unsupported_lang(
+    model: &SCXMLModel,
+    language: Language,
+) -> Result<(), GenerateError> {
+    if serves_lent(language) || !crate::forge::lent::lends(model) {
+        return Ok(());
+    }
+    let lanes: Vec<String> = LENT_LANES
+        .iter()
+        .map(|lane| format!("`--lang {}`", lane.canonical_name()))
+        .collect();
+    Err(GenerateError::unsupported_at(
+        format!(
+            "'{}' is lent a slot of a pool, which it lends on to its host by a view that holds \
+             the slot (docs/adr/0111, D7), and the {} machine holds no such view. Generate this \
+             machine with a lane that does: {}.",
+            model.name,
+            language.canonical_name(),
+            if lanes.is_empty() {
+                "none does yet".to_string()
+            } else {
+                lanes.join(" or ")
+            }
+        ),
+        model.source_location.clone(),
+    ))
+}
+
 /// Whether `language`'s machine keeps the tables of the instances of the links
 /// it imports and serves the dials it asks for (docs/adr/0111, D1): the lanes
 /// whose runtime holds the table, Rust's `sce_rust_runtime::link_table` and
@@ -4487,6 +4533,7 @@ pub fn generate_rust_within(
     reject_instance_origins_in_unsupported_lang(model, Language::Rust)?;
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
     reject_links_in_unsupported_lang(model, Language::Rust)?;
+    reject_lent_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
     reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
@@ -5001,6 +5048,7 @@ pub fn generate_with_templates(
     reject_instance_origins_in_unsupported_lang(model, Language::Rust)?;
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
     reject_links_in_unsupported_lang(model, Language::Rust)?;
+    reject_lent_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
     reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
@@ -5828,6 +5876,7 @@ fn render_cpp(
     reject_instance_origins_in_unsupported_lang(model, Language::Cpp)?;
     reject_host_handles_in_unsupported_lang(model, Language::Cpp)?;
     reject_links_in_unsupported_lang(model, Language::Cpp)?;
+    reject_lent_in_unsupported_lang(model, Language::Cpp)?;
     reject_principal_in_unsupported_lang(model, Language::Cpp)?;
     reject_unscripted_finalize(model, Language::Cpp)?;
     reject_barrier_timeout_without_handler(model)?;
@@ -6553,6 +6602,7 @@ fn render_c11(
     reject_instance_origins_in_unsupported_lang(model, Language::C11)?;
     reject_host_handles_in_unsupported_lang(model, Language::C11)?;
     reject_links_in_unsupported_lang(model, Language::C11)?;
+    reject_lent_in_unsupported_lang(model, Language::C11)?;
     reject_principal_in_unsupported_lang(model, Language::C11)?;
     reject_unscripted_finalize(model, Language::C11)?;
     // Neither host refusal here: the C11 backend carries
@@ -7140,6 +7190,7 @@ pub fn generate_kotlin_for_engine(
     reject_instance_origins_in_unsupported_lang(model, Language::Kotlin)?;
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_lent_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
     reject_unscripted_finalize(model, Language::Kotlin)?;
     // Neither host refusal here: the Kotlin runtime carries
@@ -7170,6 +7221,7 @@ pub fn generate_kotlin_with_templates(
     reject_instance_origins_in_unsupported_lang(model, Language::Kotlin)?;
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_lent_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
     reject_unscripted_finalize(model, Language::Kotlin)?;
     // See `generate_kotlin` above: the Kotlin backend carries both host
@@ -7399,6 +7451,7 @@ pub fn generate_go_for_module(
     reject_instance_origins_in_unsupported_lang(model, Language::Go)?;
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
     reject_links_in_unsupported_lang(model, Language::Go)?;
+    reject_lent_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
     reject_unscripted_finalize(model, Language::Go)?;
     // Neither host refusal here any more: the Go runtime carries
@@ -7426,6 +7479,7 @@ pub fn generate_go_with_templates(
     reject_instance_origins_in_unsupported_lang(model, Language::Go)?;
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
     reject_links_in_unsupported_lang(model, Language::Go)?;
+    reject_lent_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
     reject_unscripted_finalize(model, Language::Go)?;
     // See `generate_go` above: the Go backend carries both host registries.
@@ -7456,6 +7510,7 @@ pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String,
     reject_instance_origins_in_unsupported_lang(model, Language::Swift)?;
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
     reject_links_in_unsupported_lang(model, Language::Swift)?;
+    reject_lent_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
     reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
@@ -7476,6 +7531,7 @@ pub fn generate_swift_with_templates(
     reject_instance_origins_in_unsupported_lang(model, Language::Swift)?;
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
     reject_links_in_unsupported_lang(model, Language::Swift)?;
+    reject_lent_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
     reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
@@ -8186,6 +8242,7 @@ pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String
     reject_instance_origins_in_unsupported_lang(model, Language::Python)?;
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
     reject_links_in_unsupported_lang(model, Language::Python)?;
+    reject_lent_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
     reject_unscripted_finalize(model, Language::Python)?;
     // Neither host refusal here: the Python runtime carries
@@ -8212,6 +8269,7 @@ pub fn generate_python_with_templates(
     reject_instance_origins_in_unsupported_lang(model, Language::Python)?;
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
     reject_links_in_unsupported_lang(model, Language::Python)?;
+    reject_lent_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
     reject_unscripted_finalize(model, Language::Python)?;
     // See `generate_python` above: the Python backend carries both host

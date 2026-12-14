@@ -106,6 +106,10 @@ pub enum Word {
     Test,
     Param,
     Arg,
+    /// A host action's argument that lends the host the slot a byte string
+    /// lies in (docs/adr/0111, D7): `lend <name> = <expr>`, an `arg` that
+    /// says `lent="true"`.
+    Lend,
     /// A host action's effect clause: `effect duty` or `effect notice`
     /// (docs/adr/0038). The value is the document's own word and is not
     /// translated; this names the clause.
@@ -490,6 +494,7 @@ impl Word {
         Word::Test,
         Word::Param,
         Word::Arg,
+        Word::Lend,
         Word::Effect,
         Word::ReleasedBy,
         Word::From,
@@ -747,6 +752,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Test => "test",
         Word::Param => "param",
         Word::Arg => "arg",
+        Word::Lend => "lend",
         Word::Effect => "effect",
         Word::ReleasedBy => "released-by",
         Word::From => "from",
@@ -1425,6 +1431,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Test => "시험",
         Word::Param => "인자",
         Word::Arg => "인수",
+        Word::Lend => "대여",
         Word::Effect => "효과",
         Word::ReleasedBy => "해제",
         Word::From => "위치",

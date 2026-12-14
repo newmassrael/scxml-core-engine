@@ -14622,6 +14622,49 @@ instance of a link the document imports.
   the content is run for no event, for an event that carries none, or for
   events of two links; and an `every` that names no link the document imports.
 
+A machine may be lent a slot of a pool and lend it on to its host, which may
+hand it to another machine, without a byte of it copied (ADR 0111, D7). An
+event schema says so of a field: `sce:lent="true"` on a `bytes[N]` field holds
+a view of bytes that lie in a slot a pool lent, and the hold of that slot, in
+place of the bytes. A host action lends it by an argument that says `lent`.
+
+```xml
+<!-- the event schema of the event a host hands the second machine -->
+<data id="frame" sce:type="bytes[1500]" sce:direction="in" sce:lent="true"/>
+
+<!-- the machine that lends it on -->
+<transition event="frame.forward">
+  <sce:action name="forward" effect="duty">
+    <sce:arg name="frame" expr="_event.data.frame" lent="true"/>
+  </sce:action>
+</transition>
+```
+
+- An argument that lends names a field of the event's data whole,
+  `_event.data.<f>`, which every event of its transition carries as a lent
+  field, or as a byte string the record of a row of a link pumped over its
+  rx-pool carries (the frame's slot is then the one lent). The host's
+  parameter is the view, whose bytes it reads and whose slot it may keep.
+- A byte string that holds a slot is read by such an argument and by nothing
+  else: the machine routes the slot and never reads its bytes.
+- The slot is not reused while a hold of it remains: the event's, the
+  host's, and those of each event the host makes of it. The pool's book counts
+  them; the pool bounds the frames held, not the queues.
+- **Refused by name** on every backend: `generate/unsupported-feature`.
+- **Validation**: `sce:lent` other than `true` or `false`, or `lent` on an
+  `<sce:arg>` other than those, `validation/invalid-attribute`; the mark on a
+  field of a record member of an inductive document, on a field that is no
+  `bytes[N]`, on one a later revision added, or beside `sce:quantity`,
+  `sce:scale`, `sce:offset`, `sce:retain`, `sce:initial`, `sce:max-size`,
+  `sce:limit` or `sce:default-covers`, `validation/attribute-rule-violated`.
+  Each of these is `scxml/static-datamodel-rule`: a statechart that is lent a
+  slot under any other data model; one that imports a schema with a lent field
+  and autoforwards to a child; an argument that lends a place that is no whole
+  field of the event's data, or one an event of its transition carries no slot
+  in, or that stands in content run for no event; any other read of a field
+  that holds a slot, a transition's `cond` among them; and a `<send>` or a
+  `<raise>` of an event whose schema declares a lent field.
+
 A stream carries bytes, not frames, and a link finds where each of its frames
 ends one of two ways, which it states on its framer (ADR 0111, amendment of
 2026-12-07). Unless it says otherwise the link writes a length of its own in

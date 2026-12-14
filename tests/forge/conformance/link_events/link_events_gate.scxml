@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that is lent a slot by its host and lends it on (docs/adr/0111,
+  D7): it imports no link. Its request, link_events_gate_request.scxml,
+  carries the body of a frame as a view of the slot of link_events_rx_pool.scxml
+  the frame lies in, which a host makes of the view link_events_lender.scxml
+  lent it. The gate passes one request at a time to its duty `deliver`,
+  lending the view on, and never reads the body; a request that comes while
+  one is delivered is dropped, and its slot is released with the step that
+  dropped it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_gate" initial="idle">
+  <sce:import kind="event-schema" src="link_events_gate_request.scxml" as="GateRequest"/>
+  <datamodel>
+    <data id="delivered" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="dropped" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="gate.request" target="busy">
+      <assign location="delivered" expr="delivered + 1"/>
+      <sce:action name="deliver" effect="duty">
+        <sce:arg name="address" expr="_event.data.address"/>
+        <sce:arg name="body" expr="_event.data.body" lent="true"/>
+      </sce:action>
+    </transition>
+  </state>
+  <state id="busy">
+    <transition event="gate.request">
+      <assign location="dropped" expr="dropped + 1"/>
+    </transition>
+    <transition event="gate.done" target="idle"/>
+  </state>
+</scxml>

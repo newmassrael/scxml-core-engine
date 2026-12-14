@@ -5173,6 +5173,7 @@ mod tests {
             sensitivity: None,
             valid_time: false,
             link: None,
+            lent: false,
             line: None,
         };
         assert_eq!(
@@ -5267,6 +5268,7 @@ mod tests {
             sensitivity: None,
             valid_time: false,
             link: None,
+            lent: false,
             line: None,
         };
         assert_eq!(

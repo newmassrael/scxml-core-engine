@@ -1256,8 +1256,8 @@ impl Holds {
 
     /// What an argument of a host operation holds, by its type as
     /// [`crate::forge::native_action::argument_types`] writes it: `optional<T>`
-    /// holds `null`, `bytes` a byte string, and every other a value that is never
-    /// absent.
+    /// holds `null`, `bytes` and `lent bytes` a byte string, and every other a
+    /// value that is never absent.
     fn of_argument(ty: &str) -> Self {
         let (optional, present) = match ty
             .strip_prefix("optional<")
@@ -1266,7 +1266,9 @@ impl Holds {
             Some(inner) => (true, inner),
             None => (false, ty),
         };
-        let held = if present == "bytes" {
+        // A recording host keeps a copy of the bytes a lent argument views
+        // (docs/adr/0111, D7), so the scenario holds them as a byte string.
+        let held = if present == "bytes" || present == crate::forge::native_action::LENT_BYTES {
             Self::Bytes
         } else {
             Self::Present

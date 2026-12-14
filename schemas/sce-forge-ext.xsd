@@ -678,6 +678,15 @@
        or on a second field, `validation/attribute-rule-violated`). -->
   <xs:attribute name="valid-time" type="xs:string"/>
 
+  <!-- docs/adr/0111, D7: a `bytes[N]` field of an event schema that holds a
+       view of bytes that lie in a slot a pool lent, and the hold of that slot,
+       in place of the bytes: `true`. `xs:string` and not `xs:boolean`: the
+       parser owns the refusals (another value than `true` or `false`,
+       `validation/invalid-attribute`; the mark on a field of another type, on
+       one a later revision added or beside an attribute a held slot has no
+       use for, `validation/attribute-rule-violated`). -->
+  <xs:attribute name="lent" type="xs:string"/>
+
   <!-- Section 4.6: Codec — document-level default endianness -->
   <xs:attribute name="default-endian" type="sce:endianType"/>
 
@@ -4723,6 +4732,12 @@
     <xs:complexType>
       <xs:attribute name="expr" type="xs:string" use="required"/>
       <xs:attribute name="name" type="xs:string"/>
+      <!-- docs/adr/0111, D7: `true` hands the host the view that holds the
+           slot the byte string `expr` names lies in, in place of the bytes.
+           `xs:string`: the parser refuses another value than `true` or
+           `false` (`validation/invalid-attribute`), and judges what an
+           argument may lend once the imports resolve. -->
+      <xs:attribute name="lent" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

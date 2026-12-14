@@ -1466,6 +1466,14 @@ pub struct ForgeField<T = SceType> {
     /// other field, and for a field of any other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// `sce:lent="true"` — on a `bytes[N]` field of an event schema, the field
+    /// holds a view of bytes that lie in a slot a pool lent, which holds the
+    /// slot by a hold of its own, in place of the bytes (docs/adr/0111, D7): a
+    /// Rust `FrameBytes`, a C11 `sce_lent_bytes_t`. The machine reads it only
+    /// to lend it on, by a `<sce:arg lent="true">` (`crate::forge::lent`).
+    /// `false` for every other field, and for a field of any other kind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lent: bool,
     /// The 1-based row the field's `<data>` element starts on, where a refusal
     /// of the field as a whole (its type and the bounds its type writes) is
     /// placed (SCE_ERROR_CONTRACT.md §2.2). `None` for a field no document row
@@ -1682,6 +1690,7 @@ impl<T> ForgeField<T> {
             sensitivity: self.sensitivity,
             valid_time: self.valid_time,
             link: self.link.clone(),
+            lent: self.lent,
             line: self.line,
         }
     }

@@ -279,6 +279,7 @@ fn every_field_clause_survives_the_round_trip() {
         sensitivity: None,
         valid_time: false,
         link: None,
+        lent: false,
         line: None,
     };
 

@@ -296,6 +296,7 @@ mod tests {
                 sensitivity: None,
                 valid_time: false,
                 link: None,
+                lent: false,
                 line: None,
             }],
             helpers: vec![ProcedureHelper {

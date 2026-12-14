@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The request link_events_gate.scxml is handed (docs/adr/0111, D7): the
+  address a frame came from, and its body as a view of the slot of
+  link_events_rx_pool.scxml the frame lies in, which the event holds by a
+  hold of its own in place of the bytes (sce:lent="true"). A host makes it of
+  the view link_events_lender.scxml lent it, so no byte of the body is copied
+  from the slot the link read it into to the duty of the gate that takes it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="link_events_gate_request"
+       sce:event-name="gate.request">
+  <datamodel>
+    <data id="address" sce:type="uint16" sce:direction="in"/>
+    <data id="body" sce:type="bytes[4096]" sce:direction="in" sce:lent="true"/>
+  </datamodel>
+</scxml>

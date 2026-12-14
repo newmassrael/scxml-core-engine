@@ -56,6 +56,7 @@ fn field(id: &str, t: SceType, dir: Direction) -> ForgeField {
         sensitivity: None,
         valid_time: false,
         link: None,
+        lent: false,
         line: None,
     }
 }

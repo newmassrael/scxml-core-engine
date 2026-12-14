@@ -6063,6 +6063,10 @@
             "null"
           ]
         },
+        "lent": {
+          "description": "`sce:lent=\"true\"` — on a `bytes[N]` field of an event schema, the field holds a view of bytes that lie in a slot a pool lent, which holds the slot by a hold of its own, in place of the bytes (docs/adr/0111, D7): a Rust `FrameBytes`, a C11 `sce_lent_bytes_t`. The machine reads it only to lend it on, by a `<sce:arg lent=\"true\">` (`crate::forge::lent`). `false` for every other field, and for a field of any other kind.",
+          "type": "boolean"
+        },
         "link": {
           "description": "`sce:type=\"link:<alias>\"` — on a field of an event schema, the alias of the link the schema imports whose handle the field holds (docs/adr/0111, amendment of 2026-12-14): its value type is then the record `sce:std/collection/slot_index.scxml` under the alias the schema holds it by, and the page writes its type as `link:<alias>`. `None` for every other field, and for a field of any other kind.",
           "type": [
@@ -6162,6 +6166,10 @@
             "string",
             "null"
           ]
+        },
+        "lent": {
+          "description": "`sce:lent=\"true\"` — on a `bytes[N]` field of an event schema, the field holds a view of bytes that lie in a slot a pool lent, which holds the slot by a hold of its own, in place of the bytes (docs/adr/0111, D7): a Rust `FrameBytes`, a C11 `sce_lent_bytes_t`. The machine reads it only to lend it on, by a `<sce:arg lent=\"true\">` (`crate::forge::lent`). `false` for every other field, and for a field of any other kind.",
+          "type": "boolean"
         },
         "link": {
           "description": "`sce:type=\"link:<alias>\"` — on a field of an event schema, the alias of the link the schema imports whose handle the field holds (docs/adr/0111, amendment of 2026-12-14): its value type is then the record `sce:std/collection/slot_index.scxml` under the alias the schema holds it by, and the page writes its type as `link:<alias>`. `None` for every other field, and for a field of any other kind.",
@@ -8724,6 +8732,10 @@
           "type": "string"
         },
         "is_static_literal": {
+          "type": "boolean"
+        },
+        "lent": {
+          "description": "`lent=\"true\"` on an `<sce:arg>` (docs/adr/0111, D7): the argument hands the host the view that holds the slot a lent byte string lies in, in place of the bytes for the call. Its `expr` is a whole `_event.data.<f>` that holds a slot (`crate::forge::lent`). `false` for every other param.",
           "type": "boolean"
         },
         "location": {

@@ -81,6 +81,7 @@ pub mod intrinsic_registry;
 pub mod journal;
 pub mod kind_basis;
 pub mod kind_catalog;
+pub mod lent;
 pub mod lift;
 pub mod limits;
 pub mod link_close;

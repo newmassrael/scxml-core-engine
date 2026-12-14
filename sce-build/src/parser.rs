@@ -4738,6 +4738,12 @@ impl SCXMLParser {
         // by every route that parses a document, whether its imports resolve
         // or not.
         crate::forge::host_handle::check(&model, diag_label)?;
+
+        // docs/adr/0111, D7: a byte string that holds the slot a pool lent it
+        // in is read only where an argument lends it on, by every route that
+        // parses a document; with no import resolved there is no such field,
+        // and an argument that lends is refused.
+        crate::forge::lent::check(&model, diag_label)?;
         crate::forge::link_dial::check(&model, diag_label)?;
         // docs/adr/0111, amendment of 2026-12-14: a send of an event that
         // carries a handle keeps it in the machine and reads it from a place
@@ -6496,6 +6502,25 @@ impl SCXMLParser {
         }) {
             let expr = arg.attribute("expr").unwrap_or("").trim().to_string();
             require_attr(!expr.is_empty(), "<sce:arg>", "expr", &arg)?;
+            // docs/adr/0111, D7: an argument that lends the host the slot a
+            // byte string lies in says so; what it may lend is judged once the
+            // imports resolve (`crate::forge::lent::check`).
+            let lent = match arg.attribute("lent").map(str::trim) {
+                None | Some("false") => false,
+                Some("true") => true,
+                Some(other) => {
+                    return Err(crate::forge::parser::located(
+                        &arg,
+                        source_name,
+                        ValidationError::InvalidAttribute {
+                            element: "<sce:arg>".into(),
+                            attr: "lent".into(),
+                            value: other.to_string(),
+                            allowed: vec!["true".into(), "false".into()],
+                        },
+                    ));
+                }
+            };
             action.params.push(Param {
                 name: arg.attribute("name").unwrap_or("").to_string(),
                 expr,
@@ -6505,6 +6530,7 @@ impl SCXMLParser {
                 is_static_literal: false,
                 static_value: String::new(),
                 envelope_metadata: false,
+                lent,
                 source_location: source_location_of(&arg, source_name),
                 ..Param::default()
             });

@@ -1831,6 +1831,12 @@ pub struct Param {
     /// has to know which names are reserved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub envelope_metadata: bool,
+    /// `lent="true"` on an `<sce:arg>` (docs/adr/0111, D7): the argument hands
+    /// the host the view that holds the slot a lent byte string lies in, in place
+    /// of the bytes for the call. Its `expr` is a whole `_event.data.<f>` that
+    /// holds a slot (`crate::forge::lent`). `false` for every other param.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lent: bool,
     /// The `<param>` element's own position.
     ///
     /// Distinct from `location` above, which is the W3C

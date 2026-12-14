@@ -750,6 +750,7 @@ fn parse_typed_field<T>(
         sensitivity: None,
         valid_time: false,
         link: None,
+        lent: false,
         // Nor does the page hold the row a refusal of the field is placed on.
         line: None,
     };
@@ -864,6 +865,12 @@ fn parse_typed_field<T>(
                     })?,
                 );
                 i += 2;
+            }
+            // `lent` — the field holds a slot a pool lent in place of its
+            // bytes (docs/adr/0111, D7).
+            "lent" => {
+                f.lent = true;
+                i += 1;
             }
             // `default-covers <a> <b> ...` — variadic, so it runs to the
             // end of the word-shaped clauses. It is written last among
@@ -5798,6 +5805,12 @@ fn parse_scxml_action_body(
                 a.native_action_effect = undo(effect, k.number)?;
             } else if let Some(release) = k.text.strip_prefix("released-by ") {
                 a.native_action_released_by = undo(release, k.number)?;
+            } else if let Some(lent) = k.text.strip_prefix("lend ") {
+                // An argument that lends the host the slot a byte string lies
+                // in (docs/adr/0111, D7).
+                let mut param = parse_param(lent, &sub, k.number)?;
+                param.lent = true;
+                a.params.push(param);
             } else {
                 let arg = k.text.strip_prefix("arg ").ok_or_else(|| ParseError {
                     line: k.number,

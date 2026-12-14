@@ -21064,6 +21064,7 @@ fn read_schema_fields(
         read_field_revision(&data, &mut field, revision, doc_name)?;
         read_sensitivity(&data, &mut field, doc_name)?;
         read_valid_time(&data, &mut field, doc_name)?;
+        read_lent(&data, &mut field, place, doc_name)?;
         if field.valid_time {
             if let Some(first) = fields.iter().find(|f| f.valid_time) {
                 return Err(located(
@@ -21210,6 +21211,116 @@ fn read_valid_time(
         ));
     }
     field.valid_time = true;
+    Ok(())
+}
+
+/// `sce:lent` on one field of an event schema (docs/adr/0111, D7): `true` on a
+/// field whose type is a byte string with a bound (`bytes[N]`), which then
+/// holds a view of bytes that lie in a slot a pool lent and the hold of that
+/// slot, in place of the bytes; `false`, or no attribute, for a field that
+/// holds its value. Any other value is refused, and so is the mark on a field
+/// of a record member of an inductive document, on a field of another type, on
+/// one a later revision added, and beside an attribute a held slot has no use
+/// for: no quantity scales it, no retained value starts it, no legacy bound
+/// sizes it and no variant of it reaches a default branch.
+fn read_lent(
+    data: &roxmltree::Node,
+    field: &mut SchemaField,
+    place: FieldPlace,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    let Some(text) = sce_attr(data, "lent") else {
+        return Ok(());
+    };
+    let element = format!("EventSchema field '{}'", field.id);
+    let lent = match text.trim() {
+        "true" => true,
+        "false" => false,
+        _ => {
+            return Err(located(
+                data,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element,
+                    attr: "sce:lent".into(),
+                    value: text.clone(),
+                    allowed: vec!["true".into(), "false".into()],
+                },
+            ));
+        }
+    };
+    if !lent {
+        return Ok(());
+    }
+    let refuse = |attr: &str, value: String, rule: String| {
+        Err(located(
+            data,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.clone(),
+                attr: attr.into(),
+                value,
+                rule,
+            },
+        ))
+    };
+    if !matches!(place, FieldPlace::Schema) {
+        return refuse(
+            "sce:lent",
+            text.clone(),
+            "a field of an event schema: a lent slot is the data of an event a host hands a \
+             machine, and a record member of an inductive document is a part of a tree the \
+             machine holds (docs/adr/0111, D7)"
+                .to_string(),
+        );
+    }
+    let written = sce_attr(data, "type").unwrap_or_default();
+    if !matches!(field.sce_type, ValueType::Bytes { .. }) || !written.trim().starts_with("bytes[") {
+        return refuse(
+            "sce:lent",
+            text.clone(),
+            format!(
+                "a byte string with a bound, bytes[N]: a lent field views bytes that lie in a \
+                 slot a pool lent, at most N of them, and this field is `{}` (docs/adr/0111, \
+                 D7)",
+                written.trim()
+            ),
+        );
+    }
+    for attr in [
+        "quantity",
+        "scale",
+        "offset",
+        "retain",
+        "initial",
+        "max-size",
+        "limit",
+        "default-covers",
+    ] {
+        if let Some(value) = sce_attr(data, attr) {
+            return refuse(
+                &format!("sce:{attr}"),
+                value,
+                "a lent field holds a slot a pool lent, which no quantity scales, no retained \
+                 value starts, no legacy bound sizes and no default branch covers: it takes no \
+                 sce:quantity, sce:scale, sce:offset, sce:retain, sce:initial, sce:max-size, \
+                 sce:limit or sce:default-covers (docs/adr/0111, D7)"
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(since) = field.since {
+        return refuse(
+            "sce:lent",
+            text.clone(),
+            format!(
+                "a field of the first revision: a delivery that lacks a field takes its default, \
+                 and a lent slot has none, so no revision adds one, and revision {since} added \
+                 this field (docs/adr/0111, D7)"
+            ),
+        );
+    }
+    field.lent = true;
     Ok(())
 }
 
@@ -23046,6 +23157,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "length-arith",
     "length-field",
     "length-from",
+    // A field of an event schema that holds a slot a pool lent, which the machine
+    // reads only to lend it on (docs/adr/0111, D7; `read_lent`).
+    "lent",
     // Names the bound a `capacity`, a `returns-max-size` or a field's `max-size` is, so
     // that a build can give it another number than the one written (`crate::limits`).
     "limit",
@@ -23801,6 +23915,7 @@ fn parse_field_body<T>(
         sensitivity: None,
         valid_time: false,
         link: None,
+        lent: false,
         line: Some(row_of(data)),
     })
 }
