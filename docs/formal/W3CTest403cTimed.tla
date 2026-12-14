@@ -6,7 +6,7 @@
 \* steps, as AppendixDTimed.tla puts it beside Appendix D's, and checks that
 \* with the clock the module still refines Appendix D, its fairness to the
 \* interpreter and to each send earned from the clock's (TimedRefines).
-\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
+\* sce-semantics-sha256: 862df37478795a1597c6fe08990d5d4da932c96e540e509164a4d9caa920f4e4
 EXTENDS W3CTest403c
 
 CONSTANTS

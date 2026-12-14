@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module ViewLeak instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
+\* sce-semantics-sha256: 862df37478795a1597c6fe08990d5d4da932c96e540e509164a4d9caa920f4e4
 EXTENDS DocumentTables, Effects, ViewLeakAssumptions
 
 (*

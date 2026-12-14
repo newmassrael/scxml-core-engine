@@ -5,7 +5,7 @@
 \* outside, and when both are settled one copy's data alone changes by a
 \* removal that leaves what a statement holds fixed as it is; a statement
 \* holds where both are quiet (settled, or ended).
-\* sce-semantics-sha256: 283f802bd318174fadc5bd29722ba5089e2d87efad5568bf103c93ddfeebd2eb
+\* sce-semantics-sha256: 862df37478795a1597c6fe08990d5d4da932c96e540e509164a4d9caa920f4e4
 EXTENDS ViewLeak, View
 
 VARIABLES
