@@ -214,6 +214,73 @@
     }
 {% endfor %}
 
+{# The verdicts of a participant's read of each frame a codec whose chains state
+   which entries they admit is stated with (docs/adr/0173 decision 5,
+   docs/adr/0229), by the document's own rules (`nullptr`) and by each set the
+   document names: the read refuses the entry the independent model refuses, by
+   its chain, its place, its identity, its mark and why, or reads the frame and
+   shows of each of the codec's own chains the entries the model shows, and
+   keeps in each kept identity's member the entry the model keeps there. #}
+{% for a in f.admissions %}
+{% set admission_index = loop.index0 %}
+    {
+        using AdmittedCodec = SCE::Generated::{{ f.name | to_pascal_case }}::{{ f.name | to_pascal_case }};
+        const std::vector<std::uint8_t> admission_frame{ {{ a.encoded | join(", ") }} };
+{% for v in a.verdicts %}
+        {
+            ::SCE::Forge::RefusedEntry refused;
+            ::SCE::Forge::SceCursor admission_cursor(admission_frame.data(), admission_frame.size());
+            const auto admitted = AdmittedCodec::decode_admitting(admission_cursor, {{ v.symbol }}, &refused);
+{% if v.refused %}
+            CHECK(!admitted.has_value() && admitted.error() == ::SCE::Forge::CodecError::ChainEntryRefused &&
+                      refused.site.codec != nullptr && std::string_view(refused.site.codec) == "{{ v.refused.codec }}" &&
+                      std::string_view(refused.site.field) == "{{ v.refused.chain }}" && refused.entry == {{ v.refused.entry }}u &&
+                      refused.identity == {{ v.refused.identity }}u &&
+                      refused.mandatory == {{ "true" if v.refused.mandatory else "false" }} &&
+                      refused.why == {{ v.refused.why_symbol }},
+                  "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read did not refuse entry {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }} (entry=%zu identity=%llu why=%d): %s",
+                  refused.entry, static_cast<unsigned long long>(refused.identity), static_cast<int>(refused.why),
+                  "{{ a.note }}");
+{% else %}
+            CHECK(admitted.has_value(),
+                  "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read refused (kind %d entry=%zu identity=%llu why=%d): %s",
+                  admitted.has_value() ? 0 : static_cast<int>(admitted.error()), refused.entry,
+                  static_cast<unsigned long long>(refused.identity), static_cast<int>(refused.why), "{{ a.note }}");
+            if (admitted.has_value()) {
+{% for c in v.chains %}
+                {
+                    const std::vector<std::size_t> shown_expected{ {{ c.shown | join(", ") }} };
+                    std::vector<std::size_t> shown_actual;
+                    const auto entries = admitted->{{ c.entries }}();
+                    for (std::size_t e = 0; e < entries.size(); ++e) {
+                        if (AdmittedCodec::{{ c.shows }}(entries[e])) {
+                            shown_actual.push_back(e);
+                        }
+                    }
+                    CHECK(shown_actual == shown_expected,
+                          "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read shows other entries of {{ c.chain }}: %s",
+                          "{{ a.note }}");
+{% for k in c.kept %}
+                    {
+                        const auto *kept = admitted->{{ k.symbol }}();
+{% if k.place is none %}
+                        CHECK(kept == nullptr,
+{% else %}
+                        CHECK(kept != nullptr && static_cast<std::size_t>(kept - entries.data()) == {{ k.place }}u,
+{% endif %}
+                              "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: %s",
+                              "{{ a.note }}");
+                    }
+{% endfor %}
+                }
+{% endfor %}
+            }
+{% endif %}
+        }
+{% endfor %}
+    }
+{% endfor %}
+
 {# RFC synth-5-B decode-rejection vectors — see the Rust fragment for the
    shape. A C++ decode answers a `Decoded` holding the kind that refused the
    frame (docs/adr/0099, amendment of 2026-11-16), and `r.symbol` is that

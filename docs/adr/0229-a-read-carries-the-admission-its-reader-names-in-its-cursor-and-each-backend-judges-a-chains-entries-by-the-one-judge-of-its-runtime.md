@@ -48,13 +48,16 @@ refused once it refused one. An observer's cursor holds none, and its read judge
 as the decode always did.
 
 - A codec whose chains state which entries they admit prints a participant's read beside its decode,
-  `<codec>_decode_admitting(cursor, out, set, refused)` on C11: it hands the cursor the admission of `set` (the
+  `<codec>_decode_admitting(cursor, out, set, refused)` on C11, the static `decode_admitting(cursor, ...,
+  admission_set, refused_entry)` of the codec's struct on C++: it hands the cursor the admission of `set` (the
   document's own rules where `set` is none), decodes, and puts back the admission the cursor held.
 - A decode that reads a part of the frame through a cursor of its own (a body bounded by a length) makes that cursor
-  from its parent's (`sce_forge_cursor_part`), which inherits the admission. A body embedded in place is read by the
-  parent's cursor. So one read judges every chain it reads, the chains of the bodies it holds among them, by the one
-  set its reader named, in the order the frame holds them, and its first refusal is the frame's (ADR 0128).
-- The read refuses with a status of its own (`SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` on C11), and the refused entry
+  from its parent's (`sce_forge_cursor_part` on C11, `SceCursor::part` on C++), which inherits the admission. A
+  body embedded in place is read by the parent's cursor. So one read judges every chain it reads, the chains of the
+  bodies it holds among them, by the one set its reader named, in the order the frame holds them, and its first
+  refusal is the frame's (ADR 0128).
+- The read refuses with a status of its own (`SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` on C11,
+  `CodecError::ChainEntryRefused` on C++), and the refused entry
   is its chain's site (the codec's name and the chain's), its place among the chain's entries, its identity, whole,
   its mark and why (ADR 0199, D5), and the status the body's codec answered where that is why.
 
@@ -64,16 +67,18 @@ before.
 
 ### D3. One judge per runtime, the rules of each chain data of its codec
 
-Each runtime has one function that judges an entry (`sce_forge_chain_admit` of `sce/c/forge/codec.h`, as
-`ChainAdmit` is the Rust runtime's). The walk of each chain that states its admission calls it after each entry it
-reads, with the chain's rules, the entry's carrier, the bytes the entry occupies, its place and the known identities
-the chain has read (`sce_forge_cursor_admit`, which passes where the cursor holds no admission).
+Each runtime has one function that judges an entry (`sce_forge_chain_admit` of `sce/c/forge/codec.h`,
+`::SCE::Forge::chain_admit` of `sce/forge/codec.h`, as `ChainAdmit` is the Rust runtime's). The walk of each chain
+that states its admission calls it after each entry it reads, with the chain's rules, the entry's carrier, the bytes
+the entry occupies, its place and the known identities the chain has read (`sce_forge_cursor_admit`,
+`::SCE::Forge::cursor_admit`, which passes where the cursor holds no admission).
 
 - The rules of a chain are a constant of its codec: its known identities, whole and ascending, each whether a second
   entry of it refuses the frame and the read of its body where a codec of the document reads it; the range of the
   carrier an identity is read off; the bit that marks an entry mandatory; the reserved value; and the byte a body
   starts at (`AdmissionSpans`, one reading of the document for every backend, `admission_plan.rs`).
-- An identity known under a feature (ADR 0199, D3) is a row of the table compiled under that feature's macro, so in a
+- An identity known under a feature (ADR 0199, D3) is a row of the table compiled under that feature's macro (C11 and
+  C++ share the preprocessor, the macro and the code that prints the guard, `admission_plan.rs`), so in a
   build without it the identity is unknown; the table ends with a row of no identity, so a table whose every row a
   build leaves out is still an array.
 - A set is a constant of the codec whose document names it, and a body it reads by a codec of its own is named by its
@@ -87,9 +92,11 @@ the chain has read (`sce_forge_cursor_admit`, which passes where the cursor hold
 The eager value of a codec holds every entry its read walked, so its encode writes the frame it read, the entries a
 participant does not know among them. What a participant's read shows and keeps is a pure function of the value:
 
-- an entry is shown where this build of the chain knows its identity (`<codec>_<chain>_shows` on C11);
+- an entry is shown where this build of the chain knows its identity (`<codec>_<chain>_shows` on C11, the static
+  `chain_shows_<chain>(entry)` on C++);
 - the entry a kept identity's member names (ADR 0180, D6) is the last entry of that identity the chain holds, none
-  where it holds none or where this build does not know the identity (`<codec>_kept_<keep>` on C11).
+  where it holds none or where this build does not know the identity (`<codec>_kept_<keep>` on C11, `kept_<keep>()`
+  on C++, each over the entries `chain_entries_<chain>()` answers).
 
 A value read by a read that refused is no value a participant keeps.
 
@@ -127,6 +134,11 @@ the same sentence (`codec_construct_refusal`), so no lane runs a case its backen
   need a unit of the set no C11 tree has.
 - The C11 decode of a chain that states its admission notes where each entry starts and calls the judge once an entry
   is read: one test of the cursor for an observer's read.
+- A C++ node reads as a participant through the static `decode_admitting` of the codec's struct. The rules, the sets
+  and the body reads are static members of the struct, each a function-local constant, so a program holds one copy of
+  each whatever the units that include the header. `SceCursor` gains a member, `nullptr` from its constructor, and
+  `part`; `CodecError` gains `ChainEntryRefused`. `sce/forge/codec.h` is an input of the embed manifest, so the
+  commit that changes it emits `embed/MANIFEST.json` again.
 
 ## Alternatives considered
 

@@ -9,60 +9,12 @@
 //! the runtime's `sce_forge_cursor_admit` (`sce/c/forge/codec.h`), where the
 //! read's cursor holds an admission.
 
-use super::admission_plan::{chain_plans, set_plans, ChainPlan, KnownBody, SetPlan};
+use super::admission_plan::{
+    chain_plans, set_plans, under_c_feature, ChainPlan, KnownBody, SetPlan,
+};
 use super::{c11_codec_prefix, c_feature_macro, codec_field_local_name, filters, ImportContext};
-use crate::forge::model::{CodecField, CodecModel};
+use crate::forge::model::CodecModel;
 use crate::generator::Language;
-
-/// What the C11 walk of a chain that states which entries it admits judges
-/// each entry by ([`chain_admit`]).
-pub(super) struct C11ChainAdmit {
-    /// The function that answers the chain's rules.
-    rules: String,
-    /// The member of an entry that holds the carrier its identity is read off.
-    carrier: String,
-}
-
-impl C11ChainAdmit {
-    /// The declarations before the walk's loop: the known identities the
-    /// chain has read and the place of the next entry, each followed by a
-    /// newline and `indent`.
-    pub(super) fn decls(&self, indent: &str) -> String {
-        format!("uint64_t _seen = 0u;\n{indent}size_t _place = 0u;\n{indent}")
-    }
-
-    /// The statement, before an entry is read, that notes where it starts.
-    pub(super) fn mark_line(&self) -> String {
-        "const size_t _from = cursor->pos;".to_string()
-    }
-
-    /// The statements, after the entry `entry` is read, that judge it where
-    /// the read is a participant's, and refuse the frame with it.
-    pub(super) fn judge_lines(&self, entry: &str) -> Vec<String> {
-        vec![
-            format!(
-                "const sce_forge_codec_status_t _admit = sce_forge_cursor_admit(cursor, {}(), \
-                 (uint64_t)({entry}.{}), _from, _place++, &_seen);",
-                self.rules, self.carrier
-            ),
-            "if (_admit != SCE_FORGE_CODEC_OK) return _admit;".to_string(),
-        ]
-    }
-}
-
-/// What the C11 walk of the chain `f` of `m` judges its entries by, or
-/// `None` where it states no admission.
-pub(super) fn chain_admit(
-    m: &CodecModel,
-    f: &CodecField,
-    imports: &[ImportContext],
-) -> Option<C11ChainAdmit> {
-    let plan = super::admission_plan::chain_plan(f, imports)?;
-    Some(C11ChainAdmit {
-        rules: rules_fn(&m.name, &f.id),
-        carrier: codec_field_local_name(&plan.spans.carrier, Language::C11),
-    })
-}
 
 /// The snake case of a name a C11 symbol is spelled from.
 fn snake(name: &str) -> String {
@@ -124,16 +76,6 @@ pub(crate) fn kept_fn(codec: &str, keep: &str) -> String {
     format!("{}_kept_{}", c11_codec_prefix(codec), snake(keep))
 }
 
-/// `text` under the build feature `feature` (docs/adr/0199, D3): between the
-/// `#if` of its macro and its `#endif`, or as it is where every build holds
-/// it.
-fn under_feature(feature: Option<&str>, text: &str) -> String {
-    match feature {
-        Some(feature) => format!("#if {}\n{text}#endif\n", c_feature_macro(feature)),
-        None => text.to_string(),
-    }
-}
-
 /// The function that reads a body by the codec `body` imports, named `name`,
 /// said by `what`.
 fn body_read_item(name: &str, body: &KnownBody<'_>, what: &str) -> String {
@@ -166,7 +108,7 @@ fn rules_item(codec: &str, plan: &ChainPlan<'_, '_>) -> String {
                 .find(|body| body.id == known.id)
                 .map(|body| body_read_fn(codec, field, body.id, None))
                 .unwrap_or_else(|| "NULL".to_string());
-            under_feature(
+            under_c_feature(
                 known.feature.as_deref(),
                 &format!(
                     "        {{{:#x}u, {}, {read}}},\n",
@@ -404,21 +346,4 @@ fn chain_entry_points(m: &CodecModel, plan: &ChainPlan<'_, '_>, value: &str) -> 
         ));
     }
     out
-}
-
-/// The macro of each build feature an identity a chain of `m` knows is known
-/// under (docs/adr/0199, D3), which the header defines to 1 where the build
-/// does not.
-pub(super) fn feature_macros(m: &CodecModel) -> impl Iterator<Item = String> + '_ {
-    m.fields.iter().flat_map(|f| match &f.bit_size {
-        crate::forge::model::BitSize::TlvChain {
-            admission: Some(admission),
-            ..
-        } => admission
-            .known
-            .iter()
-            .filter_map(|known| known.feature.as_deref().map(c_feature_macro))
-            .collect::<Vec<_>>(),
-        _ => Vec::new(),
-    })
 }

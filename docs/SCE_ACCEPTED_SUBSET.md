@@ -13942,6 +13942,17 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   for each chain, `<codec>_<chain>_entries`, `<codec>_<chain>_shows` and one
   `<codec>_kept_<keep>` per kept identity. A chain placed by identity is
   refused by its `place`, as below.
+- **Accepted** on the C++ backend (ADR 0229), but for a chain placed by
+  identity, as on C11: the cursor carries the admission and the walk judges
+  each entry by the runtime's `::SCE::Forge::cursor_admit`. The codec's struct
+  holds the static `decode_admitting(cursor, ..., admission_set,
+  refused_entry)`, which refuses with `CodecError::ChainEntryRefused` and names
+  the entry in `*refused_entry`, one static `admission_<set>()` per set and
+  `chain_rules_<chain>()` per chain, an identity known under a feature compiled
+  under `SCE_FEATURE_<NAME>`, and, for each chain, `chain_entries_<chain>()`,
+  the static `chain_shows_<chain>(entry)` and one `kept_<keep>()` per kept
+  identity. A body bounded by a length is read through `cursor.part`, which
+  carries the same admission.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
   first chain placed by identity, else the `keep`, `feature` or `body` of

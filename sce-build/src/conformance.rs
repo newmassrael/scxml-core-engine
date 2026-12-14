@@ -4810,6 +4810,73 @@ fn fold_refused_cases(
     Ok(true)
 }
 
+/// How the harness of a backend whose read carries its admission in its cursor
+/// names what a verdict of a participant's read calls (docs/adr/0229): the set
+/// a read by the document's own rules is handed, the expression of a set the
+/// document names, the name of a refusal, and of each chain the type of its
+/// entries where the harness spells it, the entries a value holds, whether the
+/// read shows an entry, and the entry each kept identity names, each by the
+/// names the backend's printer gives them ([`admission_spelling`]).
+struct AdmissionSpelling {
+    document: &'static str,
+    set: fn(&str, &str) -> String,
+    refusal: fn(&str) -> String,
+    entry_type: Option<fn(&str, &str) -> String>,
+    entries: fn(&str, &str) -> String,
+    shows: fn(&str, &str) -> String,
+    kept: fn(&str, &str) -> String,
+}
+
+/// The words a refusal is named by (docs/adr/0199, D5), as the oracle states
+/// them.
+const ADMISSION_REFUSALS: [&str; 5] = [
+    "unknown-mandatory",
+    "reserved",
+    "repeated",
+    "malformed-body",
+    "unread-body",
+];
+
+/// [`AdmissionSpelling`] of the harness of `language`, or `None` where it reads
+/// no verdict: the Rust harness reads the oracle's rows itself, and a backend
+/// that prints no admission is never scheduled for such a codec.
+fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
+    use crate::forge::generator::{
+        c11_admission_set_fn, c11_chain_entries_fn, c11_chain_entry_type, c11_chain_shows_fn,
+        c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn,
+    };
+    match language {
+        Language::C11 => Some(AdmissionSpelling {
+            document: "NULL",
+            set: |codec, set| format!("{}()", c11_admission_set_fn(codec, set)),
+            refusal: |why| format!("SCE_FORGE_REFUSAL_{}", why.to_uppercase().replace('-', "_")),
+            entry_type: Some(c11_chain_entry_type),
+            entries: c11_chain_entries_fn,
+            shows: c11_chain_shows_fn,
+            kept: c11_kept_fn,
+        }),
+        // The C++ fragment names the codec's struct `AdmittedCodec`; a set is
+        // a static member of it, handed by address.
+        Language::Cpp => Some(AdmissionSpelling {
+            document: "nullptr",
+            set: |_, set| format!("&AdmittedCodec::{}()", cpp_admission_set_fn(set)),
+            refusal: |why| {
+                format!(
+                    "::SCE::Forge::Refusal::{}",
+                    crate::filters::to_pascal_case(why.replace('-', "_"))
+                )
+            },
+            entry_type: None,
+            entries: |_, chain| cpp_chain_entries_fn(chain),
+            shows: |_, chain| cpp_chain_shows_fn(chain),
+            kept: |_, keep| cpp_kept_fn(keep),
+        }),
+        Language::Rust | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
+            None
+        }
+    }
+}
+
 /// Fold the verdicts of a participant's read of a codec fixture's frames
 /// (docs/adr/0173 decision 5, docs/adr/0229) into the value the fragment
 /// renders from, for a backend whose harness reads them: each `sources` row
@@ -4817,12 +4884,11 @@ fn fold_refused_cases(
 /// becomes its frame and, by the document's own rules and by each set the
 /// document names, the entry the read refuses, or else the places of the
 /// entries it shows of each of the codec's own chains and the place of the entry
-/// each kept identity's member names, with the names the backend's header gives
-/// the set, the chain's functions and its entry type. The Rust harness reads the
-/// oracle's rows itself (`backends/rust/forge-conformance/tests/
-/// forge_chain_admission*.rs`); a backend that prints no admission is never
-/// scheduled for such a codec, and one whose harness does not read them yet is
-/// handed nothing.
+/// each kept identity's member names, with the names the backend gives the set,
+/// the refusal and the chain's members ([`admission_spelling`]). The Rust
+/// harness reads the oracle's rows itself (`backends/rust/forge-conformance/
+/// tests/forge_chain_admission*.rs`); a backend that prints no admission is
+/// never scheduled for such a codec.
 ///
 /// Answers whether anything was folded, as [`fold_reject_vectors`] does.
 fn fold_admission_cases(
@@ -4832,9 +4898,9 @@ fn fold_admission_cases(
     language: Language,
     reference_path: &Path,
 ) -> Result<bool, String> {
-    if !matches!(language, Language::C11) {
+    let Some(spelling) = admission_spelling(language) else {
         return Ok(false);
-    }
+    };
     let Some(rows) = reference
         .get(&fixture.ref_section)
         .and_then(|s| s.get(&fixture.name))
@@ -4861,7 +4927,7 @@ fn fold_admission_cases(
             .as_object()
             .ok_or_else(|| format!("{at}: 'admission' must be an object of verdicts by set"))?
             .iter()
-            .map(|(set, verdict)| c11_admission_verdict(&fixture.name, set, verdict, &at))
+            .map(|(set, verdict)| admission_verdict(&spelling, &fixture.name, set, verdict, &at))
             .collect::<Result<Vec<_>, String>>()?;
         folded.push(serde_json::json!({
             "encoded": encoded,
@@ -4881,22 +4947,20 @@ fn fold_admission_cases(
 
 /// One verdict of [`fold_admission_cases`]: what a participant's read of
 /// `codec` judged by `set` (`document`, the document's own rules, or a set it
-/// names) answers, as the oracle states it in `verdict`, with the C11 names of
-/// the set, of the refusal and of each chain's functions. `at` names the row.
-fn c11_admission_verdict(
+/// names) answers, as the oracle states it in `verdict`, with the names
+/// `spelling` gives the set, the refusal and each chain's members. `at` names
+/// the row.
+fn admission_verdict(
+    spelling: &AdmissionSpelling,
     codec: &str,
     set: &str,
     verdict: &serde_json::Value,
     at: &str,
 ) -> Result<serde_json::Value, String> {
-    use crate::forge::generator::{
-        c11_admission_set_fn, c11_chain_entries_fn, c11_chain_entry_type, c11_chain_shows_fn,
-        c11_kept_fn,
-    };
     let symbol = if set == "document" {
-        "NULL".to_string()
+        spelling.document.to_string()
     } else {
-        format!("{}()", c11_admission_set_fn(codec, set))
+        (spelling.set)(codec, set)
     };
     let refused = match verdict.get("refused") {
         None | Some(serde_json::Value::Null) => serde_json::Value::Null,
@@ -4916,19 +4980,12 @@ fn c11_admission_verdict(
                     .ok_or_else(|| missing(key))
             };
             let why = text("why")?;
-            let why_symbol = match why {
-                "unknown-mandatory" => "SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY",
-                "reserved" => "SCE_FORGE_REFUSAL_RESERVED",
-                "repeated" => "SCE_FORGE_REFUSAL_REPEATED",
-                "malformed-body" => "SCE_FORGE_REFUSAL_MALFORMED_BODY",
-                "unread-body" => "SCE_FORGE_REFUSAL_UNREAD_BODY",
-                other => {
-                    return Err(format!(
-                        "{at}: the refusal by '{set}' names '{other}', which no admission \
-                         refuses for (docs/adr/0199, D5)"
-                    ))
-                }
-            };
+            if !ADMISSION_REFUSALS.contains(&why) {
+                return Err(format!(
+                    "{at}: the refusal by '{set}' names '{why}', which no admission refuses \
+                     for (docs/adr/0199, D5)"
+                ));
+            }
             serde_json::json!({
                 "codec": text("codec")?,
                 "chain": text("chain")?,
@@ -4939,7 +4996,7 @@ fn c11_admission_verdict(
                     .and_then(|v| v.as_bool())
                     .ok_or_else(|| missing("mandatory"))?,
                 "why": why,
-                "why_symbol": why_symbol,
+                "why_symbol": (spelling.refusal)(why),
             })
         }
     };
@@ -4965,21 +5022,24 @@ fn c11_admission_verdict(
                         .map(|(keep, place)| {
                             serde_json::json!({
                                 "keep": keep,
-                                "symbol": c11_kept_fn(codec, keep),
+                                "symbol": (spelling.kept)(codec, keep),
                                 "place": place,
                             })
                         })
                         .collect()
                 })
                 .unwrap_or_default();
-            chains.push(serde_json::json!({
+            let mut names = serde_json::json!({
                 "chain": chain,
-                "entry_type": c11_chain_entry_type(codec, chain),
-                "entries": c11_chain_entries_fn(codec, chain),
-                "shows": c11_chain_shows_fn(codec, chain),
+                "entries": (spelling.entries)(codec, chain),
+                "shows": (spelling.shows)(codec, chain),
                 "shown": places,
                 "kept": keeps,
-            }));
+            });
+            if let Some(entry_type) = spelling.entry_type {
+                names["entry_type"] = entry_type(codec, chain).into();
+            }
+            chains.push(names);
         }
     }
     Ok(serde_json::json!({
@@ -6905,11 +6965,12 @@ mod tests {
     /// codec whose chain states which entries it admits reach the C11 harness by
     /// every set, spelled with the names its header gives the set and the
     /// chain's functions and the refusal by its runtime's name, and reach no
-    /// harness that does not read them.
+    /// harness that does not read them: the Rust harness reads the oracle's rows
+    /// itself.
     ///
-    /// Turns red where `fold_admission_cases` drops a row or a set, or
-    /// `c11_admission_verdict` spells a set, a function or a refusal otherwise
-    /// than `c11_admission.rs` and `sce/c/forge/codec.h` name it.
+    /// Turns red where `fold_admission_cases` drops a row or a set, or the C11
+    /// row of `admission_spelling` spells a set, a function or a refusal
+    /// otherwise than `c11_admission.rs` and `sce/c/forge/codec.h` name it.
     #[test]
     fn the_verdicts_of_a_participants_read_reach_the_c11_harness_by_every_set() {
         let manifest_path =
@@ -6995,17 +7056,84 @@ mod tests {
             }])
         );
         let mut other = serde_json::to_value(fixture).expect("a fixture serializes");
-        let kotlin = fold_admission_cases(
+        let rust = fold_admission_cases(
             &mut other,
             &reference,
             fixture,
-            Language::Kotlin,
+            Language::Rust,
             &reference_path,
         )
-        .expect("Kotlin is handed nothing");
+        .expect("Rust is handed nothing");
         assert!(
-            !kotlin && other.get("admissions").is_none(),
-            "a harness that reads no verdict is handed none"
+            !rust && other.get("admissions").is_none(),
+            "a harness that reads the oracle itself is handed no verdict"
+        );
+    }
+
+    /// docs/adr/0229: the verdicts reach the C++ harness spelled with the
+    /// members its struct gives the set, the chain's entries, shows and kept
+    /// entries, and the refusal by the runtime's `Refusal`, with no type of the
+    /// entries, which the fragment does not spell.
+    ///
+    /// Turns red where the C++ row of `admission_spelling` spells a set, a
+    /// member or a refusal otherwise than `cpp_admission.rs` and
+    /// `sce/forge/codec.h` name it.
+    #[test]
+    fn the_verdicts_of_a_participants_read_reach_the_cpp_harness_by_its_members() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("the reference reads"),
+        )
+        .expect("the reference parses");
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "codec_admission_push")
+            .expect("the catalog holds codec_admission_push");
+        let mut value = serde_json::to_value(fixture).expect("a fixture serializes");
+        let folded = fold_admission_cases(
+            &mut value,
+            &reference,
+            fixture,
+            Language::Cpp,
+            &reference_path,
+        )
+        .expect("every verdict of the push message folds");
+        assert!(folded, "the push message states verdicts");
+        let verdicts = value["admissions"][0]["verdicts"]
+            .as_array()
+            .expect("the verdicts are a list");
+        let by = |set: &str| {
+            verdicts
+                .iter()
+                .find(|v| v["set"] == set)
+                .unwrap_or_else(|| panic!("no verdict by {set}"))
+        };
+        assert_eq!(by("document")["symbol"], "nullptr");
+        assert_eq!(
+            by("lenient")["symbol"],
+            "&AdmittedCodec::admission_lenient()"
+        );
+        assert_eq!(
+            by("audit")["refused"]["why_symbol"],
+            "::SCE::Forge::Refusal::UnreadBody"
+        );
+        assert_eq!(
+            by("document")["chains"],
+            serde_json::json!([{
+                "chain": "extensions",
+                "entries": "chain_entries_extensions",
+                "shows": "chain_shows_extensions",
+                "shown": [0, 1],
+                "kept": [
+                    { "keep": "shm", "symbol": "kept_shm", "place": null },
+                    { "keep": "timestamp", "symbol": "kept_timestamp", "place": 0 },
+                ],
+            }])
         );
     }
 

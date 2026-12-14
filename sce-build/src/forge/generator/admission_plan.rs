@@ -8,8 +8,11 @@
 //! them, from which each such backend spells its constants. The Rust backend
 //! prints the same facts through its scan tables (docs/adr/0199, 0225).
 
-use super::{resolve_chain_admission, AdmissionSpans, ImportContext};
+use super::{
+    c_feature_macro, codec_field_local_name, resolve_chain_admission, AdmissionSpans, ImportContext,
+};
 use crate::forge::model::{BitSize, CodecField, CodecModel};
+use crate::generator::Language;
 
 /// The admission of one chain of a codec ([`chain_plans`]).
 pub(crate) struct ChainPlan<'m, 'i> {
@@ -143,6 +146,124 @@ pub(crate) fn chain_plan<'m, 'i>(
         spans,
         bodies,
         keeps,
+    })
+}
+
+/// What the walk of a chain that states which entries it admits judges each
+/// entry by on a backend whose read carries its admission in its cursor
+/// (docs/adr/0229, D2 and D3): the function that answers the chain's rules and
+/// the element of an entry that holds its identifier carrier, each spelled for
+/// the backend ([`chain_admit`]). The walk declares what it notes across
+/// entries before its loop ([`Self::decls`]), marks where each entry starts
+/// ([`Self::mark_line`]) and, once the entry is read, hands it to the runtime's
+/// one judge ([`Self::judge_lines`]), which judges nothing in an observer's
+/// read.
+pub(crate) struct ChainAdmit {
+    lang: Language,
+    rules: String,
+    carrier: String,
+}
+
+impl ChainAdmit {
+    /// The declarations before the walk's loop: the known identities the
+    /// chain has read and the place of the next entry, each followed by a
+    /// newline and `indent`.
+    pub(crate) fn decls(&self, indent: &str) -> String {
+        match self.lang {
+            Language::C11 => format!("uint64_t _seen = 0u;\n{indent}size_t _place = 0u;\n{indent}"),
+            Language::Cpp => {
+                format!("std::uint64_t _seen = 0;\n{indent}std::size_t _place = 0;\n{indent}")
+            }
+            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+        }
+    }
+
+    /// The statement, before an entry is read, that notes where it starts.
+    pub(crate) fn mark_line(&self) -> String {
+        match self.lang {
+            Language::C11 => "const size_t _from = cursor->pos;".to_string(),
+            Language::Cpp => "const std::size_t _from = cursor.position();".to_string(),
+            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+        }
+    }
+
+    /// The statements, after the entry `entry` is read, that judge it where
+    /// the read is a participant's, and refuse the frame with it.
+    pub(crate) fn judge_lines(&self, entry: &str) -> Vec<String> {
+        let Self {
+            lang,
+            rules,
+            carrier,
+        } = self;
+        match lang {
+            Language::C11 => vec![
+                format!(
+                    "const sce_forge_codec_status_t _admit = sce_forge_cursor_admit(cursor, {rules}(), \
+                     (uint64_t)({entry}.{carrier}), _from, _place++, &_seen);"
+                ),
+                "if (_admit != SCE_FORGE_CODEC_OK) return _admit;".to_string(),
+            ],
+            Language::Cpp => vec![
+                format!(
+                    "const std::optional<::SCE::Forge::CodecError> _admit = ::SCE::Forge::cursor_admit(cursor, \
+                     {rules}(), static_cast<std::uint64_t>({entry}.{carrier}()), _from, _place++, _seen);"
+                ),
+                "if (_admit.has_value()) return *_admit;".to_string(),
+            ],
+            other => unreachable!("{other:?} judges no chain in its walk ({rules})"),
+        }
+    }
+}
+
+/// What the walk of the chain `f` of `m` judges its entries by on the backend
+/// of `lang`, or `None` where it states no admission or the backend judges a
+/// chain otherwise: the Rust backend judges it in its scan table
+/// (docs/adr/0199, 0225), and a backend that prints no admission refuses it.
+pub(crate) fn chain_admit(
+    m: &CodecModel,
+    f: &CodecField,
+    imports: &[ImportContext],
+    lang: Language,
+) -> Option<ChainAdmit> {
+    let plan = chain_plan(f, imports)?;
+    let rules = match lang {
+        Language::C11 => super::c11_admission::rules_fn(&m.name, &f.id),
+        Language::Cpp => super::cpp_admission::rules_fn(&f.id),
+        Language::Rust | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
+            return None
+        }
+    };
+    Some(ChainAdmit {
+        lang,
+        rules,
+        carrier: codec_field_local_name(&plan.spans.carrier, lang),
+    })
+}
+
+/// `text` under the build feature `feature` (docs/adr/0199, D3) on a backend
+/// that compiles through the C preprocessor, C11 and C++: between the `#if` of
+/// its macro and its `#endif`, or as it is where every build holds it.
+pub(crate) fn under_c_feature(feature: Option<&str>, text: &str) -> String {
+    match feature {
+        Some(feature) => format!("#if {}\n{text}#endif\n", c_feature_macro(feature)),
+        None => text.to_string(),
+    }
+}
+
+/// The macro of each build feature an identity a chain of `m` knows is known
+/// under (docs/adr/0199, D3), which a C11 or a C++ header defines to 1 where
+/// the build does not.
+pub(crate) fn feature_macros(m: &CodecModel) -> impl Iterator<Item = String> + '_ {
+    m.fields.iter().flat_map(|f| match &f.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } => admission
+            .known
+            .iter()
+            .filter_map(|known| known.feature.as_deref().map(c_feature_macro))
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
     })
 }
 

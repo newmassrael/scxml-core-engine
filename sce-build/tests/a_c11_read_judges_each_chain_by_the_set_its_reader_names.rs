@@ -106,7 +106,7 @@ fn c11_prints_each_set_and_the_bodies_it_reads_by_codecs_of_their_own() {
 /// is read, which an observer's read, whose cursor holds none, passes.
 ///
 /// Turns red where `entry_points` of `c11_admission.rs` leaves the cursor
-/// unset, or `C11ChainAdmit::judge_lines` or the C11 arm of
+/// unset, or the C11 arm of `ChainAdmit::judge_lines` or of
 /// `tlv_chain_streaming_decode_stmt` leaves out the judge.
 #[test]
 fn c11_judges_each_entry_of_the_walk_where_the_read_is_a_participants() {

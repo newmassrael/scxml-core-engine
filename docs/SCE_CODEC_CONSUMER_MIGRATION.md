@@ -7973,3 +7973,22 @@ or reads moves, and `<codec>_decode` reads every frame it read.
   chain's site, its place, its identity, whole, its mark and why). A reader that judged a chain by hand after
   `<codec>_decode` calls it instead, and reads the entries it is shown with `<codec>_<chain>_shows` and the entry
   each kept identity names with `<codec>_kept_<keep>`.
+
+## A C++ read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every C++ header of a codec whose chain states which entries it admits,
+which the C++ backend refused before, is now generated; every other C++ header gains no member. No byte a codec writes
+or reads moves, and `decode` reads every frame it read.
+
+- **`::SCE::Forge::SceCursor` gains the admission of a participant's read**, `nullptr` from its constructor, read by
+  `admission()` and set by `set_admission`. A cursor over a part of a frame a decode reads is made by
+  `cursor.part(data, len)`, which carries the parent's; a decode that made one with the constructor now reads an
+  observer's part of a participant's read.
+- **`CodecError::ChainEntryRefused` (28)** is a new kind: a participant's read refused an entry of a chain. A
+  `switch` over the kinds that names every value adds it.
+- **A participant's read** is the static `decode_admitting(cursor, ..., admission_set, refused_entry)` of the codec's
+  struct: `admission_set` is `&Codec::admission_<set>()` or `nullptr` for the document's own rules, and
+  `*refused_entry` names the refused entry (its chain's site, its place, its identity, whole, its mark and why). A
+  reader that judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with
+  `chain_entries_<chain>()` and `chain_shows_<chain>(entry)`, and the entry each kept identity names with
+  `kept_<keep>()`.

@@ -175,7 +175,7 @@ struct CodecZenohDeclExtKeyexpr {
             std::size_t _len = static_cast<std::size_t>(total_length);
             const std::uint8_t* _raw = cursor.peek_slice(_len);
             if (_raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
-            ::SCE::Forge::SceCursor _inner(_raw, _len);
+            ::SCE::Forge::SceCursor _inner = cursor.part(_raw, _len);
             auto _emb = ::SCE::Generated::CodecZenohDeclExtKeyexprInner::CodecZenohDeclExtKeyexprInner::decode(_inner);
             if (!_emb.has_value()) return _emb.error();
             if (!cursor.advance(_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
