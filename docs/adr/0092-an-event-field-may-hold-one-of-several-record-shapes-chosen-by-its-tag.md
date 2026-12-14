@@ -65,6 +65,9 @@
 - Amended by: ADR 0164 (2026-11-29), section 1.1 items 1 and 3: a union may be a member of an inductive document, its
   cases' records members of the same document, and a union that holds itself through them is the recursion that record
   admits; across documents it stays `validation/cross-kind-circular-dependency`.
+- Amended (2026-12-14): a value of any closed enum an algorithm holds is narrowed by its tests as a union's tag is, so
+  section 6.1 item 4's end no path reaches is the enum's and not the union's ("Amendment (2026-12-14): an enum value
+  is narrowed as a tag is").
 - Scope:
   - the forge model and readers: the kind `union`, the element `<sce:case>`, the type `union:<alias>`
     (`TypeOf::Union` in `sce-build/src/forge/value_type.rs`), `schemas/sce-forge-ext.xsd`,
@@ -789,7 +792,8 @@ wire or a diagnostic code.
    `forge::static_imports`, which is how a union crosses between a statechart and an algorithm (section 6.1 item
    7) once a lane spells the crossing.
 5. **The point no path reaches** (section 6.1 item 4) is judged as a path through the body
-   (`forge::algorithm_union::reaches_end`) over the one sequencing rule of an algorithm's body
+   (`forge::algorithm_union::reaches_end`, `forge::algorithm_end::reaches_end` since the amendment of 2026-12-14)
+   over the one sequencing rule of an algorithm's body
    (`forge::narrowing::after_algorithm_statement`): a path ends at a `<sce:return>`, at an `<sce:if>` whose two
    blocks each end every path, and at a point where a subject of a union has no case left. A body that holds no
    union still ends in a `<sce:return>`, judged where it is read; one that holds a union is judged where its
@@ -1156,7 +1160,8 @@ rule this record already states; none changes a document, a wire or a diagnostic
 4. **The end no path reaches throws** ("Decided while landing step 5" item 6). A function that runs past its
    last statement answers `undefined`, which a caller would take as its value, so the body is closed by
    `throw new Error(...)` with the sentence every backend's closing statement carries
-   (`algorithm_union::unreached_end_reason`), where every backend writes one (`algorithm_union::ends_unreached`).
+   (`algorithm_union::unreached_end_reason`), where every backend writes one (`algorithm_union::ends_unreached`);
+   both are in `algorithm_end` since the amendment of 2026-12-14, and the sentence no longer names a union.
    It names no `sceFailure`: it is no failure an algorithm reports.
 
 Step 6 needs no more of the Interpreter's algorithm: its numerical conformance check
@@ -1501,6 +1506,49 @@ does it with its own `match`.
    own sum keeps its `proven_<case>` reads and the place they are written through; the end of a body every case
    returned before is still closed with `unreachable!` ("Decided while landing step 5", item 6). The other backends' units are
    unchanged.
+
+## Amendment (2026-12-14): an enum value is narrowed as a tag is
+
+A union's tag is a value of an enum, and section 6.1 item 4 lets a body end where its tests of the tag have returned
+on every case. Nothing in that rule belongs to the union: a value of a closed enum is one of its variants and nothing
+else, whichever place holds it. Only a tag was narrowed so, and a body that took the enum itself and tested each
+variant still ended in a `<sce:return>` no run reaches, a default value its author had to invent.
+
+1. **The fact.** A test `s === E.v` or `E.v === s` of a subject `s` proves that `s` holds `v` where it is true and
+   not `v` where it is false; `!==` proves the other way, and `||` joins the variants its two sides prove
+   (`forge::narrowing`, `CaseFact`). A subject is a union's tag as before, and now also a parameter or a local
+   declared `enum:<alias>` and a field of a record that holds a value of an enum (`AlgorithmTypes::enum_at`). A
+   comparison of a subject with another path names no variant. What ends a fact is unchanged.
+2. **The judge.** A point where the tests that hold rule out every variant of a subject's closed enum is not reached
+   (`forge::algorithm_end::exhausted`), and a body every path of which to its end passes such a point needs no
+   `<sce:return>` there (`reaches_end`). The judgement moved out of the union's module into `forge::algorithm_end`,
+   one judge for a tag and for every other value of an enum, which every route runs after the narrowing
+   (`judge_algorithm_body`); the parser leaves to it the end of a body that holds a value of an enum, a union or a
+   record. A variant the enum gains later is left at the point, the path reaches the end, and the body is refused
+   with `algorithm/return-missing` at the condition of its last test until it handles that variant. An open enum
+   (`sce:strict-variants="false"`) holds every number of its underlying type, so tests of its named variants leave
+   the others and its body still ends in a return.
+3. **The lowering.** Every backend closes such a body as it closes one over a union (item 6 of "Decided while
+   landing step 5"), with a sentence that names no union: "its tests returned on every variant before the end of its
+   body". A C11 algorithm's header includes `sce/portability.h` for `SCE_UNREACHED`, and a C++ one `<cstdlib>` for
+   `std::abort`, because the body ends unreached, not because a union's unit happens to include either. The
+   Interpreter throws as before, and the formal model's operator answers `Beyond` past such an end rather than the
+   value its start state holds, which no lane computes.
+4. **The measurement.** On a consumer's Rust (rustc 1.100, fat LTO, the whole `.text` of two cdylibs compared), a
+   `match` over the enum is 334 bytes at `opt-level=3` and 330 at `opt-level="s"`; an `if` chain that ends in a
+   default return is 377 and 336; the chain that tests every variant and ends in `unreachable!` is 334 and 304, and
+   no panic symbol is left. The end that states the fact costs nothing beyond a `match`, and the invented default
+   costs bytes and a value no run should produce.
+5. **Why the stop is no ADR 0219 D2 case.** D2 sends through one stop every fact that no type of the runtime states.
+   This fact is the target type's own: the subject is a value of a fieldless enum, whose range is exactly its
+   variants; the compiler knows that range, sees a return for each variant, and removes the `unreachable!` as dead
+   code, as item 4 measured. A run that reached it would need a value outside the enum's range, which the target type
+   does not admit, so the end is the target's statement of an unreachable point and not `stop::broken`.
+
+Held by `sce-build/tests/fixtures/union/algorithm_kind_corners.scxml`, whose tests name every variant of
+`shape_kind`, two of them by one `||`, with no return after them, and `algorithm_kind_corners_missing.scxml`,
+which leaves `rect` and is refused, on every lane's `a_<lane>_algorithm_narrows_a_union_by_its_tag.rs` and the
+Interpreter's, and by the unit tests of `forge::algorithm_end` and `forge::narrowing`.
 
 ## Consequences
 

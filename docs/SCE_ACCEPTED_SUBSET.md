@@ -1195,7 +1195,13 @@ as the argument of a parameter of the same union document, compared by the
 document's identity; a union of another document and an argument that is no name of
 a union are refused (`expression/unsupported-construct`), and an algorithm whose
 return is a union is called by a host and a statechart alone (docs/adr/0092,
-"Decided while handing a union from one algorithm to another").
+"Decided while handing a union from one algorithm to another"). The point where every
+case returned is no union's alone: a value of a closed enum an algorithm holds, a
+parameter or a local of `enum:<alias>` or a field of a record, is narrowed by its tests
+as a tag is, so a body whose tests return on every variant needs no `<sce:return>`
+after them, one whose tests leave a variant is refused with `algorithm/return-missing`
+at its last test, and an open enum's tests leave every number no variant declares
+(docs/adr/0092, "Amendment (2026-12-14): an enum value is narrowed as a tag is").
 
 `text-template` (docs/adr/0087, section 3) is a text with typed holes, rendered by
 one pure function into the same bytes on every backend. Its holes are the `<data>`
