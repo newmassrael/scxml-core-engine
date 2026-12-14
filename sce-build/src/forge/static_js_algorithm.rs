@@ -91,7 +91,8 @@
 //! an overflow of its own: the statement is skipped, the guard is false, and
 //! `error.execution` is raised (§scxml-5.9.1, 3.12.2).
 
-use crate::forge::algorithm_union::{ends_unreached, unreached_end_reason, AlgorithmUnions};
+use crate::forge::algorithm_end::{ends_unreached, unreached_end_reason};
+use crate::forge::algorithm_union::AlgorithmUnions;
 use crate::forge::const_fold::{self, ConstSite, ConstValue};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};

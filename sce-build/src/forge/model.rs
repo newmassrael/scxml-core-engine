@@ -6969,6 +6969,33 @@ impl<'a> AlgorithmBinding<'a> {
     }
 }
 
+/// Whether the algorithm whose signature is `signature` and whose body is
+/// `body` holds a value a chain of tests may take apart variant by variant, so
+/// that its body may end where no variant is left (docs/adr/0092, section 6.1
+/// item 4, and its amendment of 2026-12-14): a parameter or a local whose type
+/// names an enum, a union, whose tag is a value of one, or a record, whose
+/// field may be one, a member of an inductive document among them. Which value a test leaves no variant of is known only
+/// where the imports resolve ([`crate::forge::algorithm_end::check_algorithm`]);
+/// one answer for the parser, which leaves the end of such a body to that
+/// judge. A loop's item is no such value here: a test of it holds inside the
+/// loop's body, and a path that skips the loop reaches what follows.
+pub fn algorithm_holds_cases(signature: &AlgorithmSignature, body: &[AlgorithmStmt]) -> bool {
+    let cased = |ty: &AlgorithmValueType| {
+        !ty.enum_aliases().is_empty()
+            || !ty.union_aliases().is_empty()
+            || !ty.record_aliases().is_empty()
+            || !ty.member_uses().is_empty()
+    };
+    let mut bindings = Vec::new();
+    collect_algorithm_bindings(body, &mut bindings);
+    signature.params.iter().any(|p| cased(&p.sce_type))
+        || bindings.into_iter().any(|binding| match binding {
+            AlgorithmBinding::Local { sce_type, .. } => cased(sce_type),
+            AlgorithmBinding::RecordLocal { .. } | AlgorithmBinding::UnionLocal { .. } => true,
+            AlgorithmBinding::ForeachItem { .. } | AlgorithmBinding::ForeachKey { .. } => false,
+        })
+}
+
 /// Each parameter, local and loop item of `union:<alias>` of the algorithm
 /// whose signature is `signature` and whose body is `body`, by name, with the
 /// alias of its union, parameters first and then locals and loop items in

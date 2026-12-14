@@ -7223,6 +7223,11 @@ pub(crate) fn judge_algorithm_body(
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.
     forge::narrowing::check_algorithm(m, imports)?;
+    // A body that does not end in a `<sce:return>` ends where no path reaches,
+    // past a chain of tests that returned on every variant of a value of a
+    // closed enum, or it is refused (docs/adr/0092, section 6.1 item 4, and its
+    // amendment of 2026-12-14).
+    forge::algorithm_end::check_algorithm(m, imports)?;
     // The integer arithmetic contract (SCE_FORGE.md §3.4.1).
     forge::int_ranges::check(m, imports)?;
     // An enum value stands where a value of its enum is declared, and a number

@@ -15460,14 +15460,15 @@ fn parse_algorithm(
 
     // RFC §synth-5-A `algorithm/return-missing`: when the signature declares
     // a non-void return type, the body's terminal statement must be
-    // `<sce:return>`. A body that holds a union may instead end where its
-    // tag's tests have returned on every case, a point no path passes
-    // (docs/adr/0092, section 6.1 item 4); only the union's cases say which
-    // point that is, so such a body is judged where its imports resolve
-    // ([`crate::forge::narrowing::check_algorithm`]).
+    // `<sce:return>`. A body that holds a value of an enum, a union's tag among
+    // them, may instead end where its tests have returned on every variant, a
+    // point no path passes (docs/adr/0092, section 6.1 item 4, and its
+    // amendment of 2026-12-14); only the enum's variants say which point that
+    // is, so such a body is judged where its imports resolve
+    // ([`crate::forge::algorithm_end::check_algorithm`]).
     if signature.return_type.is_some()
         && !matches!(body.last(), Some(AlgorithmStmt::Return { .. }))
-        && crate::forge::model::algorithm_unions(&signature, &body).is_empty()
+        && !crate::forge::model::algorithm_holds_cases(&signature, &body)
     {
         return Err(located(
             &body_node,

@@ -48837,7 +48837,7 @@ pub(crate) fn algorithm_union_case(
 /// Only a body that holds a union ends this way.
 fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> String {
     use crate::generator::Language;
-    let why = crate::forge::algorithm_union::unreached_end_reason(name);
+    let why = crate::forge::algorithm_end::unreached_end_reason(name);
     match lang {
         Language::Rust => format!("{pad}unreachable!(\"{why}\")"),
         Language::Kotlin => format!(
@@ -60021,6 +60021,20 @@ impl<'a> AlgorithmTypes<'a> {
         }
     }
 
+    /// The enum the path `path` holds a value of ([`Self::enum_at`]), with the
+    /// alias the algorithm imports it under: what a test of the path names a
+    /// variant of, and the variants a value at the path is one of
+    /// ([`crate::forge::algorithm_end::exhausted`]). `None` for a path that
+    /// holds no value of an enum, and for one whose enum the algorithm does not
+    /// import.
+    pub(crate) fn held_enum_at(
+        &self,
+        path: &str,
+    ) -> Option<crate::forge::algorithm_end::HeldEnum<'_>> {
+        let alias = self.enum_at(path)?;
+        self.scope.enums.get(alias).map(|held| (alias, held))
+    }
+
     /// Whether the body holds a value that may be absent (docs/adr/0055): an
     /// optional parameter or local, or a field of a record it holds: what
     /// decides whether its expressions have an optional value to be judged for.
@@ -61951,7 +61965,7 @@ fn render_algorithm(
     // compiler cannot see. The body is closed there by the target's statement
     // that the point is not reached; a body whose last statement returns on
     // every path the compiler sees needs none.
-    let body = if crate::forge::algorithm_union::ends_unreached(m) {
+    let body = if crate::forge::algorithm_end::ends_unreached(m) {
         format!(
             "{body}\n{}",
             unreached_end(lang, &m.name, &"    ".repeat(body_indent))

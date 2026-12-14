@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! An algorithm over a union (docs/adr/0092, Landing order step 5): the
-//! unions its parameters and locals hold, the case a union local builds, and
-//! the point of a body no path passes.
+//! unions its parameters and locals hold, and the case a union local builds.
 //!
 //! A parameter or a local of `union:U` is a place of the one value type
 //! ([`crate::forge::value_path`]), read through its tag anywhere and through a
@@ -16,23 +15,20 @@
 //!   variant literal of the enum the algorithm imports the tag's enum as, and
 //!   the others give exactly the fields of that case's record, a record the
 //!   algorithm imports, since a backend names its type where it builds the
-//!   case ([`AlgorithmUnions::built`]);
-//! - a point where a subject of a union has no case left is not reached
-//!   (section 6.1 item 4, [`AlgorithmUnions::exhausted`]), so a body whose
-//!   every path that reaches its end passes such a point needs no
-//!   `<sce:return>` there ([`reaches_end`]). A union that gains a case leaves
-//!   that case at the point, the path reaches the end again, and the body is
-//!   refused with `algorithm/return-missing` until it handles the case.
+//!   case ([`AlgorithmUnions::built`]).
+//!
+//! Where a body that tests every case of a union by its tag ends is not the
+//! union's alone: a union's tag is a value of an enum, and the end of a body
+//! no path reaches is judged for every value of one
+//! ([`crate::forge::algorithm_end`]).
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{ExprError, ForgeError, ValidationError};
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
 use crate::forge::generator::{import_type_scope, ImportContext};
 use crate::forge::model::{AlgorithmModel, AlgorithmStmt, RecordFieldInit};
-use crate::forge::narrowing::{after_algorithm_statement, always_returns, Chain, Facts, Statement};
-use crate::forge::value_path::{
-    case_of_tag_literal, case_record_alias, cases_left, tag_enum_alias,
-};
+use crate::forge::narrowing::Statement;
+use crate::forge::value_path::{case_of_tag_literal, case_record_alias, tag_enum_alias};
 use crate::forge::value_type::{ScopedCase, ScopedUnion, TypeScope};
 
 /// The unions an algorithm holds, and the scope its imports name them in.
@@ -72,17 +68,6 @@ impl<'a> AlgorithmUnions<'a> {
             .iter()
             .find(|(held, _)| *held == name)
             .map(|(_, alias)| *alias)
-    }
-
-    /// Whether a subject of a union has no case left where `facts` hold: the
-    /// tests of its tag that hold there name every case (docs/adr/0092,
-    /// section 6.1 item 4). Such a point is not reached.
-    pub fn exhausted(&self, facts: &Facts) -> bool {
-        self.held.iter().any(|&(name, alias)| {
-            self.union(alias).is_some_and(|union| {
-                cases_left(Some(self.scope), union, Some(name), Some(facts)).is_empty()
-            })
-        })
     }
 
     /// The case the union local `name` of `union:<alias>` builds from its
@@ -177,64 +162,6 @@ impl<'a> AlgorithmUnions<'a> {
             fields: ordered.into_iter().skip(1).collect(),
         })
     }
-}
-
-/// Whether a path through `block`, entered where `entry` holds, reaches the
-/// block's end: one that passes no `<sce:return>`, no `<sce:if>` whose two
-/// blocks each end every path through them, and no point where `exhausted`
-/// says a subject of a union has no case left (docs/adr/0092, section 6.1
-/// item 4). The facts grow by the one sequencing rule of an algorithm's body
-/// ([`after_algorithm_statement`]), and an `<sce:if>`'s blocks are read by its
-/// [`Chain`], so a chain of tests of a tag whose blocks each return leaves, after
-/// it, a subject with no case left once every case was named.
-pub(crate) fn reaches_end(
-    block: &[AlgorithmStmt],
-    entry: &Facts,
-    exhausted: &dyn Fn(&Facts) -> bool,
-) -> bool {
-    let mut facts = entry.clone();
-    for statement in block {
-        if exhausted(&facts) {
-            return false;
-        }
-        match statement {
-            AlgorithmStmt::Return { .. } => return false,
-            AlgorithmStmt::If {
-                cond,
-                then_body,
-                else_body: Some(else_body),
-                ..
-            } => {
-                let chain = Chain::of(&facts, &[cond.as_str()]);
-                if !reaches_end(then_body, &chain.block(0), exhausted)
-                    && !reaches_end(else_body, &chain.otherwise(), exhausted)
-                {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-        facts = after_algorithm_statement(&facts, statement);
-    }
-    !exhausted(&facts)
-}
-
-/// Whether the body of `m` is closed after its last statement by the target's
-/// statement that the point is not reached (docs/adr/0092, section 6.1 item 4,
-/// and "Decided while landing step 5" item 6): `m` returns a value, and its
-/// last statement does not return on every path a target's compiler sees.
-/// Only a body that holds a union is left so by the parser, and the judge
-/// proved its end unreached ([`reaches_end`]) before any target was asked; a
-/// body that holds none ends in a `<sce:return>`. One rule for every generated
-/// backend and the Interpreter's lowering.
-pub(crate) fn ends_unreached(m: &AlgorithmModel) -> bool {
-    m.signature.return_type.is_some() && !always_returns(&m.body)
-}
-
-/// What the statement that closes the body of the algorithm `name` at its
-/// unreached end says ([`ends_unreached`]), one sentence on every target.
-pub(crate) fn unreached_end_reason(name: &str) -> String {
-    format!("{name}: every case of its union returned before the end of its body")
 }
 
 /// The alias `m` imports each record by that a union local of it builds a case
@@ -333,18 +260,6 @@ mod tests {
         scope
     }
 
-    fn if_returning(cond: &str) -> AlgorithmStmt {
-        AlgorithmStmt::If {
-            cond: cond.into(),
-            cond_spelling: None,
-            then_body: vec![AlgorithmStmt::Return {
-                expr: Some("1".into()),
-                expr_spelling: None,
-            }],
-            else_body: None,
-        }
-    }
-
     fn set(name: &str, expr: &str) -> RecordFieldInit {
         RecordFieldInit {
             name: name.into(),
@@ -352,99 +267,6 @@ mod tests {
             expr: expr.into(),
             expr_spelling: None,
         }
-    }
-
-    /// A chain of tests of a union's tag whose blocks each return leaves no
-    /// path to the end of the body once every case was named, and one while a
-    /// case is left (docs/adr/0092, section 6.1 item 4).
-    #[test]
-    fn a_body_ends_where_every_case_of_its_union_has_returned() {
-        let scope = scope();
-        let held = [("e", "U")];
-        let unions = AlgorithmUnions {
-            scope: &scope,
-            held: &held,
-        };
-        let exhausted = |facts: &Facts| unions.exhausted(facts);
-        let every = [
-            if_returning("e.kind === K.a"),
-            if_returning("e.kind === K.b"),
-            if_returning("e.kind === K.c"),
-        ];
-        assert!(!reaches_end(&every, &Facts::none(), &exhausted));
-        // `c` is left after the chain, so its path reaches the end.
-        assert!(reaches_end(&every[..2], &Facts::none(), &exhausted));
-        // Two cases named by one test, the third by another.
-        let joined = [
-            if_returning("e.kind === K.a || e.kind === K.b"),
-            if_returning("e.kind === K.c"),
-        ];
-        assert!(!reaches_end(&joined, &Facts::none(), &exhausted));
-        // An `<sce:if>` and its `<sce:else>` that each end every path.
-        let branched = [AlgorithmStmt::If {
-            cond: "e.kind === K.a".into(),
-            cond_spelling: None,
-            then_body: vec![AlgorithmStmt::Return {
-                expr: Some("1".into()),
-                expr_spelling: None,
-            }],
-            else_body: Some(vec![
-                if_returning("e.kind === K.b"),
-                if_returning("e.kind === K.c"),
-            ]),
-        }];
-        assert!(!reaches_end(&branched, &Facts::none(), &exhausted));
-        // A test of another subject names no case of this one.
-        let other = [
-            if_returning("e.kind === K.a"),
-            if_returning("f.kind === K.b"),
-            if_returning("e.kind === K.c"),
-        ];
-        assert!(reaches_end(&other, &Facts::none(), &exhausted));
-        // A body that holds no union ends only at a `<sce:return>`.
-        assert!(reaches_end(&every, &Facts::none(), &|_: &Facts| false));
-    }
-
-    /// A body that returns a value and whose last statement does not return on
-    /// every path is closed after it, and the closing statement says why, on
-    /// every target; a body whose last statement returns, and one that returns
-    /// nothing, are not.
-    #[test]
-    fn a_body_is_closed_where_its_last_statement_does_not_return() {
-        use crate::forge::model::{AlgorithmSignature, AlgorithmValueType};
-        let algorithm = |returns: bool, body: Vec<AlgorithmStmt>| AlgorithmModel {
-            name: "extent".into(),
-            signature: AlgorithmSignature {
-                params: Vec::new(),
-                return_type: returns.then_some(AlgorithmValueType::Scalar(SceType::Uint16)),
-                may_fail: false,
-                ensures: Vec::new(),
-                budget: None,
-                exemptions: Vec::new(),
-            },
-            consts: Vec::new(),
-            body,
-            test_vectors: Vec::new(),
-            source_location: None,
-        };
-        let chain = vec![
-            if_returning("e.kind === K.a"),
-            if_returning("e.kind === K.b"),
-        ];
-        assert!(ends_unreached(&algorithm(true, chain.clone())));
-        assert!(!ends_unreached(&algorithm(false, chain)));
-        let returned = vec![
-            if_returning("e.kind === K.a"),
-            AlgorithmStmt::Return {
-                expr: Some("0".into()),
-                expr_spelling: None,
-            },
-        ];
-        assert!(!ends_unreached(&algorithm(true, returned)));
-        assert_eq!(
-            unreached_end_reason("extent"),
-            "extent: every case of its union returned before the end of its body"
-        );
     }
 
     /// A union local names its case by a variant literal of the tag's enum,

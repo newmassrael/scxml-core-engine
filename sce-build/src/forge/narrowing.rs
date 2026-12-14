@@ -43,13 +43,16 @@
 //! whatever value it writes, and a statement that may write anything (a native
 //! `<script>`). Re-assigning a present value proves nothing: only a test does.
 //!
-//! The same analysis keeps a second kind of fact, which case of a union a
-//! subject is in (docs/adr/0092, section 6.1): a test `s.<tag> === E.v` (or
-//! `E.v === s.<tag>`) proves the path `s.<tag>` one of `{E.v}` where it holds
-//! and not `E.v` where it does not, `!==` the other way round ([`CaseFact`]).
-//! Such a fact is kept under the path of the tag read, and this module does not
-//! know which paths are tags: the judge, which types the subject, asks the fact
-//! of the tag path of a union subject ([`Facts::cases_of`]) and of no other.
+//! The same analysis keeps a second kind of fact, which variant of an enum a
+//! subject holds (docs/adr/0092, section 6.1, and its amendment of 2026-12-14):
+//! a test `p === E.v` (or `E.v === p`) proves the path `p` one of `{E.v}`
+//! where it holds and not `E.v` where it does not, `!==` the other way round
+//! ([`CaseFact`]). The path is a union's tag (`s.<tag>`), which says the case
+//! the union is in, or any other subject that holds a value of an enum: a
+//! parameter or a local (`mode`), a field of a record (`r.mode`). Such a fact
+//! is kept under the path read, and this module does not know which paths hold
+//! a value of an enum: the judge, which types the subject, asks the fact of a
+//! path it types so ([`Facts::cases_of`], [`Facts::cases`]) and of no other.
 //! Its constructs and its invalidations are the ones above, with one addition:
 //! where `a || b` is true and each side proves one path one of a set of
 //! variants, the path is one of the two sets together (the cases a field
@@ -64,13 +67,15 @@ use crate::forge::expr::{
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::model::AlgorithmStmt;
 use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
+use crate::forge::value_type::ScopedVariant;
 use crate::model::Action;
 
 /// The path every field of a transition's payload is read under.
 const PAYLOAD: &str = crate::forge::event_schema_check::EVENT_DATA_PATH;
 
 /// The facts proven at one point of a walk: the subjects proven present, and
-/// for each tag path a test named, the variants it may be ([`CaseFact`]).
+/// for each path a test of a variant named, the variants it may be
+/// ([`CaseFact`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     present: BTreeSet<String>,
@@ -85,9 +90,9 @@ pub struct Variant {
     pub name: String,
 }
 
-/// What the tests on one tag path prove about it (docs/adr/0092, section 6.1):
-/// the variants it is one of, where a test said which (`None` where none
-/// did), and the variants it is not.
+/// What the tests on one path prove about the variant it holds (docs/adr/0092,
+/// section 6.1): the variants it is one of, where a test said which (`None`
+/// where none did), and the variants it is not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaseFact {
     pub within: Option<BTreeSet<Variant>>,
@@ -96,11 +101,23 @@ pub struct CaseFact {
 
 impl CaseFact {
     /// Both facts hold: the variants it is one of are those both allow, and the
-    /// variants it is not are those either excludes.
+    /// variants it is not are those either excludes. Two sets are met only where
+    /// every member of both is written by one alias: a test records a
+    /// comparison with another path (`p === r.mode`) as one with a variant
+    /// (`r.mode`), which may be the variant the other set names, so their
+    /// meeting would say nothing is left where the variant is. Where they are
+    /// not, neither set is kept, and nothing is said of which variant it is.
     fn and(&self, other: &CaseFact) -> CaseFact {
+        let one_alias = |a: &BTreeSet<Variant>, b: &BTreeSet<Variant>| {
+            let mut aliases = a.iter().chain(b).map(|v| v.alias.as_str());
+            aliases
+                .next()
+                .is_none_or(|first| aliases.all(|alias| alias == first))
+        };
         CaseFact {
             within: match (&self.within, &other.within) {
-                (Some(a), Some(b)) => Some(a.intersection(b).cloned().collect()),
+                (Some(a), Some(b)) if one_alias(a, b) => Some(a.intersection(b).cloned().collect()),
+                (Some(_), Some(_)) => None,
                 (Some(a), None) | (None, Some(a)) => Some(a.clone()),
                 (None, None) => None,
             },
@@ -123,8 +140,8 @@ impl CaseFact {
     }
 
     /// Whether the variant `name` of the enum the build names `alias` may be
-    /// the tag's value: a test naming another enum's variant is no test of this
-    /// tag, and the comparison it makes is refused where the enum is judged.
+    /// the path's value: a test naming another enum's variant is no test of this
+    /// path, and the comparison it makes is refused where the enum is judged.
     pub fn admits(&self, alias: &str, name: &str) -> bool {
         let named = |v: &Variant| v.alias == alias && v.name == name;
         let within = match &self.within {
@@ -132,6 +149,26 @@ impl CaseFact {
             None => true,
         };
         within && !self.not.iter().any(named)
+    }
+
+    /// Whether the tests leave the path none of `variants`, every variant of the
+    /// enum the build names `alias` (docs/adr/0092, section 6.1 item 4, and its
+    /// amendment of 2026-12-14): each is one a test proves the path is not, or
+    /// one outside the set a test proves it one of. That set counts only where
+    /// it names variants of this enum alone: a comparison with another path
+    /// (`p === r.mode`) is recorded as one with a variant (`r.mode`), and a
+    /// set that holds one says nothing of which variant the path holds.
+    pub fn rules_out_every(&self, alias: &str, variants: &[ScopedVariant]) -> bool {
+        let declared =
+            |v: &Variant| v.alias == alias && variants.iter().any(|held| held.name == v.name);
+        let within = self
+            .within
+            .as_ref()
+            .filter(|within| within.iter().all(declared));
+        variants.iter().all(|held| {
+            let named = |v: &Variant| v.alias == alias && v.name == held.name;
+            self.not.iter().any(named) || within.is_some_and(|within| !within.iter().any(named))
+        })
     }
 }
 
@@ -146,10 +183,16 @@ impl Facts {
         self.present.contains(subject)
     }
 
-    /// What the tests that hold here prove about the tag read at `tag_path`
-    /// (`when.kind`), when one does (docs/adr/0092, section 6.1).
-    pub fn cases_of(&self, tag_path: &str) -> Option<&CaseFact> {
-        self.cases.get(tag_path)
+    /// What the tests that hold here prove about the variant read at `path`
+    /// (`when.kind`, `mode`), when one does (docs/adr/0092, section 6.1).
+    pub fn cases_of(&self, path: &str) -> Option<&CaseFact> {
+        self.cases.get(path)
+    }
+
+    /// Each path a test of a variant names here, with what the tests that
+    /// hold here prove about it.
+    pub fn cases(&self) -> impl Iterator<Item = (&str, &CaseFact)> {
+        self.cases.iter().map(|(path, fact)| (path.as_str(), fact))
     }
 
     /// Whether nothing is proven here.
@@ -239,7 +282,7 @@ impl Facts {
         self.present.insert(subject);
     }
 
-    /// The tag path `path` is `variant` (`is`), or is not.
+    /// The path `path` holds `variant` (`is`), or does not.
     fn insert_case(&mut self, path: String, variant: Variant, is: bool) {
         let fact = if is {
             CaseFact {
@@ -565,11 +608,11 @@ fn collect_proofs(node: &TypedExpr, when: bool, into: &mut Facts) {
                     into.insert(tested);
                 }
             }
-            // `s.<tag> === E.v` proves the tag `E.v` where it is true and not
-            // `E.v` where it is false; `!==` the other way round
+            // `p === E.v` proves the path `p` holds `E.v` where it is true and
+            // not `E.v` where it is false; `!==` the other way round
             // (docs/adr/0092, section 6.1). Either side may hold the variant.
             let is = when == (*op == BinOp::StrictEq);
-            for (path, variant) in [tag_test(left, right), tag_test(right, left)]
+            for (path, variant) in [variant_test(left, right), variant_test(right, left)]
                 .into_iter()
                 .flatten()
             {
@@ -629,14 +672,16 @@ fn tested(side: &TypedExpr, other: &TypedExpr) -> Option<String> {
         .flatten()
 }
 
-/// The tag path `side` names and the variant `other` writes, when `side` is a
-/// member read of a subject (`when.kind`, a path of two names or more) and
-/// `other` is `E.v`, a variant of an enum as written: what a test of a union's
-/// tag compares (docs/adr/0092, section 6.1). Whether the path is a tag is the
-/// judge's to say; a comparison of two such paths is recorded both ways, and
-/// the one that names no tag is never asked for.
-fn tag_test(side: &TypedExpr, other: &TypedExpr) -> Option<(String, Variant)> {
-    let path = subject(side).filter(|path| path.contains('.'))?;
+/// The path `side` names and the variant `other` writes, when `side` is a
+/// subject (`mode`, `r.mode`, `when.kind`) and `other` is `E.v`, a variant
+/// of an enum as written: what a test of a value of an enum compares, a union's
+/// tag among them (docs/adr/0092, section 6.1, and its amendment of
+/// 2026-12-14). Whether the path holds a value of an enum, and `E.v` names a
+/// variant of it, is the judge's to say: a comparison of two paths is recorded
+/// both ways, each as a test of a variant the other names, and the judge reads
+/// such a fact as saying nothing ([`CaseFact::rules_out_every`]).
+fn variant_test(side: &TypedExpr, other: &TypedExpr) -> Option<(String, Variant)> {
+    let path = subject(side)?;
     let ExprKind::Member { object, property } = &other.kind else {
         return None;
     };
@@ -756,10 +801,9 @@ pub fn after_algorithm_statement(before: &Facts, statement: &AlgorithmStmt) -> F
 /// read where a test of the tag proves its case, a union local is built whole
 /// and not written, a union is taken whole only by a `<sce:return>` of its
 /// type and by a parameter of a called algorithm that takes its union, by its
-/// name ("Decided while handing a union from one algorithm to another"), and a
-/// path that reaches the end of the body passes a point where a subject of a
-/// union has no case left, or the body is refused with
-/// `algorithm/return-missing` ([`crate::forge::algorithm_union::reaches_end`]).
+/// name ("Decided while handing a union from one algorithm to another"). Where
+/// the end of a body that does not end in a `<sce:return>` is reached is the
+/// next judge's ([`crate::forge::algorithm_end::check_algorithm`]).
 pub(crate) fn check_algorithm(
     m: &crate::forge::model::AlgorithmModel,
     imports: &[crate::forge::generator::ImportContext],
@@ -810,26 +854,7 @@ pub(crate) fn check_algorithm(
         optional_records: types.optional_record_aliases(),
         unions: &unions,
     };
-    walk.block(&m.body, &Facts::none())?;
-    // The parser left a body that holds a union and does not end in a
-    // `<sce:return>` to be judged here, where the union's cases are known.
-    let ends_unreturned = m.signature.return_type.is_some()
-        && !matches!(m.body.last(), Some(AlgorithmStmt::Return { .. }))
-        && crate::forge::algorithm_union::reaches_end(&m.body, &Facts::none(), &|facts: &Facts| {
-            unions.exhausted(facts)
-        });
-    if ends_unreturned {
-        // Placed on the condition of the body's last test, past which the path
-        // that is not returned leaves the body.
-        let at = match m.body.last() {
-            Some(AlgorithmStmt::If { cond_spelling, .. }) => {
-                crate::forge::expression_site::WrittenAt::attribute(cond_spelling.as_ref())
-            }
-            _ => crate::forge::expression_site::WrittenAt::default(),
-        };
-        return Err(at.place(crate::forge::error::ValidationError::AlgorithmReturnMissing.into()));
-    }
-    Ok(())
+    walk.block(&m.body, &Facts::none())
 }
 
 /// The type a place declared `ty` takes a value of: a scalar's, an optional
@@ -1447,6 +1472,49 @@ mod tests {
         assert!(proves_written("xs[0].kind === K.a", true)
             .cases_of("xs[0].kind")
             .is_none());
+    }
+
+    /// A value of an enum is narrowed as a tag is (docs/adr/0092, amendment of
+    /// 2026-12-14): a test of a parameter or a local, a path of one name,
+    /// proves its variant, and the tests that hold rule out every variant of
+    /// its enum once each was named. A comparison with another path says
+    /// nothing of which variant the path holds, alone or met with a test of a
+    /// variant.
+    #[test]
+    fn a_test_of_an_enum_value_proves_its_variant_as_a_test_of_a_tag_does() {
+        assert_eq!(left("m === K.a", true, "m"), ["a"]);
+        assert_eq!(left("K.b !== m", true, "m"), ["a", "c"]);
+        let variants: Vec<ScopedVariant> = ["a", "b", "c"]
+            .into_iter()
+            .zip(0i128..)
+            .map(|(name, value)| ScopedVariant {
+                name: name.to_string(),
+                value,
+            })
+            .collect();
+        let every = Chain::of(&Facts::none(), &["m === K.a || m === K.b", "m === K.c"]).otherwise();
+        let fact = every.cases_of("m").expect("a fact about the value");
+        assert!(fact.rules_out_every("K", &variants));
+        assert_eq!(
+            every.cases().map(|(path, _)| path).collect::<Vec<_>>(),
+            ["m"]
+        );
+        // Two of the three named leave the third.
+        let two = Chain::of(&Facts::none(), &["m === K.a", "m === K.b"]).otherwise();
+        let fact = two.cases_of("m").expect("a fact about the value");
+        assert!(!fact.rules_out_every("K", &variants));
+        // Each variant of another enum's alias is no variant of this one.
+        assert!(!fact.rules_out_every("L", &variants));
+        // A comparison with another path names no variant, alone or beside one.
+        for cond in ["m === r.mode", "m === K.a && m === r.mode"] {
+            let facts = proves_written(cond, true);
+            let fact = facts.cases_of("m").expect("the comparison is recorded");
+            assert!(!fact.rules_out_every("K", &variants), "{cond}");
+        }
+        // Two tests of variants that cannot both hold leave none.
+        let facts = proves_written("m === K.a && m === K.b", true);
+        let fact = facts.cases_of("m").expect("a fact about the value");
+        assert!(fact.rules_out_every("K", &variants));
     }
 
     #[test]
