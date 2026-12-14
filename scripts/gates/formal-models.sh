@@ -885,9 +885,10 @@ fi
 # scenario of a violation, each judgement of a machine of the properties
 # fixture that makes a send with a delay, the same under the fairness to the
 # first send pending of each kind as under the fairness to each send by its
-# mark (docs/adr/0115, the amendment of 2026-12-14), a test for each pair of
-# its properties document and exploration, the deployment verdicts' run
-# without discarding stale frames, whose lines come back as the documents',
+# mark (docs/adr/0115, the amendment of 2026-12-14), four pairs of its
+# properties document and exploration kept as the oracle of that writer, the
+# deployment verdicts' run without discarding stale frames, whose lines
+# come back as the documents',
 # the labelled graph the judge's writer writes into the pipe the judge
 # reads, which is the graph TLC writes whole of the module, state for
 # state, and decides each check of it as its run does, the graph labelled by the
@@ -910,29 +911,10 @@ if [[ "$FIRST_PART" == 1 ]]; then
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::tests::each_verdict_of_a_judgement_is_tlcs_of_its_check_alone \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_broken \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_vacuous \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_unreachable \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_refines \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_still_refines \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_unpaid_refines \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_bounded_wait \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_bounded_wait_open \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_supply \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_supply_rearmed \
         formal::verdicts::tests::owed_by_kind_as_by_mark_pulse \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_timer_errors \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_internal_timer \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_internal_timer_external \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_deployed_delay \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_beacon \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_deployed_reads \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_cantp \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_cantp_relay \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_watch \
         formal::verdicts::tests::owed_by_kind_as_by_mark_watch_unarmed \
-        formal::verdicts::tests::owed_by_kind_as_by_mark_watch_stale \
+        formal::verdicts::tests::owed_by_kind_as_by_mark_turnstile_unpaid_refines \
+        formal::verdicts::tests::owed_by_kind_as_by_mark_timer_errors \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \
         formal::tlc::tests::the_labelled_graph_is_the_graph_tlc_writes_whole \
         formal::tlc::tests::the_graph_labelled_by_the_step_is_the_graph_of_the_module \

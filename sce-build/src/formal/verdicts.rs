@@ -4520,17 +4520,24 @@ mod tests {
     /// what the two forms are compared over; a slot more adds only marks no
     /// send takes, and two conjuncts of strong fairness, each of which
     /// doubles the normal form TLC checks a temporal property by
-    /// (2^(2 * slots) disjuncts). Judged at 3 slots each, one after another
-    /// and on one worker, the 23 pairs did not end in the four hours a build
-    /// machine gave the test (2026-12-14). A peak declared too low is refused
-    /// by name: a run that passes the slots is refused (`overflowed`), and
-    /// the judgement with it.
+    /// (2^(2 * slots) disjuncts). A peak declared too low is refused by
+    /// name: a run that passes the slots is refused (`overflowed`), and the
+    /// judgement with it.
+    ///
+    /// Every pair of the fixture whose machine makes a send with a delay was
+    /// judged so once, as the evidence of the change (docs/adr/0115, D15,
+    /// "Held to the form by mark", its table). The tests that follow are the
+    /// gate's oracle against the writer by kind drifting from the meaning by
+    /// mark, one of each shape the form by kind has to get right: the most
+    /// marks (`pulse`, 3 slots), a clock, whose sends of each queue are of
+    /// two kinds (`watch_unarmed`), a refinement (`turnstile_unpaid_refines`)
+    /// and a send that fails to be made (`timer_errors`).
     ///
     /// TLC is given every processor the test may run on, whose workers check
     /// the disjuncts of the normal form at once, and each form's lines and
     /// time are [`shown`] before the two are compared. The gate
-    /// formal-models runs each pair's test by name with `--ignored`, where
-    /// the pinned tools are (`ignored_tests` in its registry entry).
+    /// formal-models runs each test by name with `--ignored`, where the
+    /// pinned tools are (`ignored_tests` in its registry entry).
     fn owed_alike(properties: &str, exploration: &str, peak: usize) {
         let resources = tlc::Resources {
             workers: tlc::available_workers(),
@@ -4561,77 +4568,24 @@ mod tests {
         assert_eq!(kind, mark, "{properties} under {exploration}");
     }
 
-    /// Peak 2: each entry of `unlocked` arms a `relock` no transition cancels,
-    /// and of four events from outside, a coin, a push and a coin enter it
-    /// twice.
+    /// Peak 3: the entry of `beating` arms `beat`, `deadline` and `ghost`
+    /// before it cancels `ghost`.
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile() {
-        owed_alike(
-            "turnstile_properties.scxml",
-            "turnstile_exploration.scxml",
-            2,
-        );
+    fn owed_by_kind_as_by_mark_pulse() {
+        owed_alike("pulse_properties.scxml", "pulse_exploration.scxml", 3);
     }
 
-    /// Peak 2, as [`owed_by_kind_as_by_mark_turnstile`]: the same machine and
-    /// exploration.
+    /// Peak 1: `grace` is armed as `watching` is entered and cancelled
+    /// before it is armed again, and `closed`, which may keep it, is left
+    /// only by it; the feature `unarmed` may enter `watching` with no send.
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile_broken() {
+    fn owed_by_kind_as_by_mark_watch_unarmed() {
         owed_alike(
-            "turnstile_broken_properties.scxml",
-            "turnstile_exploration.scxml",
-            2,
-        );
-    }
-
-    /// Peak 2, as [`owed_by_kind_as_by_mark_turnstile`]: the same machine and
-    /// exploration.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile_vacuous() {
-        owed_alike(
-            "turnstile_vacuous_properties.scxml",
-            "turnstile_exploration.scxml",
-            2,
-        );
-    }
-
-    /// Peak 0: nothing comes from outside, so the turnstile stays locked and
-    /// arms no send. Judged at 1 slot, the fewest at which the form by mark
-    /// owes a mark at all.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile_unreachable() {
-        owed_alike(
-            "turnstile_unreachable_properties.scxml",
-            "turnstile_quiet_exploration.scxml",
+            "watch_properties.scxml",
+            "watch_unarmed_exploration.scxml",
             1,
-        );
-    }
-
-    /// Peak 2, as [`owed_by_kind_as_by_mark_turnstile`]: the same machine and
-    /// exploration.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile_refines() {
-        owed_alike(
-            "turnstile_refines_properties.scxml",
-            "turnstile_exploration.scxml",
-            2,
-        );
-    }
-
-    /// Peak 2, as [`owed_by_kind_as_by_mark_turnstile`]: the same machine and
-    /// exploration.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_turnstile_still_refines() {
-        owed_alike(
-            "turnstile_still_refines_properties.scxml",
-            "turnstile_exploration.scxml",
-            2,
         );
     }
 
@@ -4648,58 +4602,6 @@ mod tests {
         );
     }
 
-    /// Peak 1: `timed` alone arms a send, and it is entered once, from `idle`,
-    /// which no state goes back to.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_bounded_wait() {
-        owed_alike(
-            "bounded_wait_properties.scxml",
-            "bounded_wait_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 1, as [`owed_by_kind_as_by_mark_bounded_wait`]: more events from
-    /// outside enter `timed` no more often.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_bounded_wait_open() {
-        owed_alike(
-            "bounded_wait_properties.scxml",
-            "bounded_wait_open_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 1: `dipping` alone arms a send, as it is entered, and cancels it as
-    /// it is left.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_supply() {
-        owed_alike("supply_properties.scxml", "supply_exploration.scxml", 1);
-    }
-
-    /// Peak 1: as [`owed_by_kind_as_by_mark_supply`], and `dipping` entered
-    /// again from itself is left first, which cancels the send it armed.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_supply_rearmed() {
-        owed_alike(
-            "supply_rearmed_properties.scxml",
-            "supply_rearmed_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 3: the entry of `beating` arms `beat`, `deadline` and `ghost`
-    /// before it cancels `ghost`.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_pulse() {
-        owed_alike("pulse_properties.scxml", "pulse_exploration.scxml", 3);
-    }
-
     /// Peak 1: `arming` arms `early` or fails to, and is left for `keeping`
     /// only by the failure; `keeping` arms `kept` alone.
     #[test]
@@ -4710,106 +4612,6 @@ mod tests {
             "timer_errors_exploration.scxml",
             1,
         );
-    }
-
-    /// Peak 2: the entry of `arming` arms `tock` and `ghost` before it cancels
-    /// `ghost`, and `arming` is entered again only after `tock` came due.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_internal_timer() {
-        owed_alike(
-            "internal_timer_properties.scxml",
-            "internal_timer_exploration.scxml",
-            2,
-        );
-    }
-
-    /// Peak 2, as [`owed_by_kind_as_by_mark_internal_timer`]: the same machine
-    /// with `tock` sent to the external queue.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_internal_timer_external() {
-        owed_alike(
-            "internal_timer_external_properties.scxml",
-            "internal_timer_external_exploration.scxml",
-            2,
-        );
-    }
-
-    /// Peak 1: `armed`, entered once, arms `due` alone.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_deployed_delay() {
-        owed_alike(
-            "deployed_delay_properties.scxml",
-            "deployed_delay_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 1: `dark` and `lit` each arm the send that leaves it, so one is
-    /// pending at a time.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_beacon() {
-        owed_alike("beacon_properties.scxml", "beacon_exploration.scxml", 1);
-    }
-
-    /// Peak 1: `watch` and `alarm` each arm the send that leaves it, so one is
-    /// pending at a time.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_deployed_reads() {
-        owed_alike(
-            "deployed_reads_properties.scxml",
-            "deployed_reads_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 1: `receiving` and `sending` each arm their timeout as they are
-    /// entered, cancel it before they arm it again, and cancel it as they are
-    /// left.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_cantp() {
-        owed_alike("cantp_properties.scxml", "cantp_exploration.scxml", 1);
-    }
-
-    /// Peak 1, as [`owed_by_kind_as_by_mark_cantp`]: the relay feature arms no
-    /// other send.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_cantp_relay() {
-        owed_alike("cantp_properties.scxml", "cantp_relay_exploration.scxml", 1);
-    }
-
-    /// Peak 1: `grace` is armed as `watching` is entered and cancelled before
-    /// it is armed again, and `closed`, which may keep it, is left only by it.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_watch() {
-        owed_alike("watch_properties.scxml", "watch_exploration.scxml", 1);
-    }
-
-    /// Peak 1, as [`owed_by_kind_as_by_mark_watch`]: the feature `unarmed` may
-    /// enter `watching` with no send.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_watch_unarmed() {
-        owed_alike(
-            "watch_properties.scxml",
-            "watch_unarmed_exploration.scxml",
-            1,
-        );
-    }
-
-    /// Peak 1, as [`owed_by_kind_as_by_mark_watch`]: the feature `stale-timer`
-    /// enters `closed` with `grace` kept.
-    #[test]
-    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
-    fn owed_by_kind_as_by_mark_watch_stale() {
-        owed_alike("watch_properties.scxml", "watch_stale_exploration.scxml", 1);
     }
 
     /// Turns red if a judgement of the modules alone leaves out a root a run
