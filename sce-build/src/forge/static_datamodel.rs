@@ -8130,6 +8130,10 @@ impl<'a> Judge<'a> {
                 }
             }
             "sce_link_send" => self.link_send(ctx, action, state)?,
+            // docs/adr/0111, D3, as amended 2026-12-14: what a close of a link
+            // names was held where the document's imports were resolved
+            // (`crate::forge::link_close::resolve`); its handle is read.
+            "sce_link_close" => self.record_reads(&action.location),
             "sce_put" => self.put(ctx, action, state)?,
             "sce_remove" => self.remove(ctx, action, state)?,
             "sce_call" => self.call(ctx, action, state)?,

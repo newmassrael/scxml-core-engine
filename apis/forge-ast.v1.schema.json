@@ -21,6 +21,10 @@
           },
           "type": "array"
         },
+        "armed": {
+          "description": "`<sce:link-close armed>` (docs/adr/0111, D3, as amended 2026-12-14): `discard` where the close asks the instance closed at once, what it armed returned unsent, as written. Empty where the close names none, and the instance is closed once what it armed is taken, and on every other action.",
+          "type": "string"
+        },
         "array": {
           "type": "string"
         },

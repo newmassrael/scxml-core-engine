@@ -2131,6 +2131,9 @@ fn unsupported_action(action: &Action) -> Option<String> {
             "a <send type=\"{}\">",
             crate::forge::link_send::SEND_TYPE
         )),
+        // docs/adr/0111, D3, as amended 2026-12-14: so is a close of a link,
+        // which names a link the document imports or a handle of one.
+        "sce_link_close" => Some(format!("a {}", crate::forge::link_close::ELEMENT)),
         // docs/adr/0165, D7: a document that holds a statement over a graph is
         // refused whole, by the statement's name, before this walk
         // (`crate::forge::graph::unlowered`).

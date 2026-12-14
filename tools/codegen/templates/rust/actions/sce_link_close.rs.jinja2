@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0111, D3, as amended 2026-12-14: ask the host to close the instance
+   of a link a handle names, or each instance of a link, lowered ahead of the
+   template by `forge::static_lowering` (`RustTarget::link_close`) and stored
+   on `action.native_code`: a call of the `close` the machine's type of the
+   link declares (`state_machine.rs.jinja2`), which asks the engine's table,
+   which tells the dialer the host registered, and raises what a close no host
+   serves raises. It is `true` when the close failed, and a failed close ends
+   its block as any failed statement does (`actions/_native_statement.rs.jinja2`). #}
+{% import 'actions/_native_statement.rs.jinja2' as native %}
+// docs/adr/0111, D3: <sce:link-close{% if action.location %} link="{{ action.location }}"{% else %} every="{{ action.target }}"{% endif %}{% if action.armed %} armed="{{ action.armed }}"{% endif %}>
+{{ native.emit(action, in_action_block is defined and in_action_block) }}

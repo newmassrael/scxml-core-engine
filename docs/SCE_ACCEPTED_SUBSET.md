@@ -14575,6 +14575,53 @@ to the link's driver before the statement ends.
   does not hold whole. An attribute removed from every `<send>` is
   `validation/removed-attribute`.
 
+A machine asks its host to close an instance it holds by `<sce:link-close>`
+(ADR 0111, D3, as amended 2026-12-14): the one instance a handle names, or each
+instance of a link the document imports.
+
+```xml
+<transition event="error.communication">
+  <sce:link-close link="peer" armed="discard"/>
+</transition>
+<transition event="kept.request" cond="_event.data.msg_id === 3">
+  <sce:link-close every="kept"/>
+</transition>
+```
+
+- `link` names the instance, as a send's `targetexpr` does: a variable of the
+  link's handle type, or the `_event.data.link` of a transition every event of
+  which carries a handle of one link. `every` names the alias of a link the
+  document imports. Exactly one of the two is written.
+- The host closes the instance once what it armed is taken, or at once with
+  `armed="discard"`, what it armed returned unsent. The close the host then
+  reports completes the ask: the link's `closed` carries `asked` or
+  `discarded`, whatever the host's own cause of the close.
+- An instance is asked only while the machine may use it: the table holds it,
+  the event that carried its handle was taken, and it was asked nothing before.
+  An ask of any other instance (a stale handle, one asked before, one whose
+  handle event still waits) changes nothing and raises nothing. From the ask
+  on, a send over the instance raises `error.communication` with `staleLink`.
+- The statement queues no event. A close of an instance the machine may use,
+  where the host registered no dialer for the link, asks nothing and raises
+  `error.execution`, which ends the block. A saved state holds no ask: a
+  restore closes every instance one could name.
+- The run trace says the ask as the step `machine-close` of the link's table,
+  with its `reason`: the model's `MachineClose` (`docs/formal/LinkChannel.tla`).
+- **Rust** lowers it. The host's dialer of the link (`engine.register_link_dialer`)
+  is handed `DialerEvent::Ask` with the handle and the reason, and completes
+  the ask by `engine.close_link`.
+- **C11** lowers it. The host registers a dialer for each link the document
+  closes, `<machine>_register_link_dialer_<alias>(sm, dialer, user_data)`,
+  whether or not it dials the link, which is handed `SCE_LINK_DIALER_ASK` with
+  the handle and the reason, and completes the ask by
+  `<machine>_close_link_<alias>`.
+- **Refused by name** on every other backend: `generate/unsupported-feature`.
+- **Validation**, each `scxml/static-datamodel-rule`: the statement under any
+  other data model; neither `link` nor `every`, or both; an `armed` other than
+  `discard`; a `link` that is no handle of a link, or the event's handle where
+  the content is run for no event, for an event that carries none, or for
+  events of two links; and an `every` that names no link the document imports.
+
 A stream carries bytes, not frames, and a link finds where each of its frames
 ends one of two ways, which it states on its framer (ADR 0111, amendment of
 2026-12-07). Unless it says otherwise the link writes a length of its own in

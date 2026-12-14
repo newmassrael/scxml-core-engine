@@ -4887,6 +4887,30 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
             Part::Word(Word::HandleEnd),
             Part::Text(text(&a.location).into_owned()),
         ]),
+        // docs/adr/0111, D3, as amended 2026-12-14: the close of the one
+        // instance a handle names, once what it armed is taken, is one line,
+        // the handle one place with no space in it; any other form says each
+        // attribute it writes on a line of its own.
+        "sce_link_close" if !a.location.is_empty() && a.target.is_empty() && a.armed.is_empty() => {
+            out.line_of(vec![
+                Part::Word(Word::LinkClose),
+                Part::Text(text(&a.location).into_owned()),
+            ])
+        }
+        "sce_link_close" => {
+            out.line_of(vec![Part::Word(Word::LinkClose), Part::Glued(":".into())]);
+            out.nested(|out| {
+                for (clause, value) in [
+                    ("link", &a.location),
+                    ("every", &a.target),
+                    ("armed", &a.armed),
+                ] {
+                    if !value.is_empty() {
+                        out.line(&format!("{clause} {}", text(value)));
+                    }
+                }
+            });
+        }
         // docs/adr/0108, D3 and D4: the map is one name; the key, the value and
         // the outcome each stand last on a line of their own, since a key or a
         // value is an expression and may hold any word.

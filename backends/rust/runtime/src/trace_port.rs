@@ -302,6 +302,10 @@ pub fn door_step_json(after: usize, step: &DoorStep) -> String {
                 out.push_str(", \"listener\": ");
                 push_text(&mut out, listener);
             }
+            LinkOp::MachineClose { reason, .. } => {
+                out.push_str(", \"reason\": ");
+                push_text(&mut out, reason.name());
+            }
             _ => {}
         }
     }
@@ -937,7 +941,9 @@ mod tests {
         );
     }
 
-    use sce_contract_observer::{Counting, DialEnd, EndTold, HandleStep, HostCause, LinkStep};
+    use sce_contract_observer::{
+        CloseAsk, Counting, DialEnd, EndTold, HandleStep, HostCause, LinkStep,
+    };
 
     fn handle_step(op: HandleOp, kind: &'static str) -> DoorStep {
         DoorStep::Handle(HandleStep {
@@ -1030,9 +1036,10 @@ mod tests {
     /// docs/adr/0111, D1: each step of a link's table is written as the run
     /// trace format's `handles` take it: the link as its table, the dial a step
     /// of a dial names, the handle a step of an instance names, and how a dial
-    /// ended, why the host closed or the listener it accepted on, in the order
-    /// the format lists them. Turns red if a field is dropped, written for an
-    /// op that does not say it, or written out of its place.
+    /// ended, why the host closed, the listener it accepted on or how the
+    /// machine asked an instance closed, in the order the format lists them.
+    /// Turns red if a field is dropped, written for an op that does not say
+    /// it, or written out of its place.
     #[test]
     fn each_step_of_a_link_table_writes_the_fields_its_op_says() {
         assert_eq!(
@@ -1081,6 +1088,17 @@ mod tests {
                 })
             ),
             r#"{"after": 4, "op": "host-accept", "table": "dialed", "handle": {"slot": 1, "generation": 0}, "listener": "legacy"}"#
+        );
+        assert_eq!(
+            door_step_json(
+                5,
+                &link_step(LinkOp::MachineClose {
+                    slot: 2,
+                    generation: 3,
+                    reason: CloseAsk::Discarded
+                })
+            ),
+            r#"{"after": 5, "op": "machine-close", "table": "dialed", "handle": {"slot": 2, "generation": 3}, "reason": "discarded"}"#
         );
         for op in [
             LinkOp::HostOpen {

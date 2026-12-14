@@ -324,6 +324,10 @@ pub struct C11LinkSender {
     pub result: String,
     /// The link names a transmit pool, so a send of it can find no free slot.
     pub pooled: bool,
+    /// A statement of the document closes an instance of the link
+    /// (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14), so a
+    /// send over an instance the machine asked closed is refused as stale.
+    pub closes: bool,
     /// The rows the document sends, in the order the link declares them.
     pub rows: Vec<C11LinkSentRow>,
 }
@@ -338,6 +342,7 @@ pub fn c11_senders(
     csym_prefix: &str,
 ) -> Result<Vec<C11LinkSender>, crate::forge::error::GenerateError> {
     let machine = format!("{csym_prefix}{}", model.name);
+    let closed = crate::forge::link_close::kinds_closed(model);
     let mut senders = Vec::new();
     let mut named: BTreeMap<String, String> = BTreeMap::new();
     for (index, events) in rows_sent_over(model) {
@@ -387,6 +392,7 @@ pub fn c11_senders(
             sent: format!("{link}_sent_t"),
             result: format!("{link}_send_result_t"),
             pooled: kind.transmit.pooled,
+            closes: closed.contains(&index),
             rows,
         });
     }

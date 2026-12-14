@@ -1544,6 +1544,10 @@ impl<'m> Analysis<'m> {
             // or `error.execution` for a value it could not compute, and ends
             // the block (docs/adr/0111, D3).
             "sce_link_send" => Ok(Cost::ending(self.send_error())),
+            // A close of a link queues no event. One the host serves no dialer
+            // for raises `error.execution` and ends the block (docs/adr/0111,
+            // D3, as amended 2026-12-14).
+            "sce_link_close" => Ok(Cost::ending(self.execution_error())),
             // A statement over a graph raises nothing: it holds no error path,
             // the build having proven its expressions total and each result's
             // bound where the document is read (docs/adr/0165, D3).

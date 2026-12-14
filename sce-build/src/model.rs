@@ -994,6 +994,13 @@ pub struct Action {
     /// and on every other action.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub limit: String,
+    /// `<sce:link-close armed>` (docs/adr/0111, D3, as amended 2026-12-14):
+    /// `discard` where the close asks the instance closed at once, what it
+    /// armed returned unsent, as written. Empty where the close names none,
+    /// and the instance is closed once what it armed is taken, and on every
+    /// other action.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub armed: String,
     /// `<sce:call>` (docs/adr/0108, D6 items 2 and 3): the arguments the call
     /// hands its algorithm to write in place, read from the callee where the
     /// document's imports are resolved
@@ -1034,6 +1041,14 @@ pub struct Action {
     /// other action. Not part of the IR.
     #[serde(skip)]
     pub link_send: Option<usize>,
+    /// The link a close of one asks an instance of closed (docs/adr/0111, D3,
+    /// as amended 2026-12-14), by its position in [`SCXMLModel::link_kinds`]:
+    /// the link the handle its `link` names is a handle of, or the link its
+    /// `every` names, written where the document's imports are resolved
+    /// (`crate::forge::link_close::resolve`). `None` for every other action.
+    /// Not part of the IR.
+    #[serde(skip)]
+    pub link_close: Option<usize>,
     /// The `expr` of a `<send>`'s `<content>` child, as written and where —
     /// the attribute [`Self::contentexpr`] was read from, which is not on
     /// this element and so not in [`Self::spellings`].
@@ -1455,6 +1470,10 @@ impl Action {
             "sce_call" => &["expr", "location"],
             "sce_clear" => &["location"],
             "sce_handle_end" => &["location"],
+            // A close of a link (docs/adr/0111, D3, as amended 2026-12-14): the
+            // handle of the one instance it asks closed, or the alias of the
+            // link every instance of which it asks, and how.
+            "sce_link_close" => &["location", "target", "armed"],
             // A send over a link (docs/adr/0111, D3): the row it encodes, the
             // handle of the instance, the id its failure carries and the
             // fields of the value, under the type that makes it one.
@@ -1533,7 +1552,7 @@ impl Action {
         }
     }
 
-    /// The twenty-seven tags an `action_type` can hold, in the order the parser
+    /// The twenty-eight tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1551,7 +1570,9 @@ impl Action {
     /// (`<sce:handle-end>`, docs/adr/0111, D3), `sce_link_send` the statement
     /// that sends one value over an instance of a link as one frame
     /// (`<send type="sce:link">`, docs/adr/0111, D3), which is no send of an
-    /// Event I/O Processor and so no `send`, `sce_reach`,
+    /// Event I/O Processor and so no `send`, `sce_link_close` the statement
+    /// that asks the host to close an instance of a link, or each
+    /// (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14), `sce_reach`,
     /// `sce_breadth_first`, `sce_shortest_paths`, `sce_topological_order` and
     /// `sce_prune` the statements over a graph (docs/adr/0165, D3,
     /// [`crate::forge::graph::Search`]), and `sce_setverdict`,
@@ -1572,6 +1593,7 @@ impl Action {
         "sce_clear",
         "sce_handle_end",
         "sce_lift",
+        "sce_link_close",
         "sce_link_send",
         "sce_print",
         "sce_prune",

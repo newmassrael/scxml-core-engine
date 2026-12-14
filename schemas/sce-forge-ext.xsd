@@ -3626,6 +3626,30 @@
   </xs:element>
 
   <!--
+    Ask the host to close an instance of a link a `sce-static` statechart
+    imports (docs/adr/0111, D3, as amended 2026-12-14): `link` names the one
+    instance, a handle place (a variable of type `link:<alias>`, or the
+    `_event.data` field of the event a transition takes that carries a handle
+    of one link), and `every` names the alias of a link the document imports,
+    each instance of which the machine holds is asked. Exactly one of the two is
+    written. The host closes the instance once what it armed is taken, or at
+    once with `armed="discard"`, what it armed returned unsent; the link's
+    `closed` carries `asked` or `discarded`. An instance the machine no
+    longer holds, or asked before, is asked nothing; from the ask on, a send
+    over it raises `error.communication` with `staleLink`. A close the host
+    serves no dialer for raises `error.execution`. Every refusal, an `armed`
+    other than `discard` among them, is `scxml/static-datamodel-rule`, so the
+    grammar leaves each attribute a string.
+  -->
+  <xs:element name="link-close">
+    <xs:complexType>
+      <xs:attribute name="link" type="xs:string"/>
+      <xs:attribute name="every" type="xs:string"/>
+      <xs:attribute name="armed" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
     The statements over a graph a `sce-static` statechart declares
     (docs/adr/0165, D3). `graph` names the `<sce:graph>`; `roots` is an
     expression of the key type of the graph's `nodes`, or the name of a set of

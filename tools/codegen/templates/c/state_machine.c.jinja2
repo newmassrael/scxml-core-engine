@@ -3745,6 +3745,19 @@ SCE_SM_FN static SCE_C_UNUSED bool {{ row.send }}({{ csym_prefix }}{{ model.name
 {% endfor %}
 {% endfor %}
 {% endif %}
+{% if links %}
+{% for k in links.kinds | selectattr('closes') %}
+{% if loop.first %}
+/* docs/adr/0111, D3, as amended 2026-12-14: the machine's side of each close of
+   a link, defined with the table of the links, below; declared here because
+   the statements that close (`<sce:link-close>`) come before that. Each asks
+   the host to close an instance of its link, or each, and answers whether it
+   asked what it could. */
+{% endif %}
+SCE_SM_FN static SCE_C_UNUSED bool {{ csym_prefix }}{{ model.name }}_link_close_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, const sce_slot_index_t *instance,
+                                  sce_link_ask_t ask);
+{% endfor %}
+{% endif %}
 
 {# docs/adr/0084: a machine whose tree can run a host-run invocation takes its
    ending through the inbox — one that runs one itself, and a `sce-static` one,
@@ -7463,7 +7476,7 @@ SCE_SM_FN static bool link_event_queued(const {{ csym_prefix }}{{ model.name }}_
 {% endif %}
 
 /* No transition took the handle of `claim`: the instance, if the table still
-   holds it, is closed, {% if links.dials %}its dialer told, {% endif %}its `closed` queued, and
+   holds it, is closed, {% if links.dialers %}its dialer told, {% endif %}its `closed` queued, and
    `link/unclaimed` reported through the seam of sce/contract.h. */
 SCE_SM_FN static void unclaim_link({{ csym_prefix }}{{ model.name }}_t *sm, {{ csym_prefix }}{{ model.name }}_link_claim_t claim) {
     uint32_t count = 0u;
@@ -7472,7 +7485,7 @@ SCE_SM_FN static void unclaim_link({{ csym_prefix }}{{ model.name }}_t *sm, {{ c
         return;
     }
     _sce_contract_violation(SCE_CONTRACT_LINK_UNCLAIMED, (size_t)claim.handle.slot);
-{% if links.dials %}
+{% if links.dialers %}
     if (sm->links.dialers[claim.kind] != NULL) {
         sce_link_dialer_event_t told;
         memset(&told, 0, sizeof(told));
@@ -7611,7 +7624,7 @@ SCE_SM_FN static bool link_mint_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t
     return sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
 {% endif %}
 }
-{% if links.dials %}
+{% if links.dialers %}
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_link_dialer_fn dialer, void *user_data) {
     if (sm == NULL) {
@@ -7620,6 +7633,8 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name 
     sm->links.dialers[{{ k.index }}] = dialer;
     sm->links.dialer_data[{{ k.index }}] = user_data;
 }
+{% endif %}
+{% if links.dials %}
 
 SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t token,
                                   const sce_link_opened_t *opened, sce_slot_index_t *handle) {
@@ -7739,12 +7754,89 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.nam
 }
 
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle, sce_link_host_cause_t cause) {
+{% if k.closes %}
+    sce_link_ask_t asked;
+{% endif %}
     if (sm == NULL || !sce_link_close(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle)) {
         return false;
     }
+{% if k.closes %}
+    /* docs/adr/0111, D3, as amended 2026-12-14: a close of an instance the
+       machine asked closed completes the ask, and carries the machine's
+       reason; the entry forgets the ask. */
+    asked = sm->links.{{ k.name }}_asked[handle.slot];
+    sm->links.{{ k.name }}_asked[handle.slot] = SCE_LINK_UNASKED;
+    if (asked != SCE_LINK_UNASKED) {
+        post_link_closed(sm, {{ k.index }}u, sce_link_ask_reason(asked));
+        return true;
+    }
+{% endif %}
     post_link_closed(sm, {{ k.index }}u, cause == SCE_LINK_HOST_PEER ? SCE_LINK_CLOSE_PEER : SCE_LINK_CLOSE_HOST);
     return true;
 }
+{% if k.closes %}
+
+/* docs/adr/0111, D3, as amended 2026-12-14: ask the host to close the instance
+   of `{{ k.alias }}` that `*instance` names, or each instance of it the machine
+   may use where `instance` is NULL, how `ask` says: what a `<sce:link-close>`
+   of the link runs, the model's MachineClose. An instance is asked only while
+   the machine may use it: the table holds it, the event that carried its
+   handle was taken (the one being taken counts, since a statement of the
+   transition that takes it names it), and it was asked nothing before; an ask
+   of any other changes nothing. Each instance asked is marked so, a send over
+   it is refused as one over a closed instance from then on, and the dialer the
+   host registered for the link is told SCE_LINK_DIALER_ASK. True unless one
+   may be asked and the host registered no dialer for the link: then nothing is
+   asked, and `error.execution` is raised, where the document names it. */
+SCE_SM_FN static SCE_C_UNUSED bool {{ csym_prefix }}{{ model.name }}_link_close_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, const sce_slot_index_t *instance,
+                                  sce_link_ask_t ask) {
+    sce_slot_index_t asked[{{ k.capacity }}];
+    uint32_t count = 0u;
+    for (uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
+        const sce_slot_index_t held = sce_slot_index(slot, sm->links.{{ k.name }}_entries[slot].generation);
+        bool usable = sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, held) &&
+                      sm->links.{{ k.name }}_asked[slot] == SCE_LINK_UNASKED;
+        if (instance != NULL && (instance->slot != held.slot || instance->generation != held.generation)) {
+            continue;
+        }
+        for (uint32_t i = 0u; usable && i < sm->links.claim_count; ++i) {
+            if (sm->links.claims[i].kind == {{ k.index }}u && sm->links.claims[i].handle.slot == held.slot &&
+                sm->links.claims[i].handle.generation == held.generation) {
+                usable = false;
+            }
+        }
+        if (usable) {
+            asked[count++] = held;
+        }
+    }
+    if (count == 0u) {
+        return true;
+    }
+    if (sm->links.dialers[{{ k.index }}] == NULL) {
+{% if 'error.execution' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PROCESSOR_UNREGISTERED,
+            {{ reason("link_close_unserved", "<sce:link-close>", k.alias) }});
+{% endif %}
+        return false;
+    }
+    for (uint32_t i = 0u; i < count; ++i) {
+        sce_link_dialer_event_t told;
+        /* The handle event being taken that carries it is claimed. */
+        if (sm->links.has_taking && sm->links.taking.kind == {{ k.index }}u &&
+            sm->links.taking.handle.slot == asked[i].slot && sm->links.taking.handle.generation == asked[i].generation) {
+            sm->links.has_taking = false;
+        }
+        sm->links.{{ k.name }}_asked[asked[i].slot] = ask;
+        memset(&told, 0, sizeof(told));
+        told.kind = SCE_LINK_DIALER_ASK;
+        told.handle = asked[i];
+        told.reason = sce_link_ask_reason(ask);
+        sm->links.dialers[{{ k.index }}](sm->links.dialer_data[{{ k.index }}], &told);
+    }
+    return true;
+}
+{% endif %}
 
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_link_holds_{{ k.name }}(const {{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle) {
     return sm != NULL && sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
@@ -7777,7 +7869,8 @@ SCE_SM_FN static SCE_C_UNUSED bool {{ row.send }}({{ csym_prefix }}{{ model.name
     {{ s.sent }} sent;
     {{ s.result }} result;
     (void)send_id;
-    if (!sce_link_holds(sm->links.{{ s.name }}_entries, {{ s.capacity }}u, instance)) {
+    if (!sce_link_holds(sm->links.{{ s.name }}_entries, {{ s.capacity }}u, instance){% if s.closes %} ||
+        sm->links.{{ s.name }}_asked[instance.slot] != SCE_LINK_UNASKED{% endif %}) {
 {% if 'error.communication' in model.events %}
         {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
             sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_STALE_LINK,
@@ -7845,6 +7938,13 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_core_restore_link({{ csym_prefi
         return;
     }
     entries[slot] = saved;
+{% for k in links.kinds | selectattr('closes') %}
+    /* D3, as amended 2026-12-14: a saved state holds no ask, so the entry
+       forgets the one the machine made of the instance it held before. */
+    if (kind == {{ k.index }}u) {
+        sm->links.{{ k.name }}_asked[slot] = SCE_LINK_UNASKED;
+    }
+{% endfor %}
     if (!saved.open) {
         return;
     }

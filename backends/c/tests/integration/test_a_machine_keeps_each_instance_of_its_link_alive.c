@@ -17,10 +17,15 @@
 // handle: under the drive the machine reads it of its table, and a post reads
 // it of the listening word of the instance's entry (sce/link_latch.h), so a
 // post of an instance whose entry was opened for another since is answered
-// `SCE_LINK_POST_STALE` and posts nothing.
+// `SCE_LINK_POST_STALE` and posts nothing. A failed send asks the host to close
+// its instance at once, and a request of message id 3 asks it to close every
+// instance (`<sce:link-close>`, D3, as amended 2026-12-14): the dialer the host
+// registers is handed SCE_LINK_DIALER_ASK, and the host's close completes the
+// ask, its `closed` carrying the machine's reason.
 //
 // The host here accepts the instances, registers a sender of the link that
-// records the handle each send names, hands the link one frame at a time
+// records the handle each send names and refuses each send while it is told
+// to, and a dialer that records each ask, hands the link one frame at a time
 // (`link_events_kept_deliver`), and moves the machine's clock.
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_keepalive.scxml,
@@ -60,6 +65,9 @@ static const sce_link_opened_t STREAM = {64u, 60u, true, true};
    request, as every frame the link receives is. */
 static const uint8_t REQUEST[] = {2u, 0u, 0u};
 
+/* A frame of message id 3: the request that asks every instance closed. */
+static const uint8_t SHUTDOWN[] = {3u, 0u, 0u};
+
 /* The seam of sce/contract.h, which the deployment defines: the reports of each
    kind, counted. */
 static unsigned reports[4];
@@ -77,6 +85,10 @@ static struct {
     unsigned count;
 } sent;
 
+/* The sender refuses each send while this says so, as a driver under
+   backpressure does. */
+static bool refusing;
+
 static link_events_kept_send_result_t send_kept(void *user_data, sce_slot_index_t instance,
                                                 const link_events_kept_sent_t *value) {
     link_events_kept_send_result_t result;
@@ -87,8 +99,38 @@ static link_events_kept_send_result_t send_kept(void *user_data, sce_slot_index_
     }
     ++sent.count;
     result.codec_status = SCE_FORGE_CODEC_OK;
-    result.link_status = SCE_FORGE_LINK_OK;
+    result.link_status = refusing ? SCE_FORGE_LINK_ERR_BACKPRESSURE : SCE_FORGE_LINK_OK;
     return result;
+}
+
+/* Each ask the dialer of the link was handed, in order, and every other event
+   it was handed, counted. */
+enum { TOLD_CAP = 8 };
+
+static struct {
+    sce_slot_index_t handles[TOLD_CAP];
+    sce_link_close_reason_t reasons[TOLD_CAP];
+    unsigned asks;
+    unsigned other;
+} told;
+
+static void dial_kept(void *user_data, const sce_link_dialer_event_t *event) {
+    (void)user_data;
+    if (event->kind != SCE_LINK_DIALER_ASK) {
+        ++told.other;
+        return;
+    }
+    if (told.asks < TOLD_CAP) {
+        told.handles[told.asks] = event->handle;
+        told.reasons[told.asks] = event->reason;
+    }
+    ++told.asks;
+}
+
+/* Whether the ask at `at` named `handle` for `reason`. */
+static bool asked(unsigned at, sce_slot_index_t handle, sce_link_close_reason_t reason) {
+    return at < told.asks && at < TOLD_CAP && sce_slot_index_equal(told.handles[at], handle) &&
+           told.reasons[at] == reason;
 }
 
 /* Whether the sends since the last asking named `first`, then `second` where
@@ -108,6 +150,8 @@ static sm_t machine;
 static sm_t *started(void) {
     memset(reports, 0, sizeof(reports));
     memset(&sent, 0, sizeof(sent));
+    memset(&told, 0, sizeof(told));
+    refusing = false;
     REQUIRE_STARTED(link_events_keepalive_init_with_clock(&machine, sce_clock_manual(0u)),
                     LINK_EVENTS_KEEPALIVE_START_OK);
     link_events_keepalive_register_link_sender_kept(&machine, send_kept, NULL);
@@ -183,6 +227,23 @@ static heard_t one_request(sm_t *sm, sce_slot_index_t instance, link_events_kept
     CHECK(link_events_kept_deliver(REQUEST, sizeof(REQUEST), inject, refused_kept, &heard) == 1u,
           "the frame raises one request");
     return heard;
+}
+
+/* The machine as `started` makes it, with a dialer of its link that records
+   each ask. */
+static sm_t *started_with_dialer(void) {
+    sm_t *sm = started();
+    link_events_keepalive_register_link_dialer_kept(sm, dial_kept, NULL);
+    return sm;
+}
+
+/* The link hands the request that asks every instance closed, of `instance`,
+   to the machine under the drive. */
+static void shut_down(sm_t *sm, sce_slot_index_t instance) {
+    heard_t heard = hearing(sm, instance);
+    CHECK(link_events_kept_deliver(SHUTDOWN, sizeof(SHUTDOWN), receive_kept, refused_kept, &heard) == 1u,
+          "the frame raises one request");
+    CHECK(heard.processed == 1u, "the request is processed in the call");
 }
 
 /* The requests the machine counted on each listener. */
@@ -299,11 +360,94 @@ static void a_request_of_a_closed_instance_is_stale_and_counted_on_no_listener(v
     link_events_keepalive_destroy(sm);
 }
 
+/* A send the link refuses raises `error.communication`, and the machine asks
+   its host to close the instance it failed on at once: the dialer is handed
+   the ask with the handle and `discarded`, and the host's close completes it,
+   its `closed` carrying `discarded` whatever the host's cause. Red if the
+   close is not lowered, the dialer is not handed the ask, or the host's close
+   carries its own cause. */
+static void a_failed_send_asks_its_instance_closed_at_once_and_the_host_completes_it(void) {
+    sm_t *sm = started_with_dialer();
+    const sce_slot_index_t primary = accept(sm, LISTENER_OF_LINK_EVENTS_KEPT_PRIMARY);
+    CHECK(told.asks == 0u, "an accept asks nothing");
+    refusing = true;
+
+    link_events_keepalive_advance_time_ms(sm, MINUTE_MS);
+    link_events_keepalive_run(sm);
+    CHECK(sent_to(primary, sce_slot_index_none()), "the send reached the sender");
+    CHECK(link_events_keepalive_get_failed(sm) == 1u, "and failed");
+    CHECK(told.asks == 1u && asked(0u, primary, SCE_LINK_CLOSE_DISCARDED), "the instance is asked closed at once");
+
+    CHECK(link_events_keepalive_close_link_kept(sm, primary, SCE_LINK_HOST_HOST), "the host closes it");
+    link_events_keepalive_run(sm);
+    CHECK(link_events_keepalive_get_discarded_closes(sm) == 1u && link_events_keepalive_get_asked_closes(sm) == 0u,
+          "the close carries discarded");
+    CHECK(link_events_keepalive_get_closes(sm) == 1u, "one close");
+
+    refusing = false;
+    link_events_keepalive_advance_time_ms(sm, MINUTE_MS);
+    link_events_keepalive_run(sm);
+    CHECK(sent.count == 0u, "the failed timer was not armed again");
+    link_events_keepalive_destroy(sm);
+}
+
+/* The request of message id 3 asks every instance the machine holds closed.
+   From the ask on, a send over an asked instance fails the table's check
+   without reaching the sender, and the close its failure asks finds the
+   instance asked already. The host's closes complete the asks with `asked`.
+   Red if a close of every instance skips one, a send over an asked instance
+   reaches the sender, or an instance is asked twice. */
+static void a_request_asks_every_instance_closed_and_a_send_over_one_is_refused(void) {
+    sm_t *sm = started_with_dialer();
+    const sce_slot_index_t primary = accept(sm, LISTENER_OF_LINK_EVENTS_KEPT_PRIMARY);
+    const sce_slot_index_t secondary = accept(sm, LISTENER_OF_LINK_EVENTS_KEPT_SECONDARY);
+
+    shut_down(sm, primary);
+    CHECK(link_events_keepalive_get_shutdowns(sm) == 1u, "the request shuts down");
+    CHECK(told.asks == 2u && asked(0u, primary, SCE_LINK_CLOSE_ASKED) && asked(1u, secondary, SCE_LINK_CLOSE_ASKED),
+          "each instance is asked closed, in the order of its slot");
+    CHECK(requests_are(sm, 0u, 0u), "the request that shuts down is counted on no listener");
+
+    link_events_keepalive_advance_time_ms(sm, MINUTE_MS);
+    link_events_keepalive_run(sm);
+    CHECK(sent.count == 0u, "a send over an asked instance reached no sender");
+    CHECK(link_events_keepalive_get_failed(sm) == 2u, "both sends failed");
+    CHECK(told.asks == 2u, "no instance is asked twice");
+
+    CHECK(link_events_keepalive_close_link_kept(sm, primary, SCE_LINK_HOST_PEER), "the host closes the first");
+    CHECK(link_events_keepalive_close_link_kept(sm, secondary, SCE_LINK_HOST_HOST), "and the second");
+    link_events_keepalive_run(sm);
+    CHECK(link_events_keepalive_get_asked_closes(sm) == 2u && link_events_keepalive_get_discarded_closes(sm) == 0u,
+          "each close carries asked");
+    CHECK(link_events_keepalive_get_closes(sm) == 2u, "two closes");
+    link_events_keepalive_destroy(sm);
+}
+
+/* A close of a link no host serves a dialer for asks nothing and ends its
+   block: the instance stays usable, so its timer's send goes on. Red if the
+   table marks an instance asked with no dialer to hand the ask to. */
+static void a_close_no_host_serves_a_dialer_for_asks_nothing(void) {
+    sm_t *sm = started();
+    const sce_slot_index_t primary = accept(sm, LISTENER_OF_LINK_EVENTS_KEPT_PRIMARY);
+
+    shut_down(sm, primary);
+    CHECK(link_events_keepalive_get_shutdowns(sm) == 1u, "the request shuts down");
+
+    link_events_keepalive_advance_time_ms(sm, MINUTE_MS);
+    link_events_keepalive_run(sm);
+    CHECK(sent_to(primary, sce_slot_index_none()), "the instance was not asked closed");
+    CHECK(link_events_keepalive_get_failed(sm) == 0u, "nothing failed");
+    link_events_keepalive_destroy(sm);
+}
+
 int main(void) {
     each_timer_sends_its_own_instance_a_keepalive_every_minute();
     the_timer_of_a_closed_instance_fails_its_send_and_is_not_armed_again();
     each_request_is_counted_by_the_listener_its_instance_came_in_on();
     a_request_of_a_closed_instance_is_stale_and_counted_on_no_listener();
+    a_failed_send_asks_its_instance_closed_at_once_and_the_host_completes_it();
+    a_request_asks_every_instance_closed_and_a_send_over_one_is_refused();
+    a_close_no_host_serves_a_dialer_for_asks_nothing();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

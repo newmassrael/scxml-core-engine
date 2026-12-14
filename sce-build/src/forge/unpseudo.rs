@@ -5655,6 +5655,30 @@ fn parse_scxml_action_body(
         // docs/adr/0111, D3: the variable whose host handle the machine ends.
         a.action_type = "sce_handle_end".to_string();
         a.location = undo(handle, line.number)?;
+    } else if let Some(handle) = t
+        .strip_prefix("link-close ")
+        .filter(|handle| !handle.is_empty() && !handle.contains(' '))
+    {
+        // docs/adr/0111, D3, as amended 2026-12-14: the handle of the one
+        // instance the machine asks closed.
+        a.action_type = crate::forge::link_close::ACTION_TYPE.to_string();
+        a.location = undo(handle, line.number)?;
+    } else if t == "link-close:" {
+        // Any other form of the close: each attribute it writes, by its name.
+        a.action_type = crate::forge::link_close::ACTION_TYPE.to_string();
+        for k in kids {
+            match split_clause(k.text) {
+                ("link", v) => a.location = undo(v, k.number)?,
+                ("every", v) => a.target = undo(v, k.number)?,
+                ("armed", v) => a.armed = undo(v, k.number)?,
+                (other, _) => {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: format!("`{other}` is not a link-close clause"),
+                    })
+                }
+            }
+        }
     } else if let Some((tag, target)) = ["put", "remove"].into_iter().find_map(|word| {
         // `put <map>:` / `remove <map>:`, the map one name with no space in
         // it (docs/adr/0108, D3), so `put = x`, an assignment to a variable

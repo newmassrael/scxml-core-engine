@@ -785,6 +785,13 @@ impl<'m> Flows<'m> {
                 self.write(leave, &reads, pc, &statement);
                 Self::failing(&statement, reads)
             }
+            crate::forge::link_close::ACTION_TYPE => {
+                let statement = format!("the close of a link in {site}");
+                let reads = self.reads(&action.location, events);
+                let leave = self.leave(statement.clone(), action.source_location.clone());
+                self.write(leave, &reads, pc, &statement);
+                Self::failing(&statement, reads)
+            }
             "sce_handle_end" => {
                 let statement = format!(
                     "the end of the handle '{}' in {site}",

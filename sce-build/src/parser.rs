@@ -4747,6 +4747,11 @@ impl SCXMLParser {
         // held to the row it names and the fields it gives, and written on the
         // statement for the judge of its values and for each lane's lowering.
         crate::forge::link_send::resolve(&mut model, diag_label)?;
+        // docs/adr/0111, D3, as amended 2026-12-14: the link each close of a
+        // link asks an instance of closed, held to its shape and to a handle
+        // place or a link the document imports, and written on the statement
+        // for each lane's lowering.
+        crate::forge::link_close::resolve(&mut model, diag_label)?;
 
         // SCE Accepted Subset §2.15 — under `datamodel="sce-static"` every
         // expression is judged against the typed scope here, after the
@@ -6896,6 +6901,32 @@ impl SCXMLParser {
                 }
                 action.action_type = "sce_handle_end".to_string();
                 action.location = child.attribute("handle").unwrap_or("").to_string();
+            }
+            // docs/adr/0111, D3, as amended 2026-12-14: the machine asks the host
+            // to close the instance the handle place `link` names, or each
+            // instance of the link `every` names, at once where `armed` says
+            // so. Its shape and what it names are judged with the document's
+            // links (`crate::forge::link_close::resolve`).
+            (false, "link-close") => {
+                if model.datamodel != Datamodel::SceStatic {
+                    return Err(crate::forge::parser::located(
+                        child,
+                        source_name,
+                        ScxmlSemanticError::StaticDatamodelRule {
+                            construct: crate::forge::link_close::ELEMENT.to_string(),
+                            datamodel: model.datamodel.as_str().to_string(),
+                            rule: "a link, and so the statement that closes an instance of \
+                                   one, exists only under datamodel=\"sce-static\""
+                                .to_string(),
+                            state: owning_state(child),
+                            observed: Some("link-close".to_string()),
+                        },
+                    ));
+                }
+                action.action_type = crate::forge::link_close::ACTION_TYPE.to_string();
+                action.location = child.attribute("link").unwrap_or("").to_string();
+                action.target = child.attribute("every").unwrap_or("").to_string();
+                action.armed = child.attribute("armed").unwrap_or("").to_string();
             }
             // docs/adr/0108, D6 item 2: call an imported algorithm that writes a
             // map in place, as a statement: `expr` the call whole, and
@@ -9559,7 +9590,7 @@ fn document_positions(
 
 /// The SCE elements the reader of executable content takes as actions, beside
 /// every element of the SCXML namespace.
-const SCE_EXECUTABLE_CONTENT: [&str; 15] = [
+const SCE_EXECUTABLE_CONTENT: [&str; 16] = [
     "action",
     "append",
     "breadth-first",
@@ -9567,6 +9598,7 @@ const SCE_EXECUTABLE_CONTENT: [&str; 15] = [
     "clear",
     "handle-end",
     "lift",
+    "link-close",
     "print",
     "prune",
     "put",

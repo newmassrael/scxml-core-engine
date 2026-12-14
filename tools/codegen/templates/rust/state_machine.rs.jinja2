@@ -2250,7 +2250,7 @@ impl{{ policy_generics_decl }} {{ kind.name }}{{ policy_generics_use }} {
             ::sce_rust_runtime::link_table::LinkSendFailure::Unserved => ::core::option::Option::None,
             ::sce_rust_runtime::link_table::LinkSendFailure::Stale => ::core::option::Option::Some((
                 ::sce_rust_runtime::ErrorReason::StaleLink,
-                "the machine's table no longer holds the instance the handle names",
+                "the machine's table no longer holds the instance the handle names, or the machine asked it closed",
             )),
             ::sce_rust_runtime::link_table::LinkSendFailure::Refused(refused) => {
                 ::core::option::Option::Some(match refused {
@@ -2306,6 +2306,40 @@ impl{{ policy_generics_decl }} {{ kind.name }}{{ policy_generics_use }} {
 {% endif %}
             }
         }
+        true
+    }
+}
+
+{% endif %}
+{% if kind.closes %}
+impl{{ policy_generics_decl }} {{ kind.name }}{{ policy_generics_use }} {
+    /// Ask the host to close the instance of the link `link` names, or each
+    /// instance of it the machine may use where it names none, how `reason`
+    /// says: what a `<sce:link-close>` of this document over the link runs
+    /// (docs/adr/0111, D3, as amended 2026-12-14). Each instance asked is told
+    /// to the dialer the host registered for the link, and a send over it is
+    /// refused from then on. Whether the close failed, in which case
+    /// `error.execution` is raised, where the document names it: a close no
+    /// host serves a dialer for asks nothing.
+    fn close(
+        engine: &mut ::sce_rust_runtime::EngineState<{{ machine_name }}Policy{{ policy_generics_use }}>,
+        link: ::core::option::Option<::sce_rust_runtime::portable::SlotIndex>,
+        reason: ::sce_rust_runtime::contract::CloseAsk,
+    ) -> bool {
+        let asked = match link {
+            ::core::option::Option::Some(link) => engine.ask_link_close::<Self>(link, reason),
+            ::core::option::Option::None => engine.ask_every_link_close::<Self>(reason),
+        };
+        if asked.is_ok() {
+            return false;
+        }
+{% if 'error.execution' in model.events %}
+        engine.raise_platform_error(
+            {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }},
+            ::sce_rust_runtime::ErrorReason::ProcessorUnregistered,
+            "<sce:link-close>: no host serves a dialer for the link {{ kind.alias | escape_rust }}",
+        );
+{% endif %}
         true
     }
 }

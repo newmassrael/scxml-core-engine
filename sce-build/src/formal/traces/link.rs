@@ -11,8 +11,9 @@
 //! `StartDial`, `complete-dial` `CompleteDial` of its dial and the instance it
 //! enters, `end-dial` `EndDial` with how the dial ended, `host-open`
 //! `HostOpen`, `host-accept` `HostAccept` of the instance it enters and the
-//! listener it came in on, `claim` `Claim`, `unclaim` `Unclaim` and
-//! `host-close` `HostClose` with its cause. A step of a door's tables, which
+//! listener it came in on, `claim` `Claim`, `unclaim` `Unclaim`,
+//! `machine-close` `MachineClose` with how the machine asked (D3, as amended
+//! 2026-12-14) and `host-close` `HostClose` with its cause. A step of a door's tables, which
 //! the link's model has no action of, is a step where the model stays as it
 //! was.
 //!
@@ -367,6 +368,7 @@ pub fn link_rows(trace: &RunTrace, decl: &LinkDecl) -> Result<LinkRows, (usize, 
         let how = match op {
             LinkOp::EndDial { ended, .. } => ended.as_str(),
             LinkOp::HostClose { cause, .. } => cause.as_str(),
+            LinkOp::MachineClose { reason, .. } => reason.as_str(),
             _ => "",
         };
         rows.push(LinkRow {
@@ -429,6 +431,8 @@ fn link_step() -> String {
        /\ Claim(r.i)
     \/ /\ r.op = "unclaim"
        /\ Unclaim(r.i)
+    \/ /\ r.op = "machine-close"
+       /\ MachineClose(r.i, r.how)
     \/ /\ r.op = "host-close"
        /\ HostClose(r.i, r.how)
     \/ /\ r.op = "{OTHER}"

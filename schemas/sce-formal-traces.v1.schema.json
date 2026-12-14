@@ -554,6 +554,7 @@
             "host-accept",
             "claim",
             "unclaim",
+            "machine-close",
             "host-close"
           ],
           "description": "The step's op, which the step at that place must be."
@@ -566,7 +567,8 @@
             "handle",
             "ended",
             "cause",
-            "listener"
+            "listener",
+            "reason"
           ],
           "description": "The field given another value, one the step's op says; or `op`, given another op that says the same fields, as an instance claimed where the step says the host opened it."
         },

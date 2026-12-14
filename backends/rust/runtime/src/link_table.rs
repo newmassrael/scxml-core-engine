@@ -47,6 +47,14 @@
 //! statement ends. The value and the answer are the link's own types
 //! ([`LinkSends`]), so the sender is the instance's own `send`.
 //!
+//! **The machine asks an instance closed** (`<sce:link-close>`, D3, as
+//! amended 2026-12-14; [`EngineState::ask_link_close`],
+//! [`EngineState::ask_every_link_close`]): an instance the machine may use is
+//! marked asked, from then on a send over it answers stale, and the dialer the
+//! host registered for the link is told ([`DialerEvent::Ask`]). The host
+//! completes the ask by its close, whose `closed` carries the machine's
+//! reason. The mark is the engine's and no save's.
+//!
 //! A saved state holds each entry's generation and whether it was open, never
 //! an instance: a restore closes every entry that was open, its generation
 //! advanced so each saved handle that named it is stale, and posts `closed`
@@ -64,7 +72,7 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sce_contract_observer::{
-    ContractObserver, DialEnd, DoorStep, HostCause, LinkOp, LinkStep, Report,
+    CloseAsk, ContractObserver, DialEnd, DoorStep, HostCause, LinkOp, LinkStep, Report,
 };
 use sce_portable_bytes::SlotIndex;
 
@@ -157,12 +165,18 @@ pub type LinkSender<K> = Box<
 /// links, whose types differ: what it is, until a send of its link names it.
 type HeldSender = Box<dyn Any + Send>;
 
+/// Why a close of a link asked nothing ([`EngineState::ask_link_close`],
+/// [`EngineState::ask_every_link_close`]): the host registered no dialer for
+/// the link, which an ask is told to, so no one would complete it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkCloseUnserved;
+
 /// Why a send over a link handed no frame to a driver
 /// ([`EngineState::send_link`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSendFailure<R> {
-    /// The machine's table no longer holds the instance the handle names, so
-    /// no sender was asked.
+    /// The machine's table no longer holds the instance the handle names, or
+    /// the machine asked it closed, so no sender was asked.
     Stale,
     /// The host registered no sender for the link.
     Unserved,
@@ -365,6 +379,15 @@ impl From<HostCause> for CloseReason {
     }
 }
 
+impl From<CloseAsk> for CloseReason {
+    fn from(ask: CloseAsk) -> Self {
+        match ask {
+            CloseAsk::Asked => Self::Asked,
+            CloseAsk::Discarded => Self::Discarded,
+        }
+    }
+}
+
 /// The record `sce:std/link/opened.scxml` of the instance at `handle` with the
 /// facts `opened`, as the `_event.data` of its handle event: the handle as the
 /// record `sce:std/collection/slot_index.scxml`, its 64-bit generation as the
@@ -422,6 +445,12 @@ pub enum DialerEvent {
     /// Close the instance the handle names, which the engine closed in the
     /// machine's table.
     Close(LinkClose),
+    /// Close the instance the handle names, which the machine asked closed
+    /// (`<sce:link-close>`): once what it armed is taken, or at once for
+    /// [`CloseAsk::Discarded`]. The table holds the instance until the host
+    /// closes it ([`EngineState::close_link`]), whose `closed` carries the
+    /// machine's reason.
+    Ask(LinkCloseAsk),
 }
 
 /// One attempt at one locator.
@@ -455,6 +484,15 @@ pub struct LinkClose {
     pub handle: SlotIndex,
     /// Why.
     pub reason: CloseReason,
+}
+
+/// An instance the machine asked closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkCloseAsk {
+    /// Its handle.
+    pub handle: SlotIndex,
+    /// How, the reason its close carries.
+    pub reason: CloseAsk,
 }
 
 /// The dialer a host registers for one link.
@@ -492,18 +530,32 @@ impl LinkEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LinkTable {
     kinds: Vec<Vec<LinkEntry>>,
+    /// How the machine asked the instance each entry holds closed, by the
+    /// entry: none where it has not (the `asked` of
+    /// `docs/formal/LinkChannel.tla`). The engine's alone: a save holds no
+    /// ask, and a restore closes every instance one could name.
+    asked: Vec<Vec<Option<CloseAsk>>>,
 }
 
 impl LinkTable {
-    /// The table of the link at `kind`, made with every other one of `shapes`
-    /// where none was made yet.
-    fn entries(&mut self, shapes: &[LinkKindShape], kind: usize) -> &mut Vec<LinkEntry> {
+    /// Make every table of `shapes` where none was made yet.
+    fn made(&mut self, shapes: &[LinkKindShape]) {
         if self.kinds.len() != shapes.len() {
             self.kinds = shapes
                 .iter()
                 .map(|shape| vec![LinkEntry::EMPTY; shape.capacity as usize])
                 .collect();
+            self.asked = shapes
+                .iter()
+                .map(|shape| vec![None; shape.capacity as usize])
+                .collect();
         }
+    }
+
+    /// The table of the link at `kind`, made with every other one of `shapes`
+    /// where none was made yet.
+    fn entries(&mut self, shapes: &[LinkKindShape], kind: usize) -> &mut Vec<LinkEntry> {
+        self.made(shapes);
         &mut self.kinds[kind]
     }
 
@@ -516,7 +568,10 @@ impl LinkTable {
             .enumerate()
             .find(|(_, entry)| !entry.open && !SlotIndex::is_retired(entry.generation))?;
         entry.open = true;
-        Some(SlotIndex::new(slot as u32, entry.generation))
+        let handle = SlotIndex::new(slot as u32, entry.generation);
+        // A new instance is asked nothing.
+        self.asked[kind][slot] = None;
+        Some(handle)
     }
 
     /// Whether `handle` names an instance of the link at `kind` the table holds.
@@ -545,7 +600,55 @@ impl LinkTable {
         let entry = &mut self.entries(shapes, kind)[handle.slot as usize];
         entry.open = false;
         entry.generation = SlotIndex::next_generation(entry.generation);
+        self.asked[kind][handle.slot as usize] = None;
         true
+    }
+
+    /// How the machine asked the instance `handle` names among those of the
+    /// link at `kind` closed; none where it has not, or the table does not
+    /// hold it.
+    pub(crate) fn asked(
+        &mut self,
+        shapes: &[LinkKindShape],
+        kind: usize,
+        handle: SlotIndex,
+    ) -> Option<CloseAsk> {
+        if !self.holds(shapes, kind, handle) {
+            return None;
+        }
+        self.asked[kind][handle.slot as usize]
+    }
+
+    /// Mark the instance `handle` names among those of the link at `kind`
+    /// asked closed `reason`: whether the table holds it and it was asked
+    /// nothing before, which alone marks it.
+    pub(crate) fn ask(
+        &mut self,
+        shapes: &[LinkKindShape],
+        kind: usize,
+        handle: SlotIndex,
+        reason: CloseAsk,
+    ) -> bool {
+        if !self.holds(shapes, kind, handle) {
+            return false;
+        }
+        let asked = &mut self.asked[kind][handle.slot as usize];
+        if asked.is_some() {
+            return false;
+        }
+        *asked = Some(reason);
+        true
+    }
+
+    /// The handle of each instance of the link at `kind` the table holds, in
+    /// the order of their slots.
+    pub(crate) fn open_handles(&mut self, shapes: &[LinkKindShape], kind: usize) -> Vec<SlotIndex> {
+        self.entries(shapes, kind)
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.open)
+            .map(|(slot, entry)| SlotIndex::new(slot as u32, entry.generation))
+            .collect()
     }
 
     /// Every entry of the link at `kind`, as a save writes them: none held
@@ -566,6 +669,10 @@ impl LinkTable {
         kind: usize,
         saved: &[LinkEntry],
     ) -> Vec<SlotIndex> {
+        self.made(shapes);
+        for asked in &mut self.asked[kind] {
+            *asked = None;
+        }
         let entries = self.entries(shapes, kind);
         let mut closed = Vec::new();
         for (slot, (entry, saved)) in entries.iter_mut().zip(saved).enumerate() {
@@ -739,8 +846,10 @@ impl<P: StatePolicy> EngineState<P> {
     /// Register `dialer` for the link `K`, replacing any registered for it
     /// (docs/adr/0111, D1): each dial of `K` the machine starts is handed to it
     /// as a [`DialerEvent::Dial`], each it must stop as a [`DialerEvent::Cancel`],
-    /// and each instance of `K` the engine closes as a [`DialerEvent::Close`].
-    /// A dial of a link the host registered no dialer for raises
+    /// each instance of `K` the engine closes as a [`DialerEvent::Close`], and
+    /// each the machine asks closed as a [`DialerEvent::Ask`], so a host
+    /// registers a dialer for a link the machine closes whether or not it dials
+    /// it. A dial of a link the host registered no dialer for raises
     /// `error.execution` and starts nothing, as an invocation no invoker runs
     /// does.
     pub fn register_link_dialer<K: LinkKind<Policy = P>>(
@@ -927,13 +1036,16 @@ impl<P: StatePolicy> EngineState<P> {
 
     /// The host closed the instance of `K` that `handle` names, for `cause`:
     /// it leaves the table, so the handle is stale, and the link's `closed` is
-    /// queued. `false`, queuing nothing, when the table holds no instance
-    /// under `handle`.
+    /// queued, for the reason the machine asked it closed by where it did
+    /// ([`Self::ask_link_close`]), whose ask the close completes, and for
+    /// `cause` otherwise. `false`, queuing nothing, when the table holds no
+    /// instance under `handle`.
     pub fn close_link<K: LinkKind<Policy = P>>(
         &mut self,
         handle: SlotIndex,
         cause: HostCause,
     ) -> bool {
+        let asked = self.links.table.asked(P::LINK_KINDS, K::AT, handle);
         if !self.links.table.close(P::LINK_KINDS, K::AT, handle) {
             return false;
         }
@@ -945,8 +1057,123 @@ impl<P: StatePolicy> EngineState<P> {
                 cause,
             },
         );
-        self.post_closed(K::AT, CloseReason::from(cause));
+        let reason = asked.map_or(CloseReason::from(cause), CloseReason::from);
+        self.post_closed(K::AT, reason);
         true
+    }
+
+    /// Ask the host to close the instance of `K` that `handle` names, how
+    /// `reason` says (`<sce:link-close link>`, docs/adr/0111, D3, as amended
+    /// 2026-12-14): the call a generated close makes, the model's
+    /// `MachineClose`. An instance is asked only while the machine may use
+    /// it: the table holds it, the event that carried its handle was taken
+    /// (the one being taken counts, since a statement of the transition that
+    /// takes it names it), and it was asked nothing before. An ask of any
+    /// other changes nothing and answers `Ok`. An instance asked is marked
+    /// so, a send over it answers [`LinkSendFailure::Stale`] from then on, the
+    /// observer is told the step, and the dialer the host registered for `K`
+    /// is told [`DialerEvent::Ask`]; the host completes the ask by its close
+    /// ([`Self::close_link`]), whose `closed` carries `reason`.
+    ///
+    /// `Err`, asking nothing, where the instance may be asked and the host
+    /// registered no dialer for `K`: no one would be told, and the ask would
+    /// never complete. A generated close raises `error.execution` for it.
+    pub fn ask_link_close<K: LinkKind<Policy = P>>(
+        &mut self,
+        handle: SlotIndex,
+        reason: CloseAsk,
+    ) -> Result<(), LinkCloseUnserved> {
+        if !self.link_usable(K::AT, handle) {
+            return Ok(());
+        }
+        if !self.link_dialer_registered(K::AT) {
+            return Err(LinkCloseUnserved);
+        }
+        self.ask_close(K::AT, handle, reason);
+        Ok(())
+    }
+
+    /// Ask the host to close each instance of `K` the machine may use, as
+    /// [`Self::ask_link_close`] asks one, in the order of their slots
+    /// (`<sce:link-close every>`). The link's listeners are the host's and
+    /// stay open. `Err`, asking none, where one may be asked and the host
+    /// registered no dialer for `K`.
+    pub fn ask_every_link_close<K: LinkKind<Policy = P>>(
+        &mut self,
+        reason: CloseAsk,
+    ) -> Result<(), LinkCloseUnserved> {
+        let open = self.links.table.open_handles(P::LINK_KINDS, K::AT);
+        let usable: Vec<SlotIndex> = open
+            .into_iter()
+            .filter(|handle| self.link_usable(K::AT, *handle))
+            .collect();
+        if usable.is_empty() {
+            return Ok(());
+        }
+        if !self.link_dialer_registered(K::AT) {
+            return Err(LinkCloseUnserved);
+        }
+        for handle in usable {
+            self.ask_close(K::AT, handle, reason);
+        }
+        Ok(())
+    }
+
+    /// Whether the machine may use the instance `handle` names among those of
+    /// the link at `kind` (`Usable` of `docs/formal/LinkChannel.tla`): the
+    /// table holds it, it was asked nothing, and the event that carried its
+    /// handle is queued no longer.
+    fn link_usable(&mut self, kind: usize, handle: SlotIndex) -> bool {
+        self.links.table.holds(P::LINK_KINDS, kind, handle)
+            && self
+                .links
+                .table
+                .asked(P::LINK_KINDS, kind, handle)
+                .is_none()
+            && !self
+                .links
+                .claims
+                .iter()
+                .any(|claim| claim.kind == kind && claim.handle == handle)
+    }
+
+    /// Whether the host registered a dialer for the link at `kind`.
+    fn link_dialer_registered(&self, kind: usize) -> bool {
+        self.links
+            .dialers
+            .as_ref()
+            .is_some_and(|dialers| held(dialers).get(kind).is_some_and(Option::is_some))
+    }
+
+    /// Ask the host to close the instance `handle` names among those of the
+    /// link at `kind`, which the machine may use, how `reason` says: the
+    /// handle event being taken that carries it is claimed first, the
+    /// instance is marked asked, and the observer and the link's dialer are
+    /// told.
+    fn ask_close(&mut self, kind: usize, handle: SlotIndex, reason: CloseAsk) {
+        if self
+            .links
+            .taking
+            .is_some_and(|claim| claim.kind == kind && claim.handle == handle)
+        {
+            self.settle_link_claim(true);
+        }
+        if !self.links.table.ask(P::LINK_KINDS, kind, handle, reason) {
+            return;
+        }
+        self.link_step(
+            kind,
+            LinkOp::MachineClose {
+                slot: handle.slot,
+                generation: handle.generation,
+                reason,
+            },
+        );
+        if let Some(dialers) = &self.links.dialers {
+            if let Some(dialer) = held(dialers).get_mut(kind).and_then(Option::as_mut) {
+                dialer(DialerEvent::Ask(LinkCloseAsk { handle, reason }));
+            }
+        }
     }
 
     /// What the book of the machine's link tables says of the instance of the
@@ -988,13 +1215,20 @@ impl<P: StatePolicy> EngineState<P> {
     /// `handle` names, through the sender the host registered for `K`: the
     /// call a generated `<send type="sce:link">` makes (docs/adr/0111, D3).
     /// The table is asked first, so a sender is never handed the handle of an
-    /// instance the machine no longer holds.
+    /// instance the machine no longer holds, or one it asked closed
+    /// ([`Self::ask_link_close`]).
     pub fn send_link<K: LinkSends<Policy = P>>(
         &mut self,
         handle: SlotIndex,
         value: &K::Sent,
     ) -> Result<(), LinkSendFailure<K::Refused>> {
-        if !self.links.table.holds(P::LINK_KINDS, K::AT, handle) {
+        if !self.links.table.holds(P::LINK_KINDS, K::AT, handle)
+            || self
+                .links
+                .table
+                .asked(P::LINK_KINDS, K::AT, handle)
+                .is_some()
+        {
             return Err(LinkSendFailure::Stale);
         }
         let Some(sender) = self
@@ -1284,6 +1518,65 @@ mod tests {
         );
         assert_eq!(table.mint(SHAPES, 0), Some(SlotIndex::new(0, 1)));
         assert_eq!(table.mint(SHAPES, 1), Some(SlotIndex::new(0, 0)));
+    }
+
+    /// An instance is asked closed once, while the table holds it: a second
+    /// ask, an ask of a stale handle and an ask of a closed instance mark
+    /// nothing, the close of an entry forgets its ask, and so does a restore
+    /// and the next mint of the entry. Turns red if a close, a mint or a
+    /// restore leaves the ask of an earlier instance on the entry, which would
+    /// make a later instance's sends stale and its close carry another
+    /// reason.
+    #[test]
+    fn an_instance_is_asked_closed_once_and_its_entry_forgets_the_ask() {
+        let mut table = LinkTable::default();
+        let first = table.mint(SHAPES, 0).expect("a free entry");
+        let second = table.mint(SHAPES, 0).expect("a second free entry");
+        assert_eq!(table.asked(SHAPES, 0, first), None, "asked nothing yet");
+        assert!(table.ask(SHAPES, 0, first, CloseAsk::Discarded));
+        assert!(
+            !table.ask(SHAPES, 0, first, CloseAsk::Asked),
+            "asked once already"
+        );
+        assert_eq!(table.asked(SHAPES, 0, first), Some(CloseAsk::Discarded));
+        assert_eq!(table.asked(SHAPES, 0, second), None, "another entry");
+        assert!(
+            !table.ask(SHAPES, 0, SlotIndex::new(0, 7), CloseAsk::Asked),
+            "a handle of another generation names no instance"
+        );
+        assert_eq!(table.open_handles(SHAPES, 0), vec![first, second]);
+        assert!(table.close(SHAPES, 0, first));
+        assert_eq!(table.asked(SHAPES, 0, first), None, "closed");
+        assert!(!table.ask(SHAPES, 0, first, CloseAsk::Asked));
+        let again = table.mint(SHAPES, 0).expect("the entry closed is free");
+        assert_eq!(again, SlotIndex::new(0, 1));
+        assert_eq!(table.asked(SHAPES, 0, again), None, "a new instance");
+        assert!(table.ask(SHAPES, 0, second, CloseAsk::Asked));
+        table.restore(
+            SHAPES,
+            0,
+            &[
+                LinkEntry {
+                    generation: 1,
+                    open: false,
+                },
+                LinkEntry {
+                    generation: 0,
+                    open: false,
+                },
+            ],
+        );
+        let after = table
+            .mint(SHAPES, 0)
+            .expect("a free entry after the restore");
+        assert_eq!(table.asked(SHAPES, 0, after), None);
+        let other = table.mint(SHAPES, 0).expect("the second entry");
+        assert_eq!(other, second);
+        assert_eq!(
+            table.asked(SHAPES, 0, other),
+            None,
+            "the restore forgot the ask of the entry's earlier instance"
+        );
     }
 
     /// The book names the listener of the instance its entry was last opened

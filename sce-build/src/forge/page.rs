@@ -400,6 +400,9 @@ pub enum Word {
     Print,
     /// The end of a host handle from the machine's side (docs/adr/0111, D3).
     HandleEnd,
+    /// The machine's ask to close an instance of a link, or each (docs/adr/0111,
+    /// D3, as amended 2026-12-14).
+    LinkClose,
     /// A graph a statechart declares over two of its tables (docs/adr/0165,
     /// D1). It opens the block of its clauses, so its line names the word a
     /// shape closes it with.
@@ -658,6 +661,7 @@ impl Word {
         Word::Lift,
         Word::Print,
         Word::HandleEnd,
+        Word::LinkClose,
         Word::Graph,
         Word::Reach,
         Word::BreadthFirst,
@@ -924,6 +928,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Lift => "lift",
         Word::Print => "print",
         Word::HandleEnd => "handle-end",
+        Word::LinkClose => "link-close",
         Word::Graph => "graph",
         Word::Reach => "reach",
         Word::BreadthFirst => "breadth-first",
@@ -1603,6 +1608,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Lift => "텍스트읽기",
         Word::Print => "텍스트쓰기",
         Word::HandleEnd => "핸들끝내기",
+        Word::LinkClose => "링크닫기",
         Word::Graph => "그래프",
         Word::Reach => "도달",
         Word::BreadthFirst => "너비우선",

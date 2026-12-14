@@ -649,7 +649,8 @@ pub const REASONS: &[Reason] = &[
     // under. Each sentence is the one the Rust machine raises for the outcome.
     Reason {
         row: "link_send_stale",
-        text: "{0}: the machine's table no longer holds the instance the handle names",
+        text: "{0}: the machine's table no longer holds the instance the handle names, or the \
+               machine asked it closed",
     },
     Reason {
         row: "link_send_unserved",
@@ -670,6 +671,13 @@ pub const REASONS: &[Reason] = &[
     Reason {
         row: "link_send_failed",
         text: "{0}: the link's driver did not send the frame",
+    },
+    // A close of a link (docs/adr/0111, D3, as amended 2026-12-14); `{0}` is
+    // the element, and `{1}` the alias the document imports the link under:
+    // the sentence the Rust machine raises.
+    Reason {
+        row: "link_close_unserved",
+        text: "{0}: no host serves a dialer for the link {1}",
     },
     // `<donedata>`.
     Reason {

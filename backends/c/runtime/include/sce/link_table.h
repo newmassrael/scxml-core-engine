@@ -36,6 +36,13 @@
 // what it opened, queues the link's `closed`, and reports `link/unclaimed`
 // through the seam of sce/contract.h.
 //
+// The machine asks an instance closed by `<sce:link-close>` (D3, as amended
+// 2026-12-14): an instance it may use (open, its handle event taken, and asked
+// nothing before) is marked asked, from then on a send over it is refused as
+// one over a closed instance, and the dialer of its link is told
+// SCE_LINK_DIALER_ASK; the host completes the ask by its close, whose `closed`
+// carries the machine's reason.
+//
 // A saved state holds each entry's generation and whether it was open, never an
 // instance: a restore closes every entry that was open, its generation advanced
 // so each saved handle that named it is stale, and queues `closed`
@@ -192,6 +199,21 @@ static inline const char *sce_link_close_reason_name(sce_link_close_reason_t rea
     }
 }
 
+// Whether the machine asked the instance of an entry closed, and how
+// (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14): the `asked`
+// of docs/formal/LinkChannel.tla. The machine's alone: a saved state holds no
+// ask, and a restore closes every instance one could name.
+typedef enum {
+    SCE_LINK_UNASKED = 0,   // the machine has not asked it closed
+    SCE_LINK_ASKED = 1,     // closed once what it armed is taken: the reason `asked`
+    SCE_LINK_DISCARDED = 2  // closed at once, what it armed returned unsent: the reason `discarded`
+} sce_link_ask_t;
+
+// The reason the close of an instance the machine asked closed `ask` carries.
+static inline sce_link_close_reason_t sce_link_ask_reason(sce_link_ask_t ask) {
+    return ask == SCE_LINK_DISCARDED ? SCE_LINK_CLOSE_DISCARDED : SCE_LINK_CLOSE_ASKED;
+}
+
 // Why the host closed an instance on its own.
 typedef enum {
     SCE_LINK_HOST_PEER = 0,  // its driver saw the peer close, or lost the transport
@@ -250,7 +272,13 @@ typedef enum {
     SCE_LINK_DIALER_CANCEL = 1,
     // Close the instance `handle` names, which the machine closed in its table
     // for `reason`.
-    SCE_LINK_DIALER_CLOSE = 2
+    SCE_LINK_DIALER_CLOSE = 2,
+    // Close the instance `handle` names, which the machine asked closed
+    // (`<sce:link-close>`): once what it armed is taken where `reason` is
+    // SCE_LINK_CLOSE_ASKED, at once where it is SCE_LINK_CLOSE_DISCARDED. The
+    // table holds the instance until the host closes it
+    // (`<machine>_close_link_<alias>`), whose `closed` carries `reason`.
+    SCE_LINK_DIALER_ASK = 3
 } sce_link_dialer_kind_t;
 
 // One thing the machine tells a dialer. Every text points into the machine's
@@ -269,9 +297,9 @@ typedef struct {
     bool restarted;
     // The session that asked for it: a dial.
     const char *session_id;
-    // The instance closed: a close.
+    // The instance closed: a close and an ask.
     sce_slot_index_t handle;
-    // Why: a close.
+    // Why: a close and an ask.
     sce_link_close_reason_t reason;
 } sce_link_dialer_event_t;
 

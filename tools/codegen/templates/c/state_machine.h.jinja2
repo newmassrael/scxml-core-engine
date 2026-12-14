@@ -1337,7 +1337,7 @@ typedef {{ s.result }} (*{{ csym_prefix }}{{ model.name }}_link_sender_{{ s.name
 {% endfor %}
 
 /* What the machine keeps of the links its document imports: each link's
-   entries, {% if links.dials %}the dialer the host registered for each, {% endif %}{% if link_sends %}the sender it
+   entries, {% if links.dialers %}the dialer the host registered for each, {% endif %}{% if link_sends %}the sender it
    registered for each link the document sends over, {% endif %}the handle events
    queued and not yet taken, and the one being taken. A handle event waits in the
    external queue, so no more of them wait than the queue holds. */
@@ -1352,8 +1352,15 @@ typedef struct {{ csym_prefix }}{{ model.name }}_links {
        which the record of each event of the link holds. */
     uint32_t {{ k.name }}_listeners[{{ k.capacity }}];
 {% endif %}
+{% if k.closes %}
+    /* docs/adr/0111, D3, as amended 2026-12-14: how the machine asked each
+       instance of `{{ k.alias }}` closed (`<sce:link-close>`), by its entry's
+       slot; SCE_LINK_UNASKED for one it has not, as the close of the entry
+       leaves it. No saved state holds it. */
+    sce_link_ask_t {{ k.name }}_asked[{{ k.capacity }}];
+{% endif %}
 {% endfor %}
-{% if links.dials %}
+{% if links.dialers %}
     sce_link_dialer_fn dialers[{{ links.kinds | length }}];
     void *dialer_data[{{ links.kinds | length }}];
 {% endif %}
@@ -2798,14 +2805,18 @@ bool {{ csym_prefix }}{{ model.name }}_last_discarded_event(const {{ csym_prefix
                             {{ csym_prefix }}{{ model.name }}_event_t *out);
 {% if links %}
 {% for k in links.kinds %}
-{% if links.dials %}
+{% if links.dialers %}
 
 /* docs/adr/0111, D1: register `dialer` for the link `{{ k.alias }}`, replacing any
    registered for it: each dial of it the machine starts is handed to it as
-   SCE_LINK_DIALER_DIAL, each it must stop as SCE_LINK_DIALER_CANCEL, and each
-   instance of it the machine closes as SCE_LINK_DIALER_CLOSE. A dial of a link
-   the host registered no dialer for raises `error.execution` and starts
-   nothing, as an invocation no invoker runs does; one of a link the host
+   SCE_LINK_DIALER_DIAL, each it must stop as SCE_LINK_DIALER_CANCEL, each
+   instance of it the machine closes as SCE_LINK_DIALER_CLOSE, and each the
+   machine asks closed (`<sce:link-close>`, D3, as amended 2026-12-14) as
+   SCE_LINK_DIALER_ASK, which the host completes by its close of the instance;
+   so a host registers a dialer for a link the machine closes whether or not
+   it dials it. A dial of a link the host registered no dialer for raises
+   `error.execution` and starts nothing, as an invocation no invoker runs
+   does; one of a link the host
    registered no dialer for, while it registered one for another, is refused
    with that reason. The machine serves the dials itself, so no invoker the
    host registers or installs stands in for it. A restore builds the machine
@@ -2813,6 +2824,8 @@ bool {{ csym_prefix }}{{ model.name }}_last_discarded_event(const {{ csym_prefix
    starts again the dials the saved state held. */
 void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_link_dialer_fn dialer, void *user_data);
+{% endif %}
+{% if links.dials %}
 
 /* docs/adr/0111, D1: complete the dial of `{{ k.alias }}` whose start the host was
    handed `token` with the instance whose facts are `opened`: the instance
@@ -2850,7 +2863,11 @@ sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ cs
 /* docs/adr/0111, D1: the host closed the instance of `{{ k.alias }}` that `handle`
    names, for `cause`: it leaves the table, so the handle is stale{% if k.closed %}, and
    `{{ k.closed }}` is queued{% endif %}. False, queuing nothing, when the table holds no
-   instance under `handle`. */
+   instance under `handle`.{% if k.closes %}
+
+   D3, as amended 2026-12-14: the close of an instance the machine asked closed
+   (SCE_LINK_DIALER_ASK) completes the ask{% if k.closed %}, and `{{ k.closed }}` carries the
+   machine's reason whatever `cause` says{% endif %}.{% endif %} */
 bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle,
                                   sce_link_host_cause_t cause);
 

@@ -17,10 +17,17 @@
     * a send over an instance the host has closed fails the table's check, so
       it raises error.communication and ends its block: the timer is not
       armed again, and the failure is counted in `failed`;
+    * a failed send asks the host to close the instance it failed on at once,
+      what it armed returned unsent (docs/adr/0111, D3, as amended
+      2026-12-14); an instance the host closed already, or one asked before,
+      is asked nothing;
+    * a request of message id 3 asks the host to close every instance of the
+      link, once what each armed is taken, and is counted in `shutdowns`;
     * every keepalive sent is counted in `pings` and every close in
-      `closes`; every request is counted by the listener its instance came
-      in on, which its record holds after the handle, as each event of a link
-      that names its listeners does.
+      `closes`, a close the machine asked by its reason as well, in
+      `discarded_closes` or `asked_closes`; every request is counted by the
+      listener its instance came in on, which its record holds after the
+      handle, as each event of a link that names its listeners does.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -28,6 +35,7 @@
        name="link_events_keepalive" initial="serving">
   <sce:import kind="link" src="link_events_kept.scxml" as="kept"/>
   <sce:import kind="event-schema" src="link_events_keepalive_due.scxml" as="Due"/>
+  <sce:import kind="enum" src="sce:std/link/close_reason.scxml" as="close_reason"/>
   <datamodel>
     <data id="peer" sce:type="link:kept"/>
     <data id="primary_opens" sce:type="uint32" expr="0" sce:direction="out"/>
@@ -37,6 +45,9 @@
     <data id="primary_requests" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="secondary_requests" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="closes" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="shutdowns" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="discarded_closes" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="asked_closes" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="serving">
     <transition event="kept.opened" cond="_event.data.listener === KeptListener.primary">
@@ -64,12 +75,25 @@
     </transition>
     <transition event="error.communication">
       <assign location="failed" expr="failed + 1"/>
+      <sce:link-close link="peer" armed="discard"/>
+    </transition>
+    <transition event="kept.request" cond="_event.data.msg_id === 3">
+      <assign location="shutdowns" expr="shutdowns + 1"/>
+      <sce:link-close every="kept"/>
     </transition>
     <transition event="kept.request" cond="_event.data.listener === KeptListener.primary">
       <assign location="primary_requests" expr="primary_requests + 1"/>
     </transition>
     <transition event="kept.request">
       <assign location="secondary_requests" expr="secondary_requests + 1"/>
+    </transition>
+    <transition event="kept.closed" cond="_event.data.reason === close_reason.discarded">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="discarded_closes" expr="discarded_closes + 1"/>
+    </transition>
+    <transition event="kept.closed" cond="_event.data.reason === close_reason.asked">
+      <assign location="closes" expr="closes + 1"/>
+      <assign location="asked_closes" expr="asked_closes + 1"/>
     </transition>
     <transition event="kept.closed">
       <assign location="closes" expr="closes + 1"/>

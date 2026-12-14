@@ -219,6 +219,28 @@ impl HostCause {
     }
 }
 
+/// How the machine asked the host to close an instance (`<sce:link-close>`,
+/// docs/adr/0111, D3, as amended 2026-12-14), the `how` of `MachineClose` in
+/// `docs/formal/LinkChannel.tla`: the reason the instance's close carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAsk {
+    /// Once what the instance armed is taken.
+    Asked,
+    /// At once, what it armed returned unsent (`armed="discard"`).
+    Discarded,
+}
+
+impl CloseAsk {
+    /// The ask's name in the run trace format, the reason's name in
+    /// `sce:std/link/close_reason.scxml`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::Discarded => "discarded",
+        }
+    }
+}
+
 /// What a step of a machine's link table did (docs/adr/0111, D1): an action of
 /// `docs/formal/LinkChannel.tla`. A dial is named by its `<invoke>`'s id, an
 /// instance by its handle (its slot and its generation).
@@ -278,7 +300,17 @@ pub enum LinkOp {
         /// The handle's generation.
         generation: u64,
     },
-    /// `HostClose`: the host closed the instance on its own.
+    /// `MachineClose`: the machine asked the host to close the instance.
+    MachineClose {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+        /// How, the reason its close will carry.
+        reason: CloseAsk,
+    },
+    /// `HostClose`: the host closed the instance, on its own or completing the
+    /// machine's ask.
     HostClose {
         /// The handle's slot.
         slot: u32,
@@ -300,6 +332,7 @@ impl LinkOp {
             Self::HostAccept { .. } => "host-accept",
             Self::Claim { .. } => "claim",
             Self::Unclaim { .. } => "unclaim",
+            Self::MachineClose { .. } => "machine-close",
             Self::HostClose { .. } => "host-close",
         }
     }
@@ -327,6 +360,9 @@ impl LinkOp {
             }
             | Self::Claim { slot, generation }
             | Self::Unclaim { slot, generation }
+            | Self::MachineClose {
+                slot, generation, ..
+            }
             | Self::HostClose {
                 slot, generation, ..
             } => Some((slot, generation)),
@@ -338,6 +374,14 @@ impl LinkOp {
     pub const fn listener(self) -> Option<&'static str> {
         match self {
             Self::HostAccept { listener, .. } => Some(listener),
+            _ => None,
+        }
+    }
+
+    /// How the machine asked the instance closed, for its ask.
+    pub const fn reason(self) -> Option<CloseAsk> {
+        match self {
+            Self::MachineClose { reason, .. } => Some(reason),
             _ => None,
         }
     }
@@ -596,6 +640,11 @@ mod tests {
                 generation: 4,
                 listener: "legacy",
             },
+            LinkOp::MachineClose {
+                slot: 5,
+                generation: 6,
+                reason: CloseAsk::Discarded,
+            },
         ];
         assert_eq!(
             ops.map(LinkOp::name),
@@ -607,7 +656,8 @@ mod tests {
                 "claim",
                 "unclaim",
                 "host-close",
-                "host-accept"
+                "host-accept",
+                "machine-close"
             ]
         );
         assert_eq!(
@@ -620,15 +670,45 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 None
             ]
         );
         assert_eq!(
             ops.map(LinkOp::listener),
-            [None, None, None, None, None, None, None, Some("legacy")]
+            [
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("legacy"),
+                None
+            ]
+        );
+        assert_eq!(
+            ops.map(LinkOp::reason),
+            [
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(CloseAsk::Discarded)
+            ]
         );
         assert_eq!(ops[1].handle(), Some((1, 2)));
         assert_eq!(ops[7].handle(), Some((3, 4)));
+        assert_eq!(ops[8].handle(), Some((5, 6)));
+        assert_eq!(
+            [CloseAsk::Asked, CloseAsk::Discarded].map(CloseAsk::name),
+            ["asked", "discarded"]
+        );
         assert_eq!(ops[0].handle(), None);
         assert_eq!(ops[2].handle(), None);
         assert_eq!(

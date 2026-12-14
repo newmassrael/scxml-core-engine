@@ -943,7 +943,9 @@ fn main() {
     // of that link; `forge_link_keepalive.rs` accepts instances as its host,
     // lets each timer come due on the host's clock and closes an instance, so
     // the send its timer makes then fails the table's check and the timer is
-    // not armed again.
+    // not armed again. A failed send and a request of message id 3 ask the
+    // host to close instances (`<sce:link-close>`, D3, as amended 2026-12-14),
+    // which the test's dialer records and completes.
     generate_statechart_module(
         "link_events_keepalive",
         &link_fixtures,

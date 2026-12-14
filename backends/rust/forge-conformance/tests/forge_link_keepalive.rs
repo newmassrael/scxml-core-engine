@@ -12,10 +12,13 @@
 //! minute with the instance's handle; a timer that comes due sends the
 //! instance a keepalive over the link and arms itself again. Every request an
 //! instance receives is counted by the listener it came in on, which the
-//! record of each event of the link holds after the handle. The host here
-//! accepts the instances, registers a sender of the link that records the
-//! handle each send names, hands the machine requests under the drive and off
-//! it, and moves the machine's clock.
+//! record of each event of the link holds after the handle. A failed send asks
+//! the host to close its instance at once, and a request of message id 3 asks
+//! it to close every instance (`<sce:link-close>`, D3, as amended
+//! 2026-12-14). The host here accepts the instances, registers a sender of the
+//! link that records the handle each send names, and a dialer that records
+//! what the machine asks, hands the machine requests under the drive and off
+//! it, closes what it is asked to, and moves the machine's clock.
 
 mod link_modules {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -50,13 +53,16 @@ mod machine_modules {
 use std::sync::{Arc, Mutex};
 
 use link_modules::link_events_frame::LinkEventsFrame;
-use link_modules::link_events_kept::LinkEventsKeptReceived as Received;
+use link_modules::link_events_kept::{
+    LinkEventsKeptReceived as Received, LinkEventsKeptSendError as SendError,
+};
 use machine_modules::link_events_keepalive_sm::{
     LinkEventsKeepaliveKeptListenerEnum as Listener, LinkEventsKeepaliveLinkKept as Kept,
     LinkEventsKeepalivePolicy as Policy, LinkEventsKeepalivePost, LinkEventsKeepaliveReceive,
 };
-use sce_rust_runtime::contract::HostCause;
-use sce_rust_runtime::link_table::{LinkInstance, Opened};
+use sce_link_runtime::LinkError;
+use sce_rust_runtime::contract::{CloseAsk, HostCause};
+use sce_rust_runtime::link_table::{DialerEvent, LinkCloseAsk, LinkInstance, Opened};
 use sce_rust_runtime::portable::SlotIndex;
 use sce_rust_runtime::{Engine, SceClock};
 
@@ -78,6 +84,12 @@ const REQUEST: LinkEventsFrame = LinkEventsFrame {
     payload_len: 0,
 };
 
+/// A frame of message id 3: the request that asks every instance closed.
+const SHUTDOWN: LinkEventsFrame = LinkEventsFrame {
+    msg_id: 3,
+    payload_len: 0,
+};
+
 /// What the machine counted: the opens on each listener, the keepalives it
 /// sent, the sends that raised `error.communication` and the closes it was
 /// told.
@@ -91,10 +103,13 @@ struct Counted {
 }
 
 /// The machine on the host's clock, with a sender of its link that records
-/// the handle of each instance a send names.
+/// the handle of each instance a send names, and refuses each send while
+/// `refusing` says so, as a driver under backpressure does.
 struct Keeper {
     engine: Engine<Policy>,
     sent: Arc<Mutex<Vec<SlotIndex>>>,
+    refusing: Arc<Mutex<bool>>,
+    told: Arc<Mutex<Vec<DialerEvent>>>,
 }
 
 impl Keeper {
@@ -103,15 +118,60 @@ impl Keeper {
         engine.set_clock(SceClock::Manual(0));
         let Ok(()) = engine.initialize();
         let sent: Arc<Mutex<Vec<SlotIndex>>> = Arc::default();
+        let refusing: Arc<Mutex<bool>> = Arc::default();
         let recorded = Arc::clone(&sent);
+        let refused = Arc::clone(&refusing);
         engine.register_link_sender::<Kept>(move |instance, _value| {
             recorded
                 .lock()
                 .expect("the record is not poisoned")
                 .push(instance);
+            if *refused.lock().expect("the switch is not poisoned") {
+                return Err(SendError::Link(LinkError::Backpressure));
+            }
             Ok(())
         });
-        Self { engine, sent }
+        Self {
+            engine,
+            sent,
+            refusing,
+            told: Arc::default(),
+        }
+    }
+
+    /// The machine as `started` makes it, with a dialer of its link that
+    /// records what the machine tells it.
+    fn with_dialer() -> Self {
+        let mut keeper = Self::started();
+        let told = Arc::clone(&keeper.told);
+        keeper.engine.register_link_dialer::<Kept>(move |event| {
+            told.lock().expect("the record is not poisoned").push(event);
+        });
+        keeper
+    }
+
+    /// What the machine told the dialer, in order, taken from the record.
+    fn told(&self) -> Vec<DialerEvent> {
+        std::mem::take(&mut *self.told.lock().expect("the record is not poisoned"))
+    }
+
+    /// The sender refuses each send from now on, or none.
+    fn refuse(&self, refusing: bool) {
+        *self.refusing.lock().expect("the switch is not poisoned") = refusing;
+    }
+
+    /// The link hands the machine the request that asks every instance
+    /// closed, of `instance`, under the drive.
+    fn shut_down(&mut self, instance: SlotIndex) {
+        self.engine
+            .receive_kept(instance, &Received::KeptRequest(&SHUTDOWN), &SHUTDOWN);
+    }
+
+    /// The closes the machine asked that its host completed, by the reason
+    /// each carried: discarded, then asked.
+    fn asked_closes(&self) -> (u32, u32) {
+        let policy = self.engine.policy();
+        (policy.discarded_closes(), policy.asked_closes())
     }
 
     /// The host accepts an instance on `listener`, and the machine takes its
@@ -323,4 +383,136 @@ fn a_request_of_a_closed_instance_is_counted_on_no_listener() {
         (0, 2),
         "the instance after it is heard on its own"
     );
+}
+
+/// A send the link refuses raises `error.communication`, and the machine asks
+/// its host to close the instance it failed on at once, what it armed returned
+/// unsent: the dialer is told the ask with the handle and the reason, and the
+/// host's close completes it, its `closed` carrying `discarded` whatever the
+/// host's cause. The failed block ends, so the timer is not armed again. Turns
+/// red if the close is not lowered, the dialer is not told, the ask carries
+/// another reason, or the host's close carries its own cause.
+#[test]
+fn a_failed_send_asks_its_instance_closed_at_once_and_the_host_completes_it() {
+    let mut keeper = Keeper::with_dialer();
+    let primary = keeper.accept(Listener::Primary);
+    assert!(
+        keeper.told().is_empty(),
+        "an accept tells the dialer nothing"
+    );
+    keeper.refuse(true);
+
+    keeper.engine.advance_time_ms(MINUTE_MS);
+    assert_eq!(keeper.sent(), [primary], "the send reached the sender");
+    assert_eq!(
+        keeper.told(),
+        [DialerEvent::Ask(LinkCloseAsk {
+            handle: primary,
+            reason: CloseAsk::Discarded,
+        })]
+    );
+    assert_eq!(keeper.counted().failed, 1);
+
+    assert!(keeper.engine.close_link::<Kept>(primary, HostCause::Host));
+    keeper.engine.step();
+    assert_eq!(keeper.asked_closes(), (1, 0), "the close carries discarded");
+    assert_eq!(keeper.counted().closes, 1);
+
+    keeper.refuse(false);
+    keeper.engine.advance_time_ms(MINUTE_MS);
+    assert!(
+        keeper.sent().is_empty(),
+        "the failed timer was not armed again"
+    );
+}
+
+/// The request of message id 3 asks every instance the machine holds closed,
+/// once what each armed is taken. From the ask on, a send over an asked
+/// instance fails the table's check without reaching the sender, and the
+/// close its failure asks finds the instance asked already, so the dialer is
+/// told nothing more. The host's closes complete the asks with `asked`.
+/// Turns red if a close of every instance skips one, a send over an asked
+/// instance reaches the sender, or an instance is asked twice.
+#[test]
+fn a_request_asks_every_instance_closed_and_a_send_over_one_is_refused() {
+    let mut keeper = Keeper::with_dialer();
+    let primary = keeper.accept(Listener::Primary);
+    let secondary = keeper.accept(Listener::Secondary);
+
+    keeper.shut_down(primary);
+    assert_eq!(keeper.engine.policy().shutdowns(), 1);
+    assert_eq!(
+        keeper.told(),
+        [
+            DialerEvent::Ask(LinkCloseAsk {
+                handle: primary,
+                reason: CloseAsk::Asked,
+            }),
+            DialerEvent::Ask(LinkCloseAsk {
+                handle: secondary,
+                reason: CloseAsk::Asked,
+            }),
+        ]
+    );
+    assert_eq!(
+        keeper.requests(),
+        (0, 0),
+        "the request that shuts down is counted on no listener"
+    );
+
+    keeper.engine.advance_time_ms(MINUTE_MS);
+    assert!(
+        keeper.sent().is_empty(),
+        "a send over an asked instance reached no sender"
+    );
+    assert_eq!(keeper.counted().failed, 2);
+    assert!(keeper.told().is_empty(), "no instance is asked twice");
+
+    assert!(keeper.engine.close_link::<Kept>(primary, HostCause::Peer));
+    assert!(keeper.engine.close_link::<Kept>(secondary, HostCause::Host));
+    keeper.engine.step();
+    assert_eq!(keeper.asked_closes(), (0, 2), "each close carries asked");
+    assert_eq!(keeper.counted().closes, 2);
+}
+
+/// A close of a handle the table no longer holds asks nothing: the host
+/// closed the instance first, so the close its failed send asks tells the
+/// dialer no ask. Turns red if the table asks an instance it does not hold.
+#[test]
+fn a_close_of_an_instance_the_host_closed_first_asks_nothing() {
+    let mut keeper = Keeper::with_dialer();
+    let primary = keeper.accept(Listener::Primary);
+    assert!(keeper.engine.close_link::<Kept>(primary, HostCause::Peer));
+    keeper.engine.step();
+
+    keeper.engine.advance_time_ms(MINUTE_MS);
+    assert_eq!(keeper.counted().failed, 1, "the stale send failed");
+    assert!(
+        keeper
+            .told()
+            .iter()
+            .all(|event| !matches!(event, DialerEvent::Ask(_))),
+        "the stale handle was asked nothing"
+    );
+    assert_eq!(keeper.asked_closes(), (0, 0));
+}
+
+/// A close of a link no host serves a dialer for asks nothing and ends its
+/// block: the instances stay usable, so their timers' sends go on. Turns red
+/// if the table marks an instance asked with no dialer to tell.
+#[test]
+fn a_close_no_host_serves_a_dialer_for_asks_nothing() {
+    let mut keeper = Keeper::started();
+    let primary = keeper.accept(Listener::Primary);
+
+    keeper.shut_down(primary);
+    assert_eq!(keeper.engine.policy().shutdowns(), 1);
+
+    keeper.engine.advance_time_ms(MINUTE_MS);
+    assert_eq!(
+        keeper.sent(),
+        [primary],
+        "the instance was not asked closed"
+    );
+    assert_eq!(keeper.counted().failed, 0);
 }

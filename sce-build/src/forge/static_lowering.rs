@@ -1874,6 +1874,24 @@ pub struct LinkSend<'a> {
     pub value_failed: Option<&'a str>,
 }
 
+/// A close of a link (`<sce:link-close>`, docs/adr/0111, D3, as amended
+/// 2026-12-14), as the walk lowered its parts, for a target to spell
+/// ([`StaticTarget::link_close`]): the ask that the host close the instance a
+/// handle names, or each instance of a link the document imports. Where the
+/// document's imports were resolved, the statement was held to its shape and
+/// to the link ([`crate::forge::link_close::resolve`]).
+pub struct LinkClose<'a> {
+    /// The machine that closes.
+    pub machine: &'a str,
+    /// The link, as the document imports it.
+    pub kind: &'a crate::model::LinkKind,
+    /// The slot and the generation of the handle of the one instance it asks
+    /// closed, lowered; none for a close of every instance of the link.
+    pub instance: Option<(&'a str, &'a str)>,
+    /// How it asks.
+    pub how: crate::forge::link_close::CloseHow,
+}
+
 /// A map or a set variable a `<sce:call>` lends to be written in place
 /// ([`InPlaceCall::lent`]).
 pub struct LentMap<'a> {
@@ -4543,6 +4561,17 @@ pub trait StaticTarget {
     /// names the event, by the time the statement answers. `None` for a target
     /// that does not spell the statement, which refuses it by name.
     fn link_send(&self, _send: &LinkSend<'_>) -> Option<String> {
+        None
+    }
+    /// Ask the host to close an instance of a link, or each
+    /// (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14), as a
+    /// statement that can fail is spelled: the machine's table marks each
+    /// instance it may use asked and tells the dialer its host registered,
+    /// and a close no host serves a dialer for has raised `error.execution`,
+    /// where the document names the event, by the time the statement answers.
+    /// `None` for a target that does not spell the statement, which refuses it
+    /// by name.
+    fn link_close(&self, _close: &LinkClose<'_>) -> Option<String> {
         None
     }
     /// The value a map or a set variable starts as, empty (docs/adr/0108, D3).
@@ -9016,6 +9045,28 @@ impl StaticTarget for RustTarget {
                 "}".to_string(),
             ]),
         })
+    }
+    // The machine's type of the link closes (`state_machine.rs.jinja2`): it
+    // asks the engine's table, which marks each instance the machine may use
+    // asked and tells the dialer the host registered, and raises what an ask
+    // no host serves raises. A close of one instance hands its handle, and a
+    // close of every instance none.
+    fn link_close(&self, close: &LinkClose<'_>) -> Option<String> {
+        let kind = crate::forge::link_dial::rust_kind_type(close.machine, &close.kind.alias);
+        let instance = match close.instance {
+            Some((slot, generation)) => format!(
+                "::core::option::Option::Some(::sce_rust_runtime::portable::SlotIndex::new({slot}, \
+                 {generation}))"
+            ),
+            None => "::core::option::Option::None".to_string(),
+        };
+        let how = match close.how {
+            crate::forge::link_close::CloseHow::Asked => "Asked",
+            crate::forge::link_close::CloseHow::Discarded => "Discarded",
+        };
+        Some(format!(
+            "{kind}::close(engine, {instance}, ::sce_rust_runtime::contract::CloseAsk::{how})"
+        ))
     }
     // A map or a set starts empty under the next of the seeds its machine draws
     // its maps' from where it is built
@@ -26217,6 +26268,10 @@ impl CTarget {
                 // The machine sends over a link through the sender its host
                 // registers (docs/adr/0111, D3, [`StaticTarget::link_send`]).
                 "sce_link_send" => {}
+                // The machine asks its host to close an instance of a link
+                // through the dialer its host registers (docs/adr/0111, D3, as
+                // amended 2026-12-14, [`StaticTarget::link_close`]).
+                "sce_link_close" => {}
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
@@ -28766,6 +28821,28 @@ impl StaticTarget for CTarget {
                 "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {made} \
                  if (sce_failure_.failed) {{ {failed} return; }} {handed} }}"
             ),
+        })
+    }
+    // The machine's function of the link (`c/state_machine.c.jinja2`,
+    // [`crate::forge::link_close::c11_close_fn`]) asks the machine's table,
+    // which marks each instance the machine may use asked and tells the dialer
+    // the host registered, and raises what an ask no host serves raises. It
+    // answers whether the close asked what it could, and a close that did not
+    // ends its block by the `return` every block's function ends on. A close
+    // of one instance hands the address of its handle, made in a block of the
+    // statement's own, and a close of every instance none.
+    fn link_close(&self, close: &LinkClose<'_>) -> Option<String> {
+        let close_fn = crate::forge::link_close::c11_close_fn(close.machine, &close.kind.alias);
+        let ask = match close.how {
+            crate::forge::link_close::CloseHow::Asked => "SCE_LINK_ASKED",
+            crate::forge::link_close::CloseHow::Discarded => "SCE_LINK_DISCARDED",
+        };
+        Some(match close.instance {
+            Some((slot, generation)) => format!(
+                "{{ const sce_slot_index_t sce_instance = sce_slot_index({slot}, {generation}); \
+                 if (!{close_fn}(sm, &sce_instance, {ask})) {{ return; }} }}"
+            ),
+            None => format!("if (!{close_fn}(sm, NULL, {ask})) {{ return; }}"),
         })
     }
     // The machine is cleared before its variables are declared, and the zero
@@ -34700,6 +34777,68 @@ fn lower_action(
                 })?;
             action.native_fails = true;
             rewrites.note_element(action.spellings.get("targetexpr"), &action.native_code);
+        }
+        // docs/adr/0111, D3, as amended 2026-12-14: a close of a link asks the
+        // host to close the instance its handle names, read field by field as a
+        // send's is, or each instance of the link it names. The link and the
+        // shape were held where the document's imports were resolved. A close
+        // no host serves a dialer for raises its error, the target's to raise
+        // ([`StaticTarget::link_close`]).
+        "sce_link_close" => {
+            let construct = crate::forge::link_close::construct(action);
+            let Some(kind) = action
+                .link_close
+                .and_then(|kind| rewrites.link_kinds.get(kind))
+            else {
+                return Err(GenerateError::unsupported(format!(
+                    "{construct} names no link the document imports, nor a handle of one: the \
+                     document was read without its imports (docs/adr/0111, D3)"
+                )));
+            };
+            let handle = action.location.trim();
+            let lowered = if handle.is_empty() {
+                None
+            } else {
+                reads_payload = reads(&action.location);
+                let slot = lower(
+                    &format!("{handle}.slot"),
+                    InferredType::Int {
+                        signed: false,
+                        bits: 32,
+                    },
+                )?;
+                let generation = lower(
+                    &format!("{handle}.generation"),
+                    InferredType::Int {
+                        signed: false,
+                        bits: 64,
+                    },
+                )?;
+                if slot.can_fail || generation.can_fail {
+                    return Err(GenerateError::unsupported(format!(
+                        "{construct}: the handle `{handle}` is read by an expression that can \
+                         fail, and a handle is read whole from a handle (docs/adr/0111, D1)"
+                    )));
+                }
+                Some((slot.text, generation.text))
+            };
+            action.native_code = target
+                .link_close(&LinkClose {
+                    machine: rewrites.machine,
+                    kind,
+                    instance: lowered
+                        .as_ref()
+                        .map(|(slot, generation)| (slot.as_str(), generation.as_str())),
+                    how: crate::forge::link_close::CloseHow::of(action),
+                })
+                .ok_or_else(|| {
+                    GenerateError::unsupported(format!(
+                        "{construct} has no {lang} lowering yet (docs/adr/0111, D3)"
+                    ))
+                })?;
+            action.native_fails = true;
+            let written = if handle.is_empty() { "every" } else { "link" };
+            rewrites.note_element(action.spellings.get(written), &action.native_code);
         }
         "sce_clear" => {
             let list = action.location.trim();

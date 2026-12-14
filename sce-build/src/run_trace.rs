@@ -283,6 +283,7 @@ pub const LINK_OPS: &[&str] = &[
     "host-accept",
     "claim",
     "unclaim",
+    "machine-close",
     "host-close",
 ];
 
@@ -298,6 +299,7 @@ pub fn handle_fields_of(op: &str) -> Option<&'static [&'static str]> {
         "start-dial" => Some(&["table", "dial"]),
         "complete-dial" => Some(&["table", "dial", "handle"]),
         "end-dial" => Some(&["table", "dial", "ended"]),
+        "machine-close" => Some(&["table", "handle", "reason"]),
         "host-close" => Some(&["table", "handle", "cause"]),
         "host-accept" => Some(&["table", "handle", "listener"]),
         _ => None,
@@ -438,6 +440,27 @@ impl HostCloseCause {
     }
 }
 
+/// How the machine asked an instance of a link closed (`<sce:link-close>`,
+/// docs/adr/0111, D3, as amended 2026-12-14): the `how` of the model's
+/// `MachineClose`, and the reason the instance's `closed` carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MachineCloseReason {
+    /// Once what it armed is taken.
+    Asked,
+    /// At once, what it armed returned unsent.
+    Discarded,
+}
+
+impl MachineCloseReason {
+    /// How, as the form names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MachineCloseReason::Asked => "asked",
+            MachineCloseReason::Discarded => "discarded",
+        }
+    }
+}
+
 /// What a step of a machine's link table did: the action of
 /// `docs/formal/LinkChannel.tla` it is (docs/adr/0111, D1).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -486,6 +509,14 @@ pub enum LinkOp {
         /// The handle.
         handle: HandleIndex,
     },
+    /// `MachineClose`: the machine asked the host to close the instance
+    /// (`<sce:link-close>`, D3, as amended 2026-12-14).
+    MachineClose {
+        /// The handle.
+        handle: HandleIndex,
+        /// How.
+        reason: MachineCloseReason,
+    },
     /// `HostClose`: the host closed the instance on its own.
     HostClose {
         /// The handle.
@@ -506,6 +537,7 @@ impl LinkOp {
             LinkOp::HostAccept { .. } => "host-accept",
             LinkOp::Claim { .. } => "claim",
             LinkOp::Unclaim { .. } => "unclaim",
+            LinkOp::MachineClose { .. } => "machine-close",
             LinkOp::HostClose { .. } => "host-close",
         }
     }
@@ -528,6 +560,7 @@ impl LinkOp {
             | LinkOp::HostAccept { handle, .. }
             | LinkOp::Claim { handle }
             | LinkOp::Unclaim { handle }
+            | LinkOp::MachineClose { handle, .. }
             | LinkOp::HostClose { handle, .. } => Some(*handle),
             LinkOp::StartDial { .. } | LinkOp::EndDial { .. } => None,
         }
@@ -837,6 +870,7 @@ enum OpWire {
     HostAccept,
     Claim,
     Unclaim,
+    MachineClose,
     HostClose,
 }
 
@@ -862,6 +896,7 @@ impl OpWire {
             OpWire::HostAccept => "host-accept",
             OpWire::Claim => "claim",
             OpWire::Unclaim => "unclaim",
+            OpWire::MachineClose => "machine-close",
             OpWire::HostClose => "host-close",
         }
     }
@@ -880,6 +915,13 @@ enum EndedWire {
 enum CauseWire {
     Peer,
     Host,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ReasonWire {
+    Asked,
+    Discarded,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -951,6 +993,8 @@ struct HandleStepWire {
     cause: Option<CauseWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     listener: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<ReasonWire>,
 }
 
 /// A field that is present, even as `null`: `Some` of what it holds.
@@ -1299,6 +1343,7 @@ fn handles_read(handles: Vec<HandleStepWire>, steps: usize) -> Result<Vec<Handle
             | OpWire::HostAccept
             | OpWire::Claim
             | OpWire::Unclaim
+            | OpWire::MachineClose
             | OpWire::HostClose => None,
         };
         // The fields held above give a step of one handle its table and its
@@ -1353,6 +1398,7 @@ impl HandleStepWire {
             ended: None,
             cause: None,
             listener: None,
+            reason: None,
         };
         let (table, handle, op) = match &step.step {
             DoorStep::Handle { table, handle, op } => (table, handle, op),
@@ -1382,6 +1428,13 @@ impl HandleStepWire {
                     },
                     LinkOp::Claim { .. } => link(OpWire::Claim),
                     LinkOp::Unclaim { .. } => link(OpWire::Unclaim),
+                    LinkOp::MachineClose { reason, .. } => HandleStepWire {
+                        reason: Some(match reason {
+                            MachineCloseReason::Asked => ReasonWire::Asked,
+                            MachineCloseReason::Discarded => ReasonWire::Discarded,
+                        }),
+                        ..link(OpWire::MachineClose)
+                    },
                     LinkOp::HostClose { cause, .. } => HandleStepWire {
                         cause: Some(match cause {
                             HostCloseCause::Peer => CauseWire::Peer,
@@ -1461,6 +1514,9 @@ impl HandleStepWire {
         if self.listener.is_some() {
             carried.push("listener");
         }
+        if self.reason.is_some() {
+            carried.push("reason");
+        }
         carried
     }
 
@@ -1490,6 +1546,13 @@ impl HandleStepWire {
             },
             OpWire::Claim => LinkOp::Claim { handle: handle()? },
             OpWire::Unclaim => LinkOp::Unclaim { handle: handle()? },
+            OpWire::MachineClose => LinkOp::MachineClose {
+                handle: handle()?,
+                reason: match self.reason? {
+                    ReasonWire::Asked => MachineCloseReason::Asked,
+                    ReasonWire::Discarded => MachineCloseReason::Discarded,
+                },
+            },
             OpWire::HostClose => LinkOp::HostClose {
                 handle: handle()?,
                 cause: match self.cause? {
@@ -2275,7 +2338,8 @@ mod tests {
     /// its host closed an instance and the listener it accepted one on, and
     /// written back as it was read. Turns red if a step of a link table is
     /// dropped, read as a door's or as another of its ops, or loses its dial,
-    /// its handle, its end, its cause or its listener.
+    /// its handle, its end, its cause, its listener or how the machine asked
+    /// an instance closed.
     #[test]
     fn a_run_says_the_steps_of_its_link_tables() {
         let handles = format!(
@@ -2288,6 +2352,7 @@ mod tests {
                {{"after": 1, "op": "end-dial", "table": "datagram", "dial": "first", "ended": "expired"}},
                {{"after": 1, "op": "host-close", {DIALED}, "cause": "peer"}},
                {{"after": 1, "op": "host-accept", {DIALED}, "listener": "legacy"}},
+               {{"after": 1, "op": "machine-close", {DIALED}, "reason": "discarded"}},
                {{"after": 1, "op": "run-end"}}"#
         );
         let read =
@@ -2305,6 +2370,7 @@ mod tests {
                 "end-dial",
                 "host-close",
                 "host-accept",
+                "machine-close",
                 "run-end"
             ]
         );
@@ -2358,6 +2424,16 @@ mod tests {
                 op: LinkOp::HostAccept {
                     handle,
                     listener: "legacy".to_string(),
+                },
+            }
+        );
+        assert_eq!(
+            read.handles[9].step,
+            DoorStep::Link {
+                table: "dialed".to_string(),
+                op: LinkOp::MachineClose {
+                    handle,
+                    reason: MachineCloseReason::Discarded,
                 },
             }
         );
@@ -2430,6 +2506,18 @@ mod tests {
             (
                 format!(r#"{{"after": 0, "op": "host-accept", {DIALED}, "listener": null}}"#),
                 "handles[0] (host-accept): `listener` is unsaid",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "machine-close", {DIALED}}}"#),
+                "handles[0] (machine-close): `reason` is unsaid",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "host-close", {DIALED}, "cause": "peer", "reason": "asked"}}"#),
+                "handles[0] (host-close): `reason` is no field of this op",
+            ),
+            (
+                format!(r#"{{"after": 0, "op": "machine-close", {DIALED}, "reason": "peer"}}"#),
+                "not a run trace",
             ),
         ] {
             let found = refused(&door_run(START, &handles));

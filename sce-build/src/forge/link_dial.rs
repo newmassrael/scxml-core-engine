@@ -645,6 +645,10 @@ pub struct LinkKindContext {
     /// amendment of 2026-12-14), which the machine publishes for a post to read
     /// where it opens the instance.
     pub listened_rows: bool,
+    /// A statement of the document closes an instance of the link, or each
+    /// (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14), so the
+    /// machine marks each instance it asks closed and tells the link's dialer.
+    pub closes: bool,
 }
 
 /// The transmit side of a link a document sends over, as a lane's template
@@ -696,6 +700,10 @@ pub struct LinkTableContext {
     pub kinds: Vec<LinkKindContext>,
     /// Each dial the document asks for, in document order.
     pub dials: Vec<LinkDialContext>,
+    /// The host registers a dialer for each link, which the machine tells
+    /// each dial it starts and each instance it asks closed: the document
+    /// dials a link, or closes an instance of one.
+    pub dialers: bool,
 }
 
 /// The type a Rust machine names the link it imports as `alias` by, under
@@ -734,6 +742,7 @@ pub fn table_context(
         return Ok(None);
     }
     let sent_over = crate::forge::link_send::kinds_sent_over(model);
+    let closed = crate::forge::link_close::kinds_closed(model);
     let mut kinds: Vec<LinkKindContext> = Vec::with_capacity(model.link_kinds.len());
     for (index, kind) in model.link_kinds.iter().enumerate() {
         let listener = if kind.listeners.is_empty() {
@@ -792,6 +801,7 @@ pub fn table_context(
                 pooled: kind.transmit.pooled,
             }),
             listened_rows: !kind.listeners.is_empty() && !kind.rows.is_empty(),
+            closes: closed.contains(&index),
         });
     }
     for (at, kind) in kinds.iter().enumerate() {
@@ -804,7 +814,7 @@ pub fn table_context(
             )));
         }
     }
-    let dials = model
+    let dials: Vec<LinkDialContext> = model
         .link_dials()
         .filter_map(|(info, dial)| {
             Some(LinkDialContext {
@@ -813,7 +823,12 @@ pub fn table_context(
             })
         })
         .collect();
-    Ok(Some(LinkTableContext { kinds, dials }))
+    let dialers = !dials.is_empty() || !closed.is_empty();
+    Ok(Some(LinkTableContext {
+        kinds,
+        dials,
+        dialers,
+    }))
 }
 
 fn located(

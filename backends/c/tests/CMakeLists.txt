@@ -4850,7 +4850,9 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # and every request is counted by the listener its instance came in on,
     # which the record of each event of the link holds, under the drive and off
     # it, so the deployment declares an inbox (SCE_MAX_INBOX), on the host's
-    # atomics. The document is shared with the Rust arm
+    # atomics. A failed send and a request of message id 3 ask the host to close
+    # instances through the dialer it registers (`<sce:link-close>`, D3, as
+    # amended 2026-12-14). The document is shared with the Rust arm
     # (backends/rust/forge-conformance/tests/forge_link_keepalive.rs). The link
     # and its framer are generated as one set into a directory of their own, as
     # the links whose rows a machine receives are. It runs on a manual clock, so

@@ -117,6 +117,7 @@ impl MacrostepCost {
         let mut walk = Walk {
             content: ContentCost::of(&imports),
             pending,
+            link_capacities: model.link_kinds.iter().map(|kind| kind.capacity).collect(),
         };
         for variable in model
             .variables
@@ -505,6 +506,9 @@ fn event_data(model: &SCXMLModel, imports: &[(String, ImportCost)], event: &str)
 struct Walk<'a> {
     content: ContentCost<'a>,
     pending: Term,
+    /// The entries of the table of each link the document imports, by its
+    /// position, which a close of every instance of one walks.
+    link_capacities: Vec<u32>,
 }
 
 impl Walk<'_> {
@@ -638,6 +642,20 @@ impl Walk<'_> {
                 |sum, param| sum.plus(&self.param(param)),
             ),
             "sce_handle_end" => contract(Operation::HostAction, &Term::zero()),
+            // docs/adr/0111, D3, as amended 2026-12-14: a close of a link tells
+            // the link's dialer of each instance it asks, as a host action: one,
+            // or each entry of the link's table for a close of every instance.
+            "sce_link_close" => {
+                let every = action.location.trim().is_empty();
+                let entries = action
+                    .link_close
+                    .and_then(|kind| self.link_capacities.get(kind))
+                    .filter(|_| every)
+                    .map_or(Term::zero(), |capacity| {
+                        Term::constant(u128::from(*capacity))
+                    });
+                contract(Operation::HostAction, &entries)
+            }
             other => Term::atom(Atom::unbounded(&format!("the work of a {other} statement"))),
         }
     }
