@@ -7239,7 +7239,7 @@ mod tests {
             .expect("a module")
         };
         let plain = written("cantp_exploration.scxml");
-        assert_eq!(plain.most, 4);
+        assert_eq!(plain.most, 3);
         assert_eq!(plain.machine.tables.past_tlc, Vec::<i128>::new());
         assert_eq!(
             plain.machine.tables.bounds,

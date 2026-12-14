@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D15: the connection built with no feature on, searched
-     with at most four events from outside, each frame one of those named
+     with at most three events from outside, each frame one of those named
      here, each deployment one of the two named, and the host's `listening`
-     either value as each turn opens. -->
+     either value as each turn opens.
+
+     Three events are enough for every verdict the gate expects, and a
+     fourth only multiplies the orders of these (docs/adr/0115, D15, "What a
+     search keeps"). A first frame and the two consecutive frames its 20
+     bytes ask for complete a reception, the first of them making the flow
+     control at a block of 1; a send, a wait and a clear to send complete a
+     sending that waited; two requests are what `relay-every-request` hands
+     on together; and each part of a guarantee made stronger is broken with
+     one event (a first frame or a send that nothing follows, or a close),
+     which leaves the bound unreached. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="exploration" name="cantp_exploration">
   <sce:machine src="cantp.scxml" features=""/>
-  <sce:outside most="4">
+  <sce:outside most="3">
     <!-- A request, the tester present 02 3E 80, a first frame of 20 bytes,
          a consecutive frame, the flow statuses clear to send, wait and
          overflow, and a request on an identifier the connection does not

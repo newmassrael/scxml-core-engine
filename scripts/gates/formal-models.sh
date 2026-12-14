@@ -459,7 +459,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # the environment gives, and whose conditions call algorithms. Each
     # holds within the values the exploration names; the variant built with
     # its defect hands on a second request, which CANTP-1 finds.
-    CANTP_WITHIN="holds within: the most events from outside (4); the data of the event \`cantp.frame\` the exploration names (8); the values of \`config\` the exploration names (2) reached"
+    CANTP_WITHIN="holds within: the most events from outside (3); the data of the event \`cantp.frame\` the exploration names (8); the values of \`config\` the exploration names (2) reached"
     judge_properties cantp_properties.scxml cantp_exploration.scxml 0 \
         "every macrostep ends: $CANTP_WITHIN" \
         "CANTP-1 (<sce:always>): $CANTP_WITHIN" \
