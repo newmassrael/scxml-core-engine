@@ -3,7 +3,10 @@ name: Formal Theorems
 # The theorems of docs/formal/models.json, each proved by TLAPS for every size
 # on the skeleton the judge generates (docs/adr/0179; docs/adr/0156, D9),
 # judged by `sce-codegen formal theorems` (docs/adr/0146): the follower of
-# docs/adr/0114 (`EventJournalProof`) and Door's flat module (`DoorFlatProof`).
+# docs/adr/0114 (`EventJournalProof`) and Door's flat module (`DoorFlatProof`),
+# each owed until a run proves it whole (docs/adr/0179, "Amended 2026-12-14"):
+# an owed theorem's skeletons are read by SANY and proved by no run, and the
+# judge's last line says how many it proved and how many it owes.
 # A manifest that declares no theorem is refused, not passed. Before them, the theorems of the fixture of
 # the judge of theorems (sce-build/tests/fixtures/formal_theorems) proved, and
 # the skeletons the judge prints read by SANY with `TLAPS.tla` beside them: the

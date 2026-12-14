@@ -2388,7 +2388,7 @@ fn memory_share(resources: tlc::Resources, at_once: usize) -> tlc::Memory {
 /// Each of `answers`, SANY's of the module the line of `shown` at its place
 /// names, judged from its report ([`tlc::parse_judged`]): each one's line
 /// goes to `report`, with the report SANY printed of one it refused.
-fn judged_reads(
+pub(crate) fn judged_reads(
     shown: &[String],
     answers: Vec<Result<tlc::Answer, FormalError>>,
     report: &mut Report<'_>,
@@ -2413,7 +2413,7 @@ fn judged_reads(
 
 /// `read` of each of `items`, `at_once` of them at a time, the answers in
 /// the order of `items`.
-fn read_at_once<I: Sync, T: Send>(
+pub(crate) fn read_at_once<I: Sync, T: Send>(
     items: &[I],
     at_once: usize,
     read: impl Fn(&I) -> T + Sync,

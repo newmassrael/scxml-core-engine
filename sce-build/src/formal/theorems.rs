@@ -68,6 +68,7 @@ const THEOREM_KEYS: &[&str] = &[
     "obligations",
     "budget",
     "opens",
+    "owed",
 ];
 
 /// One theorem of a model: its invariant holds of every behaviour of its
@@ -111,6 +112,14 @@ pub struct Theorem {
     /// 2026-12-14").
     #[serde(default)]
     pub opens: Opens,
+    /// What proving the theorem waits on, where it is written and has never
+    /// been proved whole: an open obligation, which the judge reports and
+    /// reads with SANY and does not prove unless `--only` names it, and
+    /// which records no count of obligations until a run proves it whole
+    /// (docs/adr/0179, "Amended 2026-12-14: a theorem written and never
+    /// proved is owed").
+    #[serde(default)]
+    pub owed: Option<String>,
     /// The constants of the configuration a theorem that rests on a Houdini
     /// record is stated at, each a name and the value the configuration gives
     /// it, in its order: read by [`resolve`], never by the manifest.
@@ -568,6 +577,11 @@ impl Theorem {
         let mut modules = vec![self.assumptions.module.clone()];
         modules.extend(self.lemmas.iter().cloned());
         modules
+    }
+
+    /// Whether the theorem is owed: written, and never proved whole.
+    pub fn is_owed(&self) -> bool {
+        self.owed.is_some()
     }
 
     /// The count of obligations the manifest records, where it records one
@@ -1631,6 +1645,20 @@ fn declared_one(
             ));
         }
     }
+    // docs/adr/0179, "Amended 2026-12-14": an owed theorem names what proving
+    // it waits on, and a count is recorded only of a theorem a run proved
+    // whole, which is owed no more.
+    if let Some(owed) = &theorem.owed {
+        if owed.trim().is_empty() {
+            say("is owed and names nothing it waits on".to_string());
+        }
+        if let Some(count) = theorem.recorded_obligations() {
+            say(format!(
+                "is owed and records {count} obligation(s): a count is recorded only of a \
+                 theorem a run proved whole, which is owed no more"
+            ));
+        }
+    }
     problems
 }
 
@@ -2039,6 +2067,39 @@ mod tests {
         let mut other = links_theorem();
         other["opens"] = json!("everything");
         assert!(serde_json::from_value::<Theorem>(other).is_err());
+    }
+
+    /// Turns red if an owed theorem is not read as owed, one that names
+    /// nothing it waits on or records a count of obligations is let through,
+    /// or an owed theorem that records none is refused (docs/adr/0179,
+    /// "Amended 2026-12-14: a theorem written and never proved is owed").
+    #[test]
+    fn an_owed_theorem_names_what_it_waits_on_and_records_no_count() {
+        let dir = formal(MUTEX);
+        let owed = |reason: &str, count: u64| {
+            let mut declared = theorem();
+            declared["owed"] = json!(reason);
+            declared["obligations"] = json!(count);
+            declared
+        };
+        let read: Theorem = serde_json::from_value(owed("its steps", 0)).expect("a theorem");
+        assert!(read.is_owed());
+        assert_eq!(read.owed.as_deref(), Some("its steps"));
+        assert!(!serde_json::from_value::<Theorem>(theorem())
+            .expect("a theorem")
+            .is_owed());
+        assert_eq!(problems(&dir, owed("its steps", 0)), Vec::<String>::new());
+        assert_eq!(
+            problems(&dir, owed(" ", 0)),
+            ["MutexProof: is owed and names nothing it waits on"]
+        );
+        assert_eq!(
+            problems(&dir, owed("its steps", 12)),
+            [
+                "MutexProof: is owed and records 12 obligation(s): a count is recorded only of \
+              a theorem a run proved whole, which is owed no more"
+            ]
+        );
     }
 
     /// Turns red if an invariant or a type invariant whose definition is not

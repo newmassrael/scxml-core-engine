@@ -509,6 +509,9 @@ pub(crate) struct Ran {
     pub(crate) stderr: String,
     /// Whether the guard on its wall clock ended it ([`run_guarded`]).
     pub(crate) guarded: bool,
+    /// The most resident memory the tool's process was read to hold, in
+    /// kilobytes, where it was read ([`ending::Ended::peak_kb`]).
+    pub(crate) peak_kb: Option<u64>,
 }
 
 /// Run `program` with `args`, its data and that of every process it starts
@@ -548,13 +551,16 @@ pub(crate) fn run_guarded(
         .args(args)
         .stdin(std::process::Stdio::null());
     prepare(&mut command);
-    let (output, guarded) =
-        ending::output_within(&mut command, &|_line: &str| {}, guard).map_err(|e| {
-            FormalError::ToolUnavailable {
-                tool: tool.to_string(),
-                detail: format!("cannot run {}: {e}", program.display()),
-            }
-        })?;
+    let ending::Ended {
+        output,
+        guarded,
+        peak_kb,
+    } = ending::output_watched(&mut command, &|_line: &str| {}, guard).map_err(|e| {
+        FormalError::ToolUnavailable {
+            tool: tool.to_string(),
+            detail: format!("cannot run {}: {e}", program.display()),
+        }
+    })?;
     match output.status.code() {
         Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
             tool: "a bound on memory".to_string(),
@@ -576,6 +582,7 @@ pub(crate) fn run_guarded(
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             guarded,
+            peak_kb,
         }),
     }
 }

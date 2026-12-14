@@ -244,6 +244,31 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
             v["models"][0]["theorems"][0]["opens"] = serde_json::json!("everything");
         },
     );
+    // docs/adr/0179, "Amended 2026-12-14": a theorem written and never proved
+    // is owed, and records no count of obligations.
+    let mut owed = theorem.clone();
+    owed[0]["owed"] = serde_json::json!("its steps, past tlapm's memory");
+    owed[0]["obligations"] = serde_json::json!(0);
+    let mut owing = whole.clone();
+    owing["models"][0]["theorems"] = owed.clone();
+    let found = errors(&schema, &owing);
+    assert!(
+        found.is_empty(),
+        "the schema refuses an owed theorem the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("an owed theorem that records a count", &|v| {
+        v["models"][0]["theorems"] = owed.clone();
+        v["models"][0]["theorems"][0]["obligations"] = serde_json::json!(12);
+    });
+    refused("an owed theorem that names nothing it waits on", &|v| {
+        v["models"][0]["theorems"] = owed.clone();
+        v["models"][0]["theorems"][0]["owed"] = serde_json::json!(" ");
+    });
+    refused("an owed theorem that owes no text", &|v| {
+        v["models"][0]["theorems"] = owed.clone();
+        v["models"][0]["theorems"][0]["owed"] = serde_json::json!(true);
+    });
     // docs/adr/0221: parts over a set, a type invariant by its parts and a
     // budget of z3's work.
     let mut by_parts = theorem.clone();

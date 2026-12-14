@@ -536,7 +536,7 @@ fn names(text: &str, keyword: &str, name: &str) -> bool {
 /// instantiate with no file of its own beside it. Apalache's
 /// ([`toolchain::APALACHE_LIBRARY`]) are no module of TLC's: a run that reads
 /// one is given it from the pinned Apalache ([`Connector::reads_apalache`]).
-const TLC_MODULES: [&str; 10] = [
+pub(crate) const TLC_MODULES: [&str; 10] = [
     "Bags",
     "FiniteSets",
     "Integers",

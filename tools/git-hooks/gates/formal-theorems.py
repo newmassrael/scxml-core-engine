@@ -5,7 +5,9 @@
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
 # The theorems of docs/formal/models.json proved by the pinned TLAPS for every
-# size (docs/adr/0179), a manifest that declares none refused. Before them, the
+# size (docs/adr/0179), a manifest that declares none refused, and those it owes
+# (written and never proved whole, docs/adr/0179, "Amended 2026-12-14") read by
+# SANY and proved by no run. Before them, the
 # fixture of the judge of theorems (sce-build/tests/fixtures/formal_theorems,
 # docs/adr/0179 and docs/adr/0221) and the theorem of the Houdini fixture
 # (sce-build/tests/fixtures/formal_houdini) proved, and the skeletons the judge prints
@@ -53,6 +55,8 @@
             "the_work_z3_spends_is_reported_and_is_the_same_on_every_run",
             "the_theorem_by_parts_over_a_set_is_proved_within_its_budget",
             "the_houdini_fixtures_theorem_is_proved_and_needs_same",
+            "an_owed_theorem_is_read_by_sany_and_proved_by_no_run",
+            "an_owed_theorem_proved_whole_by_name_is_recorded_and_owed_no_more",
         ],
     },
     "ci_only": "TLAPS is built from its pinned source into the image's home, "

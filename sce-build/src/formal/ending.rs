@@ -285,6 +285,36 @@ pub(crate) fn output_within(
     line: &(dyn Fn(&str) + Sync),
     guard: Option<Duration>,
 ) -> io::Result<(Output, bool)> {
+    output_watched(command, line, guard).map(|ended| (ended.output, ended.guarded))
+}
+
+/// How a run [`output_watched`] watched ended: what it printed and its
+/// status, whether its guard ended it, and the most resident memory its
+/// process was read to hold.
+pub(crate) struct Ended {
+    pub(crate) output: Output,
+    pub(crate) guarded: bool,
+    /// The high-water mark of the resident memory of the process `command`
+    /// started (the process that leads its group, whose program an `exec`
+    /// may replace), in kilobytes, as last read while it ran
+    /// ([`HIGH_WATER_READ_EVERY`]): none where it ended before a reading, or
+    /// where the system gives none ([`high_water_kb`]). Of that process
+    /// alone, not of the processes it starts, and read, not decided: a
+    /// reading says how a run went, and no verdict reads it.
+    pub(crate) peak_kb: Option<u64>,
+}
+
+/// How often the high-water mark of a watched run's resident memory is read
+/// ([`output_watched`]).
+const HIGH_WATER_READ_EVERY: Duration = Duration::from_secs(1);
+
+/// Run `command` as [`output_within`] does, and read, while it runs, the
+/// most resident memory its process has held.
+pub(crate) fn output_watched(
+    command: &mut Command,
+    line: &(dyn Fn(&str) + Sync),
+    guard: Option<Duration>,
+) -> io::Result<Ended> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -294,39 +324,87 @@ pub(crate) fn output_within(
     let printed = spawned.child().stdout.take();
     let reported = spawned.child().stderr.take();
     let (read, watched) = std::sync::mpsc::channel::<()>();
-    let (stdout, stderr, fired) = std::thread::scope(|scope| {
-        let watching = guard.map(|guard| {
-            scope.spawn(move || match watched.recv_timeout(guard) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    end_group(leader);
-                    true
-                }
-                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => false,
-            })
-        });
+    let (stdout, stderr, (fired, peak_kb)) = std::thread::scope(|scope| {
+        let watching = scope.spawn(move || watch_run(leader, &watched, guard));
         let errors = scope.spawn(move || read_lines(reported, line));
         let stdout = read_lines(printed, line);
         let stderr = errors
             .join()
             .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
         drop(read);
-        let fired = watching.is_some_and(|watching| {
-            watching
-                .join()
-                .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
-        });
-        (stdout, stderr, fired)
+        let watched = watching
+            .join()
+            .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+        (stdout, stderr, watched)
     });
     let (stdout, stderr) = (stdout?, stderr?);
     let status = spawned.child().wait()?;
-    Ok((
-        Output {
+    Ok(Ended {
+        output: Output {
             status,
             stdout,
             stderr,
         },
-        fired && killed(&status),
-    ))
+        guarded: fired && killed(&status),
+        peak_kb,
+    })
+}
+
+/// Watch the run whose group `leader` leads until `done` says both its
+/// outputs have ended: every [`HIGH_WATER_READ_EVERY`], read the most
+/// resident memory its process has held, and where it runs past `guard`,
+/// end its group. Whether the guard ended it, and the last reading. The
+/// process is not reaped while it is watched, so its number names no other.
+fn watch_run(
+    leader: u32,
+    done: &std::sync::mpsc::Receiver<()>,
+    guard: Option<Duration>,
+) -> (bool, Option<u64>) {
+    let until = guard.map(|guard| std::time::Instant::now() + guard);
+    let mut peak = None;
+    loop {
+        let wait = until.map_or(HIGH_WATER_READ_EVERY, |until| {
+            until
+                .saturating_duration_since(std::time::Instant::now())
+                .min(HIGH_WATER_READ_EVERY)
+        });
+        match done.recv_timeout(wait) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // A process that has ended and is not yet reaped holds no
+                // memory to read, and the last reading stands.
+                if let Some(kb) = high_water_kb(leader) {
+                    peak = Some(kb);
+                }
+                if until.is_some_and(|until| std::time::Instant::now() >= until) {
+                    end_group(leader);
+                    return (true, peak);
+                }
+            }
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return (false, peak),
+        }
+    }
+}
+
+/// The high-water mark of the resident memory of the process `pid`, in
+/// kilobytes: the `VmHWM` line of its `/proc/<pid>/status`, which an `exec`
+/// starts again for the program it runs. None where the process holds no
+/// memory (it has ended) or the line is not there.
+#[cfg(target_os = "linux")]
+fn high_water_kb(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// No system but Linux is read for the memory a process held.
+#[cfg(not(target_os = "linux"))]
+fn high_water_kb(_pid: u32) -> Option<u64> {
+    None
 }
 
 /// End the group `leader` leads at once, where a guard on its run has passed
@@ -897,6 +975,35 @@ pub(crate) mod tests {
         assert!(!guarded);
         assert!(ran.status.success());
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "done\n");
+    }
+
+    /// Turns red if the memory a run held is not read while it runs on
+    /// Linux, or a run that ends before the first reading is given one (a
+    /// reading taken before its program replaced the judge's copy of itself
+    /// would be the judge's).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_most_memory_a_run_held_is_read_while_it_runs() {
+        let long = output_watched(
+            Command::new("/bin/sh").args(["-c", "sleep 2.5"]),
+            &|_line: &str| {},
+            None,
+        )
+        .expect("the run");
+        assert!(long.output.status.success());
+        assert!(!long.guarded);
+        assert!(
+            long.peak_kb.is_some_and(|kb| kb > 0),
+            "no reading of a run of 2.5 s: {:?}",
+            long.peak_kb
+        );
+        let short = output_watched(
+            Command::new("/bin/sh").args(["-c", "true"]),
+            &|_line: &str| {},
+            None,
+        )
+        .expect("the run");
+        assert_eq!(short.peak_kb, None);
     }
 
     /// Turns red if a directory a judge left whose process is gone is kept,

@@ -18360,13 +18360,17 @@ enum FormalCommand {
     /// takes a formula on trust is refused before tlapm runs; every
     /// obligation of every module must then be proved, the count proved must
     /// be the one recorded, and the run with the declared part taken out of
-    /// the invariant must leave an obligation unproved.
+    /// the invariant must leave an obligation unproved. A theorem the
+    /// manifest owes, written and never proved whole, is read by SANY and
+    /// proved only where `--only` names it (docs/adr/0179, "Amended
+    /// 2026-12-14"). A line on the standard error tells each run of tlapm as
+    /// it starts and as it ends.
     Theorems {
         /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
         #[arg(long)]
         manifest: PathBuf,
         /// Prove one model's theorems, by the model's module, or one theorem,
-        /// by its own.
+        /// by its own, a theorem the manifest owes among them.
         #[arg(long)]
         only: Option<String>,
         /// The tlapm processes run at once, a count or `auto` (as many as
@@ -18380,7 +18384,8 @@ enum FormalCommand {
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::memory_spec)]
         memory: crate::formal::tlaps::ProcessMemory,
         /// Write the counts of proved obligations into the manifest, after a
-        /// change that moves a count on purpose; read the diff.
+        /// change that moves a count on purpose, and take out the `owed` of a
+        /// theorem a run proved whole; read the diff.
         #[arg(long)]
         record: bool,
         /// Write each theorem's skeleton into this directory, and the run

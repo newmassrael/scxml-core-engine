@@ -2228,6 +2228,53 @@ fn a_theorem_that_records_no_count_is_refused_with_exit_1() {
     );
 }
 
+/// The edits of the fixture's manifest that declare both its theorems owed
+/// (docs/adr/0179, "Amended 2026-12-14: a theorem written and never proved is
+/// owed").
+const BOTH_OWED: [(&str, &str, &str); 2] = [
+    (
+        "models.json",
+        "\"without\": \"Owner\",",
+        "\"without\": \"Owner\", \"owed\": \"its steps\",",
+    ),
+    (
+        "models.json",
+        "\"without\": \"Quiet\",",
+        "\"without\": \"Quiet\", \"owed\": \"its steps\",",
+    ),
+];
+
+/// An owed theorem records no count of obligations, and is read with the
+/// pinned tools: under a home that holds none, the judge passes the
+/// declaration and says it could not run. Turns red if an owed theorem is
+/// refused for the count it does not record.
+#[test]
+fn an_owed_theorem_records_no_count_and_is_read_with_the_pinned_tools() {
+    let manifest = theorems_copy("owed", &BOTH_OWED);
+    let home = empty_home("owed");
+    theorems(&["--manifest", shown(&manifest)], &home).refused(
+        15,
+        "formal/tool-unavailable",
+        "TLAPS",
+    );
+}
+
+/// Turns red if an owed theorem that records a count of obligations is let
+/// past its declaration: a count is recorded only of a theorem a run proved
+/// whole, which is owed no more.
+#[test]
+fn an_owed_theorem_that_records_a_count_is_refused_with_exit_1() {
+    let mut edits = BOTH_OWED.to_vec();
+    edits.push(("models.json", "\"obligations\": 0", "\"obligations\": 7"));
+    let manifest = theorems_copy("owed-count", &edits);
+    let home = empty_home("owed-count");
+    theorems(&["--manifest", shown(&manifest)], &home).refused(
+        1,
+        "formal/declaration",
+        "MutexProof: is owed and records 7 obligation(s)",
+    );
+}
+
 /// Turns red if a module a theorem reads takes a formula on trust and the
 /// judge does not refuse it, by its file and line, before it admits TLAPS:
 /// an `OMITTED` proof, an `AXIOM`, or an `ASSUME` outside the
@@ -2460,6 +2507,94 @@ fn the_theorems_fixture_is_proved_and_needs_its_part() {
         "{printed}"
     );
     assert!(printed.contains("(cached)"), "{printed}");
+}
+
+/// The fixture's theorems declared owed are read by SANY with the pinned
+/// tools and proved by no run (docs/adr/0179, "Amended 2026-12-14: a theorem
+/// written and never proved is owed"): every module of each skeleton, and of
+/// its run without its part, is read, no tlapm runs, the judgement passes and
+/// says that it proved none. Turns red if an owed theorem is proved, its
+/// skeletons are not read, or the judgement reads as having proved anything.
+#[test]
+#[ignore = "needs the pinned Java, TLC and TLAPS: sce-codegen formal install"]
+fn an_owed_theorem_is_read_by_sany_and_proved_by_no_run() {
+    let _ = pinned_tlaps();
+    let _ = pinned_tlc();
+    let manifest = theorems_copy("owed-read", &BOTH_OWED);
+    let cache = empty_home("owed-read-cache");
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["formal", "theorems", "--manifest"])
+        .arg(&manifest)
+        .env("HOME", &home)
+        .env("SCE_DISCHARGE_CACHE", &cache)
+        .output()
+        .expect("sce-codegen runs");
+    let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let printed = format!("{stdout}{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(ran.status.code(), Some(0), "{printed}");
+    for line in [
+        "owed MutexProof: its steps; not proved, its skeletons read by SANY",
+        "owed LinksProof: its steps; not proved, its skeletons read by SANY",
+        "ok   MutexProofBase.tla: SANY reads it",
+        "ok   MutexProof.tla: SANY reads it",
+        "ok   MutexProofStepRelease.tla (without Owner): SANY reads it",
+        "ok   LinksProofStepClose.tla (without Quiet): SANY reads it",
+        "no theorem is proved: 2 owed, each read by SANY and proved by no run",
+    ] {
+        assert!(
+            stdout.lines().any(|said| said == line),
+            "{line:?} in {printed}"
+        );
+    }
+    assert!(!printed.contains("start "), "a tlapm ran: {printed}");
+    assert!(!printed.contains("obligation(s) proved"), "{printed}");
+}
+
+/// A theorem the manifest owes, named by `--only`, is proved, and once a run
+/// proves it whole `--record` writes its count and takes its `owed` out; each
+/// run of tlapm is told as it starts and ends. Turns red if an owed theorem
+/// named is not proved, its count is not written, it stays owed, or a run of
+/// tlapm is not told.
+#[test]
+#[ignore = "needs the pinned TLAPS: sce-codegen formal install"]
+fn an_owed_theorem_proved_whole_by_name_is_recorded_and_owed_no_more() {
+    let _ = pinned_tlaps();
+    let manifest = theorems_copy("owed-proved", &BOTH_OWED);
+    let cache = empty_home("owed-proved-cache");
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["formal", "theorems", "--manifest"])
+        .arg(&manifest)
+        .args(["--only", "MutexProof", "--record"])
+        .env("HOME", &home)
+        .env("SCE_DISCHARGE_CACHE", &cache)
+        .output()
+        .expect("sce-codegen runs");
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(ran.status.code(), Some(0), "{printed}");
+    assert!(printed.contains("and it is owed no more"), "{printed}");
+    assert!(
+        printed.contains("start MutexProofStepAcquire (")
+            && printed.contains("ended MutexProofStepAcquire: tlapm, the run that proves"),
+        "{printed}"
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).expect("the manifest"))
+            .expect("json");
+    let mutex = &written["models"][0]["theorems"][0];
+    assert!(
+        mutex["obligations"].as_u64().is_some_and(|count| count > 0),
+        "{mutex}"
+    );
+    assert!(mutex.get("owed").is_none(), "{mutex}");
+    let links = &written["models"][1]["theorems"][0];
+    assert_eq!(links["owed"], "its steps", "{links}");
+    assert_eq!(links["obligations"], 0, "{links}");
 }
 
 /// The pinned tlapm's z3 is bounded by its count of work and no clock

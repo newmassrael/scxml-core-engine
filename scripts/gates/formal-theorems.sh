@@ -13,7 +13,12 @@
 # no theorem, as a consumer that proves none needs. This gate is this
 # repository's theorems, and a set of them that is empty is no verdict: the gate
 # refuses it, so a manifest that loses its theorems turns it red, not green on
-# nothing.
+# nothing. A theorem written and never proved whole is owed (docs/adr/0179,
+# "Amended 2026-12-14"): the judge reads its skeletons with SANY and proves it
+# by no run, and the line it ends on says how many it proved and how many it
+# owes; declaring one owed is a change of what a check says, made apart and
+# for a reason (formal-isolation). What this gate proves is never empty: the
+# fixtures' theorems below are proved by the pinned TLAPS, each test run once.
 #
 # Before them, the theorems of the fixture of the judge of theorems
 # (sce-build/tests/fixtures/formal_theorems, docs/adr/0179; its parts over a
@@ -43,21 +48,24 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
 
 MANIFEST=docs/formal/models.json
 
-# The theorems the manifest declares, counted before any tool is fetched.
-declared="$(python3 - "$MANIFEST" <<'PY'
+# The theorems the manifest declares, and those of them it owes, counted
+# before any tool is fetched.
+counted="$(python3 - "$MANIFEST" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as manifest:
     models = json.load(manifest).get("models", [])
-print(sum(len(model.get("theorems", [])) for model in models))
+theorems = [theorem for model in models for theorem in model.get("theorems", [])]
+print(len(theorems), sum(1 for theorem in theorems if "owed" in theorem))
 PY
 )" || sce_gate_fail "$MANIFEST could not be read as a models manifest"
-[[ "$declared" =~ ^[0-9]+$ ]] \
-    || sce_gate_fail "$MANIFEST could not be counted: $declared"
+read -r declared owed <<<"$counted"
+[[ "$declared" =~ ^[0-9]+$ && "$owed" =~ ^[0-9]+$ ]] \
+    || sce_gate_fail "$MANIFEST could not be counted: $counted"
 (( declared > 0 )) \
     || sce_gate_fail "$MANIFEST declares no theorem, and this gate proves this repository's"
-sce_gate_step "$MANIFEST declares $declared theorem(s)"
+sce_gate_step "$MANIFEST declares $declared theorem(s), $owed of them owed"
 
 # `target/debug/sce-codegen` is built by `codegen-build`, which the registry
 # names as this gate's dependency.
@@ -76,7 +84,9 @@ sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
     every_printed_skeleton_is_parsed_by_sany \
     the_work_z3_spends_is_reported_and_is_the_same_on_every_run \
     the_theorem_by_parts_over_a_set_is_proved_within_its_budget \
-    the_houdini_fixtures_theorem_is_proved_and_needs_same
+    the_houdini_fixtures_theorem_is_proved_and_needs_same \
+    an_owed_theorem_is_read_by_sany_and_proved_by_no_run \
+    an_owed_theorem_proved_whole_by_name_is_recorded_and_owed_no_more
 
 # The processors this unit was given (`sce_build_jobs`), one tlapm at a time
 # for each, never every processor of the machine.

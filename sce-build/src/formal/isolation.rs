@@ -20,7 +20,8 @@
 //!   must stay possible, and what a run must answer; a theorem, and what it
 //!   states: the specification it is of, what it refines, what it assumes, the
 //!   configuration it is stated at, the properties it implies, and the part its
-//!   proof must need; in the proofs manifest, a proof, a change it must refuse,
+//!   proof must need; a theorem declared owed, which no judgement proves
+//!   (docs/adr/0179, "Amended 2026-12-14"); in the proofs manifest, a proof, a change it must refuse,
 //!   and fewer functions verified;
 //! - in a file that is proved, the contracts and the checked callers;
 //! - a specification file a proof includes (docs/adr/0165, D8), whole, as a
@@ -649,6 +650,15 @@ fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>,
             if stated_at(theorem) != stated_at(now_theorem) {
                 spec.push(format!(
                     "{name_of}: theorem {proved}: the configuration it is stated at"
+                ));
+            }
+            // A theorem declared owed is proved by no judgement (docs/adr/0179,
+            // "Amended 2026-12-14"), which says less, as a theorem taken out
+            // does; one owed no more says more, and what it owes may be
+            // reworded.
+            if theorem.get("owed").is_none() && now_theorem.get("owed").is_some() {
+                spec.push(format!(
+                    "{name_of}: theorem {proved}: declared owed, so no judgement proves it"
                 ));
             }
             let kept = listed(now_theorem, "implies");
@@ -1881,6 +1891,39 @@ mod tests {
         );
         let found = f.judged(PLAIN);
         assert!(found.contains("theorem MProof is taken out"), "{found}");
+    }
+
+    /// Turns red if a theorem declared owed, which no judgement proves, is
+    /// not a change of what it states, or one owed no more, its count
+    /// recorded, is held as one beside its model.
+    #[test]
+    fn a_theorem_declared_owed_says_less_and_one_owed_no_more_says_more() {
+        let owing = |f: &Fixture| {
+            f.swap(
+                DEFAULT_MODELS,
+                r#""without": "Safe", "obligations": 12"#,
+                r#""without": "Safe", "owed": "its steps", "obligations": 0"#,
+            );
+        };
+        let f = proving();
+        owing(&f);
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("theorem MProof: declared owed, so no judgement proves it"),
+            "{found}"
+        );
+        assert!(found.contains("gives no reason"), "{found}");
+
+        let f = proving();
+        owing(&f);
+        f.commit("feat: Owe it");
+        f.swap(
+            DEFAULT_MODELS,
+            r#""owed": "its steps", "obligations": 0"#,
+            r#""obligations": 12"#,
+        );
+        f.swap("docs/formal/M.tla", "x' = x", "x' = x + 1");
+        assert_eq!(f.judged(PLAIN), "");
     }
 
     /// Turns red if a property only a theorem implies is not a check, as a
