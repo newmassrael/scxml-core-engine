@@ -197,6 +197,46 @@ fn a_body_that_tests_every_variant_of_an_open_enum_still_needs_a_return() {
     );
 }
 
+/// A body that holds a value of an enum but whose last statement is no test
+/// cannot end where the tests have returned on every variant: a path passes its
+/// last statement and leaves the body. It is refused where it is read, on its
+/// `<sce:body>`, and not left to the judge of the variants, which could place
+/// the refusal on no line. Pinned by the `AlgorithmStmt::If` test of the
+/// parser's `algorithm/return-missing`.
+#[test]
+fn a_body_that_ends_past_no_test_is_refused_on_its_body() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::copy(
+        fixtures().join("shape_kind.scxml"),
+        dir.path().join("shape_kind.scxml"),
+    )
+    .expect("copy the enum");
+    let path = dir.path().join("probe_no_test.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_no_test" version="1.0">
+  <sce:import kind="enum" src="shape_kind.scxml" as="ShapeKind"/>
+  <sce:signature>
+    <sce:param name="kind" type="enum:ShapeKind"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint8" init="0"/>
+  </sce:body>
+</scxml>
+"#,
+    )
+    .expect("write the probe");
+    let (code, line, why) = refusal_of(&path);
+    assert!(
+        matches!(code, DiagnosticCode::AlgorithmReturnMissing),
+        "{code:?}: {why}"
+    );
+    // The probe's `<sce:body>`.
+    assert_eq!(line, Some(8), "{why}");
+}
+
 #[test]
 fn an_algorithm_returns_a_union_it_was_given_or_built() {
     let (_, text) = unit("algorithm_shape_grown.scxml");

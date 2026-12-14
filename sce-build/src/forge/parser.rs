@@ -15463,12 +15463,15 @@ fn parse_algorithm(
     // `<sce:return>`. A body that holds a value of an enum, a union's tag among
     // them, may instead end where its tests have returned on every variant, a
     // point no path passes (docs/adr/0092, section 6.1 item 4, and its
-    // amendment of 2026-12-14); only the enum's variants say which point that
-    // is, so such a body is judged where its imports resolve
-    // ([`crate::forge::algorithm_end::check_algorithm`]).
+    // amendment of 2026-12-14). Only a body whose last statement is such a test
+    // can end there; only the enum's variants say whether it does, so that body
+    // is judged where its imports resolve
+    // ([`crate::forge::algorithm_end::check_algorithm`]), and every other body
+    // is refused here, on its `<sce:body>`.
     if signature.return_type.is_some()
         && !matches!(body.last(), Some(AlgorithmStmt::Return { .. }))
-        && !crate::forge::model::algorithm_holds_cases(&signature, &body)
+        && !(matches!(body.last(), Some(AlgorithmStmt::If { .. }))
+            && crate::forge::model::algorithm_holds_cases(&signature, &body))
     {
         return Err(located(
             &body_node,
