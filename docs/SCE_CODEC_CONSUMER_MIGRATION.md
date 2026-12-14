@@ -7992,3 +7992,22 @@ or reads moves, and `decode` reads every frame it read.
   reader that judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with
   `chain_entries_<chain>()` and `chain_shows_<chain>(entry)`, and the entry each kept identity names with
   `kept_<keep>()`.
+
+## A Go read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every Go package of a codec whose chain states which entries it admits,
+which the Go backend refused before, is now generated; every other Go package gains no item. No byte a codec writes
+or reads moves, and `Decode<Codec>` reads every frame it read.
+
+- **`codec.SceCursor` gains the admission of a participant's read**, nil from `codec.NewSceCursor`, read by
+  `Admission()` and set by `SetAdmission`. A cursor over a part of a frame a decode reads is made by
+  `cursor.Part(data)`, which carries the parent's; a decode that made one with `codec.NewSceCursor` now reads an
+  observer's part of a participant's read.
+- **`codec.ErrChainEntryRefused`** is a new error: a participant's read refused an entry of a chain. A `switch`
+  over the errors a decode answers that names every one adds it.
+- **A participant's read** is `Decode<Codec>Admitting(cursor, ..., admissionSet, refusedEntry)` of the codec's
+  package: `admissionSet` is `Admission<Set>()` or nil for the document's own rules, and `*refusedEntry` names the
+  refused entry (its chain's site, its place, its identity, whole, its mark and why). A reader that judged a chain by
+  hand after `Decode<Codec>` calls it instead, and reads the entries it is shown with the value's
+  `ChainEntries<Chain>()` and `ChainShows<Chain>(entry)`, and the entry each kept identity names with
+  `Kept<Keep>()`.

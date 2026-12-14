@@ -371,7 +371,7 @@ func DecodeCodecQuicVarintPositions(cursor *codec.SceCursor) (*CodecQuicVarintPo
 		if err != nil {
 			return nil, err
 		}
-		_inner := codec.NewSceCursor(_raw)
+		_inner := cursor.Part(_raw)
 		_emb, err := codec_repeat_elem.DecodeCodecRepeatElem(&_inner)
 		if err != nil {
 			return nil, err

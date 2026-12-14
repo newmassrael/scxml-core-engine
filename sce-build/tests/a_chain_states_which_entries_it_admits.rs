@@ -283,8 +283,19 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
 }
 
 /// The backends that print a chain's admission: Rust, through the chain's
-/// scan table, and C11 and C++, through the walk of its read (docs/adr/0229).
-const PRINTS_ADMISSION: [Language; 3] = [Language::Rust, Language::C11, Language::Cpp];
+/// scan table, and C11, C++ and Go, through the walk of its read
+/// (docs/adr/0229).
+const PRINTS_ADMISSION: [Language; 4] =
+    [Language::Rust, Language::C11, Language::Cpp, Language::Go];
+
+/// The options the generation of `lang` names: Go qualifies every import by
+/// its module.
+fn options_of(lang: Language) -> ForgeCompileOptions {
+    ForgeCompileOptions {
+        go_module_prefix: matches!(lang, Language::Go).then(|| "example.com/generated".to_string()),
+        ..Default::default()
+    }
+}
 
 /// Every backend that prints no admission, each with the options its generation
 /// names: Go qualifies every import by its module. Every backend but those of
@@ -295,14 +306,7 @@ fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
         .iter()
         .copied()
         .filter(|lang| !PRINTS_ADMISSION.contains(lang))
-        .map(|lang| {
-            let options = ForgeCompileOptions {
-                go_module_prefix: matches!(lang, Language::Go)
-                    .then(|| "example.com/generated".to_string()),
-                ..Default::default()
-            };
-            (lang, options)
-        })
+        .map(|lang| (lang, options_of(lang)))
         .collect()
 }
 
@@ -491,10 +495,9 @@ fn every_backend_that_prints_no_admission_refuses_a_keep_by_name_and_the_schedul
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    let printing = ForgeCompileOptions::default();
     for lang in PRINTS_ADMISSION {
         assert_eq!(
-            sce_build::codec_construct_refusal_file(&admitted, &[], &printing, lang)
+            sce_build::codec_construct_refusal_file(&admitted, &[], &options_of(lang), lang)
                 .expect("the chain reads"),
             Some(None),
             "{lang:?}"

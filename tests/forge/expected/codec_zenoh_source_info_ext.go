@@ -95,7 +95,7 @@ func DecodeCodecZenohSourceInfoExt(cursor *codec.SceCursor) (*CodecZenohSourceIn
 		if err != nil {
 			return nil, err
 		}
-		_inner := codec.NewSceCursor(_raw)
+		_inner := cursor.Part(_raw)
 		_emb, err := codec_zenoh_source_info.DecodeCodecZenohSourceInfo(&_inner)
 		if err != nil {
 			return nil, err

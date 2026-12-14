@@ -667,3 +667,10 @@ func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) []byte 
 	return _dst
 }
 {% endif %}
+{% if go_admission %}
+{# docs/adr/0229: the rules, the sets and the body reads the decode judges a
+   chain that states which entries it admits by, the read of a participant, and
+   the entries the value keeps. #}
+
+{{ go_admission }}
+{% endif %}

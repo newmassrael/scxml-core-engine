@@ -13953,6 +13953,17 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   the static `chain_shows_<chain>(entry)` and one `kept_<keep>()` per kept
   identity. A body bounded by a length is read through `cursor.part`, which
   carries the same admission.
+- **Accepted** on the Go backend (ADR 0229), but for a chain placed by
+  identity, as on C11: the cursor carries the admission and the walk judges
+  each entry by the runtime's `codec.CursorAdmit`. The codec's package holds
+  `Decode<Codec>Admitting(cursor, ..., admissionSet, refusedEntry)`, which
+  refuses with `codec.ErrChainEntryRefused` and names the entry in
+  `*refusedEntry`, one `Admission<Set>()` per set, `ChainRules<Chain>()` and
+  `ChainShows<Chain>(entry)` per chain, and the value's methods
+  `ChainEntries<Chain>()` and one `Kept<Keep>()` per kept identity. An
+  identity known under a feature is known in every Go build, as Go keeps every
+  arm (ADR 0072). A body bounded by a length is read through `cursor.Part`,
+  which carries the same admission.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
   first chain placed by identity, else the `keep`, `feature` or `body` of

@@ -112,17 +112,55 @@ var ErrVariantArmNotBuilt = errors.New("sce/codec: variant arm not built")
 // typed CodecError::FixedValueMismatch of Rust.
 var ErrFixedValueMismatch = errors.New("sce/codec: fixed value mismatch")
 
+// ErrChainEntryRefused is returned by a participant's read whose admission
+// refused an entry of a chain that states which entries it admits
+// (docs/adr/0229); the read names the entry in the RefusedEntry its caller
+// handed it. Mirrors SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED of C and the typed
+// CodecError::ChainEntryRefused of Rust.
+var ErrChainEntryRefused = errors.New("sce/codec: chain entry refused")
+
 // SceCursor is a read-only cursor over a borrowed input slice. Decode
 // bodies use PeekSlice to bounds-check + read fixed-offset bytes
 // positionally, then Advance after the construction succeeds.
+//
+// A cursor carries the admission of a participant's read (docs/adr/0229), nil
+// for an observer's, which a codec's Decode<Codec>Admitting sets for the one
+// read; a cursor over a part of the frame a decode reads is made by Part and
+// carries the same.
 type SceCursor struct {
-	buf []byte
-	pos int
+	buf       []byte
+	pos       int
+	admission *Admission
 }
 
-// NewSceCursor wraps buf with cursor position 0.
+// NewSceCursor wraps buf with cursor position 0, the cursor of an observer's
+// read.
 func NewSceCursor(buf []byte) SceCursor {
 	return SceCursor{buf: buf, pos: 0}
+}
+
+// Part answers a cursor over buf, a part of this cursor's frame a decode reads
+// by itself (an embedded body bounded by a length), that carries this
+// cursor's admission.
+func (c *SceCursor) Part(buf []byte) SceCursor {
+	return SceCursor{buf: buf, pos: 0, admission: c.admission}
+}
+
+// Position answers how many bytes of its frame the cursor has read.
+func (c *SceCursor) Position() int {
+	return c.pos
+}
+
+// Admission answers the admission of a participant's read, nil for an
+// observer's.
+func (c *SceCursor) Admission() *Admission {
+	return c.admission
+}
+
+// SetAdmission makes the read of this cursor a participant's judged by
+// admission, or an observer's where it is nil.
+func (c *SceCursor) SetAdmission(admission *Admission) {
+	c.admission = admission
 }
 
 // Remaining returns the number of bytes from the current position to

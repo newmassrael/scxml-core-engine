@@ -143,6 +143,84 @@
 	}
 {% endif %}
 
+{# The verdicts of a participant's read of each frame a codec whose chains state
+   which entries they admit is stated with (docs/adr/0173 decision 5,
+   docs/adr/0229), by the document's own rules (`nil`) and by each set the
+   document names: the read refuses the entry the independent model refuses, by
+   its chain, its place, its identity, its mark and why, or reads the frame and
+   shows of each of the codec's own chains the entries the model shows, and
+   keeps in each kept identity's method the entry the model keeps there, found
+   among the entries by identity (a pointer, or a source holding one). #}
+{% for a in f.admissions %}
+{% set admission_index = loop.index0 %}
+	{
+		admissionFrame := []byte{ {{ a.encoded | join(", ") }} }
+{% for v in a.verdicts %}
+		{
+			var refused codec.RefusedEntry
+			admissionCursor := codec.NewSceCursor(admissionFrame)
+{% if v.refused %}
+			_, err := {{ f.name }}.Decode{{ f.name | to_pascal_case }}Admitting(&admissionCursor, {{ v.symbol }}, &refused)
+			if err != codec.ErrChainEntryRefused || refused.Site.Codec != "{{ v.refused.codec }}" ||
+				refused.Site.Field != "{{ v.refused.chain }}" || refused.Entry != {{ v.refused.entry }} ||
+				refused.Identity != {{ v.refused.identity }} || refused.Mandatory != {{ "true" if v.refused.mandatory else "false" }} ||
+				refused.Why != {{ v.refused.why_symbol }} {
+				t.Errorf("{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read did not refuse entry {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }} (err=%v refused=%+v): %s",
+					err, refused, "{{ a.note }}")
+			}
+{% else %}
+			admitted, err := {{ f.name }}.Decode{{ f.name | to_pascal_case }}Admitting(&admissionCursor, {{ v.symbol }}, &refused)
+			if err != nil {
+				t.Errorf("{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read refused (err=%v refused=%+v): %s",
+					err, refused, "{{ a.note }}")
+			} else {
+				_ = admitted
+{% for c in v.chains %}
+				{
+					entries := admitted.{{ c.entries }}()
+					shownExpected := []int{ {{ c.shown | join(", ") }} }
+					var shownActual []int
+					for e, entry := range entries {
+						if {{ c.shows }}(entry) {
+							shownActual = append(shownActual, e)
+						}
+					}
+					shownSame := len(shownActual) == len(shownExpected)
+					for k := 0; shownSame && k < len(shownExpected); k++ {
+						shownSame = shownActual[k] == shownExpected[k]
+					}
+					if !shownSame {
+						t.Errorf("{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read shows other entries of {{ c.chain }} (%v): %s",
+							shownActual, "{{ a.note }}")
+					}
+{% for k in c.kept %}
+					{
+						kept := admitted.{{ k.symbol }}()
+						keptAt := -1
+						for e, entry := range entries {
+							if kept != nil && entry == kept {
+								keptAt = e
+							}
+						}
+{% if k.place is none %}
+						if kept != nil {
+{% else %}
+						if keptAt != {{ k.place }} {
+{% endif %}
+							t.Errorf("{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }} (at %d): %s",
+								keptAt, "{{ a.note }}")
+						}
+					}
+{% endfor %}
+				}
+{% endfor %}
+			}
+{% endif %}
+		}
+{% endfor %}
+	}
+{% endfor %}
+
 {# RFC synth-5-B decode-rejection vectors — see the Rust fragment for the
    shape. Go has a name for the failure, so the assertion is on the sentinel
    itself. Compared with `!=` rather than errors.Is: the generated decode

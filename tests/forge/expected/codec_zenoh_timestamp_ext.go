@@ -95,7 +95,7 @@ func DecodeCodecZenohTimestampExt(cursor *codec.SceCursor) (*CodecZenohTimestamp
 		if err != nil {
 			return nil, err
 		}
-		_inner := codec.NewSceCursor(_raw)
+		_inner := cursor.Part(_raw)
 		_emb, err := codec_zenoh_timestamp.DecodeCodecZenohTimestamp(&_inner)
 		if err != nil {
 			return nil, err

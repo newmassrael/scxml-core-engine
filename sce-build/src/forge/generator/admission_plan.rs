@@ -160,8 +160,14 @@ pub(crate) fn chain_plan<'m, 'i>(
 /// read.
 pub(crate) struct ChainAdmit {
     lang: Language,
+    /// The function that answers the chain's rules.
     rules: String,
+    /// The element of an entry that holds its identifier carrier.
     carrier: String,
+    /// Whether a Go entry presents its elements through methods, one printed
+    /// from its plan (docs/adr/0081 step 4); a C++ entry always does, a C11
+    /// one never.
+    accessor: bool,
 }
 
 impl ChainAdmit {
@@ -174,6 +180,7 @@ impl ChainAdmit {
             Language::Cpp => {
                 format!("std::uint64_t _seen = 0;\n{indent}std::size_t _place = 0;\n{indent}")
             }
+            Language::Go => format!("var _seen uint64\n{indent}_place := 0\n{indent}"),
             other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
         }
     }
@@ -183,32 +190,55 @@ impl ChainAdmit {
         match self.lang {
             Language::C11 => "const size_t _from = cursor->pos;".to_string(),
             Language::Cpp => "const std::size_t _from = cursor.position();".to_string(),
+            Language::Go => "_from := cursor.Position()".to_string(),
+            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+        }
+    }
+
+    /// The identifier carrier of the entry `entry`, as an unsigned 64-bit
+    /// integer of the backend.
+    fn carrier_of(&self, entry: &str) -> String {
+        let carrier = &self.carrier;
+        match self.lang {
+            Language::C11 => format!("(uint64_t)({entry}.{carrier})"),
+            Language::Cpp => format!("static_cast<std::uint64_t>({entry}.{carrier}())"),
+            Language::Go => {
+                let call = if self.accessor { "()" } else { "" };
+                format!("uint64({entry}.{carrier}{call})")
+            }
             other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
         }
     }
 
     /// The statements, after the entry `entry` is read, that judge it where
-    /// the read is a participant's, and refuse the frame with it.
-    pub(crate) fn judge_lines(&self, entry: &str) -> Vec<String> {
-        let Self {
-            lang,
-            rules,
-            carrier,
-        } = self;
-        match lang {
+    /// the read is a participant's, and refuse the frame with it; `indent`
+    /// is the column they sit at, which a statement of several lines needs to
+    /// indent the lines after its first.
+    pub(crate) fn judge_lines(&self, entry: &str, indent: &str) -> Vec<String> {
+        let rules = &self.rules;
+        let carrier = self.carrier_of(entry);
+        match self.lang {
             Language::C11 => vec![
                 format!(
                     "const sce_forge_codec_status_t _admit = sce_forge_cursor_admit(cursor, {rules}(), \
-                     (uint64_t)({entry}.{carrier}), _from, _place++, &_seen);"
+                     {carrier}, _from, _place++, &_seen);"
                 ),
                 "if (_admit != SCE_FORGE_CODEC_OK) return _admit;".to_string(),
             ],
             Language::Cpp => vec![
                 format!(
                     "const std::optional<::SCE::Forge::CodecError> _admit = ::SCE::Forge::cursor_admit(cursor, \
-                     {rules}(), static_cast<std::uint64_t>({entry}.{carrier}()), _from, _place++, _seen);"
+                     {rules}(), {carrier}, _from, _place++, _seen);"
                 ),
                 "if (_admit.has_value()) return *_admit;".to_string(),
+            ],
+            // Go increments in a statement of its own.
+            Language::Go => vec![
+                format!(
+                    "if err := codec.CursorAdmit(cursor, {rules}(), {carrier}, _from, _place, &_seen); \
+                     err != nil {{\n{indent}\treturn nil, err\n{indent}}}"
+                ),
+                "_place++".to_string(),
             ],
             other => unreachable!("{other:?} judges no chain in its walk ({rules})"),
         }
@@ -229,14 +259,14 @@ pub(crate) fn chain_admit(
     let rules = match lang {
         Language::C11 => super::c11_admission::rules_fn(&m.name, &f.id),
         Language::Cpp => super::cpp_admission::rules_fn(&f.id),
-        Language::Rust | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
-            return None
-        }
+        Language::Go => super::go_admission::rules_fn(&f.id),
+        Language::Rust | Language::Kotlin | Language::Python | Language::Swift => return None,
     };
     Some(ChainAdmit {
         lang,
         rules,
         carrier: codec_field_local_name(&plan.spans.carrier, lang),
+        accessor: super::chain_identifier_masks(m, imports).reads_accessor(&f.id),
     })
 }
 

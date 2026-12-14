@@ -147,7 +147,7 @@ func DecodeCodecZenohDeclExtKeyexpr(cursor *codec.SceCursor) (*CodecZenohDeclExt
 		if err != nil {
 			return nil, err
 		}
-		_inner := codec.NewSceCursor(_raw)
+		_inner := cursor.Part(_raw)
 		_emb, err := codec_zenoh_decl_ext_keyexpr_inner.DecodeCodecZenohDeclExtKeyexprInner(&_inner)
 		if err != nil {
 			return nil, err

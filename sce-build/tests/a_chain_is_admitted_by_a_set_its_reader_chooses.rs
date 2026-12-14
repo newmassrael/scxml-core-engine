@@ -1006,10 +1006,15 @@ fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
     backends_where(|lang| lang != Language::Rust)
 }
 
-/// Every backend that prints no admission: all but Rust, C11 and C++
+/// Every backend that prints no admission: all but Rust, C11, C++ and Go
 /// (docs/adr/0229).
 fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
-    backends_where(|lang| !matches!(lang, Language::Rust | Language::C11 | Language::Cpp))
+    backends_where(|lang| {
+        !matches!(
+            lang,
+            Language::Rust | Language::C11 | Language::Cpp | Language::Go
+        )
+    })
 }
 
 /// The sentence the backend of `lang` refuses `xml` with.
