@@ -2949,3 +2949,131 @@ that decides:
   its step and its assignment take of the stack.
 - **What remains**: the table's rows measured on the reference build and recorded; a bare-metal target's own measure
   of its build, by the same painting on a task's stack.
+
+## Amendment, 2026-12-14: an event carries a handle, the machine closes what it holds, a row names its listener
+
+A consumer's server holds a stream link of two listeners and four instances, keeps each instance alive by a timer of
+its own, and drops an instance whose keepalive fails. Three things were missing for it, and are decided here: an event
+the machine sends itself cannot carry the handle of the instance its timer is for; the machine cannot ask its host to
+close an instance (D3 designed `<sce:link-close>` and nothing built it); and a row of an instance does not say the
+listener the instance came in on, which only its open did. Each is built on the two lanes that generate a link, Rust
+and C11, and every other lane refuses the import of the link by name, as before.
+
+- **A field of an event schema is typed `link:<alias>`.** The schema imports the link (`<sce:import kind="link"
+  as="alias">`), and the field holds a handle of it. The field's value is the record
+  `sce:std/collection/slot_index.scxml`, which the schema imports whether its text does or not
+  (`link_handle::derive_schema_slot_import`), under `slot_index` or the first `slot_index_<n>` its imports leave
+  free. A statechart that imports the schema holds the field to the link of its own imports whose document is the
+  one the schema imports, under whatever alias it gives it (`link_handle::bind_schema_links`); one that imports the
+  schema and not that link is refused, since no table of its machine is the one the handle names. A handle is a
+  whole field's type, never inside an optional, a list, a map or a record, and a handle field says nothing a handle
+  has no use for (`sce:quantity`, `sce:scale`, `sce:offset`, `sce:retain`, `sce:initial`, `sce:max-size`,
+  `sce:limit`, `sce:default-covers`): each is `validation/attribute-rule-violated` on the field.
+- **A handle is read from a handle place, by one rule.** A place is a variable of type `link:<alias>`, or
+  `_event.data.<f>` of a transition every event of which carries a handle of one link in `f`: `link` of each event
+  of the link's table (its open, a dial's completion, a row, a refusal, a backpressure signal), or a field a schema
+  types `link:<alias>`. An `<assign>` to a handle variable, `<send type="sce:link" targetexpr>`,
+  `<sce:link-close link>` and a `<param>` that gives a schema's handle field each name a place
+  (`link_handle::Handles::named`), so no statement makes a handle of numbers and none reads one through an
+  expression; a carried handle is stored only in a handle variable of its own link. Each refusal is
+  `scxml/static-datamodel-rule` where the statement is written.
+- **What a handle is, in each lane.** A handle is D4's generational index: `slot`, a `uint32`, and `generation`, a
+  `uint64` (ADR 0154, D1). Every lane holds it as the record `slot_index`, in a variable and in a field alike: the
+  Rust machine as the record's generated struct, read field by field into `SlotIndex` where the table is asked, and
+  the C11 machine as the record's struct, read into `sce_slot_index_t` the same way. A handle variable starts as
+  the index that names no entry (`HOST_HANDLE_NO_ENTRY`), whose generation is the retired one, which no table
+  mints. Where the data of an event is written as text (the records of a link's events, read by a machine whose own
+  readers read text), the handle is `{"slot": <n>, "generation": "<digits>"}`: the generation is the text of its
+  digits, since a JSON number is not read whole past 2^53 by every reader.
+- **Equality.** Two handles are equal when their slots and their generations are. A record is no operand of `===`
+  under `sce-static` (no backend compares two alike), so a document compares the two fields
+  (`a.slot === b.slot && a.generation === b.generation`), each an integer of its own width. An instance closed and
+  its entry opened again is a handle of another generation: equal slots, unequal handles, and the older is stale.
+- **A handle in a delayed send.** An event whose schema holds a handle is sent to the machine itself: no `target`
+  but `#_internal`, no `targetexpr`, its fields given by `<param>` and none by `<content>` or `namelist`, each
+  handle field from a handle place of its link. The handle names an entry of this machine's table and nothing in
+  another session, which is why another target is refused. A delay changes nothing of what the handle is: the
+  instance may close before the event comes due, and every statement that uses the handle then asks the table,
+  which answers stale (a send raises `error.communication` with `staleLink` and ends its block; a close asks
+  nothing). A saved state keeps a pending send with its handle as data; the restore closes every instance open at the
+  save and advances its entry's generation (D1, amended 2026-11-28), so the handle it carries is stale when it
+  comes due, as every saved handle is.
+- **The machine closes an instance, or every instance of a link.** D3's statement, in the form built:
+
+  ```xml
+  <sce:link-close link="peer" armed="discard"/>   <!-- one instance, a handle place -->
+  <sce:link-close every="kept"/>                   <!-- each instance of the link imported as kept -->
+  ```
+
+  - `link` names a handle place, and `every` the alias of a link the document imports; exactly one is written.
+    `armed` says `discard` where it is written. The attribute is `link`, as D3 wrote it, and not `targetexpr`:
+    `targetexpr` is a send's expression of where an event goes, and a close sends nothing; the value is a place
+    either way, held by the one rule above. Each refusal, the statement under any other data model among them, is
+    `scxml/static-datamodel-rule` (`forge::link_close::resolve`, run where the document's imports resolve).
+  - An instance is asked only while the machine may use it: the table holds it, the event that carried its handle
+    was taken (the one being taken counts, and is claimed by the ask), and it was asked nothing before. That is
+    `Usable` of `LinkChannel.tla`, and the ask is its `MachineClose(i, how)`, `how` `asked` or `discarded`. An ask
+    of any other instance (a stale handle, one asked before, one whose handle event still waits in the queue)
+    changes nothing and raises nothing. `every` asks each usable instance in the order of its entry's slot.
+  - An asked instance is marked in the table, and from the ask on a send over it fails the table's check as one
+    over a closed instance (`staleLink`), so nothing more is armed on an instance the machine let go. The host is
+    told through the dialer it registers for the link: Rust `DialerEvent::Ask(LinkCloseAsk { handle, reason })`,
+    C11 `SCE_LINK_DIALER_ASK` with `handle` and `reason`. The C11 machine declares
+    `<machine>_register_link_dialer_<alias>` where the document dials a link or closes one, since a server that
+    accepts and never dials still registers the dialer its closes are told to. The host completes the ask by its
+    close (`close_link`, `<machine>_close_link_<alias>`): the link's `closed` carries the machine's reason,
+    `asked` or `discarded`, whatever cause the host's call names, and the entry forgets the ask.
+  - A close of a usable instance whose link has no dialer registered asks nothing and raises `error.execution`
+    (`ProcessorUnregistered`), which ends its block: no one would be told, and the ask would never complete. An
+    ask is the engine's alone: a saved state holds none, and the restore closes every instance one could name.
+  - `every` closes instances, never a listener. A listener is the host's endpoint, bound by the deployment
+    (amendment of 2026-12-08), and the machine holds no value of it to close; a server that stops accepting says so
+    to its host by a duty of its own.
+  - In the run trace the ask is the link table's step `machine-close`, with its table, its handle and its
+    `reason`, which the judge of a link table's run reads as `MachineClose`; the Rust lane writes it through the
+    observer (`LinkOp::MachineClose`). The C11 lane writes no link step, as before.
+  - The page writes the close of one instance that keeps what it armed as one line, `link-close <place>`, and any
+    other form as `link-close:` with a line for each attribute it writes; the Korean page writes the same word as
+    its own. Both read back as the statement.
+- **Where the failed keepalive is, the handle is a variable's.** `error.communication` is an internal event, taken
+  in the macrostep of the statement that raised it, before any later external event, so a handle stored before the
+  send (`<assign location="peer" expr="_event.data.link"/>`) names the instance the send failed on when the error is
+  taken, and `<sce:link-close link="peer" armed="discard"/>` closes it. Rejected: a handle on the error's
+  `_event.data`. Every failed send of every kind raises the one platform error with the one record (the reason and
+  `_event.sendid`); a handle on it would give one event two records by where it was raised, and the variable says
+  the same with nothing added.
+- **Each event of a listened link names its listener.** The record of each row, refusal and backpressure signal of
+  a link that names its listeners holds `listener` after `link`, a value of the link's own enum, as the open's
+  record does (`link_rows::RowListener`); where the machine also dials the link the field is optional, since a
+  dialed instance came in on none. The value is the one the table keeps for the instance, so no host hands it twice:
+  the Rust engine reads it of its table's book, which names the listener the entry was last opened for; the C11
+  machine reads it of its table under the drive (`<alias>_listeners[slot]`, the listener's position counted from
+  one, 0 for none) and, for a post, of the listening word of the instance's entry (`sce/link_latch.h`), published
+  before the host is handed the handle. A post of an instance whose entry was opened for another since answers
+  `SCE_LINK_POST_STALE` and posts nothing. In the model the listener is `via`, given at the step that enters the
+  instance and changed by none after it; a row carries what `via` holds.
+- **Totality (ADR 0065).** A schema with a handle field is total as it was: the field is the record `slot_index`,
+  two integers each of its full range, so its encode refuses nothing and the schema's `sce:encode-may-fail` is
+  judged as before. Reading a handle field cannot fail either, a handle place being a whole field.
+- **The bounds (ADR 0169).** A close queues no event: the internal queue's bound counts it as a statement that may
+  end its block with `error.execution` (`internal_queue_bound`), which is the state bound of D2.4 of that record. A
+  macrostep's cost counts a close as a host action over nothing, and a close of `every` as one over each entry of
+  the link's table, its declared capacity (`macrostep_cost`). The table grows by one mark an entry: Rust an
+  `Option<CloseAsk>` per entry beside the entry, C11 an `sce_link_ask_t <alias>_asked[capacity]` in the machine's
+  struct, declared only where the document closes the link.
+- **The formal model.** `LinkChannel.tla` had `MachineClose`, `Usable` and `AskedEnds` (a close the machine
+  asked ends the instance, under `LiveSpec`'s fairness of the host) since the amendment of 2026-11-28; no model
+  changes. A document's own model (level 4, ADR 0115 D7) holds no statement of a link, a send or a close, and refuses
+  the document by the statement's name, as it refused a send; the product of a deployment, which instantiates
+  `LinkChannel` for a link a member imports (ADR 0214, amendment of 2026-12-09), refuses it the same way through
+  the member's model.
+- **The fixtures.** `tests/forge/conformance/link_events/link_events_keepalive.scxml`, over `link_events_kept.scxml`
+  (two listeners, four instances) and the schema of its timer `link_events_keepalive_due.scxml`: each open arms a
+  timer of its instance that carries the handle, each timer sends a keepalive over its instance and arms itself
+  again, a failed send closes its instance at once, a request of message id 3 closes every instance, every request
+  is counted by its listener, and every close by the reason its `closed` carries. The Rust lane runs it in
+  `forge_link_keepalive.rs` and the C11 lane in `test_a_machine_keeps_each_instance_of_its_link_alive.c`;
+  `a_machine_asks_its_host_to_close_an_instance_of_its_link.rs`, `an_event_carries_the_handle_of_a_link.rs` and
+  `each_event_of_a_listened_link_carries_its_listener.rs` hold the grammar, the refusals and what each lane writes.
+- **What remains**: a recorded run of a machine that closes, judged by the model at level 5 (`docs/formal/traces`);
+  and a close the C11 lane tells its trace port, when that lane writes the steps of a link table.
