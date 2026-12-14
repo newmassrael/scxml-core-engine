@@ -276,14 +276,21 @@ list_bytes() {
 
 # The writes a sink is made with (docs/adr/0228), read off the image's
 # function symbols by their demangled names. No sink's write of a QUIC
-# variable-length integer or of a fixed-width integer is in the image: no codec
-# of the probe's set writes one, and no sink is made a trait object whose table
-# would link it. A walked run is written into two sinks, the reply's window
-# (`sce_codec_frame_reply_walked_encode`) and a counter by the cold write of a
-# run (`sce_codec_frame_cold_run_count`): each sink is presented by one
-# function of its own, which is the reading's control that two sinks are
-# written, and the slices are written by one function for both. The cold
-# write of a run is one function, for its one sink.
+# variable-length integer or of a fixed-width integer is in the image: no
+# printed codec of the probe's set writes one, and no sink is made a trait
+# object whose table would link it. The image writes a table whose value holds
+# a QUIC field (`sce_codec_frame_table_encode`), through the one encoder of
+# every table, which presents its sink by the one-slot face and encodes each
+# number where it writes it: that adds no sink's write of one, and the encoding
+# (`codec::encode_quic_varint`) once, generic over nothing. The encoder holds
+# the write of every form for every table, so a set whose tables hold no QUIC
+# field holds the same. A walked run is written into two sinks, the reply's
+# window (`sce_codec_frame_reply_walked_encode`) and a counter by the cold
+# write of a run (`sce_codec_frame_cold_run_count`): each sink is presented by
+# one function of its own, which is the reading's control that two sinks are
+# written, and the slices are written by one function for both, the table
+# encoder's byte strings among them. The cold write of a run is one function,
+# for its one sink.
 "$NM" --defined-only -C "$LIB" >"$WORK/demangled" 2>/dev/null \
     || { echo "codec_frame_probe: $NM could not read the names of $LIB" >&2; exit 1; }
 # Each function's name, its address and type cut off: a demangled name holds
@@ -298,6 +305,7 @@ held_writes=(
     'presentations of a sink to a walked run'"'"'s write:^sce_forge_runtime::bounded::write_walked_into::<.*>$:2'
     'writes of a walked run'"'"'s slices:^sce_forge_runtime::bounded::write_walked$:1'
     'cold writes of a run:^sce_forge_runtime::cold::put_run(::<.*>)?$:1'
+    'encodings of a QUIC variable-length integer:^sce_forge_runtime::codec::encode_quic_varint$:1'
 )
 for held in "${held_writes[@]}"; do
     what="${held%%:*}"

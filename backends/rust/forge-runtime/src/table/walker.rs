@@ -43,16 +43,18 @@ use core::ptr::NonNull;
 use sce_portable_bytes::raw;
 
 use super::entry::{NoHook, ShownEntry, TableHook};
-use super::layout::{FrameBytes, FrameRun, FrameText};
+use super::layout::{FrameBytes, FrameRun, FrameText, RunForm};
 use super::rows::{
     headed_rest_at, ArmBody, Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, HeldArm,
     Order, Otherwise, Presence, Scalar, StringHeld, VariantRows, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN,
     SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
-use crate::bounded::ByteRun;
+use crate::bounded::write_walked;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, RuleScan};
-use crate::codec::{quic_varint_len, vle_len, widen_usize, CodecError, SceSink, QUIC_VARINT_MAX};
+use crate::codec::{
+    put_quic_varint, put_vle, widen_usize, ByteSink, CodecError, SinkRefused, QUIC_VARINT_MAX,
+};
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite, EntryRefused};
 
@@ -1500,35 +1502,23 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
 }
 
 /// A sink that counts what it is written and keeps nothing: the encode's first
-/// pass, and the count of a body a length is derived from.
+/// pass, and the count of a body a length is derived from. It takes the one
+/// face the encoder writes through, so what it counts is what the second pass
+/// writes, each number encoded as it is there (docs/adr/0228).
 struct Tally(usize);
 
-impl SceSink for Tally {
-    type Error = CodecError;
-
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+impl ByteSink for Tally {
+    fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused> {
         self.0 = self.0.saturating_add(bytes.len());
         Ok(())
     }
+}
 
-    fn position(&self) -> usize {
-        self.0
-    }
-
-    fn write_u8(&mut self, _b: u8) -> Result<(), CodecError> {
-        self.0 = self.0.saturating_add(1);
-        Ok(())
-    }
-
-    fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
-        self.0 = self.0.saturating_add(vle_len(value, max_bits));
-        Ok(())
-    }
-
-    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), CodecError> {
-        self.0 = self.0.saturating_add(quic_varint_len(value));
-        Ok(())
-    }
+/// What a write its sink refused answers the encoder: the sink's own error is
+/// kept by its presentation (`ErasedSink`), which the entry point hands back,
+/// so the refusal here only ends the encode.
+fn refused(_: SinkRefused) -> CodecError {
+    CodecError::BufferOverflow
 }
 
 /// Write the value at `value`, of the type `table` states, into `sink`: the
@@ -1548,7 +1538,7 @@ pub(crate) unsafe fn encode(
     table: &'static CodecTable,
     value: NonNull<u8>,
     set: &[Option<SetFlag>],
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     let mut tally = Tally(0);
     // SAFETY: the caller's contract.
@@ -1605,7 +1595,7 @@ unsafe fn emit(
     value: NonNull<u8>,
     inputs: &[u64],
     set: &[Option<SetFlag>],
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     let mut kept: Kept = [0; KEPT_NUMBERS];
     for (index, row) in table.rows().iter().enumerate() {
@@ -1633,7 +1623,7 @@ unsafe fn emit(
             inputs,
         };
         for _ in 0..row.pad {
-            sink.write_u8(0)?;
+            sink.put_bytes(&[0]).map_err(refused)?;
         }
         // SAFETY: as above.
         unsafe { emit_row(row.form, place, number, numbers, sink)? };
@@ -1932,20 +1922,29 @@ fn admitted(n: u64, count: Count, bound: Bound, past_most: CodecError) -> Result
 }
 
 /// Write a byte string of `n` bytes that lie in `run`: its count where its
-/// wire prefixes one, then each slice by one write, by the run's own write,
-/// laid out or walked (docs/adr/0204). The one body of a byte string, a text
-/// and a run ([`Form::Run`]), so a run is written by the code a byte string of
-/// one slice is.
+/// wire prefixes one, then each slice by one write, in order, a run laid out by
+/// the loop here and a walked run by the one write of a walk's slices
+/// ([`write_walked`], docs/adr/0204). The one body of a byte string, a text and
+/// a run ([`Form::Run`]), so a run is written by the code a byte string of one
+/// slice is, through the encoder's one face (docs/adr/0228).
 fn emit_string(
     n: u64,
     count: Count,
     run: FrameRun<'_>,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
-    if let Count::Prefix { bits } = count {
-        sink.write_vle_inner(n, u32::from(bits))?;
+    if matches!(count, Count::Prefix { .. }) {
+        put_vle(sink, n).map_err(refused)?;
     }
-    ByteRun::write_to(&run, sink)
+    match run.form() {
+        RunForm::Laid(slices) => {
+            for slice in slices.as_slice() {
+                sink.put_bytes(slice.as_slice()).map_err(refused)?;
+            }
+            Ok(())
+        }
+        RunForm::Walked { walk, len } => write_walked(walk, len, sink).map_err(refused),
+    }
 }
 
 /// Write one row's field, its number `number`.
@@ -1958,7 +1957,7 @@ unsafe fn emit_row(
     place: NonNull<u8>,
     number: u64,
     numbers: Numbers<'_>,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     match form {
         Form::Fixed { bytes, order, .. } => {
@@ -1973,14 +1972,14 @@ unsafe fn emit_row(
             } else {
                 all.get(..width)
             };
-            sink.write_bytes(wire.unwrap_or(&[]))
+            sink.put_bytes(wire.unwrap_or(&[])).map_err(refused)
         }
         Form::Bits { .. } => Ok(()),
         Form::ZInt { bits, .. } => {
             if number > most_of(u32::from(bits)) {
                 return Err(CodecError::LengthOutOfRange);
             }
-            sink.write_vle_inner(number, u32::from(bits))
+            put_vle(sink, number).map_err(refused)
         }
         // A number past the integer's width is a length out of range, as a
         // ZInt's is. A number the encode derives is held to the sixty-two bits
@@ -1994,7 +1993,7 @@ unsafe fn emit_row(
             if number > QUIC_VARINT_MAX {
                 return Err(CodecError::VleWidthOverflow);
             }
-            sink.write_quic_varint_inner(number)
+            put_quic_varint(sink, number).map_err(refused)
         }
         Form::Bytes { count, bound, held } | Form::Text { count, bound, held } => {
             let string = ListPlace {
@@ -2044,8 +2043,8 @@ unsafe fn emit_row(
                     Bound::most(u64::MAX),
                     CodecError::LengthOutOfRange,
                 )?;
-                if let Count::Prefix { bits } = length {
-                    sink.write_vle_inner(n, u32::from(bits))?;
+                if matches!(length, Count::Prefix { .. }) {
+                    put_vle(sink, n).map_err(refused)?;
                 }
             }
             // SAFETY: as above.
@@ -2074,8 +2073,8 @@ unsafe fn emit_row(
             let (first, len) = unsafe { list.entries() };
             let n = widen_usize(len);
             admitted(n, count, bound, CodecError::TooManyElements)?;
-            if let Count::Prefix { bits } = count {
-                sink.write_vle_inner(n, u32::from(bits))?;
+            if matches!(count, Count::Prefix { .. }) {
+                put_vle(sink, n).map_err(refused)?;
             }
             // SAFETY: each entry below the count is a value of the entry's
             // type.
@@ -2138,7 +2137,7 @@ unsafe fn emit_entries(
     (first, len): (NonNull<u8>, usize),
     handed: &Handed,
     link: Option<Link>,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     for index in 0..len {
         // SAFETY: the caller's contract.
@@ -2173,7 +2172,7 @@ unsafe fn emit_entries(
 unsafe fn emit_chain(
     link: Link,
     list: ListPlace,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     let chain = link.chain();
     // SAFETY: the caller's contract.
@@ -2213,13 +2212,13 @@ unsafe fn emit_span(
     list: ListPlace,
     (count, bound): (Count, Bound),
     handed: &Handed,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     // SAFETY: the caller's contract.
     let n = unsafe { list.len() };
     admitted(n, count, bound, CodecError::TooManyElements)?;
-    if let Count::Prefix { bits } = count {
-        sink.write_vle_inner(n, u32::from(bits))?;
+    if matches!(count, Count::Prefix { .. }) {
+        put_vle(sink, n).map_err(refused)?;
     }
     // SAFETY: the caller's contract.
     unsafe { emit_lent(entry, list, handed, None, sink) }
@@ -2241,7 +2240,7 @@ unsafe fn emit_lent(
     list: ListPlace,
     handed: &Handed,
     link: Option<Link>,
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     // SAFETY: the caller's contract.
     let len = usize::try_from(unsafe { list.len() }).unwrap_or(usize::MAX);
@@ -2290,7 +2289,7 @@ unsafe fn emit_run(
     span: &[u8],
     (carried, handed): (&Handed, &Handed),
     (indices, link): (core::ops::Range<usize>, Option<Link>),
-    sink: &mut dyn SceSink<Error = CodecError>,
+    sink: &mut dyn ByteSink,
 ) -> Result<(), CodecError> {
     let len = indices.end;
     let mut reader = SceReader::new(span);

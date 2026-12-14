@@ -6,8 +6,10 @@
   take the sink itself, generic over it, where they took `&mut dyn SceSink<Error = E>` and were made once for each
   error (D1). ADR 0204 decision 8 (one function writes a walked run, one copy for each sink): the slices of a walked
   run are written by one function for every sink, `bounded::write_walked`, generic over nothing, and each sink is
-  presented to it by one function of its own (D2); the reading of an encode's stack states one more call (D4).
-- Related: ADR 0180 D3 (the sink presented to the one encoder, `table::ErasedSink`), ADR 0061 and its amendment of
+  presented to it by one function of its own (D2); the reading of an encode's stack states one more call (D4). ADR
+  0180 decision 3 (the one encoder of every table): the encoder writes through the same face of one slot, each number
+  encoded where it is written, and `table::ErasedSink` presents a sink by that face alone, crate-private (D5).
+- Related: ADR 0061 and its amendment of
   2026-12-13 (a sink's table holds only the writes a sink may write for itself; `SceSinkExt`), ADR 0138 (one ZInt
   encoding), ADR 0198 (the QUIC variable-length integer), ADR 0219 D4 (a helper is copied only where its copy is no
   larger than its call).
@@ -71,14 +73,15 @@ still a table, and the function the call names is instantiated by the call alone
 
 `bounded::write_walked(walk, len, w: &mut dyn ByteSink) -> Result<(), SinkRefused>` is `#[inline(never)]` and generic
 over nothing: one body, one closure, in every image. `ByteSink` is the runtime's own trait, crate-private, of one
-method, `put_bytes`, which is all the write of a run's slices calls; it has one implementation,
-`table::ErasedSink` over every `SceSink` (the presentation the encoder already writes through, ADR 0180 D3), so no
-consumer writes one and none can. `bounded::write_walked_into::<K>(w, walk, len)`, out of line and one for each
-sink, presents the sink, calls the body and answers the error the presentation kept: a few instructions, and a table
-of one slot for each sink a walked run is written into.
+method, `put_bytes`, which is all the write of a run's slices calls; its implementations are the runtime's,
+`table::ErasedSink` over every `SceSink` (the presentation the encoder already writes through, ADR 0180 D3) and the
+encoder's count of its first pass (D5), so no consumer writes one and none can. `bounded::write_walked_into::<K>(w,
+walk, len)`, out of line and one for each sink, presents the sink, calls the body and answers the error the
+presentation kept: a few instructions, and a table of one slot for each sink a walked run is written into.
 
 Every walked run is written through it: the walked arm of `<FrameRun as ByteRun>::write_to` (the hot writer's run),
-the provided `ByteRun::write_to`, and `cold::put_run`, which asks the run its length and calls it. A run laid out
+the provided `ByteRun::write_to`, `cold::put_run`, which asks the run its length and calls it, and the table encoder,
+which calls the body itself (D5). A run laid out
 keeps `write_laid::<K>`, one for each sink: its loop calls the sink's write directly, which is what a hot writer
 holds it for (ADR 0219 D4, amendment of 2026-12-12). `cold::put_run` is one function for each sink, a call of the
 run's length and of the presentation.
@@ -88,8 +91,8 @@ run's length and of the presentation.
 The pattern is the standard library's `io::Write::write_fmt`: `fmt::write` is one function over `&mut dyn
 fmt::Write`, its writer's refusal (`fmt::Error`) carries nothing, and the adapter it is handed keeps the I/O error,
 which `write_fmt` reads once `fmt::write` has returned. Here `SinkRefused` carries nothing and `ErasedSink` keeps
-the sink's error. It keeps the first, and refuses every write after it without handing it to the sink; the encoder's
-face (`SceSink<Error = CodecError>`) does the same, one presentation having one rule.
+the sink's error. It keeps the first, and refuses every write after it without handing it to the sink; the encoder
+writes through the same face (D5), one presentation having one rule.
 
 What a write of a run answers is what it answered when `write_walked` was made for each sink:
 
@@ -106,8 +109,8 @@ What a write of a run answers is what it answered when `write_walked` was made f
 4. **The bytes are the bytes.** Each scalar write calls the sink method it called, now named statically; each slice of
    a run is handed to the sink's `write_bytes` as it was. The wire output is byte-identical over every sink.
 
-The encoder's answers do not move: it ends at its first `BufferOverflow` (ADR 0180 D3), so it is handed no refusal
-after the first, and its entry points read the error kept as before.
+The encoder's answers do not move: it maps the face's refusal to `BufferOverflow` and ends at the first (ADR 0180
+D3), so it is handed no refusal after the first, and its entry points read the error kept as before.
 
 ### D4. The image is read for the writes it holds
 
@@ -120,11 +123,50 @@ the reply's window (`sce_codec_frame_reply_walked_encode`) and a counter, by the
   `write_u{16,32,64}_{le,be}`);
 - one `bounded::write_walked`, for both sinks;
 - two `bounded::write_walked_into::<K>`, one for each sink, the reading's control that two sinks are written;
-- one `cold::put_run::<K>`, for its one sink.
+- one `cold::put_run::<K>`, for its one sink;
+- one `codec::encode_quic_varint`, once a table whose value holds a QUIC field is written (D5): the encoding, generic
+  over nothing, and still no sink's write of one. The encoder holds the write of every form for every table, so a set
+  whose tables hold no QUIC field holds the same, the encoding once and no sink's write.
 
 The stack reading states the call the body's closure makes through the presentation's slot (`--dyn`, from
 `write_walked::{closure#N}` to each `<.. as ByteSink>::put_bytes`), beside the two calls through a walker decision 8 of
 ADR 0204 states, so the walked encode's stack is read to the sink's write with no allowance for an unknown callee.
+
+### D5. The one encoder of every table writes through the same face, each number encoded where it is written
+
+ADR 0180 D3's encoder (`table::walker`) took its sink as `&mut dyn SceSink<Error = CodecError>`, presented by
+`ErasedSink`. That table holds five slots, `write_bytes`, `position`, `write_u8`, `write_vle_inner` and
+`write_quic_varint_inner`, so an image that writes a table into a sink held the presentation's forwarder of each and
+the sink's own write behind it, for each sink type, whether any table of the set held the form: the QUIC write of
+every sink a table is written into, in a set of no QUIC field.
+
+The encoder now takes the face D2 made, `&mut dyn ByteSink`, and nothing more. It calls three writes, and each is
+bytes: a byte of padding is one byte, a fixed-width integer was already its bytes, and a ZInt or a QUIC
+variable-length integer is encoded where the encoder writes it, by the one statement of its encoding generic over
+nothing (`codec::put_vle` over `encode_zint`, `codec::put_quic_varint` over `encode_quic_varint`), into a local
+array, and handed over by one `put_bytes`. The encoding is pure, so the face needs no write of a number, and every
+face a body made once for every sink writes through is one slot: no write of a sink beyond its write of bytes is in
+any table. A byte string writes its count so and its slices by one write each, a walked run by D2's
+`write_walked`, which the encoder calls directly. The encoder's count of the bytes a value takes, its first pass,
+is the second implementation of the face, counting what it is handed, so it counts what the second pass writes.
+
+`ErasedSink` presents a sink by that face alone: its `SceSink` implementation, which nothing calls, is removed, and
+the type is the runtime's own (`pub(crate)`), as `ByteSink` is. A caller hands an entry point its own sink, as
+before.
+
+The bytes are the bytes: a sink's `write_vle_inner` and `write_quic_varint_inner` write the encoding the provided
+methods hand `write_bytes`, which is the encoding the encoder now hands it (ADR 0138, ADR 0198), whatever the sink
+does to write it fast.
+
+What it costs and why it is taken: a sink's own write of a number (a bounded sink's store in line of a value of one
+or two bytes, a counter's count by the value's length) is not used by a table's encode, which calls the out-of-line
+encoding instead, and the first pass encodes a number to count it. The table route is the route a build takes for
+size (ADR 0203: a codec is a table only where a model finds its table smaller than its printed body), so it is judged
+by its bytes: four slots, their forwarders and the sink's writes behind them leave each sink type a table is written
+into, and the encoder, one body, gains two short calls. No figure of time was measured for this record.
+
+D4's reading holds it on the instrument's image, which writes a value by its table (`sce_codec_frame_table_encode`):
+a ZInt and a QUIC variable-length integer, its table stated by the instrument as generated code states one.
 
 ## Consequences
 
@@ -135,11 +177,10 @@ ADR 0204 states, so the walked encode's stack is read to the sink's write with n
   run is written into, one presentation and its table of one slot; and one write of a walked run's slices with one
   closure.
 - `table::ErasedSink` takes a sink of any size (`K: SceSink + ?Sized`), so a sink object can be presented.
-- Not decided here: the encoder of a table (ADR 0180) still takes `ErasedSink` as `dyn SceSink<Error = CodecError>`,
-  whose table holds the position and the QUIC write as slots, so an image with a table codec holds the
-  presentation's write of a QUIC variable-length integer for each sink it encodes a table into. The encoder is one
-  body that writes every form a table may hold; giving it a face of its own changes how it writes each form, which is
-  that record's to decide.
+- An image that writes a table holds, for each sink it writes one into, one presentation and its table of one slot,
+  the sink's write of bytes; and the encodings of a ZInt and of a QUIC variable-length integer once each (D5).
+- `table::ErasedSink` is no longer a public type and is no `SceSink` (the consumer guide's section of this record);
+  no generated code names it.
 
 ## Alternatives considered
 
@@ -149,9 +190,14 @@ ADR 0204 states, so the walked encode's stack is read to the sink's write with n
   reads.
 - **The refusal as a `bool`, the error made again by repeating the write on the sink.** A sink's refusal is not
   promised to be repeatable, and a repeated write is a write. Refused.
-- **The VLE and the QUIC write encoded in a body generic over nothing and handed to the sink as bytes.** One slot fewer,
-  but a sink may write either for itself (`CountSink` counts it, a consumer's layout lays it out), and the cold write
-  is the write in place out of line, which calls the sink's own. Refused: D1 calls the sink's write and needs no slot.
+- **A cold write that encodes the VLE and the QUIC write in a body generic over nothing and hands them to the sink as
+  bytes.** A sink may write either for itself (`CountSink` counts it, a consumer's layout lays it out), and the cold
+  write is the write in place out of line, which calls the sink's own. Refused for a cold write: D1 is generic over
+  the sink, calls its write and needs no slot. The table encoder is one body for every sink and so writes through a
+  table, where the same choice is taken (D5).
+- **The encoder's face extended by the writes it calls** (`put_bytes`, a VLE, a QUIC write). Refused: a slot is
+  linked for every sink presented whether a table holds the form or not, so the QUIC write of every sink would be in
+  every image that writes a table, which is what the request removes; the encoding is pure and needs no slot.
 - **A cold body generic over nothing**, the whole encode written over the presentation. A body refuses values with
   `CodecError` beside the sink's error, and calls the generic encodes of the codecs it holds, which take the sink; it
   is a change of the encode's shape, not of its writes, outside this record.
@@ -161,9 +207,12 @@ ADR 0204 states, so the walked encode's stack is read to the sink's write with n
 - The runtime's unit tests: `cold::tests` (each cold write writes and refuses what its write in place does, into a
   window of every room and into a counter; a run refused part way answers the sink's own error of the first write it
   refused and is handed nothing after it, walked and laid out, cold and in place; a refusal answers before a run's
-  length is held; a presented sink keeps its first refusal and is handed nothing after it, on both faces), and
-  `codec::tests` (the presentation's face has one slot; a walked run's write is presented once for each sink and
-  written by one function generic over nothing).
+  length is held; a presented sink keeps its first refusal and is handed nothing after it), `codec::tests` (the
+  presentation's face has one slot; a walked run's write is presented once for each sink and written by one function
+  generic over nothing; the table encoder names no `SceSink` and writes each number through the face; a number put
+  through the face is the bytes a sink's own write writes, by one write), and `table::` (every form round-trips,
+  every refusal leaves the sink untouched, and a sink's own refusal is handed back).
 - The round trips and the byte cases of the codec conformance, unchanged.
-- `scripts/codec_frame_probe.sh` holds D4 on the instrument's image, its stacks read as before.
+- `scripts/codec_frame_probe.sh` holds D4 on the instrument's image, the table encode of D5 among its entries, its
+  stacks read as before.
 - The consumer measures its images on the landing's SHA, its writer-against-builder tests unchanged.

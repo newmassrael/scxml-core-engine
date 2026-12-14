@@ -15,7 +15,7 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 use super::*;
 use crate::__private::Sealed;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, Repeat};
-use crate::codec::{CodecError, SceSink, SliceSink};
+use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
 use crate::records::{
     AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry,
@@ -1855,7 +1855,7 @@ fn a_sinks_own_refusal_is_handed_back() {
         room: 1,
     };
     let mut erased = ErasedSink::new(&mut sink);
-    assert_eq!(erased.write_bytes(&[1, 2]), Err(CodecError::BufferOverflow));
+    assert_eq!(erased.put_bytes(&[1, 2]), Err(SinkRefused));
     assert_eq!(erased.into_kept(), Some(Full));
 }
 

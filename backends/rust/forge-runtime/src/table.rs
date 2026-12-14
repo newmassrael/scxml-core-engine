@@ -31,10 +31,11 @@ mod walker;
 #[cfg(test)]
 mod walker_tests;
 
+pub(crate) use self::entry::ErasedSink;
 pub use self::entry::{
     measure, measure_setting, read, read_handed, read_hooked, read_in_place, read_in_place_handed,
-    write, write_setting, write_total, write_total_setting, ChainHookOf, ErasedSink, NoHook,
-    ShownEntry, TableHook,
+    write, write_setting, write_total, write_total_setting, ChainHookOf, NoHook, ShownEntry,
+    TableHook,
 };
 pub(crate) use self::layout::RunForm;
 pub use self::layout::{

@@ -151,6 +151,9 @@
   but one. A build that asks for `ColdCodecs::Smaller` has the generator choose each cold codec's form by a stated
   model of its bytes (a table only where it is smaller than the printed body in every type and the set pays the
   walker), and each codec's unit says the figures; hotness and `--printed` stay the build's declarations.
+- Amended by: ADR 0228 (2026-12-14, D5): D3's encoder writes through a crate-private face of one slot
+  (`ByteSink::put_bytes`) in place of `&mut dyn SceSink<Error = CodecError>`, and encodes each number where it writes
+  it; `ErasedSink` presents a sink by that face alone and is the runtime's own, no longer a public type.
 - Amended 2026-12-13 (section "Amendment of 2026-12-13"): D5's parts hold a least value the build decides,
   `{Codec}Parts::VACANT`, a constant a writer fills a place of a staged list with.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the

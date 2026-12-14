@@ -22,7 +22,7 @@
 //! function is made only where a call names it, where every slot of a table
 //! is linked with the table (docs/adr/0228). The loop of a run's write is
 //! the one write made once for every sink, through the one slot of the face
-//! [`crate::table::ErasedSink`] presents (`bounded::write_walked`).
+//! `table::ErasedSink` presents (`bounded::write_walked`).
 //!
 //! Each is a thin entry over the read or write it replaces, which it calls:
 //! what it answers, what it consumes and what it records of a refusal
@@ -455,7 +455,7 @@ mod tests {
 
     /// The presentation a body made once for every sink writes through keeps
     /// the first error its sink refused with and refuses every write after it,
-    /// on either face, without handing it to the sink. Turns red where
+    /// without handing it to the sink. Turns red where
     /// `ErasedSink::refuses` hands a write to the sink after a refusal or keeps
     /// a later error.
     #[test]
@@ -465,8 +465,6 @@ mod tests {
         assert_eq!(erased.put_bytes(&[1]), Ok(()));
         assert_eq!(erased.put_bytes(&[2]), Err(SinkRefused));
         assert_eq!(erased.put_bytes(&[3]), Err(SinkRefused));
-        assert_eq!(erased.write_bytes(&[4]), Err(CodecError::BufferOverflow));
-        assert_eq!(erased.write_u8(5), Err(CodecError::BufferOverflow));
         assert_eq!(erased.into_result(), Err(Refused(1)));
         assert_eq!(
             sink.handed, 2,
@@ -477,7 +475,7 @@ mod tests {
         let mut sink = Rationed::new(2);
         let mut erased = ErasedSink::new(&mut sink);
         assert_eq!(erased.put_bytes(&[1]), Ok(()));
-        assert_eq!(erased.write_u8(2), Ok(()));
+        assert_eq!(erased.put_bytes(&[2]), Ok(()));
         assert_eq!(erased.into_result(), Ok(()));
     }
 

@@ -48,6 +48,14 @@ function for both sinks (`bounded::write_walked`), each sink presented by one fu
 one sink, and that no sink's write of a QUIC variable-length integer or of a fixed-width integer is in the image, no
 codec of its set writing one.
 
+One more, `sce_codec_frame_table_encode`, writes a value by its table through the one encoder of every table
+(`table::write`, docs/adr/0180 D3) into a `SliceSink`: a ZInt and a QUIC variable-length integer, the table stated
+in this crate as generated code states a codec's. It too is read for the image's symbols. The encoder presents its
+sink by the one-slot face and encodes each number where it writes it (docs/adr/0228), so the image that writes a
+table and a QUIC field still holds no sink's write of a QUIC variable-length integer, and holds the encoding of one
+(`codec::encode_quic_varint`) once. The encoder is one body that holds the write of every form for every table, so
+a set whose tables hold no QUIC field holds the same.
+
 Two more entry points are read for the calls they reach, not for their frames:
 
 | entry point | codec | profile |

@@ -7921,9 +7921,21 @@ Landing: the commit that adds this section. No generated tree moves, and no byte
   (`table::ErasedSink`). A consumer that reads the worst-case stack of its images states three pairs where it stated
   two: `write_walked` reaches each `<W as sce_forge_runtime::table::layout::RunWalk>::each`, each of those reaches
   `write_walked::{closure#0}`, and the closure reaches each
-  `<sce_forge_runtime::table::entry::ErasedSink<K> as sce_forge_runtime::codec::ByteSink>::put_bytes` of the image,
-  which calls the sink's own `write_bytes`. `scripts/codec_frame_probe.sh` states them for
+  `<.. as sce_forge_runtime::codec::ByteSink>::put_bytes` of the image: each sink's presentation
+  (`<sce_forge_runtime::table::entry::ErasedSink<K> as ..>`), which calls the sink's own `write_bytes`, and, in an
+  image that writes a table, the table encoder's count of its first pass. The table encoder calls the same slot from
+  its own body, so a reading rooted at a table's encode states that call to the same callees. `scripts/codec_frame_probe.sh` states them for
   `tools/mcu_stack/worst_case_stack.py` (`--dyn`).
 - **`table::ErasedSink` keeps the first error its sink refused with and refuses every write after it** without
-  handing it to the sink, on its `SceSink` face as on the run's. An encode answers what it answered: the sink's error
-  of the first write it refused, after which it was handed nothing.
+  handing it to the sink. An encode answers what it answered: the sink's error of the first write it refused, after
+  which it was handed nothing.
+- **The one encoder of every table writes through that one slot** (ADR 0228 D5, amending ADR 0180 D3), where it wrote
+  through `&mut dyn SceSink<Error = CodecError>`: a ZInt and a QUIC variable-length integer are encoded where the
+  encoder writes them and handed to the sink's `write_bytes`, so an image that writes a table holds no sink's write of
+  a QUIC variable-length integer, a position or a VLE for it, and the encodings once each. The bytes are the same: a
+  sink's own `write_vle_inner` and `write_quic_varint_inner` write the encoding the provided methods hand
+  `write_bytes`, and a table's encode now calls `write_bytes` with it. A sink that writes a number in a way of its own
+  is not asked to by a table's encode.
+- **`sce_forge_runtime::table::ErasedSink` is no longer public, and is no `SceSink`.** No generated code names it; a
+  caller hands `table::write`, `write_total` and the other entry points its own sink, as before. A consumer that named
+  the type drops the name and hands its sink to the entry point.

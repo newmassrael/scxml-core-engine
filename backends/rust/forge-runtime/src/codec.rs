@@ -1156,15 +1156,36 @@ pub(crate) struct SinkRefused;
 ///
 /// A trait object's table holds a slot for every method of its trait, linked
 /// whether a program calls it or not, so this trait holds only what such a
-/// body calls: the write of a run's slices (`bounded::write_walked`) writes
-/// bytes and nothing else. No sink implements it: the one implementation is
-/// `table::ErasedSink`, over every [`SceSink`], which keeps the first error
-/// its sink refused with and refuses every write after it.
+/// body calls: the write of a run's slices (`bounded::write_walked`) and the
+/// one encoder of every table (`table::walker`, docs/adr/0180 D3) write bytes
+/// and nothing else. The encoding of a number is pure, so such a body encodes
+/// a number where it writes it ([`put_vle`], [`put_quic_varint`]) and hands
+/// the bytes over by this one write. No sink of a caller implements it: one
+/// implementation is `table::ErasedSink`, over every [`SceSink`], which keeps
+/// the first error its sink refused with and refuses every write after it, and
+/// the other is the encoder's count of the bytes it would write.
 pub(crate) trait ByteSink {
     /// Append `bytes`, as [`SceSink::write_bytes`] of the sink beneath, or
     /// refuse them where that sink refused this write or one before it. Named
     /// apart from that write, so a sink of both faces is called unambiguously.
     fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused>;
+}
+
+/// Write the ZInt of `value` into `sink` by one write of its bytes, the one
+/// encoding ([`encode_zint`]) made where a body generic over nothing writes a
+/// VLE: what the provided [`SceSink::write_vle_inner`] writes, with no write of
+/// a sink's own in the face the body writes through (docs/adr/0228).
+pub(crate) fn put_vle(sink: &mut dyn ByteSink, value: u64) -> Result<(), SinkRefused> {
+    let mut encoding = [0u8; ZINT_MAX_BYTES];
+    sink.put_bytes(zint_bytes(&mut encoding, value))
+}
+
+/// Write the QUIC variable-length integer of `value` into `sink` by one write
+/// of its bytes ([`encode_quic_varint`]), as [`put_vle`] writes a ZInt: what
+/// the provided [`SceSink::write_quic_varint_inner`] writes.
+pub(crate) fn put_quic_varint(sink: &mut dyn ByteSink, value: u64) -> Result<(), SinkRefused> {
+    let mut encoding = [0u8; QUIC_VARINT_MAX_BYTES];
+    sink.put_bytes(encode_quic_varint(value, &mut encoding))
 }
 
 /// A bounded sink over a caller-owned `&mut [u8]`, defined once and made twice
@@ -4315,6 +4336,99 @@ mod tests {
         let codec = built(include_str!("codec.rs"));
         let face = region(codec, "pub(crate) trait ByteSink {", "\n}\n");
         assert_eq!(methods(face), ["put_bytes"], "the slots of a sink's face");
+    }
+
+    /// The one encoder of every table writes through that face alone: no
+    /// sink's own write is named by the walker, so no table of a sink's slots
+    /// is linked for it, and a number is encoded where it is written and
+    /// handed over as bytes (docs/adr/0228, amending docs/adr/0180 D3). Turns
+    /// red where the walker takes a `SceSink` again, or writes a number
+    /// through a write of the sink's own.
+    #[test]
+    fn the_encoder_of_every_table_writes_through_the_one_slot_face_alone() {
+        let walker = include_str!("table/walker.rs");
+        assert!(
+            !walker.contains("SceSink"),
+            "the table encoder names a sink's own trait"
+        );
+        let (_, encode) = function(walker, "encode");
+        assert!(
+            encode.contains("sink: &mut dyn ByteSink,"),
+            "the table encoder takes its sink by the one-slot face:\n{encode}"
+        );
+        let (_, row) = function(walker, "emit_row");
+        assert!(
+            row.contains("put_vle(sink, number)") && row.contains("put_quic_varint(sink, number)"),
+            "a row's number is encoded where it is written:\n{row}"
+        );
+    }
+
+    /// A number written through the one-slot face is the bytes a sink's own
+    /// write of it writes: a ZInt and a QUIC variable-length integer of every
+    /// length, each by one write. Turns red where `put_vle` or
+    /// `put_quic_varint` encodes otherwise than `encode_zint` or
+    /// `encode_quic_varint`, or hands the bytes over in more than one write.
+    #[test]
+    fn a_number_put_through_the_face_is_the_bytes_a_sinks_own_write_writes() {
+        /// A face that keeps what it is handed and counts the writes.
+        struct Kept {
+            bytes: [u8; 16],
+            len: usize,
+            writes: usize,
+        }
+        impl ByteSink for Kept {
+            fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused> {
+                let end = self.len + bytes.len();
+                self.bytes[self.len..end].copy_from_slice(bytes);
+                self.len = end;
+                self.writes += 1;
+                Ok(())
+            }
+        }
+        let fresh = || Kept {
+            bytes: [0; 16],
+            len: 0,
+            writes: 0,
+        };
+        let values: [u64; 9] = [
+            0,
+            0x7F,
+            0x80,
+            0x3FFF,
+            0x4000,
+            0x3FFF_FFFF,
+            0x4000_0000,
+            QUIC_VARINT_MAX,
+            u64::MAX,
+        ];
+        for value in values {
+            let mut put = fresh();
+            assert_eq!(put_vle(&mut put, value), Ok(()));
+            let mut room = [0u8; 16];
+            let mut own = SliceSink::new(&mut room);
+            own.write_vle_inner(value, 64).unwrap();
+            let written = own.position();
+            assert_eq!(
+                &put.bytes[..put.len],
+                &room[..written],
+                "the ZInt of {value:#x}"
+            );
+            assert_eq!(put.writes, 1, "the ZInt of {value:#x} is one write");
+
+            let value = value & QUIC_VARINT_MAX;
+            let mut put = fresh();
+            assert_eq!(put_quic_varint(&mut put, value), Ok(()));
+            let mut room = [0u8; 16];
+            let mut own = SliceSink::new(&mut room);
+            own.write_quic_varint_inner(value).unwrap();
+            let written = own.position();
+            assert_eq!(
+                &put.bytes[..put.len],
+                &room[..written],
+                "the QUIC variable-length integer of {value:#x}"
+            );
+            assert_eq!(put.writes, 1, "the QUIC integer of {value:#x} is one write");
+        }
     }
 
     #[test]

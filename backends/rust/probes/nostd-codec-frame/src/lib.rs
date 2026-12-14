@@ -52,6 +52,17 @@
 //! sink's write of a QUIC variable-length integer or of a fixed-width integer
 //! is in the image, since no codec of its set writes one (docs/adr/0228).
 //!
+//! One more writes a value by its table (`table_encode`), through the one
+//! encoder of every table (docs/adr/0180, D3): a value of a ZInt and a QUIC
+//! variable-length integer, its table stated here as generated code states a
+//! codec's. The encoder writes through the one-slot face a sink is presented
+//! by and encodes each number where it writes it, so the script holds that the
+//! image, which now writes a table and a QUIC field, still holds no sink's
+//! write of a QUIC variable-length integer, and holds the encoding of one
+//! (`codec::encode_quic_varint`) once (docs/adr/0228). The encoder is one body
+//! for every table and holds the write of every form, so a set whose tables
+//! hold no QUIC field holds the same: the encoding once, no sink's write of it.
+//!
 //! Two more entry points take a lent value into an owned one
 //! (`try_into_owned_in`), the chain codec's and the paired one's, and are read
 //! for the calls they reach rather than for their frames: the projection walks
@@ -81,11 +92,14 @@
 #![allow(dead_code)]
 
 use core::ffi::c_void;
-use core::mem::size_of;
+use core::mem::{align_of, offset_of, size_of};
 
 use sce_forge_runtime::codec::{
     Bounded, CodecError, Copying, CountSink, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk,
     SceBytes, SceCursor, SliceSink, Unfilled,
+};
+use sce_forge_runtime::table::{
+    CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
 };
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
@@ -507,6 +521,77 @@ pub unsafe extern "C" fn sce_codec_frame_cold_run_count(first: *const c_void) ->
     match sce_forge_runtime::cold::put_run(&mut count, &chain) {
         Ok(()) => count.len(),
         Err(never) => match never {},
+    }
+}
+
+/// A value written by its table (docs/adr/0180, D3): a ZInt and a QUIC
+/// variable-length integer, the two numbers whose encoding the one encoder of
+/// every table makes where it writes them (docs/adr/0228).
+#[repr(C)]
+pub struct Tabled {
+    /// A ZInt held to 32 bits.
+    id: u32,
+    /// A QUIC variable-length integer held to 64 bits.
+    stream: u64,
+}
+
+/// The rows of [`Tabled`]'s table, one per field in wire order.
+const TABLED_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(Tabled, id),
+        Form::ZInt {
+            bits: 32,
+            into: Some(<u32 as StatedScalar>::SCALAR),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(Tabled, stream),
+        Form::QuicVarint {
+            bits: 64,
+            into: Some(<u64 as StatedScalar>::SCALAR),
+        },
+    ),
+];
+
+impl sce_forge_runtime::__private::Sealed for Tabled {}
+
+// SAFETY: each row's offset is its field's own (`offset_of!`), the place of
+// each field is the integer its row's form writes, and every field is a row;
+// the size and the alignment are the type's own, which `CodecTable::new` and
+// `LAID_OUT` hold the table to.
+unsafe impl TableType for Tabled {
+    const TABLE: &'static CodecTable = &CodecTable::new(
+        TableKey {
+            document: 0,
+            codec: "tabled",
+            form: TableForm::Owned { profile: "inline" },
+        },
+        size_of::<Tabled>(),
+        align_of::<Tabled>(),
+        &TABLED_ROWS,
+    );
+}
+
+/// Encode the [`Tabled`] at `value` by its table into the `len` bytes at
+/// `window`, through the one encoder of every table over a [`SliceSink`]
+/// (`table::write`). Answers the bytes written, or -1 where the window is
+/// too short or the encode refuses the value.
+///
+/// # Safety
+///
+/// `value` points at a readable `Tabled`, and `window` at `len` writable
+/// bytes that do not alias it.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_table_encode(
+    value: *const c_void,
+    window: *mut u8,
+    len: usize,
+) -> isize {
+    let value = &*value.cast::<Tabled>();
+    let mut sink = SliceSink::new(core::slice::from_raw_parts_mut(window, len));
+    match sce_forge_runtime::table::write(value, &mut sink) {
+        Ok(()) => sink.position() as isize,
+        Err(_) => -1,
     }
 }
 

@@ -188,33 +188,33 @@ impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<
     }
 }
 
-/// Any sink `K`, presented as a sink a body made once for every sink writes
-/// through: the one encoder (docs/adr/0180, D3), as a [`SceSink`] whose error
-/// is `CodecError`, and the write of a run's slices (docs/adr/0228), as a
-/// `ByteSink`. Where `K` refuses a write with an error of its own, the error
-/// is kept aside and the body is answered a refusal of its own type
-/// (`BufferOverflow`, `SinkRefused`), which ends it, and the entry point hands
-/// the error kept back to its caller.
+/// Any sink `K`, presented as the one face a body made once for every sink
+/// writes through, a `ByteSink` (docs/adr/0228): the one encoder of every
+/// table (docs/adr/0180, D3) and the write of a run's slices. Where `K`
+/// refuses a write with an error of its own, the error is kept aside and the
+/// body is answered a refusal of no type of its own (`SinkRefused`), which ends
+/// it, and the entry point hands the error kept back to its caller.
 ///
 /// The refusal is sticky: the error kept is the first `K` refused with, and
 /// every write after it is refused here without being handed to `K`. So
 /// whatever a body does once it is refused, `K` is handed no write after the
 /// one it refused, and what the entry point answers is that write's error, as
 /// a write of `K` in place answers it, which returns at its first refusal.
-/// One instance per sink type an image writes into; each body is one.
-pub struct ErasedSink<'k, K: SceSink + ?Sized> {
+/// One instance per sink type an image writes into; each body is one, and its
+/// one slot is the one write of `K` the image links for it.
+pub(crate) struct ErasedSink<'k, K: SceSink + ?Sized> {
     sink: &'k mut K,
     kept: Option<K::Error>,
 }
 
 impl<'k, K: SceSink + ?Sized> ErasedSink<'k, K> {
     /// The sink `sink`, presented to the body.
-    pub fn new(sink: &'k mut K) -> Self {
+    pub(crate) fn new(sink: &'k mut K) -> Self {
         Self { sink, kept: None }
     }
 
     /// The error `K` refused a write with, where it refused one.
-    pub fn into_kept(self) -> Option<K::Error> {
+    pub(crate) fn into_kept(self) -> Option<K::Error> {
         self.kept
     }
 
@@ -245,48 +245,10 @@ impl<'k, K: SceSink + ?Sized> ErasedSink<'k, K> {
             }
         }
     }
-
-    /// `write`, a write of `K`, as the encoder is answered it.
-    #[inline(always)]
-    fn keep(
-        &mut self,
-        write: impl FnOnce(&mut K) -> Result<(), K::Error>,
-    ) -> Result<(), CodecError> {
-        if self.refuses(write) {
-            Err(CodecError::BufferOverflow)
-        } else {
-            Ok(())
-        }
-    }
 }
 
-impl<K: SceSink + ?Sized> SceSink for ErasedSink<'_, K> {
-    type Error = CodecError;
-
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
-        self.keep(|sink| sink.write_bytes(bytes))
-    }
-
-    fn position(&self) -> usize {
-        self.sink.position()
-    }
-
-    fn write_u8(&mut self, b: u8) -> Result<(), CodecError> {
-        self.keep(|sink| sink.write_u8(b))
-    }
-
-    fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
-        self.keep(|sink| sink.write_vle_inner(value, max_bits))
-    }
-
-    fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), CodecError> {
-        self.keep(|sink| sink.write_quic_varint_inner(value))
-    }
-}
-
-/// The face the write of a run's slices takes `K` by (docs/adr/0228): the
-/// one slot of its table, the write of bytes, refused as the encoder's face
-/// refuses it.
+/// The face a body made once for every sink takes `K` by (docs/adr/0228):
+/// the one slot of its table, the write of bytes.
 impl<K: SceSink + ?Sized> ByteSink for ErasedSink<'_, K> {
     fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused> {
         if self.refuses(|sink| sink.write_bytes(bytes)) {
