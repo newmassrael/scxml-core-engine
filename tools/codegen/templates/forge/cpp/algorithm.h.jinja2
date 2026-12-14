@@ -25,7 +25,8 @@
 {% if needs_std_array %}#include <array>
 {% endif %}#include <cstddef>
 #include <cstdint>
-{# `std::string` and `std::to_string` are written by the expression emitter for a
+{% if ends_unreached %}#include <cstdlib>  // std::abort, at the end of a body no path reaches, docs/adr/0092 section 6.1 item 4
+{% endif %}{# `std::string` and `std::to_string` are written by the expression emitter for a
    string joined to an integer, and what a body needs is a fact about the text:
    `std_includes` is what the render door (`LangCtx::render`) read off it. #}
 {% for header in std_includes %}#include <{{ header }}>

@@ -368,6 +368,17 @@ impl Translator<'_> {
         };
         let taken: Vec<String> = params.iter().map(|(_, held)| held.snowcat()).collect();
         let gives = format!("Ok({}) | Fail(Str) | Beyond(UNIT)", returns.snowcat());
+        // A body that ends where no path reaches (docs/adr/0092, section 6.1
+        // item 4, [`crate::forge::algorithm_end::ends_unreached`]) answers no
+        // value past its last statement: the judge proved no run gets there,
+        // where every lane stops, and the operator withholds the step there
+        // (`Beyond`) rather than answer the start's `ret`, which no lane
+        // computes.
+        let value = if crate::forge::algorithm_end::ends_unreached(m) {
+            format!("(IF ValueOf({end}).done THEN Ok(ValueOf({end}).ret) ELSE Beyond)")
+        } else {
+            format!("Ok(ValueOf({end}).ret)")
+        };
         self.written.text.push_str(&constants.text);
         self.written.past_tlc.extend(constants.past_tlc);
         self.written.text.push_str(&format!(
@@ -377,7 +388,7 @@ impl Translator<'_> {
              {head} ==\n    \
              LET {start_name} == {start}\n        \
              {end} == {answer}\n    \
-             IN IF IsOk({end}) THEN Ok(ValueOf({end}).ret) ELSE IF IsFail({end}) \
+             IN IF IsOk({end}) THEN {value} ELSE IF IsFail({end}) \
              THEN Fail(FailureOf({end})) ELSE Beyond\n\n",
             m.name,
             taken.join(", "),

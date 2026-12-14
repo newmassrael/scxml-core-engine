@@ -135,7 +135,7 @@ pub(crate) fn ends_unreached(m: &AlgorithmModel) -> bool {
 /// What the statement that closes the body of the algorithm `name` at its
 /// unreached end says ([`ends_unreached`]), one sentence on every target.
 pub(crate) fn unreached_end_reason(name: &str) -> String {
-    format!("{name}: every case of its union returned before the end of its body")
+    format!("{name}: its tests returned on every variant before the end of its body")
 }
 
 #[cfg(test)]
@@ -281,7 +281,7 @@ mod tests {
         assert!(!ends_unreached(&algorithm(true, returned)));
         assert_eq!(
             unreached_end_reason("extent"),
-            "extent: every case of its union returned before the end of its body"
+            "extent: its tests returned on every variant before the end of its body"
         );
     }
 }

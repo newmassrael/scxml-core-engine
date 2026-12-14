@@ -91,8 +91,8 @@ fn a_kotlin_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     // Every case returned before the end of the body, which no path reaches.
     holds(
         &text,
-        "\n    throw IllegalStateException(\"algorithm_shape_extent: every case of its union \
-         returned before the end of its body\")",
+        "\n    throw IllegalStateException(\"algorithm_shape_extent: its tests returned on every \
+         variant before the end of its body\")",
     );
 }
 
@@ -250,8 +250,9 @@ fn a_may_fail_body_is_closed_inside_its_try() {
     let path = dir.path().join("probe_shape.scxml");
     std::fs::write(&path, text).expect("write the probe");
     let (_, text) = unit_at(&path);
-    let closed = "\n        throw IllegalStateException(\"probe_shape: every case of its union \
-                  returned before the end of its body\")";
+    let closed =
+        "\n        throw IllegalStateException(\"probe_shape: its tests returned on every \
+                  variant before the end of its body\")";
     holds(&text, closed);
     let at = text.find(closed).expect("held above");
     let opened = text.find("    try {").expect("a may-fail body opens a try");

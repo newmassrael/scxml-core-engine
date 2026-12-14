@@ -48817,8 +48817,9 @@ pub(crate) fn algorithm_union_case(
 }
 
 /// The statement that closes the body of the algorithm `name` on `lang` at a
-/// point no path reaches: its end, where the tests of a union's tag have
-/// returned on every case (docs/adr/0092, section 6.1 item 4). The judge proved
+/// point no path reaches: its end, where the tests of a value of a closed enum,
+/// a union's tag among them, have returned on every variant (docs/adr/0092,
+/// section 6.1 item 4, and its amendment of 2026-12-14). The judge proved
 /// the point unreached before any backend was asked; the target's compiler
 /// cannot see that it is, and asks the body for a value there. Rust's
 /// `unreachable!` is the expression of the function's type that says so;
@@ -48833,8 +48834,9 @@ pub(crate) fn algorithm_union_case(
 /// Swift's is `preconditionFailure`, as its unit's proven reads do
 /// (`forge/swift/union.swift.jinja2`), Python's a `raise` of `AssertionError`,
 /// as its unit's proven reads raise (`forge/python/union.py.jinja2`), and
-/// C11's `abort`. The statement stands at `pad`, the body's own indentation.
-/// Only a body that holds a union ends this way.
+/// C11's `SCE_UNREACHED`. The statement stands at `pad`, the body's own
+/// indentation. Only a body that holds a value of an enum ends this way
+/// ([`crate::forge::algorithm_end::ends_unreached`]).
 fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> String {
     use crate::generator::Language;
     let why = crate::forge::algorithm_end::unreached_end_reason(name);
@@ -48849,7 +48851,9 @@ fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> Str
         // reads do in a case the narrowing proved the value is not in
         // (`forge/cpp/union.h.jinja2`); a `may-fail` body hands a failure on as
         // its `AlgorithmResult`, never by ending the process. `[[noreturn]]`, so
-        // the compiler asks the body for no value after it.
+        // the compiler asks the body for no value after it. The algorithm's
+        // header includes `<cstdlib>` for it (`ends_unreached`), whatever the
+        // body holds.
         Language::Cpp => format!(
             "{pad}{} // {}",
             crate::forge::composed_lowering::CPP_UNREACHED,
@@ -48872,10 +48876,11 @@ fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> Str
             filters::py_string_literal(why)
         ),
         // `SCE_UNREACHED`, which stops the program and returns nothing, so the
-        // compiler asks the body for no value after it; the union's unit
-        // includes `sce/portability.h` for it (`forge/c/union.h.jinja2`), and
-        // no library function is called (docs/adr/0110, D1). A `may-fail` body
-        // hands a failure on through `sce_failure_`, never by stopping.
+        // compiler asks the body for no value after it; the algorithm's header
+        // includes `sce/portability.h` for it (`ends_unreached`), whatever
+        // the body holds, and no library function is called (docs/adr/0110,
+        // D1). A `may-fail` body hands a failure on through `sce_failure_`,
+        // never by stopping.
         Language::C11 => format!("{pad}SCE_UNREACHED(); /* {why} */"),
     }
 }
@@ -61959,13 +61964,15 @@ fn render_algorithm(
         }
         _ => body,
     };
-    // docs/adr/0092, section 6.1 item 4: a body that holds a union may end where
-    // its tag's tests have returned on every case, a point the judge proved no
-    // path passes ([`crate::forge::narrowing::check_algorithm`]) and the target's
-    // compiler cannot see. The body is closed there by the target's statement
-    // that the point is not reached; a body whose last statement returns on
-    // every path the compiler sees needs none.
-    let body = if crate::forge::algorithm_end::ends_unreached(m) {
+    // docs/adr/0092, section 6.1 item 4, and its amendment of 2026-12-14: a
+    // body that holds a value of an enum, a union's tag among them, may end
+    // where its tests have returned on every variant, a point the judge proved
+    // no path passes ([`crate::forge::algorithm_end::check_algorithm`]) and the
+    // target's compiler cannot see. The body is closed there by the target's
+    // statement that the point is not reached; a body whose last statement
+    // returns on every path the compiler sees needs none.
+    let ends_unreached = crate::forge::algorithm_end::ends_unreached(m);
+    let body = if ends_unreached {
         format!(
             "{body}\n{}",
             unreached_end(lang, &m.name, &"    ".repeat(body_indent))
@@ -62096,6 +62103,12 @@ fn render_algorithm(
         "appends_proven".into(),
         (lang == Language::C11 && (appends_proven || working_lists_proven)).into(),
     );
+    // A body no path reaches the end of is closed by the target's statement
+    // that the point is not reached ([`unreached_end`]): C11's `SCE_UNREACHED`,
+    // which `sce/portability.h` declares, and C++'s `std::abort`, which
+    // `<cstdlib>` does. Each header includes what it needs for that end itself,
+    // not by way of the union or the enum the body holds.
+    ctx.insert("ends_unreached".into(), ends_unreached.into());
     // Python's `x ?? d` is the runtime's `sce_algorithm.otherwise`, which a body
     // that does not declare `may-fail` reaches too (docs/adr/0055): whether the
     // module is imported is read off the body that names it.

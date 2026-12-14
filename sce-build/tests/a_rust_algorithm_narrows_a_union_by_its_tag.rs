@@ -91,7 +91,7 @@ fn an_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     // Every case returned before the end of the body, which no path reaches.
     holds(
         &text,
-        "unreachable!(\"algorithm_shape_extent: every case of its union returned before the \
+        "unreachable!(\"algorithm_shape_extent: its tests returned on every variant before the \
          end of its body\")",
     );
 }
