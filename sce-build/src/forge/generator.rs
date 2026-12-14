@@ -34177,15 +34177,20 @@ fn own_feature_group_arm_refusal(
 /// fixes (docs/adr/0100 §3, [`prints_fixed_value`]), and on a backend that
 /// prints one only from a codec's plan, such an element in a codec whose plan
 /// its printer does not lower ([`fixed_value_unprinted`]); and any of these in
-/// a codec it imports, at any depth ([`imported_construct_refusal`]). Each is
-/// refused by name and never generated wrong; the conformance schedule reads
-/// this same sentence ([`crate::codec_construct_refusal_file`]), so no lane
-/// runs a case its backend refuses.
+/// a codec it imports, at any depth ([`imported_construct_refusal`]). On
+/// every backend, a chain that states which entries it admits and carries more
+/// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
+/// Each is refused by name and never generated wrong; the conformance schedule
+/// reads this same sentence ([`crate::codec_construct_refusal_file`]), so no
+/// lane runs a case its backend refuses.
 pub(crate) fn codec_construct_refusal(
     lang: crate::generator::Language,
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
+    if let Some(why) = chain_admission_carry_refusal(m) {
+        return Some(why);
+    }
     if prints_every_codec_construct(lang) {
         return None;
     }
@@ -34239,6 +34244,42 @@ fn own_build_limit_refusal(lang: crate::generator::Language, m: &CodecModel) -> 
                 limit.name()
             )
         })
+    })
+}
+
+/// [`codec_construct_refusal`] of a chain of `m` that states which entries it
+/// admits and carries more than one flag from one entry to the next, the first
+/// in wire order, on every backend (docs/adr/0229, R-C).
+///
+/// The one shape a chain that states its admission carries is one
+/// `<sce:entry-flag-bind input previous-entry-id>`: the flag an entry hands
+/// the entry after it where it is of the identity the bind names, as a marker
+/// before the entry it lays out. The scan a view judges the chain in hands
+/// each entry that flag as its state, rewritten after each entry by the
+/// entry's walk; a chain that carried two would make that state two flags,
+/// which no document states, so it is refused by its binds rather than
+/// printed unread. A chain that states no admission carries as many as it
+/// binds, as it did.
+pub(crate) fn chain_admission_carry_refusal(m: &CodecModel) -> Option<String> {
+    m.fields.iter().find_map(|f| match &f.bit_size {
+        BitSize::TlvChain {
+            admission: Some(_),
+            entry_binds,
+            ..
+        } if entry_binds.len() > 1 => Some(format!(
+            "codec '{}': the <sce:tlv-chain id='{}'>, which states which entries it admits, \
+             carries {} flags from one entry to the next ({}), and a chain that states its \
+             admission carries one",
+            m.name,
+            f.id,
+            entry_binds.len(),
+            entry_binds
+                .iter()
+                .map(|bind| format!("<sce:entry-flag-bind input='{}'>", bind.input))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        _ => None,
     })
 }
 

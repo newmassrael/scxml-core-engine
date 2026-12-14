@@ -52524,6 +52524,18 @@
         {"why": "epoch reads 301, one bit off the fixed 300, ahead of the open arm", "encoded": [173, 2, 1, 1, 2], "error": "fixed-value-mismatch"},
         {"why": "epoch reads 44 in one byte, ahead of the close arm", "encoded": [44, 2, 3], "error": "fixed-value-mismatch"}
       ]
+    },
+    "codec_admission_query": {
+      "fixture": "CodecAdmissionQuery",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a chain that states which entries it admits and carries whether the entry before is the marker: the decode reads every frame whole, and each case says what a participant's read shows of it.",
+      "sources": [
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 132, "body": {"arm": "codec_zenoh_ext_unit", "body": {}}}, {"header": 67, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 0, "value_len": 1, "encoding": 2, "slices": [{"kind": 0, "data": [1]}]}}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [0, 1], "refused": null}}, "encoded": [7, 132, 67, 1, 2, 1, 0, 1, 1, 9], "note": "the marker, then the value handed after_shm: both known, both shown"},
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 67, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [7]}}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [0], "refused": null}}, "encoded": [7, 67, 1, 7, 9], "note": "the value first: nothing before it, so its value inline, shown"},
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 195, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [7]}}}}, {"header": 33, "body": {"arm": "codec_zenoh_ext_zint", "body": {"value": 4}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [0], "refused": null}}, "encoded": [7, 195, 1, 7, 33, 4, 9], "note": "a kind the chain does not know, unmarked: read past and not shown"},
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 195, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [7]}}}}, {"header": 49, "body": {"arm": "codec_zenoh_ext_zint", "body": {"value": 4}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [0], "refused": 1}}, "encoded": [7, 195, 1, 7, 49, 4, 9], "note": "a kind the chain does not know, marked mandatory: the participant refuses the frame there"},
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 195, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [7]}}}}, {"header": 67, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [8]}}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [0], "refused": 1}}, "encoded": [7, 195, 1, 7, 67, 1, 8, 9], "note": "a second value, whose repeat is refused: the participant refuses the frame there"},
+        {"source": {"kind": 7, "exts": {"start": {}, "entries": [{"header": 148, "body": {"arm": "codec_zenoh_ext_unit", "body": {}}}, {"header": 67, "body": {"arm": "codec_zenoh_value_zbuf", "body": {"after_shm": {"arm": 1, "value": [7]}}}}]}, "trailer": 9}, "participant": {"exts": {"shown": [], "refused": 0}}, "encoded": [7, 148, 67, 1, 7, 9], "note": "the marker marked mandatory, where its identity states it is not: no marker, so the value after it is inline, and an identity the chain does not know, so the participant refuses the frame there"}
+      ]
     }
   },
   "string_lookups": {

@@ -1035,7 +1035,10 @@ fn read_of(
                 .unwrap_or_default();
             // The scan reads the chain's rule as data, a range of a carrier its
             // entry answers; a rule its entry answers by no carrier is read as
-            // a type, which no row names.
+            // a type, which no row names. A chain that carries a test of the
+            // entry before it to the next (`<sce:entry-flag-bind>`) hands its
+            // entries a flag input, so its entry states no layout and
+            // `list_entry` has refused it above: no row rewrites an input.
             let scan = rust_view::chain_scan_plan(f, entry_fields, 0).map_err(|why| {
                 NotATable(format!(
                     "the chain `{}` is scanned by no table: {why}",

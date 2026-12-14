@@ -1690,7 +1690,10 @@ pub(super) enum ScanBy<'a> {
 pub(crate) enum ChainScanByType {
     /// The chain carries a value from one entry to the next
     /// (`<sce:entry-flag-bind>`): whether the entry before had a given
-    /// identifier, a test of the identifier and no range of a carrier.
+    /// identifier, a test of the identifier and no range of a carrier, and
+    /// states no admission, so its walk of its own carries it and a table would
+    /// save no instance. A chain that states its admission is scanned by its
+    /// table whatever it carries ([`chain_scan_plan`]).
     CarriesATest,
     /// The flag that ends the chain is no flag of a carrier its entry answers:
     /// an unsigned `<sce:flags>` field of the entry codec that no gate reads
@@ -1804,12 +1807,21 @@ pub(super) struct ChainScanPlan {
 /// whose fields are `entry` and are each handed `inputs` inputs, or why its scan
 /// reads its rule as a type (docs/adr/0173 decision 4).
 ///
-/// A chain that carries a value from one entry to the next carries a test of the
-/// entry's identifier, no range of its carrier; such a chain reads by a walk of
-/// its own (`shared_entry_walk`), so its typed rule costs no instance a table
-/// would save. A chain that ends on an entry flag reads that flag off the
-/// carrier of the entry that declares it, one the entry answers
-/// ([`entry_carriers`]). A chain that ends with its frame reads no carrier.
+/// A chain that carries a value from one entry to the next
+/// (`<sce:entry-flag-bind>`) carries a test of the entry's identifier, no range
+/// of its carrier, and reads by a walk of its own (`shared_entry_walk`), whose
+/// `advance` rewrites the inputs the scan hands each entry
+/// ([`chain_advance`]). Where it states no admission its typed rule costs no
+/// instance a table would save, so it keeps it. Where it states its admission
+/// it is scanned by its table as every other such chain is, since only a table
+/// judges an admission: the scan's state, the inputs it hands each entry,
+/// carries the one flag it binds, rewritten by that walk, and the admission
+/// reads nothing of it (docs/adr/0173 decision 5); a chain that states its
+/// admission and binds more is refused before any backend prints it
+/// ([`super::chain_admission_carry_refusal`], docs/adr/0229). A chain that
+/// ends on an entry flag reads that flag off the carrier of the entry that
+/// declares it, one the entry answers ([`entry_carriers`]). A chain that ends
+/// with its frame reads no carrier.
 pub(super) fn chain_scan_plan(
     chain: &CodecField,
     entry: &[CodecField],
@@ -1825,7 +1837,7 @@ pub(super) fn chain_scan_plan(
     else {
         unreachable!("a chain's scan plan is asked of a chain");
     };
-    if !entry_binds.is_empty() {
+    if !entry_binds.is_empty() && admission.is_none() {
         return Err(ChainScanByType::CarriesATest);
     }
     let carriers = entry_carriers(entry);
@@ -2673,6 +2685,88 @@ mod tests {
             chain_scan_plan(&chain, &entry.fields, 0),
             Err(ChainScanByType::AdmissionOfAnotherCarrier)
         );
+    }
+
+    /// A chain that carries whether the entry before it was a marker
+    /// (`<sce:entry-flag-bind>`) and states which entries it admits is scanned by
+    /// its table, the input it carries among those the scan hands each entry and
+    /// its admission read off the carrier its flag is of; the same chain with no
+    /// admission keeps its typed rule (docs/adr/0173 decisions 4 and 5).
+    #[test]
+    fn a_chain_that_carries_a_test_and_states_its_admission_is_scanned_by_its_table() {
+        let chain = field_of("codec_admission_query", "exts");
+        let entry = codec("codec_zenoh_value_entry");
+        let plan = chain_scan_plan(&chain, &entry.fields, 1).expect("the chain is scanned");
+        assert_eq!(
+            (
+                plan.flag,
+                plan.depth,
+                plan.follows,
+                plan.carrier,
+                plan.inputs
+            ),
+            (true, Some(4), (7, 1), 0, 1)
+        );
+        let spans = plan.admission().expect("the chain states its admission");
+        assert_eq!((spans.id_mask, spans.mandatory), (0x7f, 4));
+        assert_eq!(
+            spans
+                .known
+                .iter()
+                .map(|k| (k.id, k.refuse))
+                .collect::<Vec<_>>(),
+            [(0x04, false), (0x43, true)]
+        );
+        let mut unadmitted = chain;
+        if let BitSize::TlvChain { admission, .. } = &mut unadmitted.bit_size {
+            *admission = None;
+        }
+        assert_eq!(
+            chain_scan_plan(&unadmitted, &entry.fields, 1),
+            Err(ChainScanByType::CarriesATest)
+        );
+    }
+
+    /// A chain that states its admission carries one flag from one entry to
+    /// the next; one that would carry two is refused by its binds on every
+    /// backend, Rust among them, before any backend prints it, and the same
+    /// chain carrying one is not (docs/adr/0229, R-C).
+    #[test]
+    fn a_chain_that_states_its_admission_and_carries_two_flags_is_refused_by_name() {
+        let carrying_one = codec("codec_admission_query");
+        assert_eq!(
+            super::super::chain_admission_carry_refusal(&carrying_one),
+            None
+        );
+        let mut carrying_two = carrying_one;
+        let exts = carrying_two
+            .fields
+            .iter_mut()
+            .find(|f| f.id == "exts")
+            .expect("the codec holds its chain");
+        let BitSize::TlvChain { entry_binds, .. } = &mut exts.bit_size else {
+            panic!("exts is a chain");
+        };
+        let mut second = entry_binds[0].clone();
+        second.input = "after_value".to_string();
+        second.previous_entry_id = 0x43;
+        entry_binds.push(second);
+        let refusal = "codec 'codec_admission_query': the <sce:tlv-chain id='exts'>, which \
+                       states which entries it admits, carries 2 flags from one entry to the \
+                       next (<sce:entry-flag-bind input='after_shm'>, \
+                       <sce:entry-flag-bind input='after_value'>), and a chain that states its \
+                       admission carries one";
+        assert_eq!(
+            super::super::chain_admission_carry_refusal(&carrying_two).as_deref(),
+            Some(refusal)
+        );
+        for lang in crate::generator::Language::ALL {
+            assert_eq!(
+                super::super::codec_construct_refusal(*lang, &carrying_two, &[]).as_deref(),
+                Some(refusal),
+                "{lang:?}"
+            );
+        }
     }
 
     /// docs/adr/0199, amendment of 2026-12-10: a chain whose document reads

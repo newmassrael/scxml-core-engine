@@ -3764,6 +3764,53 @@ FIXTURES = {
         ],
         "a law with no start: each entry is handed whether the one before is the marker.",
     ),
+    "codec_admission_query": Fixture(
+        [
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0x84, "body": {"arm": "codec_zenoh_ext_unit", "body": {}}},
+                {"header": 0x43, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 0, "value_len": 1, "encoding": 2,
+                                  "slices": [{"kind": 0, "data": [1]}]}}}}]},
+              "trailer": 9},
+             "the marker, then the value handed after_shm: both known, both shown"),
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0x43, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [7]}}}}]},
+              "trailer": 9},
+             "the value first: nothing before it, so its value inline, shown"),
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0xC3, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [7]}}}},
+                {"header": 0x21, "body": {"arm": "codec_zenoh_ext_zint", "body": {"value": 4}}}]},
+              "trailer": 9},
+             "a kind the chain does not know, unmarked: read past and not shown"),
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0xC3, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [7]}}}},
+                {"header": 0x31, "body": {"arm": "codec_zenoh_ext_zint", "body": {"value": 4}}}]},
+              "trailer": 9},
+             "a kind the chain does not know, marked mandatory: the participant refuses the "
+             "frame there"),
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0xC3, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [7]}}}},
+                {"header": 0x43, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [8]}}}}]},
+              "trailer": 9},
+             "a second value, whose repeat is refused: the participant refuses the frame there"),
+            ({"kind": 7, "exts": {"start": {}, "entries": [
+                {"header": 0x94, "body": {"arm": "codec_zenoh_ext_unit", "body": {}}},
+                {"header": 0x43, "body": {"arm": "codec_zenoh_value_zbuf", "body": {
+                    "after_shm": {"arm": 1, "value": [7]}}}}]},
+              "trailer": 9},
+             "the marker marked mandatory, where its identity states it is not: no marker, so "
+             "the value after it is inline, and an identity the chain does not know, so the "
+             "participant refuses the frame there"),
+        ],
+        "a chain that states which entries it admits and carries whether the entry before is "
+        "the marker: the decode reads every frame whole, and each case says what a "
+        "participant's read shows of it.",
+    ),
     "codec_chain_has_envelope": Fixture(
         [
             ({"header": 0x80, "extensions.has(0x2)": {

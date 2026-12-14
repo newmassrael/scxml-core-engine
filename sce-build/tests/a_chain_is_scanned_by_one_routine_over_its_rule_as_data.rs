@@ -160,6 +160,28 @@ fn a_chain_whose_rule_is_no_range_of_a_carrier_keeps_its_typed_rule_and_says_why
     }
 }
 
+/// A chain that carries a test of the entry before it and states which entries
+/// it admits is scanned by its table, judged by its admission, and handed each
+/// entry the flag it carries by the walk of its own list, so it prints no typed
+/// rule (docs/adr/0173 decisions 4 and 5).
+#[test]
+fn a_chain_that_carries_a_test_and_states_its_admission_is_scanned_by_its_table() {
+    let code = rust_of("codec_admission_query");
+    assert!(
+        code.contains(&format!("{RUNTIME}walk_chain_with::<"))
+            && !code.contains(&format!("{RUNTIME}walk_chain::<")),
+        "codec_admission_query's chain is not scanned by its table:\n{code}"
+    );
+    assert!(
+        code.contains("CODEC_ADMISSION_QUERY_EXTS_ADMIT"),
+        "codec_admission_query's scan states no admission:\n{code}"
+    );
+    assert!(
+        !code.contains("reads this rule as a type"),
+        "codec_admission_query's chain keeps a typed rule:\n{code}"
+    );
+}
+
 /// An entry answers the number each of its unsigned flags carriers holds, by
 /// its place among its fields, for every chain of it; an entry with no such
 /// carrier answers none.

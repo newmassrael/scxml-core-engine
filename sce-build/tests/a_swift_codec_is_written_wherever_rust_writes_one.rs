@@ -94,6 +94,11 @@ const REFUSED: &[(&str, &str)] = &[
          does not lower in a CBOR codec yet",
     ),
     (
+        "../tests/forge/resources/codec_admission_query.scxml",
+        "the <sce:known id='0x4' keep='shm'> of the <sce:tlv-chain id='exts'>, which keeps an \
+         entry of the chain in a field of the view, has no Swift lowering yet",
+    ),
+    (
         "../tests/forge/resources/codec_chain_admit.scxml",
         "the <sce:known id='0x1' keep='ext_one'> of the <sce:tlv-chain id='extensions'>, which \
          keeps an entry of the chain in a field of the view, has no Swift lowering yet",
