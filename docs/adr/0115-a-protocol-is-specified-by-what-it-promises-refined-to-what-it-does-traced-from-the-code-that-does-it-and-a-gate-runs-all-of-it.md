@@ -50,6 +50,9 @@
   pair of the fixture under both forms: the equivalence of the form by kind and the form by mark is the change's
   evidence, recorded as a table of every pair, and four pairs stay in the gate as the oracle of the writer by kind
   (section D15, "One conjunct by kind of send", "Held to the form by mark").
+- Amended 2026-12-14 a fourth time by the main session under the owner's standing rule, at the transport connection
+  the gate judges, whose judgement took about two hours: the observation before the last is kept only where an
+  `<sce:step>` reads it (section D15, "What a search keeps").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -933,6 +936,24 @@ what one finds is no input of another. Decided:
   that search's error. A violation is a verdict and ends nothing.
 - A search made at once is made in the steps of the judgement that planned it, so its line of progress names them as
   one made on the judgement's own thread does.
+
+**What a search keeps** (amended 2026-12-14, at the transport connection the gate judges, `cantp_properties.scxml`
+under `cantp_exploration.scxml`, whose judgement took about two hours: its safe specification reached 1,509,704
+distinct states in 166 seconds on eight workers, and 564,542 in 67 seconds with the observation before the last held
+still, which none of its properties reads). A history variable is part of each state TLC tells apart, so one that keeps
+what no property reads tells apart states that differ only in what it remembers, and every search of the judgement
+makes them all. Removing a variable no property and no step reads leaves every verdict as it was (the cone of
+influence; Clarke, Grumberg and Peled 1999): the behaviours are the same up to the steps that changed only it, and a
+property that does not read it cannot tell those steps from stuttering. Decided:
+
+- `before`, the observation before the last, is written only where a guarantee reads it: an `<sce:step>`, the one
+  form whose condition may read `previous()` and which says nothing until two observations are made, of the machine
+  judged alone, or of a product the machine is a member of, whose step reads each member's (`ModuleParts::previous`,
+  `AsMember::previous`). `sending`, `calling`, `met`, `dueAt` and the counts were written only where read already;
+  `taking`, `obs` and `observers` are what every condition reads, and stay.
+- A scenario is read of the machine's own variables, never of `before`, so every lane replays a violation as before.
+- Held by `the_observation_before_is_kept_only_where_a_step_reads_it` and
+  `a_member_keeps_the_observation_before_only_where_a_step_reads_it`.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on

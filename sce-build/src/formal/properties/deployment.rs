@@ -2106,6 +2106,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                     at: first_party[at],
                 }),
                 called: &called,
+                // docs/adr/0115, D15: a step of the product reads the
+                // observation before each member's last.
+                previous: properties
+                    .guarantees
+                    .iter()
+                    .any(|property| matches!(property.form, PropertyForm::Step { .. })),
             },
         )?;
         // docs/adr/0214, the amendment of 2026-12-09: an event a link the
@@ -5158,6 +5164,50 @@ mod tests {
         match write(documents) {
             Err(FormalError::Declaration { problems, .. }) => problems,
             other => panic!("a declaration's problems, and not {other:?}"),
+        }
+    }
+
+    /// docs/adr/0115, D15, "What a search keeps": a member's module holds
+    /// the observation before its last, the history variable `before`,
+    /// only where a guarantee of the product is an `<sce:step>`, the one
+    /// form that reads it, and the product instantiates each member over
+    /// the variables its module declares.
+    /// Turns red if a member keeps it where no step of the product reads
+    /// it, or loses it where one does.
+    #[test]
+    fn a_member_keeps_the_observation_before_only_where_a_step_reads_it() {
+        let members = |product: &Product| -> Vec<String> {
+            product
+                .text
+                .lines()
+                .filter(|line| line.starts_with("VARIABLES m"))
+                .map(str::to_string)
+                .collect()
+        };
+        let unread = write(&holders("holders_exploration.scxml")).expect("a product");
+        let read = write(&judged_by(
+            r#"<sce:guarantee>
+                <sce:step req="HOLDERS-2"
+                          cond="previous(first.In('idle')) || second.In('idle')"/>
+            </sce:guarantee>"#,
+        ))
+        .expect("a product");
+        let (unread, read) = (members(&unread), members(&read));
+        assert_eq!(unread.len(), 3, "{unread:#?}");
+        assert_eq!(read.len(), 3, "{read:#?}");
+        for (at, (unread, read)) in unread.iter().zip(&read).enumerate() {
+            let number = at + 1;
+            assert!(
+                unread.contains(&format!("m{number}_obs, m{number}_observers")),
+                "{unread}"
+            );
+            assert!(!unread.contains(&format!("m{number}_before")), "{unread}");
+            assert!(
+                read.contains(&format!(
+                    "m{number}_obs, m{number}_before, m{number}_observers"
+                )),
+                "{read}"
+            );
         }
     }
 

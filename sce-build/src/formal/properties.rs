@@ -1589,6 +1589,10 @@ struct AsMember<'a> {
     /// module is written before those conditions are read, so it gathers
     /// them beside the calls its own conditions read.
     called: &'a [String],
+    /// Whether a guarantee of the product is an `<sce:step>`, which reads
+    /// the observation before each member's last, so the member's module
+    /// keeps it ([`ModuleParts::previous`]).
+    previous: bool,
 }
 
 /// The model of the machine `documents` names written with no event from
@@ -2216,6 +2220,11 @@ fn write_as(
         children: &children,
         counts: &counts,
         orders: !order_counts.is_empty(),
+        previous: member.previous
+            || properties
+                .guarantees
+                .iter()
+                .any(|property| matches!(property.form, PropertyForm::Step { .. })),
     });
     // docs/adr/0151, step 4 of its order: the environment of the
     // self-composition, the properties' events from outside and the viewers.
@@ -2432,6 +2441,14 @@ struct ModuleParts<'a> {
     /// that the counts as the step last taken began are kept too
     /// (`sentBefore`, docs/adr/0214, D16).
     orders: bool,
+    /// Whether a guarantee reads the observation before the last: an
+    /// `<sce:step>`, the one form whose condition may read it, by
+    /// `previous()` or by saying nothing until it is made. Only then is the
+    /// history variable `before` written, which holds it: a history
+    /// variable no property reads changes no verdict, and keeps apart
+    /// states that differ only in what it remembers (docs/adr/0115, D15,
+    /// "What a search keeps").
+    previous: bool,
 }
 
 /// The one clock of a machine that reads the turn's instant and makes a send
@@ -2961,7 +2978,14 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     .into_iter()
     .flatten()
     .collect();
-    let unchanged: Vec<&str> = ["taking", "obs", "before", "observers"]
+    // docs/adr/0115, D15: the observation before the last is held only where
+    // a guarantee reads it (`ModuleParts::previous`).
+    let observed = if parts.previous {
+        "obs, before, observers"
+    } else {
+        "obs, observers"
+    };
+    let unchanged: Vec<&str> = ["taking", observed]
         .into_iter()
         .chain(prophecies.iter().map(String::as_str))
         .chain(gathered.iter().map(|output| output.variable))
@@ -3003,9 +3027,17 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         gathered_at_start.push_str(&format!("\n    /\\ {variable} = {{}}"));
     }
     let observation_kept = if gathered.is_empty() {
-        "UNCHANGED <<obs, before, observers>>".to_string()
+        format!("UNCHANGED <<{observed}>>")
     } else {
-        format!("/\\ UNCHANGED <<obs, before, observers>>{gathered_kept}")
+        format!("/\\ UNCHANGED <<{observed}>>{gathered_kept}")
+    };
+    let (before_kept, before_at_init) = if parts.previous {
+        (
+            "/\\ before' = [observation |-> obs, observers |-> observers]\n         ",
+            "\n    /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]",
+        )
+    } else {
+        ("", "")
     };
     // docs/adr/0156, D16: where paths are chosen, the history variable `met`
     // keeps what the steps since the machine was last quiet met. An arrival
@@ -3191,11 +3223,10 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              DueObserved == StepSends # {{}} /\\ AtRestAfter\n\n\
              ObserveDue ==\n    \
              IF DueObserved\n    \
-             THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
-             /\\ obs' = [obs EXCEPT !.event = {DOCUMENT_PREFIX}NoEvent{excepted}]\n         \
+             THEN {before_kept}/\\ obs' = [obs EXCEPT !.event = {DOCUMENT_PREFIX}NoEvent{excepted}]\n         \
              {emptied}\
              /\\ UNCHANGED observers\n    \
-             ELSE /\\ UNCHANGED <<obs, before, observers>>{gathered_kept}\n\n"
+             ELSE /\\ UNCHANGED <<{observed}>>{gathered_kept}\n\n"
         )
     } else {
         String::new()
@@ -3219,8 +3250,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          {step_sends}{step_calls}\
          Observe ==\n    \
          IF AtRestAfter\n    \
-         THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
-         /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
+         THEN {before_kept}/\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
          data |-> datamodel'{gathered_at_rest}]\n         \
          /\\ observers' = ObserversTaking(observers, taking'){gathered_reset}\n    \
          ELSE {observation_kept}\n\n\
@@ -3241,8 +3271,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ Init\n    \
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
-         /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{gathered_at_start}{none_due}{children_init}{counts_at_start}\n{guessed}\n\
+         /\\ observers = ObserversAtStart{before_at_init}{met_at_start}{gathered_at_start}{none_due}{children_init}{counts_at_start}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
@@ -7965,9 +7994,7 @@ mod tests {
         );
         assert!(shapes.machine.tables.sends.is_empty());
         assert!(
-            shapes
-                .text
-                .contains("VARIABLES taking, obs, before, observers\n"),
+            shapes.text.contains("VARIABLES taking, obs, observers\n"),
             "{}",
             shapes.text
         );
@@ -7999,8 +8026,8 @@ mod tests {
         );
         let text = &watch.text;
         for expected in [
-            "VARIABLES taking, obs, before, observers, dueAt\n",
-            "pvars == <<vars, taking, obs, before, observers, dueAt>>\n",
+            "VARIABLES taking, obs, observers, dueAt\n",
+            "pvars == <<vars, taking, obs, observers, dueAt>>\n",
             "LastMoment == 300\n",
             "NoneDue == [p_n \\in {} |-> 0]\n",
             "DueFrom(p_now, p_t) ==\n    LET p_wait == MillisUpTo(p_t, LastMoment)\n    IN  IF \
@@ -8021,10 +8048,9 @@ mod tests {
             "PExternal == External /\\ taking' = Taking /\\ Observe /\\ dueAt' = \
              DueAfter(ExternalResult)\n",
             "PStop == Stop /\\ taking' = Taking /\\ Observe /\\ dueAt' = DueAfter(StopResult)\n",
-            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, \
-             observers, dueAt>>\n",
-            "PDue(i) == Due(i) /\\ DueOnClock(i) /\\ UNCHANGED <<taking, obs, before, \
-             observers>>\n",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, observers, \
+             dueAt>>\n",
+            "PDue(i) == Due(i) /\\ DueOnClock(i) /\\ UNCHANGED <<taking, obs, observers>>\n",
             "BoundReached == <>[]BoundRefuses \\/ <>[]CutHere \\/ <>[]TimeEnded\n",
             "Guarantee4 ==\n    BoundReached \\/ (",
         ] {
@@ -8060,7 +8086,7 @@ mod tests {
         assert!(
             timer
                 .text
-                .contains("PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers>>\n"),
+                .contains("PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, observers>>\n"),
             "{}",
             timer.text
         );
@@ -8247,17 +8273,17 @@ mod tests {
         assert!(cause.machine.tables.sends.is_empty());
         let text = &cause.text;
         for expected in [
-            "VARIABLES taking, obs, before, observers, calling\n",
+            "VARIABLES taking, obs, observers, calling\n",
             "NoObservation == [made |-> FALSE, event |-> DocNoEvent, conf |-> {}, data |-> \
              DocData0, called |-> {}]\n",
             "StepCalls ==\n    {told'.called[i] :\n        i \\in {j \\in DOMAIN told'.called : \
              VariantTag(told'.called[j]) \\in {\"Call_reinit__deserializer\"}}}\n",
             "                    data |-> datamodel', called |-> calling \\cup StepCalls]\n         \
              /\\ observers' = ObserversTaking(observers, taking')\n         /\\ calling' = \
-             {}\n    ELSE /\\ UNCHANGED <<obs, before, observers>>\n         /\\ calling' = \
+             {}\n    ELSE /\\ UNCHANGED <<obs, observers>>\n         /\\ calling' = \
              calling \\cup StepCalls\n",
             "    /\\ calling = {}",
-            "UNCHANGED <<taking, obs, before, observers, calling>>",
+            "UNCHANGED <<taking, obs, observers, calling>>",
             "(\\E calledOut1 \\in obs.called : VariantTag(calledOut1) = \
              \"Call_reinit__deserializer\")",
         ] {
@@ -8276,9 +8302,7 @@ mod tests {
         ))
         .expect("a module");
         assert!(
-            unread
-                .text
-                .contains("VARIABLES taking, obs, before, observers\n"),
+            unread.text.contains("VARIABLES taking, obs, observers\n"),
             "{}",
             unread.text
         );
@@ -10361,6 +10385,60 @@ mod tests {
                 ),
             "{alone}"
         );
+    }
+
+    /// docs/adr/0115, D15, "What a search keeps": the history variable
+    /// `before`, the observation before the last, is written only where a
+    /// guarantee reads it, an `<sce:step>` (`previous()` is read in no
+    /// other form). A module whose properties hold no step has no such
+    /// variable, and every observation leaves it out; one whose properties
+    /// hold a step sets it at the start and keeps the observation it
+    /// replaces at each. Turns red if `before` is
+    /// written where nothing reads it, or left out where a step reads it.
+    #[test]
+    fn the_observation_before_is_kept_only_where_a_step_reads_it() {
+        let unread = written_of(
+            "static_shapes_properties.scxml",
+            "static_shapes_exploration.scxml",
+        );
+        assert!(
+            unread
+                .guarantees
+                .iter()
+                .all(|guarantee| guarantee.form != "step"),
+            "the control holds no step"
+        );
+        assert!(
+            unread.text.contains("VARIABLES taking, obs, observers\n"),
+            "{}",
+            unread.text
+        );
+        for absent in [
+            "before'",
+            "/\\ before =",
+            "before.observation",
+            "obs, before",
+        ] {
+            assert!(
+                !unread.text.contains(absent),
+                "{absent:?} in\n{}",
+                unread.text
+            );
+        }
+        let read = written_of("turnstile_properties.scxml", "turnstile_exploration.scxml");
+        for expected in [
+            "taking, obs, before, observers",
+            "    /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n",
+            "    THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
+             /\\ obs' = [made |-> TRUE, ",
+            "before.observation.made",
+        ] {
+            assert!(
+                read.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                read.text
+            );
+        }
     }
 
     /// docs/adr/0156, D16: the history variable `met` is written only where

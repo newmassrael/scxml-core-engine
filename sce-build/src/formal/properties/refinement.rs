@@ -833,7 +833,7 @@ mod tests {
             "Clause_Pay == <<P!Pay>>_RefinementMapped\n\n",
             "Clause_Shut == <<P!Shut>>_RefinementMapped\n\n",
             "PRefineSpec == PLiveSpec /\\ []<>(~BoundRefuses)\n\n====\n",
-            "VARIABLES taking, obs, before, observers\n\n",
+            "VARIABLES taking, obs, observers\n\n",
             "PStart == Start /\\ taking' = Taking /\\ Observe\n\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -1139,16 +1139,16 @@ mod tests {
         let written = write_module(&documents).expect("a module");
         let text = &written.text;
         for expected in [
-            "VARIABLES taking, obs, before, observers, prophecy_opening\n\n",
-            "pvars == <<vars, taking, obs, before, observers, prophecy_opening>>\n\n",
-            "    /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n    /\\ prophecy_opening \\in BOOLEAN\n\n",
+            "VARIABLES taking, obs, observers, prophecy_opening\n\n",
+            "pvars == <<vars, taking, obs, observers, prophecy_opening>>\n\n",
+            "    /\\ observers = ObserversAtStart\n    /\\ prophecy_opening \\in BOOLEAN\n\n",
             "ProphecyWhen_opening == Variant(VariantTag(obs.event), UNIT) = Variant(\"Ev_coin\", UNIT)\n\n",
             "ProphecyPredicts_opening == \"unlocked\" \\in obs.conf\n\n",
             "Prophesy(p_observes) ==\n    /\\ IF p_observes /\\ ProphecyWhen_opening'\n       THEN prophecy_opening = ProphecyPredicts_opening' /\\ prophecy_opening' \\in BOOLEAN\n       ELSE UNCHANGED <<prophecy_opening>>\n\n",
             "PStart == Start /\\ taking' = Taking /\\ Observe /\\ Prophesy(AtRestAfter)\n\n",
             "PExternal == External /\\ taking' = Taking /\\ Observe /\\ Prophesy(AtRestAfter)\n\n",
-            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, observers, prophecy_opening>>\n\n",
-            "PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers, prophecy_opening>>\n\n",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, observers, prophecy_opening>>\n\n",
+            "PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, observers, prophecy_opening>>\n\n",
             "    ELSE prophecy_opening\n\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
