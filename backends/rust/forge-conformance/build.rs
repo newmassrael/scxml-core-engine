@@ -744,6 +744,7 @@ fn main() {
             "link_events_carried_data",
             "link_events_carried",
             "link_events_copied",
+            "link_events_kept",
         ],
         &link_fixtures,
         &out_dir,
@@ -930,6 +931,21 @@ fn main() {
     // sce-build/tests/a_machine_talks_to_itself_the_same_in_every_lane.rs).
     generate_statechart_module(
         "link_events_talker",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 20, a server's side: a machine that keeps each instance of its link
+    // alive (docs/adr/0111, amendment of 2026-12-14). `link_events_keepalive`
+    // imports `link_events_kept` of Step 9, whose host accepts instances on
+    // two listeners, and the schema of its timer, whose field holds a handle
+    // of that link; `forge_link_keepalive.rs` accepts instances as its host,
+    // lets each timer come due on the host's clock and closes an instance, so
+    // the send its timer makes then fails the table's check and the timer is
+    // not armed again.
+    generate_statechart_module(
+        "link_events_keepalive",
         &link_fixtures,
         &rust_templates,
         &out_dir,
