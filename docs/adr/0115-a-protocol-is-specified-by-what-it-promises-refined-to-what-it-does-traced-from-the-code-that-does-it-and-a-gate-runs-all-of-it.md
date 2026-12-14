@@ -52,7 +52,8 @@
   (section D15, "One conjunct by kind of send", "Held to the form by mark").
 - Amended 2026-12-14 a fourth time by the main session under the owner's standing rule, at the transport connection
   the gate judges, whose judgement took about two hours: the observation before the last is kept only where an
-  `<sce:step>` reads it (section D15, "What a search keeps").
+  `<sce:step>` reads it, and a temporal property is checked once, over the whole graph (section D15, "What a search
+  keeps").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -954,6 +955,13 @@ property that does not read it cannot tell those steps from stuttering. Decided:
 - A scenario is read of the machine's own variables, never of `before`, so every lane replays a violation as before.
 - Held by `the_observation_before_is_kept_only_where_a_step_reads_it` and
   `a_member_keeps_the_observation_before_only_where_a_step_reads_it`.
+- A run whose configuration names a temporal property is given TLC's `-lncheck final`, which defers its liveness
+  checking to the end of model checking (the pinned TLC's `TLCGlobals.lnCheck`, read by `LiveCheck`): the
+  properties are checked once, over the whole graph, and not also periodically over the part of it found so far. A cycle of the partial graph is a cycle of the whole, and the check
+  at the end is made either way, so every verdict is the same. A run TLC would have ended at a violation found over
+  the partial graph now ends only once the search of the states is complete. Every judge's runs are built by one
+  function (`tlc::java_command`), so every run of a temporal property is given it, and a run of none is not
+  (`a_temporal_property_is_checked_once_over_the_whole_graph`).
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on

@@ -1726,6 +1726,17 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// The graph of whole states is TLC's `-dump dot`; the labelled graph is
 /// `-dump class,` of the judge's writer, on the class path ([`class_path`]),
 /// told the file and the labels by the system properties it reads.
+/// A run whose configuration names a temporal property ([`checks_liveness`])
+/// is given `-lncheck final`, which defers TLC's liveness checking to the
+/// end of model checking: the pinned TLC reads it into `TLCGlobals.lnCheck`,
+/// and `LiveCheck` then skips the checks it otherwise makes periodically
+/// while the search runs, each over the part of the graph found so far
+/// ("Checking temporal properties for the current state space"), and makes
+/// only the check of the whole graph at the end, which it makes in either
+/// case ("... for the complete state space"). A cycle of the partial graph
+/// is a cycle of the whole, so the verdict is the same either way; a
+/// violation is reported once the search of the states is complete
+/// (docs/adr/0115, D15, "What a search keeps").
 pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Result<Command, FormalError> {
     let workers = run.resources.workers.to_string();
     let memory = run.resources.memory;
@@ -1761,6 +1772,9 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Result<Command, Formal
         .args(["-seed", SEED.to_string().as_str()])
         .arg("-metadir")
         .arg(work.join(META_DIR));
+    if checks_liveness(run.config_text) {
+        command.args(["-lncheck", "final"]);
+    }
     match run.graph {
         Graph::Unasked => {}
         Graph::Whole => {
@@ -1776,6 +1790,18 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Result<Command, Formal
         .args(["-config", run.config_name])
         .arg(format!("{}.tla", run.module));
     Ok(command)
+}
+
+/// Whether the configuration `config` names a temporal property, which TLC
+/// checks by its liveness checker: a line of it that begins with the keyword
+/// `PROPERTY` or `PROPERTIES`.
+fn checks_liveness(config: &str) -> bool {
+    config.lines().any(|line| {
+        matches!(
+            line.split_whitespace().next(),
+            Some("PROPERTY" | "PROPERTIES")
+        )
+    })
 }
 
 /// The class of SANY, the parser TLC reads a model's modules with, in the
@@ -2572,6 +2598,67 @@ Finished in 00s at (2026-12-05 02:30:00)";
             Some("/system.slice/judge.service")
         );
         assert_eq!(unified_cgroup("4:memory:/judge\n"), None);
+    }
+
+    /// docs/adr/0115, D15, "What a search keeps": a run whose configuration
+    /// names a temporal property, as a run of each progress check of the
+    /// judge does, checks it once, over the whole graph (`-lncheck final`,
+    /// an option of TLC after its class), and a run that names none, as the
+    /// run of the safe specification and of the graph of the states do, is
+    /// given no such option. Turns red if a run of a temporal property is
+    /// left to check it again and again while it searches, or the option is
+    /// given the virtual machine or a run with nothing to check by it.
+    #[test]
+    fn a_temporal_property_is_checked_once_over_the_whole_graph() {
+        let args_of = |config_text: &str| -> Vec<String> {
+            let run = Run {
+                tools: Tools {
+                    java: Path::new("/opt/jre/bin/java"),
+                    jar: Path::new("tla2tools.jar"),
+                    library: None,
+                },
+                sources: Path::new("."),
+                module: "M",
+                config_name: "M.cfg",
+                config_text,
+                extra: &[],
+                resources: Resources {
+                    workers: NonZeroUsize::MIN,
+                    memory: Memory::of_total(4096),
+                },
+                graph: Graph::Unasked,
+            };
+            java_command(&run, Path::new("."))
+                .expect("a command")
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        for live in [
+            "SPECIFICATION PLiveSpec\nINVARIANT\n    NoOverflow\nPROPERTY\n    MacrostepsEnd\n\
+             CHECK_DEADLOCK FALSE\n",
+            "SPECIFICATION Spec\nPROPERTIES Refines Live\n",
+        ] {
+            let args = args_of(live);
+            let at = args.iter().position(|arg| arg == "-lncheck");
+            assert_eq!(
+                at.and_then(|at| args.get(at + 1)).map(String::as_str),
+                Some("final"),
+                "{args:?}"
+            );
+            let class = args.iter().position(|arg| arg == "tlc2.TLC");
+            let config = args.iter().position(|arg| arg == "-config");
+            assert!(class < at && at < config, "{args:?}");
+        }
+        for safe in [
+            "SPECIFICATION PSpec\nINVARIANTS\n    Guarantee1\n    NoOverflow\n\
+             CHECK_DEADLOCK FALSE\n",
+            "SPECIFICATION PossibleSpec\nINVARIANT\n    NoOverflow\nCHECK_DEADLOCK FALSE\n",
+            "",
+        ] {
+            let args = args_of(safe);
+            assert!(!args.iter().any(|arg| arg == "-lncheck"), "{args:?}");
+        }
     }
 
     /// Turns red if the virtual machine is left to size its heap or the
