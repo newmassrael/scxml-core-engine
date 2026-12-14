@@ -2194,8 +2194,15 @@ fn render_event_schema(m: &EventSchemaModel) -> Result<Vec<Node>, Unsupported> {
         });
         // A field's type as the one type grammar spells it, every bound in its
         // bracket (docs/adr/0086).
+        // A field of a link's handle type is written as its type is
+        // (docs/adr/0111, amendment of 2026-12-14), not as the record it is
+        // held in.
         for f in &m.fields {
-            render_typed_field(f, &f.sce_type.to_string(), out);
+            let written = match &f.link {
+                Some(alias) => format!("{}{alias}", crate::model::LINK_TYPE_PREFIX),
+                None => f.sce_type.to_string(),
+            };
+            render_typed_field(f, &written, out);
         }
     });
     if let Some(gap) = out.refused {

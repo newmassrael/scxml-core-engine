@@ -14200,6 +14200,53 @@ machine asks the host to reach one locator by a dial:
   dial in a state of its choosing, and one it lets go untaken is an instance it
   chose to have closed.
 
+An event carries a handle in a field of its schema typed `link:<alias>`, where
+`alias` names a link the schema itself imports (ADR 0111, amendment of
+2026-12-14), so a machine sends itself a timer of one instance:
+
+```xml
+<scxml sce:kind="event-schema" name="keepalive_due" sce:event-name="keepalive.due" ...>
+  <sce:import kind="link" src="session_link.scxml" as="session"/>
+  <datamodel>
+    <data id="link" sce:type="link:session" sce:direction="in"/>
+  </datamodel>
+</scxml>
+...
+<send event="keepalive.due" delay="60s">
+  <param name="link" expr="_event.data.link"/>
+</send>
+...
+<transition event="keepalive.due">
+  <send type="sce:link" targetexpr="_event.data.link" event="session.ping.send">...</send>
+</transition>
+```
+
+- The field's value is the record `slot_index`, which the schema imports
+  whether its text does or not. A statechart that imports the schema holds the
+  field to the link of its own imports whose document is the one the schema
+  imports, under whatever alias.
+- A handle is read from a handle place: a variable of type `link:<alias>`, or
+  `_event.data.<f>` of a transition every event of which carries a handle of
+  one link in `f`, the `link` of an event of the link's table or a field of
+  an imported schema typed `link:<alias>`. A send over the link names a handle
+  place, a handle variable is written from one, and a carried handle is stored
+  only in a handle variable of its link.
+- A send of an event whose schema holds a handle sends to the machine itself,
+  with no `target` but `#_internal` and no `targetexpr`, gives its fields by
+  `<param>` and no `<content>` or `namelist`, and gives each handle field
+  from a handle place of the field's link. A handle of an instance the table no
+  longer holds fails a send over it with `error.communication`, which ends its
+  block.
+- **Accepted** on the Rust and C11 backends, as the link is.
+- **Validation**: a `link:<alias>` field whose alias names no link the schema
+  imports, a link type inside another type, and a link field that writes
+  `sce:quantity`, `sce:scale`, `sce:offset`, `sce:retain`, `sce:initial`,
+  `sce:max-size`, `sce:limit` or `sce:default-covers`, are
+  `validation/attribute-rule-violated` on the field. A statechart that imports
+  the schema and not its link, a send of the event that breaks a rule above,
+  and a carried handle stored in any other variable, are
+  `scxml/static-datamodel-rule`.
+
 A link names the endpoints its host accepts instances on (ADR 0111, D1, as
 amended 2026-12-08), and a deployment binds each name to its endpoint:
 

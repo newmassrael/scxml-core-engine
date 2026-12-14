@@ -86,6 +86,7 @@ pub mod limits;
 pub mod link_coupling;
 pub mod link_dial;
 pub mod link_framing;
+pub mod link_handle;
 pub mod link_rows;
 pub mod link_send;
 pub mod manifest;

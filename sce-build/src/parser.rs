@@ -4552,6 +4552,10 @@ impl SCXMLParser {
             // events of each table bound to the records they carry before
             // anything reads the event map (docs/adr/0111, D1).
             crate::forge::link_dial::read_kinds(&mut model, dir, diag_label)?;
+            // The fields an imported schema types `link:<alias>`, each held to
+            // the link of this document's imports whose document its own
+            // import names (docs/adr/0111, amendment of 2026-12-14).
+            crate::forge::link_handle::bind_schema_links(&mut model, dir, diag_label)?;
             crate::forge::link_dial::resolve(&mut model, diag_label)?;
             // Each record with the scope its own document names types in, so a
             // place inside a record a field holds is typed at any depth
@@ -4735,6 +4739,10 @@ impl SCXMLParser {
         // or not.
         crate::forge::host_handle::check(&model, diag_label)?;
         crate::forge::link_dial::check(&model, diag_label)?;
+        // docs/adr/0111, amendment of 2026-12-14: a send of an event that
+        // carries a handle keeps it in the machine and reads it from a place
+        // that holds one.
+        crate::forge::link_handle::check_sends(&model, diag_label)?;
         // docs/adr/0111, D3: the link each send over a link hands its value to,
         // held to the row it names and the fields it gives, and written on the
         // statement for the judge of its values and for each lane's lowering.

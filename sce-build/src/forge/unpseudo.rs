@@ -663,13 +663,31 @@ fn parse_field(line: &Line<'_>) -> Result<ForgeField, ParseError> {
 /// [`parse_field`] for a field of an event schema, whose type is any type of
 /// the one type grammar, every bound inside it (docs/adr/0086), written as one
 /// word as the renderer writes it.
+///
+/// A field of a link's handle type is written `link:<alias>` (docs/adr/0111,
+/// amendment of 2026-12-14) and read back as the record it is held in, under
+/// the alias a schema that imports no record of a handle holds it by
+/// ([`crate::forge::link_handle::slot_index_alias`]): a page writes no import.
 fn parse_schema_field(line: &Line<'_>) -> Result<SchemaField, ParseError> {
-    parse_typed_field(line, |word| {
-        crate::forge::value_type::WrittenType::read(word)
+    let (type_word, _) = split_type_word(after_words(line.text, 2));
+    let link = type_word
+        .strip_prefix(crate::model::LINK_TYPE_PREFIX)
+        .map(str::to_string);
+    let mut field = parse_typed_field(line, |word| match &link {
+        Some(_) => Some(ValueType::Record {
+            alias: crate::forge::link_handle::slot_index_alias(std::iter::empty::<(
+                &str,
+                &str,
+                &str,
+            )>()),
+        }),
+        None => crate::forge::value_type::WrittenType::read(word)
             .ok()?
             .bounded()
-            .ok()
-    })
+            .ok(),
+    })?;
+    field.link = link;
+    Ok(field)
 }
 
 /// A field line, its type read by `read_type`.
@@ -731,6 +749,7 @@ fn parse_typed_field<T>(
         default_spelling: None,
         sensitivity: None,
         valid_time: false,
+        link: None,
         // Nor does the page hold the row a refusal of the field is placed on.
         line: None,
     };

@@ -6010,6 +6010,16 @@ pub struct SCXMLModel {
     /// document is read with no directory to read its imports from.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub link_kinds: Vec<LinkKind>,
+    /// Each event an imported schema types with a field `link:<alias>`, with
+    /// each such field and the position in [`Self::link_kinds`] of the link it
+    /// holds a handle of: the link of this document's imports whose document is
+    /// the one the schema's own import names (docs/adr/0111, amendment of
+    /// 2026-12-14, `crate::forge::link_handle::bind_schema_links`). A field of
+    /// it is a place a handle is read from, as `link` of an event of a link's
+    /// table is. Empty for a document whose schemas hold no handle. Read where
+    /// the imports resolve, so not part of the IR.
+    #[serde(skip)]
+    pub link_fields: std::collections::BTreeMap<String, Vec<(String, usize)>>,
     /// Section attribute payload
     /// for the C11 backend's `SCE_SM_FN` macro emission. Set by
     /// [`crate::compile_scxml_lang_typed_with_section`] when

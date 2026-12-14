@@ -17,9 +17,10 @@
 //!   [`UNWRITTEN_ATTRIBUTES`]): the row is named by `event`, the instance by
 //!   `targetexpr`, and each field of the value by a `<param>`.
 //! - **Its link, its row and its fields** are held where the document's imports
-//!   are resolved ([`resolve`]): the handle is a variable of a link's handle
-//!   type, or the `_event.data.link` of a transition every event of which
-//!   carries a handle of one link; the link batches nothing; it declares the
+//!   are resolved ([`resolve`]): the handle is a handle place
+//!   (`crate::forge::link_handle`), a variable of a link's handle type or a
+//!   field of the event of a transition every event of which carries a handle
+//!   of one link in it; the link batches nothing; it declares the
 //!   row; and the `<param>`s give every field of the row's value once.
 //! - **The value of each field** is held with the document's other typed
 //!   expressions (`crate::forge::static_datamodel`).
@@ -30,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::error::{ForgeError, Located};
-use crate::forge::link_dial::OPENED_HANDLE;
+use crate::forge::link_handle::{Carried, Handles};
 use crate::model::{Action, BlockContentMut, Datamodel, LinkKind, LinkSendValue, SCXMLModel};
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -84,114 +85,6 @@ pub const UNWRITTEN_ATTRIBUTES: &[(&str, &str)] = &[
 /// `<send type="sce:link" event="E">` as a refusal names it.
 pub fn construct(event: &str) -> String {
     format!("<send type=\"{SEND_TYPE}\" event=\"{event}\">")
-}
-
-/// What [`resolve`] reads of a document before it judges a send: the
-/// variables that hold a handle of a link, and the events that carry one, each
-/// with the link's position in [`SCXMLModel::link_kinds`].
-struct Handles {
-    held: BTreeMap<String, usize>,
-    carried: BTreeMap<String, usize>,
-}
-
-/// One event of a transition, with the link whose handle it carries, where it
-/// carries one. Content no transition holds is run for none.
-type Carried = (String, Option<usize>);
-
-impl Handles {
-    fn of(model: &SCXMLModel) -> Self {
-        let held = model
-            .link_variables()
-            .filter_map(|(var, alias)| model.link_kind(alias).map(|kind| (var.id.clone(), kind)))
-            .collect();
-        let mut carried = BTreeMap::new();
-        for block in model.content_blocks() {
-            let Some(transition) = block.transition() else {
-                continue;
-            };
-            for event in transition.event.split_whitespace() {
-                if let Some(kind) = model.link_carried_by(event) {
-                    carried.insert(event.to_string(), kind);
-                }
-            }
-        }
-        Self { held, carried }
-    }
-
-    /// The events `events`, the event attribute of a transition, names.
-    fn carried_by(&self, events: Option<&str>) -> Vec<Carried> {
-        events
-            .map(|events| {
-                events
-                    .split_whitespace()
-                    .map(|event| (event.to_string(), self.carried.get(event).copied()))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// The link the handle `written` names is a handle of, in content run for
-    /// `carried`: a variable of a link's handle type, or the
-    /// `_event.data.link` of a transition every event of which carries a
-    /// handle of one link. Why it names none, otherwise.
-    fn named(
-        &self,
-        written: &str,
-        carried: &[Carried],
-        kinds: &[LinkKind],
-    ) -> Result<usize, String> {
-        if let Some(&kind) = self.held.get(written) {
-            return Ok(kind);
-        }
-        if written != OPENED_HANDLE {
-            let held: Vec<&str> = self.held.keys().map(String::as_str).collect();
-            return Err(format!(
-                "targetexpr names the instance by a handle the machine holds: a variable of a \
-                 link's handle type (link:<alias>), or the {OPENED_HANDLE} of an event that \
-                 carries one, and `{written}` is neither; {}",
-                if held.is_empty() {
-                    "the document holds no such variable".to_string()
-                } else {
-                    format!("the document holds {}", held.join(", "))
-                }
-            ));
-        }
-        let Some((first, others)) = carried.split_first() else {
-            return Err(format!(
-                "{OPENED_HANDLE} is the handle the event of a transition carries, and this \
-                 content is run for no event: name the instance by a handle variable"
-            ));
-        };
-        let alias = |kind: usize| kinds[kind].alias.as_str();
-        let (event, Some(kind)) = (&first.0, first.1) else {
-            return Err(format!(
-                "the event {} carries no handle of a link, so {OPENED_HANDLE} names no instance \
-                 in a transition it takes",
-                first.0
-            ));
-        };
-        for (other, carries) in others {
-            match carries {
-                Some(carries) if carries == &kind => {}
-                Some(carries) => {
-                    return Err(format!(
-                        "the event {event} carries a handle of the link {}, and the event \
-                         {other} one of the link {}: {OPENED_HANDLE} is a handle of one link in \
-                         a transition every event of which carries one of it",
-                        alias(kind),
-                        alias(*carries)
-                    ))
-                }
-                None => {
-                    return Err(format!(
-                        "the event {other} carries no handle of a link, so {OPENED_HANDLE} \
-                         names no instance in a transition it takes"
-                    ))
-                }
-            }
-        }
-        Ok(kind)
-    }
 }
 
 /// Why a send is refused, and where: the attribute or the `<param>` the
@@ -252,7 +145,7 @@ fn judge(
         .get("targetexpr")
         .map(|spelling| (spelling.row(), spelling.col()));
     let kind = handles
-        .named(handle, carried, kinds)
+        .named(handle, carried, kinds, "targetexpr")
         .map_err(|rule| Refused {
             rule,
             observed: handle.to_string(),
@@ -323,7 +216,9 @@ fn judge(
 fn bind(actions: &mut [Action], handles: &Handles, carried: &[Carried], kinds: &[LinkKind]) {
     for action in actions {
         if action.action_type == ACTION_TYPE {
-            action.link_send = handles.named(action.targetexpr.trim(), carried, kinds).ok();
+            action.link_send = handles
+                .named(action.targetexpr.trim(), carried, kinds, "targetexpr")
+                .ok();
         }
         for nested in action.nested_blocks_mut() {
             bind(nested, handles, carried, kinds);

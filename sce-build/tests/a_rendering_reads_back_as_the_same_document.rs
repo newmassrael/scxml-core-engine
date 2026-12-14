@@ -278,6 +278,7 @@ fn every_field_clause_survives_the_round_trip() {
         default_spelling: None,
         sensitivity: None,
         valid_time: false,
+        link: None,
         line: None,
     };
 

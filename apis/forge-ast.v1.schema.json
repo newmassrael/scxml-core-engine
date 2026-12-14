@@ -6059,6 +6059,13 @@
             "null"
           ]
         },
+        "link": {
+          "description": "`sce:type=\"link:<alias>\"` — on a field of an event schema, the alias of the link the schema imports whose handle the field holds (docs/adr/0111, amendment of 2026-12-14): its value type is then the record `sce:std/collection/slot_index.scxml` under the alias the schema holds it by, and the page writes its type as `link:<alias>`. `None` for every other field, and for a field of any other kind.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_size": {
           "description": "Per-slot capacity for `bytes`-typed fields, declared via `sce:max-size=\"N\"`. `None` ⇒ fall back to [`crate::forge::limits::BYTES_DEFAULT_MAX`]. Ignored for non-bytes types.",
           "format": "uint32",
@@ -6147,6 +6154,13 @@
         },
         "initial": {
           "description": "`sce:initial` — the value this field holds before anything has ever written it. Verbatim as the author wrote it; membership in the field's value space is checked by [`crate::forge::retention::check`], which is the one question SCE can answer about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link": {
+          "description": "`sce:type=\"link:<alias>\"` — on a field of an event schema, the alias of the link the schema imports whose handle the field holds (docs/adr/0111, amendment of 2026-12-14): its value type is then the record `sce:std/collection/slot_index.scxml` under the alias the schema holds it by, and the page writes its type as `link:<alias>`. `None` for every other field, and for a field of any other kind.",
           "type": [
             "string",
             "null"

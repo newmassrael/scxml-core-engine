@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A server that keeps each instance of its link alive (docs/adr/0111,
+  amendment of 2026-12-14). It imports link_events_kept.scxml as `kept`,
+  whose host accepts instances on two listeners, and the schema of its timer,
+  link_events_keepalive_due.scxml, whose field `link` holds a handle of the
+  same link:
+
+    * the open of an instance arms its timer, keepalive.due, sent to the
+      machine itself after a minute with the instance's handle, and is counted
+      by the listener it came in on;
+    * a timer that is due sends the instance a keepalive, a frame of message
+      id 0x09, and arms the timer again; the handle is kept in `peer` first,
+      so a failure of the send knows the instance it failed on;
+    * a send over an instance the host has closed fails the table's check, so
+      it raises error.communication and ends its block: the timer is not
+      armed again, and the failure is counted in `failed`;
+    * every keepalive sent is counted in `pings`, every request in
+      `requests` and every close in `closes`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_keepalive" initial="serving">
+  <sce:import kind="link" src="link_events_kept.scxml" as="kept"/>
+  <sce:import kind="event-schema" src="link_events_keepalive_due.scxml" as="Due"/>
+  <datamodel>
+    <data id="peer" sce:type="link:kept"/>
+    <data id="primary_opens" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="secondary_opens" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="pings" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="failed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="requests" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="closes" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="serving">
+    <transition event="kept.opened" cond="_event.data.listener === KeptListener.primary">
+      <assign location="primary_opens" expr="primary_opens + 1"/>
+      <send event="keepalive.due" delay="60s">
+        <param name="link" expr="_event.data.link"/>
+      </send>
+    </transition>
+    <transition event="kept.opened">
+      <assign location="secondary_opens" expr="secondary_opens + 1"/>
+      <send event="keepalive.due" delay="60s">
+        <param name="link" expr="_event.data.link"/>
+      </send>
+    </transition>
+    <transition event="keepalive.due">
+      <assign location="peer" expr="_event.data.link"/>
+      <send type="sce:link" targetexpr="_event.data.link" event="kept.ping.send">
+        <param name="msg_id" expr="9"/>
+        <param name="payload_len" expr="0"/>
+      </send>
+      <assign location="pings" expr="pings + 1"/>
+      <send event="keepalive.due" delay="60s">
+        <param name="link" expr="_event.data.link"/>
+      </send>
+    </transition>
+    <transition event="error.communication">
+      <assign location="failed" expr="failed + 1"/>
+    </transition>
+    <transition event="kept.request">
+      <assign location="requests" expr="requests + 1"/>
+    </transition>
+    <transition event="kept.closed">
+      <assign location="closes" expr="closes + 1"/>
+    </transition>
+  </state>
+</scxml>

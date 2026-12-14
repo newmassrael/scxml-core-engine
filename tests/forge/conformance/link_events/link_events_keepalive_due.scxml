@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The timer of one instance a server keeps alive (docs/adr/0111, amendment of
+  2026-12-14): `link` holds a handle of the link the schema imports as
+  `kept`, written `link:kept` as a variable of a statechart holds one. A
+  machine sends the event to itself with the handle of the instance it is
+  due for, and reads it back as a place a handle is read from: the instance a
+  send over the link names, and a variable of the link's handle type.
+  link_events_keepalive.scxml imports it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="link_events_keepalive_due"
+       sce:event-name="keepalive.due">
+  <sce:import kind="link" src="link_events_kept.scxml" as="kept"/>
+  <datamodel>
+    <data id="link" sce:type="link:kept" sce:direction="in"/>
+  </datamodel>
+</scxml>

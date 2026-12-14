@@ -5169,6 +5169,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            link: None,
             line: None,
         };
         assert_eq!(
@@ -5262,6 +5263,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            link: None,
             line: None,
         };
         assert_eq!(

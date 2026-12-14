@@ -639,7 +639,13 @@ pub fn parse_forge_with_imports_and_plugin(
         crate::scxml_identifier::Dialect::Forge,
     )?;
 
-    let imports = parse_imports(&root, diag)?;
+    let mut imports = parse_imports(&root, diag)?;
+    // docs/adr/0111, amendment of 2026-12-14: an event schema that imports a
+    // link holds the record its handles are, whether its text imports it or
+    // not, as a statechart that imports one does.
+    if kind == ForgeKind::EventSchema {
+        crate::forge::link_handle::derive_schema_slot_import(&mut imports);
+    }
     // docs/adr/0166, D1: the parameters a generic declares, read for every
     // kind so a kind that takes none refuses a declaration by name, and every
     // use held to them before a kind's reader meets a `$`.
@@ -23391,6 +23397,24 @@ fn parse_schema_field(
     place: FieldPlace,
 ) -> Result<SchemaField, Located<ForgeError>> {
     let (id, type_str) = field_id_and_type(data, doc_name)?;
+    // docs/adr/0111, amendment of 2026-12-14: a field of a link's handle type
+    // is read by its own rules, and a type that holds one inside another is
+    // refused by name.
+    if let Some(link) = type_str.trim().strip_prefix(crate::model::LINK_TYPE_PREFIX) {
+        return parse_link_field(data, doc_name, id, &type_str, link.trim(), place);
+    }
+    if crate::forge::link_handle::holds_link_type(&type_str) {
+        return Err(located(
+            data,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("field '{id}'"),
+                attr: "sce:type".into(),
+                value: type_str,
+                rule: crate::forge::link_handle::WHOLE_FIELD_RULE.into(),
+            },
+        ));
+    }
     let (sce_type, max_size, limit) =
         read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str, place)?;
     // docs/adr/0162, D1: a decimal is one value, whose quantity is read with
@@ -23453,6 +23477,116 @@ fn parse_schema_field(
     if let Some(quantity) = decimal_quantity {
         field.quantity = quantity;
     }
+    Ok(field)
+}
+
+/// A field of an event schema whose type is `link:<alias>` (docs/adr/0111,
+/// amendment of 2026-12-14): the handle of an instance of the link the schema
+/// imports as `alias`, held as the record `sce:std/collection/slot_index.scxml`
+/// under the alias the schema holds it by
+/// ([`crate::forge::link_handle::derive_schema_slot_import`]). Refused where
+/// it is no event schema's own field, where `alias` names no link the schema
+/// imports, and where the field says anything a handle has no use for: a
+/// quantity, a bound, a retained or an initial value.
+fn parse_link_field(
+    data: &roxmltree::Node,
+    doc_name: &str,
+    id: String,
+    type_str: &str,
+    alias: &str,
+    place: FieldPlace,
+) -> Result<SchemaField, Located<ForgeError>> {
+    let refused = |attr: &str, value: String, rule: String| {
+        Err(located(
+            data,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("field '{id}'"),
+                attr: attr.to_string(),
+                value,
+                rule,
+            },
+        ))
+    };
+    if place != FieldPlace::Schema {
+        return refused(
+            "sce:type",
+            type_str.to_string(),
+            crate::forge::link_handle::WHOLE_FIELD_RULE.into(),
+        );
+    }
+    let imported = import_aliases_of(data, ForgeKind::Link);
+    if !imported.iter().any(|imported| imported == alias) {
+        return refused(
+            "sce:type",
+            type_str.to_string(),
+            format!(
+                "the type link:<alias> names a link this schema imports \
+                 (<sce:import kind=\"link\">), and '{alias}' names none; {} (docs/adr/0111, \
+                 amendment of 2026-12-14)",
+                if imported.is_empty() {
+                    "it imports none".to_string()
+                } else {
+                    format!("it imports {}", imported.join(", "))
+                }
+            ),
+        );
+    }
+    for attr in [
+        "quantity",
+        "scale",
+        "offset",
+        "retain",
+        "initial",
+        "max-size",
+        "limit",
+        "default-covers",
+    ] {
+        if let Some(value) = sce_attr(data, attr) {
+            return refused(
+                &format!("sce:{attr}"),
+                value,
+                "a field of a link's handle type holds a handle the machine's link table \
+                 minted, which no quantity scales, no bound sizes and no document writes: it \
+                 takes no sce:quantity, sce:scale, sce:offset, sce:retain, sce:initial, \
+                 sce:max-size, sce:limit or sce:default-covers (docs/adr/0111, amendment of \
+                 2026-12-14)"
+                    .to_string(),
+            );
+        }
+    }
+    let imports: Vec<(String, String, String)> = data
+        .document()
+        .root_element()
+        .children()
+        .filter(|node| {
+            node.is_element()
+                && node.tag_name().name() == "import"
+                && node.tag_name().namespace() == Some(SCE_NAMESPACE)
+        })
+        .map(|node| {
+            (
+                node.attribute("kind").unwrap_or("").to_string(),
+                node.attribute("src").unwrap_or("").to_string(),
+                node.attribute("as").unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    let slot = crate::forge::link_handle::slot_index_alias(
+        imports
+            .iter()
+            .map(|(kind, src, alias)| (kind.as_str(), src.as_str(), alias.as_str())),
+    );
+    let mut field = parse_field_body(
+        data,
+        doc_name,
+        id,
+        ValueType::Record { alias: slot },
+        None,
+        None,
+        None,
+    )?;
+    field.link = Some(alias.to_string());
     Ok(field)
 }
 
@@ -23666,6 +23800,7 @@ fn parse_field_body<T>(
         // `sce:sensitivity` for its own fields (docs/adr/0109, D14).
         sensitivity: None,
         valid_time: false,
+        link: None,
         line: Some(row_of(data)),
     })
 }

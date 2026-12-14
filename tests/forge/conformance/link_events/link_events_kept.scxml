@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream a server keeps alive (docs/adr/0111, amendment of 2026-12-14): its
+  host accepts instances on two endpoints, `primary` and `secondary`, and the
+  machine keeps four at once. Every frame an instance receives raises
+  kept.request, carrying the framer's own value, and the one outbound row,
+  kept.ping.send, encodes a whole frame, the keepalive the machine sends each
+  instance. link_events_keepalive.scxml imports it, and so does the schema of
+  its timer, link_events_keepalive_due.scxml, whose field holds a handle of it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_kept" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="4"/>
+  <sce:opened event="kept.opened"/>
+  <sce:closed event="kept.closed"/>
+  <sce:listeners>
+    <sce:listener name="primary"/>
+    <sce:listener name="secondary"/>
+  </sce:listeners>
+  <sce:events>
+    <sce:inbound event="kept.request"/>
+    <sce:outbound event="kept.ping.send" encode="link_events_frame"/>
+  </sce:events>
+</scxml>

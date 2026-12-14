@@ -4746,6 +4746,7 @@ mod tests {
                     default_spelling: None,
                     sensitivity: None,
                     valid_time: false,
+                    link: None,
                     line: None,
                 },
                 EntryField {
@@ -4768,6 +4769,7 @@ mod tests {
                     default_spelling: None,
                     sensitivity: None,
                     valid_time: false,
+                    link: None,
                     line: None,
                 },
             ],

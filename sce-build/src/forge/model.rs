@@ -1458,6 +1458,14 @@ pub struct ForgeField<T = SceType> {
     /// part of the IR this export writes.
     #[serde(skip)]
     pub valid_time: bool,
+    /// `sce:type="link:<alias>"` — on a field of an event schema, the alias of
+    /// the link the schema imports whose handle the field holds (docs/adr/0111,
+    /// amendment of 2026-12-14): its value type is then the record
+    /// `sce:std/collection/slot_index.scxml` under the alias the schema holds it
+    /// by, and the page writes its type as `link:<alias>`. `None` for every
+    /// other field, and for a field of any other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// The 1-based row the field's `<data>` element starts on, where a refusal
     /// of the field as a whole (its type and the bounds its type writes) is
     /// placed (SCE_ERROR_CONTRACT.md §2.2). `None` for a field no document row
@@ -1673,6 +1681,7 @@ impl<T> ForgeField<T> {
             default_spelling: self.default_spelling.clone(),
             sensitivity: self.sensitivity,
             valid_time: self.valid_time,
+            link: self.link.clone(),
             line: self.line,
         }
     }

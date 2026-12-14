@@ -29,10 +29,10 @@
 //!   bound to each event's name as a host-run completion is bound to its
 //!   result.
 //! - **What a statement may do with a handle** ([`check`]). A handle is
-//!   written whole, and only from a handle of its link or from the
-//!   `_event.data.link` of an event that carries one of its link; and the
-//!   `_event.data.link` of such an event is stored only where a handle of that
-//!   link is held.
+//!   written whole, and only from a handle place of its link
+//!   (`crate::forge::link_handle`): a handle variable, or the field of an event
+//!   that carries one; and the handle such a field carries is stored only where
+//!   a handle of that link is held.
 //! - **An open some transition claims** ([`refuse_untaken_opens`]). The
 //!   event a link's host posts for an instance it opens on its own is taken by
 //!   a transition of the machine, or every such instance is closed as
@@ -44,8 +44,8 @@ use crate::event_descriptor::attribute_matches;
 use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{BackpressurePolicy, ForgeDocument, ForgeKind, SCE_NAMESPACE};
 use crate::model::{
-    Action, Datamodel, LinkKind, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_CLOSED_SRC,
-    LINK_DIAL_FAILED_SRC, LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
+    Datamodel, LinkKind, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_CLOSED_SRC, LINK_DIAL_FAILED_SRC,
+    LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
 };
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -64,10 +64,6 @@ pub(crate) const DONE_PREFIX: &str = "done.invoke.";
 
 /// The prefix of a host-run invocation's failure.
 pub(crate) const ERROR_PREFIX: &str = "error.invoke.";
-
-/// The handle an event of a link's table carries, as an expression of the
-/// event's data reads it.
-pub(crate) const OPENED_HANDLE: &str = "_event.data.link";
 
 /// The attributes of the W3C `<invoke>` a dial does not write: the link it
 /// dials is `sce:link`'s, the locator its `<param>`'s, and its type fixed.
@@ -568,56 +564,46 @@ pub fn refuse_untaken_opens(
     Ok(())
 }
 
-/// Hold each statement to what a link's handle admits:
-///
-/// - a handle variable is written whole: an `<assign>` to one of its fields
-///   would name an instance the machine's table never minted;
-/// - an `<assign>` to a handle variable of a link takes a handle variable of
-///   that link, or, in a transition every event of which carries a handle of
-///   that link, its `_event.data.link`, and nothing else;
-/// - the `_event.data.link` of such a transition is stored only in a handle
-///   variable of that link.
+/// Hold each `<assign>` to what a link's handle admits
+/// ([`crate::forge::link_handle::Handles::assign_refusal`]): a handle variable
+/// is written whole, from a handle place of its link
+/// ([`crate::forge::link_handle::Handles::named`]), and a handle a field of
+/// the event carries is stored only in a handle variable of its link.
 ///
 /// Each is `scxml/static-datamodel-rule`, where the statement is written.
 pub fn check(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
-    let held: std::collections::BTreeMap<&str, &str> = model
-        .link_variables()
-        .map(|(var, alias)| (var.id.as_str(), alias))
-        .collect();
+    let handles = crate::forge::link_handle::Handles::of(model);
+    let held = model.link_variables().next().is_some();
     let dials = model.link_dials().next().is_some();
-    if held.is_empty() && model.link_kinds.is_empty() && !dials {
+    if !held && model.link_kinds.is_empty() && !dials {
         return Ok(());
     }
     for block in model.content_blocks_in_document_order() {
-        // The link each event of the transition carries a handle of, where
-        // the content is a transition's: what its `_event.data.link` is a
-        // handle of. `None` for an event that carries none.
-        let carried: Vec<(&str, Option<&str>)> = block
-            .transition()
-            .map(|transition| {
-                transition
-                    .event
-                    .split_whitespace()
-                    .map(|event| {
-                        (
-                            event,
-                            model
-                                .link_carried_by(event)
-                                .map(|kind| model.link_kinds[kind].alias.as_str()),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        // What each event of the transition carries, where the content is a
+        // transition's: the fields of its data that hold a handle.
+        let carried = handles.carried_by(
+            block
+                .transition()
+                .map(|transition| transition.event.as_str()),
+        );
         let mut refusal = None;
         for action in block.actions() {
             action.walk(&mut |action| {
-                if refusal.is_none() {
-                    refusal = statement(action, &held, &carried, model.datamodel);
+                if refusal.is_none() && action.action_type == "assign" {
+                    refusal = handles
+                        .assign_refusal(action, &carried, &model.link_kinds)
+                        .map(|refused| (action, refused));
                 }
             });
         }
-        if let Some((action, error)) = refusal {
+        if let Some((action, (observed, rule))) = refusal {
+            let error = ScxmlSemanticError::StaticDatamodelRule {
+                construct: format!("<assign location=\"{}\">", action.location.trim()),
+                datamodel: model.datamodel.as_str().to_string(),
+                rule,
+                state: String::new(),
+                observed: Some(observed),
+            };
             return Err(Located::new(
                 error.into(),
                 diag_label,
@@ -627,96 +613,6 @@ pub fn check(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeEr
         }
     }
     Ok(())
-}
-
-/// The refusal of `action`, where it breaks a rule [`check`] holds it to.
-fn statement<'a>(
-    action: &'a Action,
-    held: &std::collections::BTreeMap<&str, &str>,
-    carried: &[(&str, Option<&str>)],
-    datamodel: Datamodel,
-) -> Option<(&'a Action, ScxmlSemanticError)> {
-    if action.action_type != "assign" {
-        return None;
-    }
-    let location = action.location.trim();
-    let expr = action.expr.trim();
-    let refused = |observed: &str, rule: String| {
-        Some((
-            action,
-            ScxmlSemanticError::StaticDatamodelRule {
-                construct: format!("<assign location=\"{location}\">"),
-                datamodel: datamodel.as_str().to_string(),
-                rule,
-                state: String::new(),
-                observed: Some(observed.to_string()),
-            },
-        ))
-    };
-    // A field of a handle variable: the place's head is the variable.
-    if let Some((head, _)) = location.split_once('.') {
-        if held.contains_key(head.trim()) {
-            return refused(
-                location,
-                "a link's handle is written whole, by a handle the machine's link table \
-                 minted: its fields name an entry of the table, which a statement does not make \
-                 (docs/adr/0111, D1)"
-                    .to_string(),
-            );
-        }
-    }
-    if let Some(&alias) = held.get(location) {
-        if let Some(&from) = held.get(expr) {
-            if from == alias {
-                return None;
-            }
-            return refused(
-                expr,
-                format!(
-                    "`{expr}` holds a handle of the link {from}, and `{location}` one of the \
-                     link {alias} (docs/adr/0111, D1)"
-                ),
-            );
-        }
-        if expr == OPENED_HANDLE && !carried.is_empty() {
-            if let Some((event, other)) = carried.iter().find(|(_, link)| *link != Some(alias)) {
-                return refused(
-                    expr,
-                    match other {
-                        Some(other) => format!(
-                            "the event {event} carries a handle of the link {other}, and \
-                             `{location}` holds one of the link {alias} (docs/adr/0111, D1)"
-                        ),
-                        None => format!(
-                            "the event {event} carries no handle of a link, and `{location}` \
-                             holds one of the link {alias} (docs/adr/0111, D1)"
-                        ),
-                    },
-                );
-            }
-            return None;
-        }
-        return refused(
-            expr,
-            format!(
-                "a handle of the link {alias} is copied from a handle variable of that link, or \
-                 from the {OPENED_HANDLE} of an event that carries one, and nothing else: the \
-                 machine's link table mints every handle (docs/adr/0111, D1)"
-            ),
-        );
-    }
-    if expr == OPENED_HANDLE {
-        if let Some((event, Some(link))) = carried.iter().find(|(_, link)| link.is_some()) {
-            return refused(
-                location,
-                format!(
-                    "the event {event} carries a handle of the link {link}, which is stored only \
-                     in a variable of the type link:{link} (docs/adr/0111, D1)"
-                ),
-            );
-        }
-    }
-    None
 }
 
 /// One link a machine imports, as a lane's template writes the table of its
