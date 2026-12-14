@@ -7220,6 +7220,17 @@ fn rust_json_present(ty: &str, fields: &[(usize, String)]) -> String {
     )
 }
 
+/// The type a Rust machine `machine` declares the enum it holds under `alias`
+/// as: one name for its declaration and for every place outside the lowering
+/// that spells a value of it, the borrowed form of a link's row among them
+/// ([`crate::forge::link_coupling`]).
+pub(crate) fn rust_enum_type(machine: &str, alias: &str) -> String {
+    format!(
+        "{machine}{}Enum",
+        filters::to_pascal_case(alias.to_string())
+    )
+}
+
 impl StaticTarget for RustTarget {
     fn name(&self) -> &'static str {
         "Rust"
@@ -8012,10 +8023,7 @@ impl StaticTarget for RustTarget {
         format!("{ty} {{ {} }}", args.join(", "))
     }
     fn enum_type(&self, machine: &str, alias: &str) -> Option<String> {
-        Some(format!(
-            "{machine}{}Enum",
-            filters::to_pascal_case(alias.to_string())
-        ))
+        Some(rust_enum_type(machine, alias))
     }
     fn enum_variant(&self, _ty: &str, enum_name: &str, variant: &str) -> String {
         crate::forge::enum_naming::variant_ident(Language::Rust, enum_name, variant)

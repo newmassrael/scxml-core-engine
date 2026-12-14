@@ -774,6 +774,10 @@ struct Shared {
     /// moved to the tree of the parent's host when that parent is
     /// ([`OwnedInbox::join`]).
     tree: Mutex<TreeInboxes>,
+    /// The book of the session's link tables, which the engine writes and a
+    /// post of an event of a link's row reads (docs/adr/0111, amendment of
+    /// 2026-12-14).
+    links: Arc<crate::link_table::ListenerBook>,
 }
 
 #[cfg(feature = "std")]
@@ -819,14 +823,20 @@ impl OwnedInbox {
     /// (docs/adr/0084, D2 as amended at step 10): a post through the directory
     /// that names the session, the root as well as a child, reaches it. A tree
     /// no second session has joined keeps no directory, and names the inbox
-    /// when one joins ([`TreeInboxes::open_with`]).
-    pub(crate) fn new(session_id: &str, tree: TreeInboxes) -> Self {
+    /// when one joins ([`TreeInboxes::open_with`]). `links` is the book of the
+    /// session's link tables, which a post of an event of a link's row reads.
+    pub(crate) fn new(
+        session_id: &str,
+        tree: TreeInboxes,
+        links: Arc<crate::link_table::ListenerBook>,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let shared = Arc::new(Shared {
             sender,
             held: AtomicUsize::new(0),
             session_id: session_id.to_string(),
             tree: Mutex::new(tree.clone()),
+            links,
         });
         if let Some(directory) = tree.directory() {
             directory.enter(&shared);
@@ -900,6 +910,23 @@ impl<P: StatePolicy> EngineInbox<P> {
             shared: Arc::clone(&owned.shared),
             machine: core::marker::PhantomData,
         }
+    }
+
+    /// What the book of the engine's link tables says of the instance of the
+    /// link at `kind`, its position in [`StatePolicy::LINK_KINDS`], that
+    /// `handle` names, read from this thread (docs/adr/0111, amendment of
+    /// 2026-12-14): `Some` of the name of the listener the host accepted it on,
+    /// or of none for an instance the machine dialed; none where the entry was
+    /// opened for another instance since, or never. What the coupling a
+    /// generation writes asks of a link that names its listeners where it
+    /// posts an event of the link, as the engine's own receive asks the engine
+    /// ([`crate::EngineState::link_listening`]).
+    pub fn link_listening(
+        &self,
+        kind: usize,
+        handle: sce_portable_bytes::SlotIndex,
+    ) -> Option<Option<&'static str>> {
+        self.shared.links.listening(kind, handle)
     }
 
     /// Post `input`. Taken unless its engine is gone, and then the owner
@@ -1228,7 +1255,7 @@ mod tests {
     #[test]
     fn a_tree_no_second_session_joined_keeps_no_directory() {
         let tree = TreeInboxes::default();
-        let inbox = OwnedInbox::new("root", tree.clone());
+        let inbox = OwnedInbox::new("root", tree.clone(), Default::default());
         assert!(
             tree.directory().is_none(),
             "an inbox made in a tree of one session opened its directory"
@@ -1247,7 +1274,8 @@ mod tests {
     #[test]
     fn an_inbox_is_dropped_by_dropping_its_fields_alone() {
         let tree = TreeInboxes::default();
-        let OwnedInbox { shared, receiver } = OwnedInbox::new("root", tree.clone());
+        let OwnedInbox { shared, receiver } =
+            OwnedInbox::new("root", tree.clone(), Default::default());
         assert_eq!(shared.session_id, "root");
         assert!(
             receiver.try_recv().is_err(),
@@ -1262,9 +1290,9 @@ mod tests {
     #[test]
     fn a_joined_tree_names_the_inbox_made_before_it_opened() {
         let tree = TreeInboxes::default();
-        let root = OwnedInbox::new("root", tree.clone());
+        let root = OwnedInbox::new("root", tree.clone(), Default::default());
         tree.open_with(Some(&root));
-        let child = OwnedInbox::new("child", TreeInboxes::default());
+        let child = OwnedInbox::new("child", TreeInboxes::default(), Default::default());
         child.join(&tree);
         // What a post through the directory naming `session_id` is answered.
         let named = |session_id: &str| {

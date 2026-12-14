@@ -471,6 +471,20 @@ type SceStorage = {{ machine_name }}Storage;
 {% for kind in link_coupling.kinds %}
 
 impl {{ machine_name }}Payload {
+{% if kind.listener %}
+    /// The listener the instance of the link `{{ kind.alias }}` came in on, as each
+    /// record of its events holds it, made of `listening`, what the book of the
+    /// machine's link tables says of the instance (docs/adr/0111, amendment of
+    /// 2026-12-14). None where the book names another instance of the entry:
+    /// the instance was closed, and the engine discards an event of it where it
+    /// takes it.
+    fn listener_of_{{ kind.method }}(
+        listening: ::core::option::Option<::core::option::Option<&'static str>>,
+    ) -> ::core::option::Option<{{ kind.listener.ty }}> {
+        {{ kind.listener.of }}
+    }
+
+{% endif %}
 {% if kind.owns or not kind.frames %}
     /// The event a row of the link `{{ kind.alias }}` raised, with its data, made of
     /// what a pump of an instance of the link hands on: the value the row
@@ -488,6 +502,9 @@ impl {{ machine_name }}Payload {
 {% endif %}
     fn received_{{ kind.method }}(
         {{ kind.received_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
+{% if kind.listener %}
+        came_in_on: {{ kind.listener.ty }},
+{% endif %}
         received: &{{ kind.received }},
         {{ kind.received_names.header }}: &{{ kind.framer }},
     ) -> {% if kind.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
@@ -528,6 +545,9 @@ impl {{ machine_name }}Payload {
         frames: &'static P,
         frame: ::sce_rust_runtime::portable::SlotIndex,
         {{ kind.framed_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
+{% if kind.listener %}
+        came_in_on: {{ kind.listener.ty }},
+{% endif %}
         received: &{{ kind.received }},
         {{ kind.framed_names.header }}: &{{ kind.framer }},
     ) -> ::core::option::Option<({{ machine_name }}Event, Self)>
@@ -551,7 +571,7 @@ impl {{ machine_name }}Payload {
             }
 {% endif %}{% endfor %}
 {% if kind.owns %}
-            _ => Self::received_{{ kind.method }}({{ kind.framed_names.link }}, received, {{ kind.framed_names.header }}),
+            _ => Self::received_{{ kind.method }}({{ kind.framed_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.framed_names.header }}),
 {% endif %}
         }
     }
@@ -573,6 +593,9 @@ impl {{ machine_name }}Payload {
 {% endif %}
     fn refusal_of_{{ kind.method }}(
         link: ::sce_rust_runtime::portable::SlotIndex,
+{% if kind.listener %}
+        came_in_on: {{ kind.listener.ty }},
+{% endif %}
         refusal: &{{ refusal.refusal }}<'_>,
     ) -> {% if refusal.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
         let path = match &refusal.path {
@@ -597,6 +620,9 @@ impl {{ machine_name }}Payload {
             {{ machine_name }}Event::{{ refusal.variant }},
             Self::{{ refusal.variant }}({{ refusal.payload }} {
                 link: {{ refusal.link }},
+{% if kind.listener %}
+                listener: came_in_on,
+{% endif %}
                 path,
                 reason,
                 offset: <u32 as ::core::convert::TryFrom<usize>>::try_from(refusal.offset)
@@ -658,6 +684,17 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
         received: &{{ kind.received }},
         {{ kind.receive_names.header }}: &{{ kind.framer }},
     ) {
+{% if kind.listener %}
+        {# docs/adr/0111, amendment of 2026-12-14: the listener the instance came
+           in on, which the book of the machine's link tables keeps; an event of an
+           instance its entry no longer holds is discarded, as the engine discards
+           it where it takes it. #}
+        let ::core::option::Option::Some(came_in_on) =
+            {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, {{ kind.receive_names.link }}))
+        else {
+            return;
+        };
+{% endif %}
 {% if kind.lends %}
         {# docs/adr/0124, as amended 2026-12-07: a record that holds a text or a
            byte string is lent in its borrowed form, each of them a slice of the
@@ -682,12 +719,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
             _ => {
 {% if kind.fallible %}
                 let ::core::option::Option::Some((event, payload)) =
-                    {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }})
+                    {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }})
                 else {
                     return;
                 };
 {% else %}
-                let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }});
+                let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }});
 {% endif %}
 {% if link_coupling.wire %}
                 let event_data = payload.data();
@@ -701,12 +738,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 {% else %}
 {% if kind.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }})
+            {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }})
         else {
             return;
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, received, {{ kind.receive_names.header }});
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }});
 {% endif %}
 {% if link_coupling.wire %}
         let event_data = payload.data();
@@ -723,14 +760,25 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
         link: ::sce_rust_runtime::portable::SlotIndex,
         refusal: &{{ kind.refusal.refusal }}<'_>,
     ) {
+{% if kind.listener %}
+        {# docs/adr/0111, amendment of 2026-12-14: the listener the instance came
+           in on, which the book of the machine's link tables keeps; an event of an
+           instance its entry no longer holds is discarded, as the engine discards
+           it where it takes it. #}
+        let ::core::option::Option::Some(came_in_on) =
+            {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, link))
+        else {
+            return;
+        };
+{% endif %}
 {% if kind.refusal.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal)
+            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}refusal)
         else {
             return;
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal);
+        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}refusal);
 {% endif %}
 {% if link_coupling.wire %}
         let event_data = payload.data();
@@ -754,7 +802,9 @@ pub trait {{ machine_name }}Post {
     /// on with the framer's value by the instance's pump over its receive pool,
     /// posted (docs/adr/0111, D4, as amended 2026-12-09). `link` is the handle
     /// of the instance; the engine discards the event if the link's table no
-    /// longer holds the instance when it takes it. `frames` is the pool the
+    /// longer holds the instance when it takes it, and drops one of an instance
+    /// the book of the machine's link tables names no longer, of a link that
+    /// names its listeners. `frames` is the pool the
     /// link is pumped over and `frame` the index the pump handed on, of the
     /// slot the frame was read into.
     ///
@@ -785,7 +835,11 @@ pub trait {{ machine_name }}Post {
     /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
     /// on by the instance's pump with the framer's value, posted. `link` is the
     /// handle of the instance; the engine discards the event if the link's table
-    /// no longer holds the instance when it takes it. A row's text and byte
+    /// no longer holds the instance when it takes it. Of a link that names its
+    /// listeners, the record holds the listener the instance came in on, which
+    /// the book of the machine's link tables keeps, and an event of an instance
+    /// the book names no longer is dropped (docs/adr/0111, amendment of
+    /// 2026-12-14). A row's text and byte
     /// string are copied into the record the event carries; where the machine's
     /// own readers read typed data, onto the heap at the length they have, so
     /// the event is a few words whatever the row's bound (docs/adr/0111,
@@ -807,7 +861,10 @@ pub trait {{ machine_name }}Post {
     /// refused, handed on by the instance's pump, posted as the event the link
     /// posts its refusals as. `link` is the handle of the instance; the engine
     /// discards the event if the link's table no longer holds the instance
-    /// when it takes it.
+    /// when it takes it. Of a link that names its listeners, the record holds
+    /// the listener the instance came in on, which the book of the machine's
+    /// link tables keeps, and a refusal of an instance the book names no
+    /// longer is dropped (docs/adr/0111, amendment of 2026-12-14).
     ///
     /// # Errors
     ///
@@ -836,8 +893,15 @@ impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::En
     where
         St: {{ kind.frames.store }} + ::core::marker::Send + 'static,
     {
+{% if kind.listener %}
+        let ::core::option::Option::Some(came_in_on) =
+            {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, link))
+        else {
+            return ::core::result::Result::Ok(());
+        };
+{% endif %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::sce_framed_{{ kind.method }}(frames, frame, link, received, header)
+            {{ machine_name }}Payload::sce_framed_{{ kind.method }}(frames, frame, link, {{ "came_in_on, " if kind.listener else "" }}received, header)
         else {
             return ::core::result::Result::Err(::sce_rust_runtime::FramePostRefusal::Unfit);
         };
@@ -853,14 +917,21 @@ impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::En
         received: &{{ kind.received }},
         header: &{{ kind.framer }},
     ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>> {
+{% if kind.listener %}
+        let ::core::option::Option::Some(came_in_on) =
+            {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, link))
+        else {
+            return ::core::result::Result::Ok(());
+        };
+{% endif %}
 {% if kind.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header)
+            {{ machine_name }}Payload::received_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}received, header)
         else {
             return ::core::result::Result::Ok(());
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, received, header);
+        let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}received, header);
 {% endif %}
 {% if link_coupling.wire %}
         let wire = payload.data().row_wire();
@@ -878,14 +949,21 @@ impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::En
         link: ::sce_rust_runtime::portable::SlotIndex,
         refusal: &{{ kind.refusal.refusal }}<'_>,
     ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>> {
+{% if kind.listener %}
+        let ::core::option::Option::Some(came_in_on) =
+            {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, link))
+        else {
+            return ::core::result::Result::Ok(());
+        };
+{% endif %}
 {% if kind.refusal.fallible %}
         let ::core::option::Option::Some((event, payload)) =
-            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal)
+            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}refusal)
         else {
             return ::core::result::Result::Ok(());
         };
 {% else %}
-        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal);
+        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, {{ "came_in_on, " if kind.listener else "" }}refusal);
 {% endif %}
 {% if link_coupling.wire %}
         let wire = payload.data().row_wire();

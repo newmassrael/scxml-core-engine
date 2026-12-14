@@ -11,6 +11,9 @@
  * And the tally of an instance beside it ("signal-event"): the word that
  * counts the events of a link's rows the inbox had no room for, as
  * `<machine>_post_<link>` counts them and the machine's drain takes the count.
+ *
+ * And the listening word of an entry: the listener the instance it was last
+ * opened for came in on, as the machine publishes it and a poster reads it.
  */
 
 #include <stdbool.h>
@@ -264,7 +267,33 @@ static void test_a_tally_stands_for_the_instance_its_entry_holds(void) {
     CHECK(sce_link_tally_count(&tally, 6u) == SCE_LINK_TALLY_FIRST, "and the tally stands for generation 6 still");
 }
 
+/* The listening word names the listener of the instance its entry was last
+   opened for, zero for one the machine dialed, and answers nothing of
+   another instance of the entry: of the one before, of one 65535 later, or of
+   any where the entry was never opened, past generation 0. */
+static void test_the_listening_word_names_the_listener_of_its_instance(void) {
+    sce_link_listening_t listening = {0u};
+    uint32_t listener = 99u;
+    CHECK(sce_link_listening_read(&listening, 0u, &listener) && listener == 0u,
+          "an entry never opened stands for generation 0, on no listener");
+    listener = 99u;
+    CHECK(!sce_link_listening_read(&listening, 3u, &listener) && listener == 99u,
+          "and for no other generation, writing nothing");
+
+    sce_link_listening_open(&listening, 3u, 2u);
+    CHECK(sce_link_listening_read(&listening, 3u, &listener) && listener == 2u,
+          "the instance opened on the second listener");
+    CHECK(!sce_link_listening_read(&listening, 2u, &listener), "the instance before it is named no more");
+    CHECK(!sce_link_listening_read(&listening, 3u + 65535u, &listener), "65535 later is another");
+    CHECK(sce_link_listening_read(&listening, 3u + 65536u, &listener), "65536 later answers as the instance itself");
+
+    sce_link_listening_open(&listening, 4u, 0u);
+    CHECK(sce_link_listening_read(&listening, 4u, &listener) && listener == 0u, "a dialed instance, on none");
+    CHECK(!sce_link_listening_read(&listening, 3u, &listener), "the closed one is named no more");
+}
+
 int main(void) {
+    test_the_listening_word_names_the_listener_of_its_instance();
     test_a_tally_counts_a_run_of_events_and_is_taken_whole();
     test_a_tally_stays_at_its_most();
     test_a_tally_stands_for_the_instance_its_entry_holds();

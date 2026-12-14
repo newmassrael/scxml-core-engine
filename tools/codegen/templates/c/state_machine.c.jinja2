@@ -4855,13 +4855,15 @@ SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ 
 }
 
 /* Make the record of `{{ row.event }}` at `_row`, which its holder zeroed, of
-   the handle `instance` and of what `{{ row.fits }}` held to its bounds.
+   the handle `instance`{% if k.listened %}, the listener `came_in_on` it came in on (its
+   position among those the link names, counted from one, zero for none){% endif %} and of
+   what `{{ row.fits }}` held to its bounds.
    Nothing here fails, so the inbox's writer, which cannot, makes a record by
    it as the drive does.{% if row.lent %} A byte string the record holds as a field of its
    own is lent, never copied here: the record's view of it is aimed at the
    bytes `received` holds, so the record is read while `received` stands and
    no longer, and a holder that outlives `received` keeps the bytes itself.{% endif %} */
-SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t instance,
+SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t instance,{{ " uint32_t came_in_on," if k.listened else "" }}
         const {{ k.received }} *received, const {{ k.framer }} *header) {
     (void)instance;
     (void)received;
@@ -4889,7 +4891,7 @@ SCE_SM_FN static bool {{ k.refusal.fits }}(const {{ k.refusal.refusal }} *refusa
    bits the record gives them; whether the instance closes; and the framer's
    value where the framer read it. Nothing here fails, so the inbox's writer,
    which cannot, makes a record by it as the drive does. */
-SCE_SM_FN static void {{ k.refusal.make }}({{ k.refusal.payload }} *_row, sce_slot_index_t instance,
+SCE_SM_FN static void {{ k.refusal.make }}({{ k.refusal.payload }} *_row, sce_slot_index_t instance,{{ " uint32_t came_in_on," if k.listened else "" }}
         const {{ k.refusal.refusal }} *refusal) {
 {{ k.refusal.writes }}}
 {% endif %}
@@ -4988,6 +4990,15 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
     if (sm == NULL || received == NULL || header == NULL || sm->lend.tag != {{ model.name | upper }}_PAYLOAD_NONE) {
         return false;
     }
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the record holds the listener the
+       instance came in on, which the machine's table keeps; an event of an
+       instance the table no longer holds is one the machine discards. */
+    if (!sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, instance)) {
+        return false;
+    }
+    const uint32_t came_in_on = sm->links.{{ k.name }}_listeners[instance.slot];
+{% endif %}
     switch (received->event) {
 {% for row in k.rows %}
     case {{ row.inbound }}:
@@ -4995,7 +5006,7 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
             return false;
         }
         memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
-        {{ row.make }}(&sm->received.{{ row.member }}, instance, received, header);
+        {{ row.make }}(&sm->received.{{ row.member }}, instance, {% if k.listened %}came_in_on, {% endif %}received, header);
 {% if row.lent %}
         {
             /* The record views bytes of `received`, the pump's again once this
@@ -5024,8 +5035,15 @@ SCE_SM_FN bool {{ _sm }}_refused_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
     if (!{{ k.refusal.fits }}(refusal)) {
         return false;
     }
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener the instance came in
+       on, as a row's record holds it. */
+    if (!sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, instance)) {
+        return false;
+    }
+{% endif %}
     memset(&sm->received.{{ k.refusal.member }}, 0, sizeof(sm->received.{{ k.refusal.member }}));
-    {{ k.refusal.make }}(&sm->received.{{ k.refusal.member }}, instance, refusal);
+    {{ k.refusal.make }}(&sm->received.{{ k.refusal.member }}, instance,{% if k.listened %} sm->links.{{ k.name }}_listeners[instance.slot],{% endif %} refusal);
     return {{ k.refusal.lend }}(sm, &sm->received.{{ k.refusal.member }});
 }
 {% endif %}
@@ -7616,6 +7634,14 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial
         end_link_dial(sm, (size_t)dial, token, sce_link_dial_failed(SCE_LINK_DIAL_RESOURCES, true));
         return SCE_LINK_FULL;
     }
+{% if k.listened_rows %}
+    /* docs/adr/0111, amendment of 2026-12-14: an instance the machine dialed
+       came in on no listener. */
+    sm->links.{{ k.name }}_listeners[minted.slot] = 0u;
+#if SCE_MAX_INBOX > 0
+    sce_link_listening_open(&sm->link_listening.{{ k.name }}[minted.slot], minted.generation, 0u);
+#endif
+{% endif %}
     if (!sce_link_opened_json(minted, opened, data, sizeof(data)) ||
         !end_host_invoke(sm, SCE_LINK_DIAL_TYPE, {{ csym_prefix }}{{ model.name }}_link_dials[dial].id, token, false, data, NULL)) {
         /* Nothing was raised, so no handle of the entry was handed out: it is
@@ -7655,6 +7681,29 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.nam
     if (!link_mint_{{ k.name }}(sm, &minted)) {
         return SCE_LINK_FULL;
     }
+{% if k.listener and k.listened_rows %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener the instance came in
+       on, by its position among those the link names counted from one, kept by
+       the table for the records of the link's events and, in a build with an
+       inbox, published in the entry's listening word before the host is
+       handed the handle, so a post of the handle finds it. */
+    {
+        uint32_t position = 0u;
+        switch (listener) {
+{% for variant in k.listener.variants %}
+        case {{ variant }}:
+            position = {{ loop.index }}u;
+            break;
+{% endfor %}
+        default:
+            break;
+        }
+        sm->links.{{ k.name }}_listeners[minted.slot] = position;
+#if SCE_MAX_INBOX > 0
+        sce_link_listening_open(&sm->link_listening.{{ k.name }}[minted.slot], minted.generation, position);
+#endif
+    }
+{% endif %}
 {% if k.opened %}
     {
 {% if k.listener %}
@@ -9012,6 +9061,11 @@ SCE_SM_FN static void {{ _sm }}_link_lost_{{ k.name }}({{ _sm }}_t *sm, sce_slot
    the post returns. */
 typedef struct {
     sce_slot_index_t instance;
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener the instance came in
+       on, which the listening word of its entry named. */
+    uint32_t came_in_on;
+{% endif %}
     const {{ k.received }} *received;
     const {{ k.framer }} *header;
 {% if k.frames %}
@@ -9112,14 +9166,14 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 {% if row.lent and link_coupling.wire %}
         /* The record is made where the slot would keep one, written as its
            JSON, and unmade: the slot keeps the text, and no view. */
-        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
+        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance,{{ " posted->came_in_on," if k.listened else "" }} posted->received,
                 posted->header);
         (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
                 sizeof(input->as.event.data));
         memset(&input->as.event.payload, 0, sizeof(input->as.event.payload));
 {% else %}
         input->as.event.payload.tag = {{ row.tag }};
-        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
+        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance,{{ " posted->came_in_on," if k.listened else "" }} posted->received,
                 posted->header);
 {% if link_coupling.wire %}
         (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
@@ -9181,6 +9235,17 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
     default:
         return SCE_LINK_POST_UNFIT;
     }
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the record holds the listener the
+       instance came in on, which the listening word of its entry names. A word
+       that names another instance tells that this one was closed: the machine
+       would discard its event, and nothing is posted. */
+    if (instance.slot >= {{ k.capacity }}u ||
+        !sce_link_listening_read(&sm->link_listening.{{ k.name }}[instance.slot], instance.generation,
+                                 &posted.came_in_on)) {
+        return SCE_LINK_POST_STALE;
+    }
+{% endif %}
 {% if k.refusal %}
     /* docs/adr/0111, D2: a refusal of the instance the inbox had no room for
        waits in its latch, and no later event of the instance passes it. Until
@@ -9273,6 +9338,11 @@ SCE_SM_FN void {{ _sm }}_register_link_frames_{{ k.name }}({{ _sm }}_t *sm, {{ k
    poster's and read until the post returns. */
 typedef struct {
     sce_slot_index_t instance;
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener the instance came in
+       on, which the listening word of its entry named. */
+    uint32_t came_in_on;
+{% endif %}
     const {{ k.refusal.refusal }} *refusal;
 } {{ _sm }}_link_posted_refused_{{ k.name }}_t;
 
@@ -9291,7 +9361,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, cons
     input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
     input->as.event.event = {{ k.refusal.event }};
     input->as.event.payload.tag = {{ k.refusal.tag }};
-    {{ k.refusal.make }}(&input->as.event.payload.as.{{ k.refusal.member }}, posted->instance, posted->refusal);
+    {{ k.refusal.make }}(&input->as.event.payload.as.{{ k.refusal.member }}, posted->instance,{{ " posted->came_in_on," if k.listened else "" }} posted->refusal);
 {% if link_coupling.wire %}
     (void){{ k.refusal.wire }}(&input->as.event.payload.as.{{ k.refusal.member }}, input->as.event.data,
             sizeof(input->as.event.data));
@@ -9307,6 +9377,16 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, s
     if (sm == NULL || refusal == NULL || !{{ k.refusal.fits }}(refusal)) {
         return SCE_LINK_POST_UNFIT;
     }
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the record holds the listener the
+       instance came in on, which the listening word of its entry names; a word
+       that names another instance tells that this one was closed. */
+    if (instance.slot >= {{ k.capacity }}u ||
+        !sce_link_listening_read(&sm->link_listening.{{ k.name }}[instance.slot], instance.generation,
+                                 &posted.came_in_on)) {
+        return SCE_LINK_POST_STALE;
+    }
+{% endif %}
     /* The latch of the instance's entry; none for a handle past the table,
        which names no instance of it. */
     latch = instance.slot < {{ k.capacity }}u ? &sm->link_latches.{{ k.name }}_latches[instance.slot] : NULL;
@@ -9331,7 +9411,7 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, s
                held it. */
             {{ k.refusal.payload }} *const held = &sm->link_latches.{{ k.name }}_held[instance.slot];
             memset(held, 0, sizeof(*held));
-            {{ k.refusal.make }}(held, instance, refusal);
+            {{ k.refusal.make }}(held, instance,{% if k.listened %} posted.came_in_on,{% endif %} refusal);
             sce_link_latch_publish(latch);
             /* The drain that made room may have passed before the latch held
                this, so the owner is woken as a post the inbox took wakes it:
@@ -9390,6 +9470,11 @@ SCE_SM_FN static void {{ _sm }}_link_latched_write_refused_{{ k.name }}(void *sl
 typedef struct {
     sce_link_tally_t *tally;
     sce_slot_index_t instance;
+{% if k.listened %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener the instance came in
+       on, which the machine's table keeps. */
+    uint32_t came_in_on;
+{% endif %}
 } {{ _sm }}_link_signalled_{{ k.name }}_t;
 
 /* Write `context`, the signal of a run of events of an instance of the link
@@ -9405,6 +9490,9 @@ SCE_SM_FN static void {{ _sm }}_link_signal_write_{{ k.name }}(void *slot, const
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
     const {{ _sm }}_link_signalled_{{ k.name }}_t *const signalled = (const {{ _sm }}_link_signalled_{{ k.name }}_t *)context;
     const sce_slot_index_t instance = signalled->instance;
+{% if k.listened %}
+    const uint32_t came_in_on = signalled->came_in_on;
+{% endif %}
     {{ k.signal.payload }} *const _row = &input->as.event.payload.as.{{ k.signal.member }};
     memset(input, 0, sizeof(*input));
     input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
@@ -9437,6 +9525,9 @@ SCE_SM_FN static void link_tallies_flush({{ _sm }}_t *sm) {
             !sce_link_tally_pending(signalled.tally, signalled.instance.generation)) {
             continue;
         }
+{% if k.listened %}
+        signalled.came_in_on = sm->links.{{ k.name }}_listeners[slot];
+{% endif %}
         if (!sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
                                   {{ _sm }}_link_signal_write_{{ k.name }}, &signalled)) {
             return;

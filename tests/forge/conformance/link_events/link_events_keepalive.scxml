@@ -17,8 +17,10 @@
     * a send over an instance the host has closed fails the table's check, so
       it raises error.communication and ends its block: the timer is not
       armed again, and the failure is counted in `failed`;
-    * every keepalive sent is counted in `pings`, every request in
-      `requests` and every close in `closes`.
+    * every keepalive sent is counted in `pings` and every close in
+      `closes`; every request is counted by the listener its instance came
+      in on, which its record holds after the handle, as each event of a link
+      that names its listeners does.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -32,7 +34,8 @@
     <data id="secondary_opens" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="pings" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="failed" sce:type="uint32" expr="0" sce:direction="out"/>
-    <data id="requests" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="primary_requests" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="secondary_requests" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="closes" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="serving">
@@ -62,8 +65,11 @@
     <transition event="error.communication">
       <assign location="failed" expr="failed + 1"/>
     </transition>
+    <transition event="kept.request" cond="_event.data.listener === KeptListener.primary">
+      <assign location="primary_requests" expr="primary_requests + 1"/>
+    </transition>
     <transition event="kept.request">
-      <assign location="requests" expr="requests + 1"/>
+      <assign location="secondary_requests" expr="secondary_requests + 1"/>
     </transition>
     <transition event="kept.closed">
       <assign location="closes" expr="closes + 1"/>

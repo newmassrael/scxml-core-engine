@@ -66,9 +66,9 @@ use crate::forge::codec_failure::CodecFailure;
 use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustComposed};
 use crate::forge::error::GenerateError;
 use crate::forge::link_rows::{
-    row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, NO_ROW_PATH, NO_ROW_VARIANT,
-    OFFSET_FIELD, PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
-    UNTOLD_FIELD,
+    listener_alias, row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LISTENER_FIELD, LOST_FIELD,
+    NO_ROW_PATH, NO_ROW_VARIANT, OFFSET_FIELD, PATH_FIELD, REASON_FIELD, REASON_OTHER,
+    REASON_OVERSIZE, REASON_UNMATCHED, UNTOLD_FIELD,
 };
 use crate::forge::model::SceType;
 use crate::forge::static_lowering::StaticEnumType;
@@ -210,10 +210,13 @@ pub struct CouplingNames {
 }
 
 impl CouplingNames {
-    /// The names of a function that reads a field where `reads` says so.
-    fn reading(reads: impl Fn(&str) -> bool) -> Self {
+    /// The names of a function that reads a field where `reads` says so. A
+    /// function of a link that names its listeners reads the handle too
+    /// (`listened`): it asks the book of the machine's link tables which
+    /// listener the instance came in on.
+    fn reading(listened: bool, reads: impl Fn(&str) -> bool) -> Self {
         Self {
-            link: if reads(LINK_FIELD) {
+            link: if listened || reads(LINK_FIELD) {
                 LINK_FIELD
             } else {
                 "_link"
@@ -270,10 +273,74 @@ pub struct RustCouplingKind {
     pub rows: Vec<RustCouplingRow>,
     /// Its refusals, where the link names the event they are posted as.
     pub refusal: Option<RustCouplingRefusal>,
+    /// The listener each of its records holds, where the link names its
+    /// listeners.
+    pub listener: Option<RustCouplingListener>,
     /// The pool its posted events hold their frame's slot in, where a row of
     /// it holds ([`rust_frame_held`]): the post is then handed the pool and
     /// the index, for every row.
     pub frames: Option<RustCouplingFrames>,
+}
+
+/// The listener the records of a link that names its listeners hold after the
+/// handle (docs/adr/0111, amendment of 2026-12-14), as the Rust coupling makes
+/// it of what the book of the machine's link tables says of an instance
+/// (`listening`, the engine's and the inbox's `link_listening`): none where
+/// the book names another instance of the entry, `Some(None)` for an instance
+/// the machine dialed, and the name of the listener the host accepted it on.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RustCouplingListener {
+    /// The type of the record's `listener`: the machine's enum of the link's
+    /// listeners, or an `Option` of it where the machine dials the link too.
+    pub ty: String,
+    /// The body of `listener_of_<method>`, the value of [`Self::ty`] made of
+    /// `listening`; none where the book names another instance, whose events
+    /// the engine discards when it takes them.
+    pub of: String,
+}
+
+/// The name the coupling of a Rust machine binds the listener an instance came
+/// in on by, and the field of a record that holds it is made of.
+const CAME_IN_ON: &str = "came_in_on";
+
+/// The listener of `kind` as the Rust coupling makes it, where the records of
+/// the link hold one ([`crate::forge::link_rows`]), read off the record
+/// `record` of one of its events: the machine's enum of it is one of
+/// `static_enums`.
+fn rust_listener(
+    kind: &LinkKind,
+    record: &crate::forge::value_type::ScopedRecord,
+    static_enums: &[StaticEnumType],
+) -> Result<Option<RustCouplingListener>, String> {
+    let Some((_, ty)) = record.fields.iter().find(|(id, _)| id == LISTENER_FIELD) else {
+        return Ok(None);
+    };
+    let held_as = listener_alias(&kind.alias);
+    let held = static_enums
+        .iter()
+        .find(|held| held.alias == held_as)
+        .ok_or_else(|| {
+            format!(
+                "its records hold the listener an instance came in on, and the machine declares \
+                 no type for {held_as}"
+            )
+        })?;
+    let named = &held.ty;
+    Ok(Some(match ty {
+        ValueType::Optional { .. } => RustCouplingListener {
+            ty: format!("::core::option::Option<{named}>"),
+            of: format!(
+                "match listening? {{ ::core::option::Option::Some(name) => \
+                 {named}::from_sce_name(name).map(::core::option::Option::Some), \
+                 ::core::option::Option::None => \
+                 ::core::option::Option::Some(::core::option::Option::None) }}"
+            ),
+        },
+        _ => RustCouplingListener {
+            ty: named.clone(),
+            of: format!("listening?.and_then({named}::from_sce_name)"),
+        },
+    }))
 }
 
 /// The coupling of a Rust machine to the links it imports, as its template
@@ -352,6 +419,13 @@ pub fn rust_coupling(
             let mut value_read = false;
             let mut fields = Vec::with_capacity(record.fields.len());
             for (id, ty) in &record.fields {
+                if id == LISTENER_FIELD {
+                    fields.push(RustCouplingField {
+                        id: id.clone(),
+                        made: CAME_IN_ON.to_string(),
+                    });
+                    continue;
+                }
                 let place = match id.as_str() {
                     LINK_FIELD => LINK_FIELD.to_string(),
                     HEADER_FIELD => HEADER_FIELD.to_string(),
@@ -380,6 +454,13 @@ pub fn rust_coupling(
                     }
                     let mut lent_fields = Vec::with_capacity(record.fields.len());
                     for (id, ty) in &record.fields {
+                        if id == LISTENER_FIELD {
+                            lent_fields.push(RustCouplingField {
+                                id: id.clone(),
+                                made: CAME_IN_ON.to_string(),
+                            });
+                            continue;
+                        }
                         let place = match id.as_str() {
                             LINK_FIELD | HEADER_FIELD => id.clone(),
                             _ => format!("value.{id}"),
@@ -404,6 +485,13 @@ pub fn rust_coupling(
             let mut framed_fields = Vec::new();
             if rust_frame_held(model, machine, event).is_some() {
                 for (id, ty) in &record.fields {
+                    if id == LISTENER_FIELD {
+                        framed_fields.push(RustCouplingField {
+                            id: id.clone(),
+                            made: CAME_IN_ON.to_string(),
+                        });
+                        continue;
+                    }
                     let place = match id.as_str() {
                         LINK_FIELD | HEADER_FIELD => id.clone(),
                         _ => format!("value.{id}"),
@@ -430,18 +518,29 @@ pub fn rust_coupling(
         }
         let lends = rows.iter().any(|row| !row.lent.is_empty());
         let owns = rows.iter().any(|row| row.lent.is_empty());
+        // Every record of a link that names its listeners holds the listener,
+        // so the first row's says whether the link's do.
+        let first = kind
+            .rows
+            .first()
+            .and_then(|event| model.imported_type_scope.records.get(&row_alias(event)));
+        let listener = match first {
+            Some(record) => rust_listener(kind, record, static_enums).map_err(unmade)?,
+            None => None,
+        };
+        let listened = listener.is_some();
         // The owned maker makes every row whose record holds no frame; the
         // framed maker each that does, and hands the rest to the owned maker;
         // the call under the drive lends each lent row and hands the rest, or
         // every row where none is lent, to the owned maker.
-        let received_names = CouplingNames::reading(|id| {
+        let received_names = CouplingNames::reading(listened, |id| {
             rows.iter()
                 .any(|row| row.framed_fields.is_empty() && holds_field(&row.fields, id))
         });
-        let framed_names = CouplingNames::reading(|id| {
+        let framed_names = CouplingNames::reading(listened, |id| {
             owns || rows.iter().any(|row| holds_field(&row.framed_fields, id))
         });
-        let receive_names = CouplingNames::reading(|id| {
+        let receive_names = CouplingNames::reading(listened, |id| {
             !lends
                 || owns
                 || rows
@@ -487,6 +586,7 @@ pub fn rust_coupling(
             owns,
             rows,
             refusal,
+            listener,
             frames,
         });
     }
@@ -557,7 +657,7 @@ fn refusal_fields_are_made(
 ) -> Result<(), String> {
     for (id, ty) in &record.fields {
         let held = match id.as_str() {
-            LINK_FIELD | PATH_FIELD | REASON_FIELD | HEADER_FIELD => continue,
+            LINK_FIELD | LISTENER_FIELD | PATH_FIELD | REASON_FIELD | HEADER_FIELD => continue,
             OFFSET_FIELD | UNTOLD_FIELD => matches!(ty, ValueType::Scalar(SceType::Uint32)),
             CLOSES_FIELD => matches!(ty, ValueType::Scalar(SceType::Bool)),
             _ => {
@@ -585,15 +685,16 @@ fn refusal_fields_are_made(
 
 /// Hold the fields of `record`, the statechart's `alias`, the record of the
 /// event a link signals its backpressure by, to what a machine writes of it:
-/// the handle of the instance, and how many events were lost, a `uint32`, and
-/// no field a machine does not make.
+/// the handle of the instance, the listener it came in on where the link names
+/// its listeners, and how many events were lost, a `uint32`, and no field a
+/// machine does not make.
 fn signal_fields_are_made(
     alias: &str,
     record: &crate::forge::value_type::ScopedRecord,
 ) -> Result<(), String> {
     for (id, ty) in &record.fields {
         match id.as_str() {
-            LINK_FIELD => {}
+            LINK_FIELD | LISTENER_FIELD => {}
             LOST_FIELD if matches!(ty, ValueType::Scalar(SceType::Uint32)) => {}
             LOST_FIELD => {
                 return Err(format!(
@@ -978,6 +1079,11 @@ fn lent_member(
         ValueType::Scalar(scalar) if copied_scalar(scalar) => {
             Some(crate::forge::generator::rust_type(scalar).to_string())
         }
+        // The machine's enum is `Copy`: the listener a record of a link that
+        // names its listeners holds (docs/adr/0111, amendment of 2026-12-14).
+        ValueType::Scalar(SceType::Enum(reference)) => Some(
+            crate::forge::static_lowering::rust_enum_type(spelling.machine, &reference.alias),
+        ),
         ValueType::Record { alias } if plain_record(alias, model) => {
             Some(spelling.record_type(alias))
         }
@@ -1596,6 +1702,13 @@ pub struct C11CouplingKind {
     /// registers it with the machine, and the link's post is handed each
     /// frame's index.
     pub frames: Option<C11CouplingFrames>,
+    /// Each record of the link's events holds the listener an instance came
+    /// in on (docs/adr/0111, amendment of 2026-12-14): each function that
+    /// makes one is handed `came_in_on`, the listener's position among those
+    /// the link names counted from one, zero for an instance the machine
+    /// dialed, which the drive reads of the machine's table and a post of the
+    /// listening word of the instance's entry (sce/link_latch.h).
+    pub listened: bool,
 }
 
 /// The receive pool of a link whose posted events hold their frame's slot in a
@@ -1776,6 +1889,8 @@ pub fn c11_coupling(
         let link = crate::filters::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(kind.rows.len());
+        // Every record of a link that names its listeners holds the listener.
+        let mut listened = false;
         for event in &kind.rows {
             // docs/adr/0111, amendment of 2026-12-08: the link hands this
             // event's value on as the value that borrows its byte string.
@@ -1804,6 +1919,15 @@ pub fn c11_coupling(
                         made.writes
                             .push_str(&maker.handle(&alias, ty, &out).map_err(unmade)?);
                     }
+                    // docs/adr/0111, amendment of 2026-12-14: the listener the
+                    // instance came in on.
+                    LISTENER_FIELD => {
+                        made.writes.push_str(
+                            &maker
+                                .listener(kind, &alias, ty, static_enums)
+                                .map_err(unmade)?,
+                        );
+                    }
                     HEADER_FIELD => {
                         made.push(
                             maker
@@ -1829,6 +1953,7 @@ pub fn c11_coupling(
                 }
             }
             texts |= made.texts;
+            listened |= record.fields.iter().any(|(id, _)| id == LISTENER_FIELD);
             let lent = c11_lent_bytes(model, event);
             rows.push(C11CouplingRow {
                 name: event.clone(),
@@ -1883,10 +2008,11 @@ pub fn c11_coupling(
             signal: kind
                 .backpressure_event
                 .as_deref()
-                .map(|event| maker.signal(event))
+                .map(|event| maker.signal(kind, event, static_enums))
                 .transpose()
                 .map_err(unmade)?,
             frames,
+            listened,
         });
     }
     let wire = crate::forge::generator::reads_event_wire(model);
@@ -1964,6 +2090,54 @@ pub fn c11_coupling(
 }
 
 impl C11Maker<'_> {
+    /// The statements that write the listener the instance came in on into the
+    /// field `listener` of the record `alias`, of the type `ty` (docs/adr/0111,
+    /// amendment of 2026-12-14), of `came_in_on`: the listener's position among
+    /// those `kind` names counted from one, which is the machine's value of the
+    /// listener of that name, one of `static_enums`, and zero for an instance
+    /// the machine dialed, which a `listener` that is optional holds as absent.
+    fn listener(
+        &self,
+        kind: &LinkKind,
+        alias: &str,
+        ty: &ValueType,
+        static_enums: &[StaticEnumType],
+    ) -> Result<String, String> {
+        let held_as = listener_alias(&kind.alias);
+        let held = static_enums
+            .iter()
+            .find(|held| held.alias == held_as)
+            .ok_or_else(|| {
+                format!(
+                    "the record {alias} holds the listener an instance came in on, and the \
+                     machine declares no type for {held_as}"
+                )
+            })?;
+        let mut writes = String::new();
+        let place = match ty {
+            ValueType::Optional { .. } => {
+                writes.push_str(&format!(
+                    "    _row->{LISTENER_FIELD}.present = came_in_on != 0u;\n"
+                ));
+                format!("_row->{LISTENER_FIELD}.value")
+            }
+            _ => format!("_row->{LISTENER_FIELD}"),
+        };
+        writes.push_str("    switch (came_in_on) {\n");
+        for (at, name) in kind.listeners.iter().enumerate() {
+            writes.push_str(&format!(
+                "    case {}u:\n        {place} = {};\n        break;\n",
+                at + 1,
+                variant_of(held, name)?
+            ));
+        }
+        writes.push_str(
+            "    default:\n        /* An instance the machine dialed, which came in on no \
+             listener. */\n        break;\n    }\n",
+        );
+        Ok(writes)
+    }
+
     /// The statements that write the handle `instance` into `out`, the field
     /// `link` of the record `alias`, whose type is `ty`: the record of the
     /// runtime's index, field for field.
@@ -2050,6 +2224,9 @@ impl C11Maker<'_> {
         let mut writes = field(LINK_FIELD)
             .ok_or_else(|| format!("the record {alias} holds no `{LINK_FIELD}`"))
             .and_then(|ty| self.handle(&alias, ty, &format!("_row->{LINK_FIELD}")))?;
+        if let Some(ty) = field(LISTENER_FIELD) {
+            writes.push_str(&self.listener(kind, &alias, ty, static_enums)?);
+        }
 
         // Where: each path of the link's own, the framer's first and a frame no
         // row holds for last, as the link's header numbers them.
@@ -2181,10 +2358,17 @@ impl C11Maker<'_> {
         ))
     }
 
-    /// The event `event` a link signals its backpressure by, as the C11
-    /// machine makes its record: the handle of the instance written into its
-    /// `link`, and the count of the tally into its `lost`.
-    fn signal(&self, event: &str) -> Result<C11CouplingSignal, String> {
+    /// The event `event` the link `kind` signals its backpressure by, as the
+    /// C11 machine makes its record: the handle of the instance written into
+    /// its `link`, the listener it came in on into its `listener` where the
+    /// record holds one ([`Self::listener`]), and the count of the tally into
+    /// its `lost`.
+    fn signal(
+        &self,
+        kind: &LinkKind,
+        event: &str,
+        static_enums: &[StaticEnumType],
+    ) -> Result<C11CouplingSignal, String> {
         use crate::forge::generator::{
             c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag,
             c11_payload_wire_fn,
@@ -2197,12 +2381,19 @@ impl C11Maker<'_> {
             .get(&alias)
             .ok_or_else(|| format!("the event {event} carries no record {alias}"))?;
         signal_fields_are_made(&alias, record)?;
-        let writes = record
+        let mut writes = record
             .fields
             .iter()
             .find(|(held, _)| held == LINK_FIELD)
             .ok_or_else(|| format!("the record {alias} holds no `{LINK_FIELD}`"))
             .and_then(|(_, ty)| self.handle(&alias, ty, &format!("_row->{LINK_FIELD}")))?;
+        if let Some((_, ty)) = record
+            .fields
+            .iter()
+            .find(|(held, _)| held == LISTENER_FIELD)
+        {
+            writes.push_str(&self.listener(kind, &alias, ty, static_enums)?);
+        }
         Ok(C11CouplingSignal {
             name: event.to_string(),
             event: c11_event_const(sm, event),

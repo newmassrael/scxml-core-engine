@@ -5,7 +5,8 @@
 // never lost", as amended 2026-12-08): the word that orders the contexts that
 // post an instance's refusals against the machine that is told them. Below it,
 // the tally of an instance, the word that counts the events of its rows a
-// machine's inbox had no room for (`signal-event`).
+// machine's inbox had no room for (`signal-event`), and the listening word of
+// an instance, which tells a poster the listener it came in on.
 //
 // A link that names the event its refusals are posted as hands each refusal to
 // the machine that imports it. Off the drive it is posted into the machine's
@@ -376,6 +377,56 @@ static inline uint32_t sce_link_tally_take(sce_link_tally_t *tally) {
 // machine's alone.
 static inline void sce_link_tally_open(sce_link_tally_t *tally, uint64_t generation) {
     sce_atomic_store_seq_cst_u32(&tally->word, sce_link_latch_instance_(generation));
+}
+
+// The listening word of an entry of a link that names its listeners
+// (docs/adr/0111, amendment of 2026-12-14): the instance the entry was last
+// opened for, and the listener it came in on.
+//
+// The record of each row, refusal and signal of such a link holds the
+// listener its instance came in on, which the machine's table keeps. A poster
+// makes the record of what it posts in the inbox's slot, and cannot ask the
+// table, which is the machine's alone. The machine therefore publishes the
+// listener of each instance it opens in the word of the instance's entry,
+// before the host is handed the handle, and a poster reads the word of the
+// entry its handle names. The word names the instance as a latch's does, by
+// the low sixteen bits of its generation, and for the reason a latch's does;
+// below them is the listener's position among those the link names, counted
+// from one, zero for an instance the machine dialed. A word that names
+// another instance tells the poster its own was closed, and nothing of it is
+// posted: the machine would discard it where it took it. The word of an
+// entry never opened is all zero.
+
+// The bits of the listener's position, counted from one.
+#define SCE_LINK_LISTENING_LISTENER 0x0000FFFFu
+// The bits that name the instance the word stands for: the low sixteen bits
+// of its generation.
+#define SCE_LINK_LISTENING_INSTANCE 0xFFFF0000u
+
+// The listening word of one entry of a link's table.
+typedef struct {
+    uint32_t word;
+} sce_link_listening_t;
+
+// The machine opened the instance of `generation` in the word's entry, on the
+// listener at `listener`, counted from one, or on none, zero: the word stands
+// for it from now on. The machine's alone.
+static inline void sce_link_listening_open(sce_link_listening_t *listening, uint64_t generation, uint32_t listener) {
+    sce_atomic_store_release_u32(&listening->word,
+                                 sce_link_latch_instance_(generation) | (listener & SCE_LINK_LISTENING_LISTENER));
+}
+
+// The listener the instance of `generation` came in on, counted from one and
+// zero for none, into `*listener`; false, with nothing written, when the word
+// stands for another instance of the entry. Any context's.
+static inline bool sce_link_listening_read(const sce_link_listening_t *listening, uint64_t generation,
+                                           uint32_t *listener) {
+    const uint32_t word = sce_atomic_load_acquire_u32(&listening->word);
+    if ((word & SCE_LINK_LISTENING_INSTANCE) != sce_link_latch_instance_(generation)) {
+        return false;
+    }
+    *listener = word & SCE_LINK_LISTENING_LISTENER;
+    return true;
 }
 
 #ifdef __cplusplus

@@ -4844,6 +4844,68 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, amendment of 2026-12-14: a machine that keeps each instance
+    # of its link alive. Its timer's schema holds a handle of the link, each
+    # timer sends its instance a keepalive through the sender its host registers,
+    # and every request is counted by the listener its instance came in on,
+    # which the record of each event of the link holds, under the drive and off
+    # it, so the deployment declares an inbox (SCE_MAX_INBOX), on the host's
+    # atomics. The document is shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_keepalive.rs). The link
+    # and its framer are generated as one set into a directory of their own, as
+    # the links whose rows a machine receives are. It runs on a manual clock, so
+    # it links `integration/no_wall_clock.c` in place of the runtime's clock.
+    set(_KEPT_LINK_FIXTURES "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events")
+    sce_generate_static_integration_c_test(link_events_keepalive "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_KEPT_LINK_FIXTURES}/link_events_keepalive.scxml"
+        STAGE_ALSO link_events_kept.scxml link_events_frame.scxml link_events_keepalive_due.scxml
+    )
+    set(_KEPT_LINK_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_kept_link")
+    file(MAKE_DIRECTORY "${_KEPT_LINK_DIR}")
+    set(_KEPT_LINK_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_kept)
+        list(APPEND _KEPT_LINK_DOCUMENTS "${_KEPT_LINK_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_KEPT_LINK
+        DOCUMENTS ${_KEPT_LINK_DOCUMENTS}
+        OUTPUT_DIR "${_KEPT_LINK_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link a machine keeps alive, with its framer")
+    add_executable(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive
+        integration/test_a_machine_keeps_each_instance_of_its_link_alive.c
+        ${INTEGRATION_C_TEST_link_events_keepalive_SOURCES}
+        ${_KEPT_LINK_SOURCES}
+        ${_KEPT_LINK_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    target_link_libraries(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive PRIVATE
+        sce_c_test_no_wall_clock)
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive
+        PROVIDES clock EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_KEPT_LINK_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_keeps_each_instance_of_its_link_alive
+        COMMAND sce_c_integration_a_machine_keeps_each_instance_of_its_link_alive
+    )
+    set_tests_properties(c11_integration_a_machine_keeps_each_instance_of_its_link_alive PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, D2, as amended 2026-12-08: three machines that receive the
     # events the rows of the links they import raise, under the drive
     # (`_receive_<link>`) and off it (`_post_<link>`), so the deployment

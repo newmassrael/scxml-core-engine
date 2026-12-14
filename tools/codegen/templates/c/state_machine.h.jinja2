@@ -218,12 +218,15 @@
 {% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
 {% set tallied_links = (link_coupling.kinds | selectattr('signal') | list) if link_coupling else [] %}
 {% set framed_links = (link_coupling.kinds | selectattr('frames') | list) if link_coupling else [] %}
-{% if latched_links or tallied_links %}
+{% set listened_links = (link_coupling.kinds | selectattr('listened') | list) if link_coupling else [] %}
+{% if latched_links or tallied_links or listened_links %}
 
 /* docs/adr/0111, D2: the latch of each instance of a link whose refusals this
    machine is told, which holds the refusal its inbox had no room for, and the
    tally of each instance of a link that signals its backpressure, which
-   counts the events of its rows that inbox had no room for. */
+   counts the events of its rows that inbox had no room for; and, as amended
+   2026-12-14, the listening word of each entry of a link whose records hold
+   the listener an instance came in on, which a post reads. */
 #include "sce/link_latch.h"
 {% endif %}
 
@@ -1342,6 +1345,13 @@ typedef struct {{ csym_prefix }}{{ model.name }}_links {
 {% for k in links.kinds %}
     /* `{{ k.alias }}`, at most {{ k.capacity }} instances at once. */
     sce_link_entry_t {{ k.name }}_entries[{{ k.capacity }}];
+{% if k.listened_rows %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listener each instance of
+       `{{ k.alias }}` came in on, by its entry's slot: its position among those the
+       link names counted from one, zero for an instance the machine dialed,
+       which the record of each event of the link holds. */
+    uint32_t {{ k.name }}_listeners[{{ k.capacity }}];
+{% endif %}
 {% endfor %}
 {% if links.dials %}
     sce_link_dialer_fn dialers[{{ links.kinds | length }}];
@@ -1908,6 +1918,18 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        run left counted is let go where the next instance is opened in its
        entry. */
     {{ csym_prefix }}{{ model.name }}_link_tallies_t link_tallies;
+{% endif %}
+{% if listened_links %}
+    /* docs/adr/0111, amendment of 2026-12-14: the listening word of each entry
+       of each link whose records hold the listener an instance came in on
+       (sce/link_latch.h), which the machine writes where it opens an instance
+       in the entry and a poster reaches from any context, so they stand in the
+       part a restart keeps. */
+    struct {
+{% for k in listened_links %}
+        sce_link_listening_t {{ k.name }}[{{ k.capacity }}];
+{% endfor %}
+    } link_listening;
 {% endif %}
 {% if framed_links %}
     /* docs/adr/0111, D4: the pool the instances of each link receive into,
@@ -3367,7 +3389,14 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    no slot has does (`sce_slot_index_none`, what a host hands on from the
    pump that is handed no pool), or where a byte string of the value does not
    lie in that slot: the entry would keep a view of bytes it does not hold.{% endif %} The value is held to those bounds before a slot is taken, since the
-   inbox's writer cannot give a slot back. Safe from any context, once the
+   inbox's writer cannot give a slot back.{% if k.listened %}
+
+   `SCE_LINK_POST_STALE`, with nothing posted or counted, where the listening
+   word of the instance's entry names another instance (sce/link_latch.h,
+   docs/adr/0111, amendment of 2026-12-14): the record holds the listener the
+   instance came in on, which the word publishes, and an instance whose entry
+   was opened for another since was closed, so the machine would discard its
+   event.{% endif %} Safe from any context, once the
    machine is initialised. */
 {% if k.frames %}
 sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
@@ -3417,7 +3446,11 @@ sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_pref
    the machine would discard it where it took it.
    `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
    and for a refusal the record does not hold: a path the link does not
-   declare, or a text or a byte string of the framer's value past its bound.
+   declare, or a text or a byte string of the framer's value past its bound.{% if k.listened %}
+
+   `SCE_LINK_POST_STALE`, with nothing posted or counted, where the listening
+   word of the instance's entry names another instance (sce/link_latch.h,
+   docs/adr/0111, amendment of 2026-12-14): the instance was closed.{% endif %}
    Safe from any context, once the machine is initialised. */
 sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_refused_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
         const {{ k.refusal.refusal }} *refusal);

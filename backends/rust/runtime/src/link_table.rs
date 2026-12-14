@@ -589,12 +589,85 @@ pub(crate) struct Claim {
     handle: SlotIndex,
 }
 
-/// What an engine keeps of the links its document imports: the table, the
-/// dialers and the senders the host registered, the handle events queued and
-/// not yet taken, the one being taken, and the observer told each step.
+/// The instance an entry of a link's table was last opened for, as the book
+/// of the tables keeps it: its generation, and the listener it came in on,
+/// none for an instance the machine dialed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BookEntry {
+    generation: u64,
+    listener: Option<&'static str>,
+}
+
+/// The entries of the book of one link's table, at their slots.
+type BookEntries = Vec<Option<BookEntry>>;
+
+/// The book of a machine's link tables (docs/adr/0111, amendment of
+/// 2026-12-14): for each entry of each link's table, the instance it was last
+/// opened for and the listener that instance came in on.
+///
+/// The table is the engine's alone. The book is what a thread that does not
+/// own the engine reads of it, so a post of an event of a link's row names
+/// the listener its instance came in on, as the engine's own receive does: the
+/// coupling of a link that names its listeners writes it into every record of
+/// the link's events. Shared by the engine and its inbox, and written where an
+/// instance enters the table, before the host is handed its handle, so a post
+/// of the handle finds the instance. A post of an instance whose entry was
+/// opened for another since finds none, and is dropped: the engine would
+/// discard the event when it took it, as it discards one of an instance its
+/// table no longer holds.
+#[derive(Debug, Default)]
+pub(crate) struct ListenerBook {
+    kinds: Mutex<Vec<BookEntries>>,
+}
+
+impl ListenerBook {
+    /// The instance `handle` names entered the table of the link at `kind`,
+    /// one of `shapes`, on `listener`: none for one the machine dialed.
+    pub(crate) fn opened(
+        &self,
+        shapes: &[LinkKindShape],
+        kind: usize,
+        handle: SlotIndex,
+        listener: Option<&'static str>,
+    ) {
+        let mut kinds = self.kinds.lock().unwrap_or_else(PoisonError::into_inner);
+        if kinds.len() != shapes.len() {
+            *kinds = shapes
+                .iter()
+                .map(|shape| vec![None; shape.capacity as usize])
+                .collect();
+        }
+        if let Some(entry) = kinds
+            .get_mut(kind)
+            .and_then(|entries| entries.get_mut(handle.slot as usize))
+        {
+            *entry = Some(BookEntry {
+                generation: handle.generation,
+                listener,
+            });
+        }
+    }
+
+    /// What the book says of the instance `handle` names among those of the
+    /// link at `kind`: `Some` of the listener it came in on, or of none where
+    /// the machine dialed it; none where its entry was opened for another
+    /// instance since, or never.
+    pub(crate) fn listening(&self, kind: usize, handle: SlotIndex) -> Option<Option<&'static str>> {
+        let kinds = self.kinds.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = (*kinds.get(kind)?.get(handle.slot as usize)?)?;
+        (entry.generation == handle.generation).then_some(entry.listener)
+    }
+}
+
+/// What an engine keeps of the links its document imports: the table and its
+/// book, the dialers and the senders the host registered, the handle events
+/// queued and not yet taken, the one being taken, and the observer told each
+/// step.
 #[derive(Default)]
 pub(crate) struct Links {
     pub(crate) table: LinkTable,
+    /// The book of the table, which the engine's inbox shares.
+    pub(crate) book: Arc<ListenerBook>,
     dialers: Option<SharedDialers>,
     /// The sender of each link, by the link's position; empty until the host
     /// registers the first.
@@ -724,6 +797,8 @@ impl<P: StatePolicy> EngineState<P> {
             self.end_dial(dial, token, DialFailed::new(DialCause::Resources, true));
             return Err(Refused(instance));
         };
+        // An instance the machine dialed came in on no listener.
+        self.links.book.opened(P::LINK_KINDS, K::AT, handle, None);
         self.link_step(
             K::AT,
             LinkOp::CompleteDial {
@@ -805,6 +880,9 @@ impl<P: StatePolicy> EngineState<P> {
         let Some(handle) = self.links.table.mint(P::LINK_KINDS, K::AT) else {
             return Err(Refused(instance));
         };
+        self.links
+            .book
+            .opened(P::LINK_KINDS, K::AT, handle, listener);
         self.link_step(
             K::AT,
             match listener {
@@ -869,6 +947,19 @@ impl<P: StatePolicy> EngineState<P> {
         );
         self.post_closed(K::AT, CloseReason::from(cause));
         true
+    }
+
+    /// What the book of the machine's link tables says of the instance of the
+    /// link at `kind`, its position in [`StatePolicy::LINK_KINDS`], that
+    /// `handle` names (docs/adr/0111, amendment of 2026-12-14): `Some` of the
+    /// name of the listener the host accepted it on, or of none for an instance
+    /// the machine dialed; none where the entry was opened for another instance
+    /// since, or never. What the coupling a generation writes asks of a link
+    /// that names its listeners, where it receives an event of the link under
+    /// the drive; a post asks the engine's inbox the same
+    /// ([`crate::EngineInbox::link_listening`]).
+    pub fn link_listening(&self, kind: usize, handle: SlotIndex) -> Option<Option<&'static str>> {
+        self.links.book.listening(kind, handle)
     }
 
     /// Register `sender` for the link `K`, replacing any registered for it
@@ -1193,6 +1284,30 @@ mod tests {
         );
         assert_eq!(table.mint(SHAPES, 0), Some(SlotIndex::new(0, 1)));
         assert_eq!(table.mint(SHAPES, 1), Some(SlotIndex::new(0, 0)));
+    }
+
+    /// The book names the listener of the instance its entry was last opened
+    /// for, none for one the machine dialed, and nothing of an earlier
+    /// instance of the entry, of an entry never opened, or of a link the
+    /// machine does not import. Turns red if the book answers a handle of
+    /// another generation of the entry.
+    #[test]
+    fn the_book_names_the_listener_of_the_instance_its_entry_was_opened_for() {
+        let book = ListenerBook::default();
+        let accepted = SlotIndex::new(0, 0);
+        assert_eq!(book.listening(0, accepted), None, "nothing entered yet");
+        book.opened(SHAPES, 0, accepted, Some("primary"));
+        assert_eq!(book.listening(0, accepted), Some(Some("primary")));
+        assert_eq!(book.listening(0, SlotIndex::new(1, 0)), None);
+        assert_eq!(book.listening(2, accepted), None);
+        let dialed = SlotIndex::new(0, 1);
+        book.opened(SHAPES, 0, dialed, None);
+        assert_eq!(book.listening(0, dialed), Some(None));
+        assert_eq!(
+            book.listening(0, accepted),
+            None,
+            "the entry was opened for another instance since"
+        );
     }
 
     /// An entry whose generation would pass the last is retired: never minted

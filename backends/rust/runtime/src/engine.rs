@@ -1726,6 +1726,7 @@ impl<P: StatePolicy> Engine<P> {
                 crate::inbox::SessionInbox::Owned(crate::inbox::OwnedInbox::new(
                     self.policy.own_session_id(),
                     self.state.tree_inboxes.clone(),
+                    self.state.links.book.clone(),
                 ))
             })
             .owned()

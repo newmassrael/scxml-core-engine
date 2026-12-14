@@ -640,6 +640,11 @@ pub struct LinkKindContext {
     /// statement of the document does (`<send type="sce:link">`,
     /// docs/adr/0111, D3); none for a link the document sends nothing over.
     pub sends: Option<LinkSendContext>,
+    /// The link names its listeners and declares rows, so the record of each
+    /// of its events holds the listener an instance came in on (docs/adr/0111,
+    /// amendment of 2026-12-14), which the machine publishes for a post to read
+    /// where it opens the instance.
+    pub listened_rows: bool,
 }
 
 /// The transmit side of a link a document sends over, as a lane's template
@@ -667,6 +672,11 @@ pub struct LinkListenerContext {
     /// The bytes of the longest name, which a lane that writes the record of
     /// an open into a buffer of its own sizes it by.
     pub longest: usize,
+    /// The lane's identifier of each value of [`Self::ty`], in the order the
+    /// link names its listeners: a lane that publishes the listener of an
+    /// instance by its position (docs/adr/0111, amendment of 2026-12-14)
+    /// counts it from one in this order.
+    pub variants: Vec<String>,
 }
 
 /// A dial a machine asks for, as a lane's template writes it: its
@@ -743,10 +753,30 @@ pub fn table_context(
                     ))
                 })?;
             let document = crate::forge::link_rows::listener_enum(&kind.link, &kind.listeners);
+            let variants = kind
+                .listeners
+                .iter()
+                .map(|name| {
+                    declared
+                        .variants
+                        .iter()
+                        .find(|variant| variant.declared == *name)
+                        .map(|variant| variant.ident.clone())
+                        .ok_or_else(|| {
+                            crate::forge::error::GenerateError::unsupported(format!(
+                                "<sce:import kind=\"link\" as=\"{}\">: the {lane} machine's \
+                                 type {} for the listeners of the link '{}' has no value for \
+                                 '{name}' (docs/adr/0111, D1)",
+                                kind.alias, declared.ty, kind.link
+                            ))
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             Some(LinkListenerContext {
                 ty: declared.ty.clone(),
                 name: listener_name(&document.name),
                 longest: kind.listeners.iter().map(String::len).max().unwrap_or(0),
+                variants,
             })
         };
         kinds.push(LinkKindContext {
@@ -761,6 +791,7 @@ pub fn table_context(
                 link: link_types(&kind.link),
                 pooled: kind.transmit.pooled,
             }),
+            listened_rows: !kind.listeners.is_empty() && !kind.rows.is_empty(),
         });
     }
     for (at, kind) in kinds.iter().enumerate() {

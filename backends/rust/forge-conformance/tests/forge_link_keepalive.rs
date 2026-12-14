@@ -10,9 +10,12 @@
 //! its timer, `keepalive.due`, whose field `link` holds a handle of that link.
 //! The open of an instance arms its timer, sent to the machine itself after a
 //! minute with the instance's handle; a timer that comes due sends the
-//! instance a keepalive over the link and arms itself again. The host here
+//! instance a keepalive over the link and arms itself again. Every request an
+//! instance receives is counted by the listener it came in on, which the
+//! record of each event of the link holds after the handle. The host here
 //! accepts the instances, registers a sender of the link that records the
-//! handle each send names, and moves the machine's clock.
+//! handle each send names, hands the machine requests under the drive and off
+//! it, and moves the machine's clock.
 
 mod link_modules {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -46,9 +49,11 @@ mod machine_modules {
 
 use std::sync::{Arc, Mutex};
 
+use link_modules::link_events_frame::LinkEventsFrame;
+use link_modules::link_events_kept::LinkEventsKeptReceived as Received;
 use machine_modules::link_events_keepalive_sm::{
     LinkEventsKeepaliveKeptListenerEnum as Listener, LinkEventsKeepaliveLinkKept as Kept,
-    LinkEventsKeepalivePolicy as Policy,
+    LinkEventsKeepalivePolicy as Policy, LinkEventsKeepalivePost, LinkEventsKeepaliveReceive,
 };
 use sce_rust_runtime::contract::HostCause;
 use sce_rust_runtime::link_table::{LinkInstance, Opened};
@@ -65,6 +70,13 @@ const STREAM: Opened = Opened {
 
 /// The minute a timer waits, in milliseconds.
 const MINUTE_MS: u64 = 60_000;
+
+/// A frame of message id 2 and a length of none: a request, as every frame
+/// the link receives is.
+const REQUEST: LinkEventsFrame = LinkEventsFrame {
+    msg_id: 2,
+    payload_len: 0,
+};
 
 /// What the machine counted: the opens on each listener, the keepalives it
 /// sent, the sends that raised `error.communication` and the closes it was
@@ -116,6 +128,27 @@ impl Keeper {
     /// The handles each send named, in order, taken from the record.
     fn sent(&self) -> Vec<SlotIndex> {
         std::mem::take(&mut *self.sent.lock().expect("the record is not poisoned"))
+    }
+
+    /// The link hands the machine a request of `instance` under the drive.
+    fn receive(&mut self, instance: SlotIndex) {
+        self.engine
+            .receive_kept(instance, &Received::KeptRequest(&REQUEST), &REQUEST);
+    }
+
+    /// The link posts a request of `instance` into the machine's inbox.
+    fn post(&self, instance: SlotIndex) {
+        self.engine
+            .inbox()
+            .post_kept(instance, &Received::KeptRequest(&REQUEST), &REQUEST)
+            .expect("the engine is there to take the post");
+    }
+
+    /// The requests the machine counted on the primary listener and on the
+    /// secondary one.
+    fn requests(&self) -> (u32, u32) {
+        let policy = self.engine.policy();
+        (policy.primary_requests(), policy.secondary_requests())
     }
 
     fn counted(&self) -> Counted {
@@ -226,4 +259,68 @@ fn a_timer_of_a_closed_instance_does_not_reach_the_instance_at_its_entry_after_i
     keeper.engine.advance_time_ms(MINUTE_MS);
     assert_eq!(keeper.sent(), [second]);
     assert_eq!(keeper.counted().failed, 1, "the first timer's send failed");
+}
+
+/// The record of each request holds the listener its instance came in on,
+/// under the drive and off it, so the machine counts the requests of each
+/// listener apart. Turns red if the coupling hands a row the listener of
+/// another instance or none, or the book of listeners is not written where
+/// the host accepts an instance.
+#[test]
+fn each_request_is_counted_by_the_listener_its_instance_came_in_on() {
+    let mut keeper = Keeper::started();
+    let primary = keeper.accept(Listener::Primary);
+    let secondary = keeper.accept(Listener::Secondary);
+
+    keeper.receive(secondary);
+    assert_eq!(keeper.requests(), (0, 1), "on the secondary listener");
+    keeper.receive(primary);
+    assert_eq!(keeper.requests(), (1, 1), "on the primary listener");
+
+    keeper.post(primary);
+    keeper.post(primary);
+    keeper.post(secondary);
+    assert_eq!(
+        keeper.requests(),
+        (1, 1),
+        "nothing is taken before the step"
+    );
+    keeper.engine.step();
+    assert_eq!(keeper.requests(), (3, 2));
+    assert_eq!(keeper.engine.discarded_external_events(), 0);
+}
+
+/// A request of an instance whose entry the table opened for another since is
+/// dropped, by the drive and by a post, and counted on no listener: the book
+/// names the listener of the instance after it, which is not the closed
+/// one's. The instance after it is heard on its own listener. Turns red if
+/// the book answers an entry without its generation, which counts the closed
+/// instance's request on the secondary listener.
+#[test]
+fn a_request_of_a_closed_instance_is_counted_on_no_listener() {
+    let mut keeper = Keeper::started();
+    let first = keeper.accept(Listener::Primary);
+    assert!(keeper.engine.close_link::<Kept>(first, HostCause::Host));
+    keeper.engine.step();
+    let second = keeper.accept(Listener::Secondary);
+    assert_eq!(second.slot, first.slot, "the entry is taken again");
+    assert_ne!(second.generation, first.generation);
+
+    keeper.receive(first);
+    keeper.post(first);
+    keeper.engine.step();
+    assert_eq!(
+        keeper.requests(),
+        (0, 0),
+        "the closed instance's requests are dropped"
+    );
+
+    keeper.receive(second);
+    keeper.post(second);
+    keeper.engine.step();
+    assert_eq!(
+        keeper.requests(),
+        (0, 2),
+        "the instance after it is heard on its own"
+    );
 }

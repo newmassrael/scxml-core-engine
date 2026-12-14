@@ -231,7 +231,13 @@ typedef enum {
     // instance holds the refusal, or counted it into the one it held. The
     // machine is told it once its inbox has room, and the poster posts it no
     // more.
-    SCE_LINK_POST_HELD = 3
+    SCE_LINK_POST_HELD = 3,
+    // The entry the handle names was opened for another instance since, on a
+    // link whose records hold the listener an instance came in on
+    // (sce/link_latch.h, the listening word): the poster's instance was
+    // closed. Nothing was posted, and the same post is never taken; the
+    // machine would have discarded it where it took it.
+    SCE_LINK_POST_STALE = 4
 } sce_link_post_t;
 
 // What the machine tells the dialer of one link.
