@@ -2,7 +2,7 @@
 <!-- SCE Forge conformance (docs/adr/0199, D4): the target a query asks for,
      a closed set, so a byte outside it is a refusal of the codec that reads
      it. The value of codec_admission_target, the body of the target entry of
-     codec_admission_request's chain. Read by tests/forge_chain_admission_sets.rs. -->
+     codec_admission_request's chain. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="enum" name="enum_admission_target"

@@ -7,7 +7,7 @@
 //! A chain whose parts are placed by identity is written from its places
 //! (docs/adr/0199, D7).
 //!
-//! `fixtures/codec_chain_placed.scxml` knows the identities 0x3, 0x1 and 0x2
+//! The catalog's `codec_chain_placed` knows the identities 0x3, 0x1 and 0x2
 //! of its entries, in that order, and places each in a member of its parts
 //! named by its `keep`; the sender forwards at most one entry more. The
 //! encode writes the placed entries in the document's order, then the

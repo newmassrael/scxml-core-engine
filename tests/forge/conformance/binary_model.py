@@ -77,15 +77,25 @@ What the model reads so far, and refuses by name past it:
   id and of one length, a list held to a law (below) as such a list is;
   other lists of one count are not read yet;
 * which entries a chain admits (`unknown-mandatory="refuse"` with its
-  `mandatory-flag` and `<sce:known>` children, docs/adr/0173 decision 5): it
-  says nothing of the wire, which the decode reads whole, as an observer of the
-  traffic reads it; a case of a codec that holds such a chain says beside its
-  frame what a participant's read shows of each (`participant`, by the chain's
-  id): the places of the entries its hook is shown and the place of the entry
-  that refuses the frame, `null` where none does. A `<sce:known keep>` names
-  the field the codec's view adds to keep that identity's last entry in
-  (docs/adr/0180 D6); the value a case states is the decode's, which holds
-  the chain whole and no such field, so the name is read and states nothing;
+  `mandatory-flag` and `<sce:known>` children, docs/adr/0173 decision 5,
+  docs/adr/0199): it says nothing of the wire, which the decode reads whole, as
+  an observer of the traffic reads it; a case of a codec whose read judges such
+  a chain, its own or a body's, says beside its frame what a participant's
+  read answers (`admission`), by the document's own rule (`document`) and by
+  each set the document names (`<sce:admission-set>`, D1): the entry that
+  refuses the frame, by its codec, its chain, its place, its identity, whole,
+  whether it is marked mandatory and why (`refused`, `null` where none does),
+  and, of the codec's own chains, the places of the entries shown (`shown`)
+  and the place of the entry the field of each `<sce:known keep>` holds
+  (`kept`, docs/adr/0180 D6). A set's rules and the chain's reserved value
+  (D2) are judged in the order D5 fixes, and a known identity's body is read by
+  the codec the set or the document names for it (D4, amendment of
+  2026-12-10), its refusal and the bytes it leaves unread the entry's. An
+  identity known under a build feature (D3) is known: the corpus states what
+  the default build reads. A chain whose parts are placed by identity (D7) is
+  stated by its places, by each identity's `keep`, and `forwarded`: it is
+  written as the places in the order the document states the identities, then
+  the forwarded entries, and a frame so written reads back to its places;
 * a field of an enum the codec imports (`sce:type="enum:<alias>"`,
   `<sce:import kind="enum">`), written as the enum's carrier (its
   `sce:underlying-type`) and stated by the name of the variant it holds; an
@@ -266,6 +276,9 @@ READ_ATTRIBUTES = {
         "entry-id-except",
         "unknown-mandatory",
         "mandatory-flag",
+        "reserved-flag",
+        "reserved-value",
+        "place",
         f"{SCE}present-if",
     },
     "variant": {"tag", "tag-except"},
@@ -610,6 +623,23 @@ class Field:
     #: shows of it ([`Field.participant`]).
     mandatory: tuple[str, str] | None = None
     known: dict[tuple[int, bool], str] = field(default_factory=dict)
+    #: Of such a chain: each identity it knows, whole, in the order the
+    #: document states them, the order a chain whose parts are placed by
+    #: identity writes them in (docs/adr/0199, D7); the field a view keeps the
+    #: entry of each kept identity in (`keep`, docs/adr/0180 D6), which names
+    #: the place of a placed chain's entry; the codec the body of each that
+    #: names one is read by (`body`, docs/adr/0199 D4), the entry's bytes after
+    #: its identifier carrier; the flag of that carrier a value of which the
+    #: chain reserves, and the value (`reserved-flag`, `reserved-value`, D2);
+    #: and whether its parts place its entries by identity
+    #: (`place="by-identity"`, D7). An identity known only in a build with a
+    #: feature (`feature`, D3) is known here: the corpus states what the
+    #: default build reads, every feature on.
+    known_order: list[tuple[int, bool]] = field(default_factory=list)
+    keeps: dict[tuple[int, bool], str] = field(default_factory=dict)
+    bodies: dict[tuple[int, bool], Codec] = field(default_factory=dict)
+    reserved: tuple[str, int] | None = None
+    placed: bool = False
     #: Of a field aligned to a DMA burst: the byte it starts at, up to which
     #: the encode writes zeros and which the decode skips to unread.
     aligned_at: int | None = None
@@ -656,40 +686,55 @@ class Field:
             out.append(handed)
         return out
 
-    def participant(self, entries: list[dict]) -> dict:
-        """What a participant's read of this chain's `entries` shows its hook
-        (docs/adr/0173 decision 5): the place of each entry it is shown, and
-        the place of the entry that refuses the frame, or `None`. An entry's
-        identity is whole: its kind with the mandatory flag clear, and that
-        flag (docs/adr/0199, amendment of 2026-12-10). An entry of an identity
-        the chain knows is shown, and refuses the frame where it repeats an
-        identity whose repeat is `refuse`; one of an identity it does not
-        know, a known kind whose flag is not the mark its identity states
-        among them, refuses the frame where the flag marks it mandatory and is
-        read past unshown where it does not. Nothing is read past a refusal."""
+    def identity(self, entry: dict) -> tuple[tuple[int, bool], int]:
+        """The identity of an entry of this chain, which states its admission:
+        as a `<sce:known>` states it, the kind with the mandatory flag clear
+        and that flag (docs/adr/0199, amendment of 2026-12-10), and whole, as a
+        reader that matches an extension's whole identity reads it, the bits
+        of the carrier `entry-id` reads and the mark, read down from the
+        lowest of them (the number a refused entry is named by)."""
         carrier, flag = self.mandatory
         mark = self.child.flag(carrier, flag)
+        kind = self.kind_of(entry)
         # A kind that is a whole carrier holds the mark, which an identity has
         # clear; a kind that is one flag of it does not.
-        whole = not self.entry_id.partition(".")[2]
-        shown: list[int] = []
-        seen: set[tuple[int, bool]] = set()
-        for place, entry in enumerate(entries):
-            kind = self.kind_of(entry)
-            if whole:
-                kind &= ~(1 << mark.bit)
-            mandatory = (entry[carrier] >> mark.bit) & 1
-            identity = (kind, bool(mandatory))
-            repeat = self.known.get(identity)
-            if repeat is None:
-                if mandatory:
-                    return {"shown": shown, "refused": place}
-                continue
-            if identity in seen and repeat == "refuse":
-                return {"shown": shown, "refused": place}
-            seen.add(identity)
-            shown.append(place)
-        return {"shown": shown, "refused": None}
+        if not self.entry_id.partition(".")[2]:
+            kind &= ~(1 << mark.bit)
+        mandatory = (entry[carrier] >> mark.bit) & 1
+        bits = self.identity_bits()
+        shift = (bits & -bits).bit_length() - 1
+        return (kind, bool(mandatory)), (entry[carrier] & bits) >> shift
+
+    def identity_bits(self) -> int:
+        """The bits of the carrier an entry's identity is, whole: those
+        `entry-id` reads, less the flags `entry-id-except` leaves out, and the
+        mandatory flag."""
+        carrier, _, flag = self.entry_id.partition(".")
+        if flag:
+            bits = self.child.flag(carrier, flag)
+            held = ((1 << bits.width) - 1) << bits.bit
+        else:
+            held = (1 << self.child.field(carrier).bits) - 1
+            for name in self.entry_except:
+                bits = self.child.flag(carrier, name)
+                held &= ~(((1 << bits.width) - 1) << bits.bit)
+        return held | (1 << self.child.flag(*self.mandatory).bit)
+
+    def holds_reserved(self, entry: dict) -> bool:
+        """Whether the carrier of `entry` holds the value the chain reserves
+        (docs/adr/0199, D2)."""
+        if self.reserved is None:
+            return False
+        name, value = self.reserved
+        carrier = self.entry_id.partition(".")[0]
+        bits = self.child.flag(carrier, name)
+        return (entry[carrier] >> bits.bit) & ((1 << bits.width) - 1) == value
+
+    def body_at(self) -> int:
+        """Where an entry's body starts within its bytes: after its identifier
+        carrier, the entry codec's first field, of whole bytes
+        (docs/adr/0199, D4)."""
+        return self.child.field(self.entry_id.partition(".")[0]).bits // 8
 
     def kind_of(self, entry: dict) -> int:
         """The kind of an entry of this chain, as the entry's value states the
@@ -751,6 +796,10 @@ class Codec:
     #: Whether the document states that its encode refuses some value
     #: (`sce:encode-may-fail`, docs/adr/0065 §1).
     may_fail: bool = False
+    #: The sets a read of the codec may judge its chains by
+    #: (`<sce:admission-set>`, docs/adr/0199, D1), in the order the document
+    #: names them.
+    sets: list[AdmissionSet] = field(default_factory=list)
 
     def field(self, id: str) -> Field:
         return next(f for f in self.fields if f.id == id)
@@ -1494,12 +1543,16 @@ def read_held(
     id = node.get("id")
     after_key: dict[str, int] = {}
     known: dict[tuple[int, bool], str] = {}
+    known_order: list[tuple[int, bool]] = []
+    keeps: dict[tuple[int, bool], str] = {}
+    bodies: dict[tuple[int, bool], Codec] = {}
     for child_node in node:
         if (kind == "tlv-chain" and child_node.tag == f"{SCE}entry-flag-bind"
                 and set(child_node.attrib) == {"input", "previous-entry-id"}):
             after_key[child_node.get("input")] = int(child_node.get("previous-entry-id"), 0)
         elif (kind == "tlv-chain" and child_node.tag == f"{SCE}known"
-                and set(child_node.attrib) <= {"id", "mandatory", "repeat", "keep"}):
+                and set(child_node.attrib) <= {"id", "mandatory", "repeat", "keep", "feature",
+                                               "body"}):
             identity = int(child_node.get("id"), 0)
             repeat = child_node.get("repeat", "last")
             if repeat not in ("last", "refuse") or any(k == identity for k, _ in known):
@@ -1514,7 +1567,19 @@ def read_held(
             keep = child_node.get("keep")
             if keep is not None and not keep.strip().isidentifier():
                 raise Unread(f"{stem}: `{id}` keeps the kind {identity} in {keep!r}")
-            known[(identity, marked == "true")] = repeat
+            whole = (identity, marked == "true")
+            known[whole] = repeat
+            known_order.append(whole)
+            if keep is not None:
+                keeps[whole] = keep.strip()
+            # The codec its body is read by is one the document imports whose
+            # decode is handed no input (docs/adr/0199, D4).
+            body = child_node.get("body")
+            if body is not None:
+                if body not in imports or imports[body].inputs:
+                    raise Unread(f"{stem}: `{id}` reads the body of the kind {identity} by "
+                                 f"{body!r}, no codec the document imports that takes no input")
+                bodies[whole] = imports[body]
         else:
             raise Unread(f"{stem}: `{id}` holds <{child_node.tag}>, which is not read yet")
     alias = node.get("type")
@@ -1603,6 +1668,34 @@ def read_held(
         mandatory = (mark_carrier, mark_flag)
     elif known or node.get("mandatory-flag") is not None:
         raise Unread(f"{stem}: `{id}` states a part of an admission and not its head")
+    # The value of a flag of the kind's carrier the chain reserves
+    # (docs/adr/0199, D2).
+    reserved = None
+    if node.get("reserved-flag") is not None or node.get("reserved-value") is not None:
+        flag_text = node.get("reserved-flag", "")
+        flag_carrier, _, flag_name = flag_text.partition(".")
+        value_text = node.get("reserved-value")
+        if (mandatory is None or value_text is None
+                or flag_carrier != entry_id.partition(".")[0]
+                or not any(g.name == flag_name for g in child.field(flag_carrier).flags)):
+            raise Unread(f"{stem}: `{id}` reserves {value_text!r} of {flag_text!r}, no flag of "
+                         "the carrier its kind is read from")
+        value = int(value_text, 0)
+        if value >> child.flag(flag_carrier, flag_name).width:
+            raise Refused(f"{stem}: `{id}` reserves {value_text}, past the flag {flag_text}")
+        reserved = (flag_name, value)
+    # A body is the bytes of an entry after its identifier carrier, the entry
+    # codec's first field (docs/adr/0199, D4).
+    if bodies and child.fields[0].id != entry_id.partition(".")[0]:
+        raise Unread(f"{stem}: `{id}` reads a body of an entry whose kind is not its first field")
+    # A chain whose parts are placed by identity names the place of each
+    # identity it knows by its keep (docs/adr/0199, D7).
+    placed = node.get("place") is not None
+    if placed and (node.get("place") != "by-identity" or mandatory is None or after_key
+                   or any(whole not in keeps for whole in known_order)):
+        raise Unread(f"{stem}: `{id}` is placed {node.get('place')!r}, which the model reads "
+                     "only by identity, of a chain whose every known identity names its place "
+                     "and that hands its entries nothing")
     return Field(
         id=id,
         sce_type=kind,
@@ -1623,6 +1716,11 @@ def read_held(
         after_key=after_key,
         mandatory=mandatory,
         known=known,
+        known_order=known_order,
+        keeps=keeps,
+        bodies=bodies,
+        reserved=reserved,
+        placed=placed,
     )
 
 
@@ -1721,6 +1819,79 @@ def read_variant(
     )
 
 
+@dataclass
+class AdmissionSet:
+    """The rules a read judges each chain that states which entries it admits
+    by (`<sce:admission-set>`, docs/adr/0199, D1): whether an entry of an
+    identity the chain does not know and marked mandatory refuses the frame,
+    whether one whose carrier holds the chain's reserved value does (D2), and
+    whether the bytes a known identity's body leaves unread do (D4); and the
+    codec the set reads a known identity's body by in place of the document's
+    (`<sce:body>`, amendment of 2026-12-10), by the codec whose chain it is,
+    the chain and the identity, whole. A set the read of a codec is judged by
+    judges every chain the frame holds, a body's among them, as the one set a
+    reader names for the read."""
+
+    name: str
+    refuse_unknown_mandatory: bool = True
+    refuse_reserved: bool = False
+    refuse_unread_body: bool = False
+    bodies: dict[tuple[str, str, tuple[int, bool]], Codec] = field(default_factory=dict)
+
+
+#: The set a read is judged by where its reader names none: the document's own
+#: rule (docs/adr/0173 decision 5), an unknown mandatory entry refused, the
+#: reserved value and the bytes a body leaves unread read.
+DOCUMENT_SET = AdmissionSet("document")
+
+#: Why a chain's admission refuses an entry (docs/adr/0199, D5), as the corpus
+#: names it.
+REFUSAL_WHYS = ("unknown-mandatory", "reserved", "repeated", "malformed-body", "unread-body")
+
+
+def read_admission_set(
+    stem: str, node, codec_name: str, fields: list[Field], imports: dict[str, Codec]
+) -> AdmissionSet:
+    """An `<sce:admission-set>` of the codec `codec_name` (docs/adr/0199, D1):
+    each rule as it states it or its default, and each body it reads by a codec
+    of its own, of an identity a chain of the codec that states its admission
+    knows, by a codec the document imports whose decode is handed no input."""
+    name = node.get("name")
+    if set(node.attrib) - {"name", "unknown-mandatory", "reserved", "unread-body"}:
+        raise Unread(f"{stem}: the set {name!r} states what is not read yet")
+
+    def rule(attr: str, refuse: str, other: str, default: bool) -> bool:
+        value = node.get(attr)
+        if value is None:
+            return default
+        if value not in (refuse, other):
+            raise Unread(f"{stem}: the set {name!r} states {attr}={value!r}")
+        return value == refuse
+
+    bodies: dict[tuple[str, str, tuple[int, bool]], Codec] = {}
+    for body in node:
+        if body.tag != f"{SCE}body" or set(body.attrib) != {"chain", "id", "codec"}:
+            raise Unread(f"{stem}: the set {name!r} holds <{body.tag}>, which is not read yet")
+        chain = next((f for f in fields if f.id == body.get("chain") and f.mandatory is not None),
+                     None)
+        stated = int(body.get("id"), 0)
+        identity = (next((whole for whole in chain.known_order if whole[0] == stated), None)
+                    if chain is not None else None)
+        codec = imports.get(body.get("codec"))
+        if identity is None or codec is None or codec.inputs:
+            raise Unread(f"{stem}: the set {name!r} reads the body of {body.get('id')} of "
+                         f"{body.get('chain')!r} by {body.get('codec')!r}, no codec it can read "
+                         "a known identity's body by")
+        bodies[(codec_name, chain.id, identity)] = codec
+    return AdmissionSet(
+        name,
+        rule("unknown-mandatory", "refuse", "read-past", True),
+        rule("reserved", "refuse", "read", False),
+        rule("unread-body", "refuse", "read-past", False),
+        bodies,
+    )
+
+
 def read_document(path: Path) -> Codec:
     """The codec at `path`, as its document declares it, with each codec it
     imports read in turn."""
@@ -1739,8 +1910,11 @@ def read_document(path: Path) -> Codec:
     #: carrier that holds it (`<sce:variant-dispatch flag>`).
     dispatch: dict[str, str] = {}
     inputs: list[str] = []
+    set_nodes = []
     for child in root:
-        if child.tag == f"{SCE}flag-inputs":
+        if child.tag == f"{SCE}admission-set":
+            set_nodes.append(child)
+        elif child.tag == f"{SCE}flag-inputs":
             for item in child:
                 if item.tag != f"{SCE}flag-input" or set(item.attrib) - {"name", "width"}:
                     raise Unread(f"{stem}: a flag input declares what is not read yet")
@@ -1865,7 +2039,8 @@ def read_document(path: Path) -> Codec:
             )
         )
     may_fail = root.get(f"{SCE}encode-may-fail", "false").strip() in ("true", "1")
-    codec = Codec(root.get("name"), fields, inputs, may_fail)
+    sets = [read_admission_set(stem, node, root.get("name"), fields, imports) for node in set_nodes]
+    codec = Codec(root.get("name"), fields, inputs, may_fail, sets)
     codec.check()
     return codec
 
@@ -2089,11 +2264,215 @@ def says_partly(codec: Codec, name: str) -> bool:
 
 
 def entries_of(value) -> list[dict]:
-    """The entries of a list's value: the array itself, or a lawful list's
-    `entries`; none where the list is absent."""
+    """The entries of a list's value: the array itself, a lawful list's
+    `entries`, or the places and then the forwarded entries of a chain whose
+    parts are placed by identity ([`placed_entries`] orders the places); none
+    where the list is absent."""
     if value is None:
         return []
+    if isinstance(value, dict) and "entries" not in value:
+        return [*(e for k, e in value.items() if k != PLACED_FORWARDED and e is not None),
+                *value[PLACED_FORWARDED]]
     return value["entries"] if isinstance(value, dict) else value
+
+
+#: The member of a chain's placed parts that holds the entries the sender
+#: forwards unread (docs/adr/0199, D7), as the generator names it.
+PLACED_FORWARDED = "forwarded"
+
+
+def placed_entries(f: Field, value) -> list[dict] | None:
+    """The entries the chain `f`, whose parts are placed by identity, writes of
+    `value` (docs/adr/0199, D7): the entry of each place, in the order the
+    document states the identities, then the forwarded entries; `None`, no
+    chain, where it places and forwards none. `value` holds a member for each
+    place, by its `keep`, its entry or `null`, and `forwarded`."""
+    if value is None:
+        return None
+    places = [f.keeps[whole] for whole in f.known_order]
+    if not isinstance(value, dict) or sorted(value) != sorted([*places, PLACED_FORWARDED]):
+        raise ValueError(f"`{f.id}` is placed by identity: {{{', '.join(places)}, "
+                         f"{PLACED_FORWARDED}}}, not {value!r}")
+    entries = [value[p] for p in places if value[p] is not None] + list(value[PLACED_FORWARDED])
+    return entries or None
+
+
+def placed_form(f: Field, entries: list[dict]) -> dict:
+    """The places of the entries `entries` of the chain `f`, whose parts are
+    placed by identity, read back (docs/adr/0199, D7): each entry of a known
+    identity placed while the entries stand in the order the document states
+    the identities and none was forwarded, each other entry forwarded. The
+    inverse of [`placed_entries`] on what it writes."""
+    order = list(f.known_order)
+    places: dict[str, dict | None] = {f.keeps[whole]: None for whole in order}
+    forwarded: list[dict] = []
+    at = 0
+    for entry in entries:
+        identity, _ = f.identity(entry)
+        if not forwarded and identity in order[at:]:
+            at = order.index(identity, at) + 1
+            places[f.keeps[identity]] = entry
+        else:
+            forwarded.append(entry)
+    return places | {PLACED_FORWARDED: forwarded}
+
+
+def chain_entries(f: Field, value) -> list[dict]:
+    """The entries of the chain `f` in the order it writes them."""
+    if f.placed:
+        return placed_entries(f, value) or []
+    return entries_of(value)
+
+
+class AdmissionRefusal(Exception):
+    """The entry a chain's admission refused, the frame's refusal: nothing after
+    it is judged (docs/adr/0199, D5)."""
+
+    def __init__(self, entry: dict):
+        super().__init__(entry["why"])
+        self.entry = entry
+
+
+def reaches_admission(codec: Codec) -> bool:
+    """Whether a read of `codec` judges a chain that states which entries it
+    admits: one of its own, or one of a codec it holds."""
+    held_codecs_ = [f.child for f in codec.fields if f.child is not None]
+    for f in codec.fields:
+        if f.size == "variant":
+            held_codecs_ += [a.codec for a in [*f.arms, f.default_arm] if a is not None]
+    return (any(f.mandatory is not None for f in codec.fields)
+            or any(reaches_admission(c) for c in held_codecs_))
+
+
+def admission(codec: Codec, source: dict, inputs: dict | None = None) -> dict:
+    """What a participant's read of the frame of `source` answers (docs/adr/0173
+    decision 5, docs/adr/0199), `inputs` what its parent hands it: by the
+    document's own rule (`document`) and by each set the document names, keyed
+    by its name, each the entry that refuses the frame (`refused`, `None`
+    where none does) and, of the codec's own chains, the places of the entries
+    shown (`shown`) and the place of the entry each kept identity's field
+    holds (`kept`, docs/adr/0180 D6), `None` where the chain holds none of it;
+    no field is kept of a frame refused."""
+    return {rules.name: judged(codec, source, inputs, rules)
+            for rules in [DOCUMENT_SET, *codec.sets]}
+
+
+def judged(codec: Codec, source: dict, inputs: dict | None, rules: AdmissionSet) -> dict:
+    """What a participant's read of the frame of `source` answers under
+    `rules` ([`admission`])."""
+    shown: dict[str, list[int]] = {}
+    kept: dict[str, dict[str, int | None]] = {}
+    try:
+        judge_codec(codec, source, handed(codec, inputs), rules, shown, kept)
+    except AdmissionRefusal as refusal:
+        return {"refused": refusal.entry, "shown": shown, "kept": {}}
+    return {"refused": None, "shown": shown, "kept": kept}
+
+
+def judge_codec(
+    codec: Codec,
+    source: dict,
+    inputs: dict[str, int],
+    rules: AdmissionSet,
+    shown: dict | None = None,
+    kept: dict | None = None,
+) -> None:
+    """Judge each chain the frame of `source` holds that states which entries it
+    admits by `rules`, in the order the read reads them: the codec's own, and
+    a body's where the codec embeds one whose read judges a chain. `shown` and
+    `kept` are written of the codec's own chains, and are `None` for a body's."""
+    grouped = {m.id for g in codec.groups() for m in g.members()}
+    for f in codec.fields:
+        if f.id in grouped and (f.mandatory is not None
+                                or (f.child is not None and reaches_admission(f.child))):
+            raise Unread(f"{codec.name}: `{f.id}` is a member of a group, whose chain the "
+                         "model does not judge yet")
+        value = source.get(f.id)
+        if value is None:
+            # A chain the frame does not hold shows nothing and keeps nothing.
+            if f.mandatory is not None and shown is not None:
+                shown[f.id] = []
+                kept[f.id] = {f.keeps[w]: None for w in f.known_order if w in f.keeps}
+            continue
+        if f.mandatory is not None:
+            judge_chain(codec, f, source, inputs, rules, shown, kept)
+        elif f.size == "body" and reaches_admission(f.child):
+            given = handed_to(codec, f.child, f.binds, value, source, inputs) if f.binds else {}
+            judge_codec(f.child, value, handed(f.child, given), rules)
+        elif f.size == "list" and reaches_admission(f.child):
+            raise Unread(f"{codec.name}: the entries of `{f.id}` hold a chain that states its "
+                         "admission, which the model does not judge yet")
+        elif f.size == "variant" and reaches_admission(arm_held(codec, f, value).codec):
+            raise Unread(f"{codec.name}: an arm of `{f.id}` holds a chain that states its "
+                         "admission, which the model does not judge yet")
+
+
+def judge_chain(
+    codec: Codec,
+    f: Field,
+    source: dict,
+    inputs: dict[str, int],
+    rules: AdmissionSet,
+    shown: dict | None,
+    kept: dict | None,
+) -> None:
+    """Judge each entry of the chain `f` of `codec`, which states which entries it
+    admits, by `rules`, in the order D5 of docs/adr/0199 fixes: the reserved
+    value where the set refuses it, whatever the entry's mark; then the
+    identity, whole, a known one by its repeat and then its body, read by the
+    codec the set names for it or else the document's, an unknown one by its
+    mark where the set refuses such an entry. A known identity's body is the
+    entry's bytes after its identifier carrier, as the entry is written in the
+    frame."""
+    value = source[f.id]
+    entries = chain_entries(f, value)
+    given = entries_handed(codec, f, source, inputs)
+    if f.lawful():
+        given |= value["start"]
+    handed_each = f.handed_entries(given, entries)
+    seen: set[tuple[int, bool]] = set()
+    own_shown: list[int] = []
+    own_kept: dict[str, int | None] = {f.keeps[w]: None for w in f.known_order if w in f.keeps}
+    for place, entry in enumerate(entries):
+        identity, whole = f.identity(entry)
+
+        def refused(why: str) -> AdmissionRefusal:
+            if shown is not None:
+                shown[f.id] = own_shown
+            return AdmissionRefusal({"codec": codec.name, "chain": f.id, "entry": place,
+                                     "identity": whole, "mandatory": identity[1], "why": why})
+
+        if rules.refuse_reserved and f.holds_reserved(entry):
+            raise refused("reserved")
+        repeat = f.known.get(identity)
+        if repeat is None:
+            if identity[1] and rules.refuse_unknown_mandatory:
+                raise refused("unknown-mandatory")
+            continue
+        if identity in seen and repeat == "refuse":
+            raise refused("repeated")
+        seen.add(identity)
+        body = rules.bodies.get((codec.name, f.id, identity)) or f.bodies.get(identity)
+        if body is not None:
+            framed = entry
+            if f.end_flag is not None:
+                carrier, name = f.end_flag
+                mask = 1 << f.child.flag(carrier, name).bit
+                framed = entry | {carrier: (entry[carrier] | mask) if place + 1 < len(entries)
+                                  else (entry[carrier] & ~mask)}
+            data = encode(f.child, framed, handed_each[place])[f.body_at():]
+            try:
+                _, at = decode_at(body, data, 0, len(data), handed(body, None))
+            except (ValueError, DecodeRefused):
+                raise refused("malformed-body") from None
+            if at != len(data) and rules.refuse_unread_body:
+                raise refused("unread-body")
+        own_shown.append(place)
+        if identity in f.keeps:
+            own_kept[f.keeps[identity]] = place
+    if shown is not None:
+        shown[f.id] = own_shown
+        kept[f.id] = own_kept
 
 
 def handed_to(
@@ -2440,6 +2819,11 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
     # A group's arm says each of its members, the others absent, and the flags
     # of a disjunction: the value of each while the value holds the arm.
     source = dict(source)
+    # A chain whose parts are placed by identity is written as its entries
+    # (docs/adr/0199, D7).
+    for f in codec.fields:
+        if f.placed and f.id in source:
+            source[f.id] = placed_entries(f, source[f.id])
     forced: dict[tuple[str, str], bool] = {}
     for group in groups:
         held_arm = source.pop(group.label)
@@ -2807,6 +3191,8 @@ def decode_at(
                 raise ValueError(f"{codec.name}: the frame ends inside `{f.id}`")
             if f.lawful():
                 raw[f.id] = {"start": {n: start[n] for n in f.started()}, "entries": entries}
+            elif f.placed:
+                raw[f.id] = placed_form(f, entries)
             else:
                 raw[f.id] = entries
             continue
@@ -2946,13 +3332,12 @@ def write(
         again = decode(codec, frame, inputs, case.get("tag"))
         if again != source:
             raise AssertionError(f"{stem}: {source} reads back as {again}")
-        # The decode reads the frame whole, the observer's read; a chain that
-        # states which entries it admits says beside it what a participant's
-        # read shows of each of its chains (docs/adr/0173 decision 5).
-        admitted = {f.id: f.participant(entries_of(source.get(f.id)))
-                    for f in codec.fields if f.mandatory is not None}
-        if admitted:
-            case["participant"] = admitted
+        # The decode reads the frame whole, the observer's read; a codec whose
+        # read judges a chain that states which entries it admits says beside it
+        # what a participant's read answers by its document's rule and by each
+        # of its sets (docs/adr/0173 decision 5, docs/adr/0199).
+        if reaches_admission(codec):
+            case["admission"] = admission(codec, source, inputs)
         out.append(case | {"encoded": list(frame), "note": note})
     refusals = []
     if refused and not codec.may_fail:
@@ -3063,6 +3448,17 @@ TE_QOS = "codec_variant_tag_except_qos"
 TE_NODE_ID = "codec_variant_tag_except_node_id"
 TE_TIMESTAMP = "codec_variant_tag_except_timestamp"
 TE_BY_ENC = "codec_variant_tag_except_by_enc"
+
+
+def ext_reserved(ext_id: int, more: bool) -> dict:
+    """A Zenoh extension whose `enc` is 3, the value a chain may reserve: no arm
+    names it, so the variant's default arm holds it, with no body."""
+    return {"header": ext_id | 0x60 | (0x80 if more else 0), "body": {"tag": 3, "body": {}}}
+
+
+#: A push `codec_admission_request` carries whose chain every set admits: one
+#: timestamp, its body read whole.
+PUSH_ADMITTED = {"kind": 2, "extensions": [ext_zbuf(0x01, [0, 0], False)], "trailer": 9}
 
 
 #: Each fixture this model writes, with its hand-chosen sources: every edge of
@@ -3810,6 +4206,130 @@ FIXTURES = {
         "a chain that states which entries it admits and carries whether the entry before is "
         "the marker: the decode reads every frame whole, and each case says what a "
         "participant's read shows of it.",
+    ),
+    "codec_admission_source_info": Fixture(
+        [
+            ({"ext_size": 2, "zid": 7, "sn": 2}, "a size, a zenoh id and a sequence number"),
+        ],
+        "the codec the push's chain reads the body of the source information by: a VLE size, a "
+        "byte and a VLE sequence number.",
+    ),
+    "codec_admission_source_info_zid": Fixture(
+        [
+            ({"ext_size": 2, "zid": 7}, "a size and a zenoh id"),
+        ],
+        "the codec the push's audit set reads that body by: a VLE size and a byte, so a body "
+        "that holds a sequence number after them is left partly unread.",
+    ),
+    "codec_admission_target": Fixture(
+        [
+            ({"target": "bestMatching"}, "the first variant"),
+            ({"target": "allComplete"}, "the last variant"),
+        ],
+        "the codec the request's chain reads the body of the target by: a byte of a closed "
+        "enum, so a byte no variant declares is a body the codec refuses.",
+    ),
+    "codec_admission_push": Fixture(
+        [
+            ({"kind": 1, "extensions": [ext_zbuf(0x01, [0, 0], True),
+                                        ext_zbuf(0x03, [7, 2], False)], "trailer": 9},
+             "a timestamp and the source information, each body read whole by its document's "
+             "codec; the audit set reads the second by a codec that leaves its sequence "
+             "number unread, which it refuses"),
+            ({"kind": 1, "extensions": [ext_zbuf(0x03, [7], False)], "trailer": 9},
+             "the source information with no sequence number: the document's codec refuses "
+             "the body, and the audit set's reads it whole"),
+            ({"kind": 1, "extensions": [ext_unit(0x12, True), ext_unit(0x15, False)],
+              "trailer": 9},
+             "the shared-memory marker, known under a feature and marked mandatory as its "
+             "identity states, then a kind the chain does not know, marked mandatory: "
+             "refused, but by the lenient set, which reads it past"),
+            ({"kind": 1, "extensions": [ext_reserved(0x06, True), ext_zbuf(0x01, [0, 0], False)],
+              "trailer": 9},
+             "an entry of the reserved encoding 0b11, unmarked: read past, but by the strict "
+             "set, which refuses it"),
+            ({"kind": 1, "extensions": [ext_reserved(0x16, False)], "trailer": 9},
+             "the reserved encoding on an entry marked mandatory: the strict set refuses it as "
+             "reserved, which it judges first, and the document's rule as an unknown "
+             "mandatory entry"),
+            ({"kind": 1, "extensions": [ext_zbuf(0x03, [7, 2], True),
+                                        ext_zbuf(0x03, [8, 3], False)], "trailer": 9},
+             "a second source information, whose repeat is refused; the audit set refuses the "
+             "first already, for the byte its codec leaves unread"),
+            ({"kind": 1, "extensions": [ext_unit(0x02, True), ext_zbuf(0x01, [0, 0], True),
+                                        ext_zbuf(0x01, [1, 0], False)], "trailer": 9},
+             "the marker unmarked, where its identity states it mandatory: a kind the chain "
+             "does not know, read past; then two timestamps, the view keeping the last"),
+            ({"kind": 1, "extensions": [ext_reserved(0x06, True), ext_unit(0x15, False)],
+              "trailer": 9},
+             "the reserved encoding, then a kind the chain does not know, marked mandatory: "
+             "each set refuses the first entry it refuses, the strict set the first, the "
+             "document's rule the second"),
+        ],
+        "a chain that reserves a value, reads two bodies by codecs of their own and knows one "
+        "identity under a build feature, judged by the document's rule and by each of its "
+        "sets.",
+    ),
+    "codec_admission_request": Fixture(
+        [
+            ({"id": 1, "extensions": [ext_zint(0x01, 4, True), ext_zint(0x14, 1, False)],
+              "push": PUSH_ADMITTED},
+             "a known kind, then the target, marked mandatory as its identity states and read "
+             "by the target's codec, which the view keeps; the push after it admitted"),
+            ({"id": 1, "extensions": [ext_zint(0x14, 3, False)], "push": PUSH_ADMITTED},
+             "a target of 3, which no variant of its enum declares: the target's codec refuses "
+             "the body by every set"),
+            ({"id": 1, "extensions": [ext_zint(0x01, 4, False)],
+              "push": {"kind": 1, "extensions": [ext_unit(0x15, False)], "trailer": 9}},
+             "the push holds a kind its chain does not know, marked mandatory: the read of the "
+             "request refuses it there, but by the request's lenient set, which judges the "
+             "push's chain too"),
+            ({"id": 1, "extensions": [ext_zint(0x01, 4, False)],
+              "push": {"kind": 1, "extensions": [ext_reserved(0x06, False)], "trailer": 9}},
+             "the push holds an entry of the reserved encoding: the request's strict set "
+             "refuses it"),
+            ({"id": 1, "extensions": [ext_unit(0x17, False)], "push": PUSH_ADMITTED},
+             "the request's own chain holds a kind it does not know, marked mandatory: refused "
+             "before the push is read, but by the lenient set"),
+            ({"id": 1, "extensions": [ext_zint(0x11, 5, True), ext_zint(0x14, 1, False)],
+              "push": PUSH_ADMITTED},
+             "the QoS kind marked mandatory, where its identity states it is not: an unknown "
+             "mandatory entry, whose identity, whole, holds the mark"),
+            ({"id": 1, "extensions": [ext_zint(0x04, 3, True), ext_zint(0x14, 1, False)],
+              "push": PUSH_ADMITTED},
+             "the target unmarked, where its identity states it mandatory, its body outside "
+             "its enum: read past, its body unread and kept nowhere; the marked one after it "
+             "kept"),
+        ],
+        "a chain whose known identity reads its body by a codec of its own, before a push "
+        "whose chain the read judges by the same set: a set the request names judges the "
+        "push's chain too, and the push's own sets are not the request's.",
+    ),
+    "codec_chain_placed": Fixture(
+        [
+            ({"header": 0x83, "extensions": {"ext_three": {"header": 0x83, "value": 3},
+                                             "ext_one": {"header": 0x81, "value": 1},
+                                             "ext_two": {"header": 0x02, "value": 2},
+                                             PLACED_FORWARDED: []}, "trailer": 9},
+             "every place filled: written in the order the document knows the identities, "
+             "not of their values"),
+            ({"header": 0x83, "extensions": {"ext_three": None,
+                                             "ext_one": {"header": 0x81, "value": 1},
+                                             "ext_two": None,
+                                             PLACED_FORWARDED: [{"header": 0x05, "value": 5}]},
+              "trailer": 9},
+             "one place, and an entry forwarded after it"),
+            ({"header": 0x83, "extensions": {"ext_three": None, "ext_one": None,
+                                             "ext_two": None,
+                                             PLACED_FORWARDED: [{"header": 0x05, "value": 5}]},
+              "trailer": 9},
+             "no place, an entry forwarded"),
+            ({"header": 0x03, "extensions": None, "trailer": 9},
+             "nothing placed or forwarded: no chain, and the header's Z clear"),
+        ],
+        "a chain whose parts are placed by identity: the places in the order the document "
+        "states the identities, then the forwarded entries, the flag that ends the chain set "
+        "by each entry's place.",
     ),
     "codec_chain_has_envelope": Fixture(
         [

@@ -44,30 +44,15 @@ const CODEC_ROOTS: &[&str] = &[
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
-/// docs/adr/0185, D8). Of Rust's own conformance fixtures, four hold what Rust alone prints and
-/// every other backend refuses by name: a chain's known entry kept in a field of the view
-/// (docs/adr/0180, D6), a chain whose parts place its entries by identity (docs/adr/0199, D7),
-/// and a gated arm whose fields name a build feature (docs/adr/0201); one more holds an arm a
-/// build without its feature crosses (docs/adr/0072, amendment of 2026-12-15), which Swift does
-/// not print yet. One codec of the resources
+/// docs/adr/0185, D8). A chain's known entry kept in a field of the view (docs/adr/0180, D6) and
+/// a chain whose parts place its entries by identity (docs/adr/0199, D7) are refused by name with
+/// the chain's admission; of Rust's own conformance fixtures, two hold what Rust alone prints and
+/// every other backend refuses by name: a gated arm whose fields name a build feature
+/// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
+/// 2026-12-15), which Swift does not print yet. One codec of the resources
 /// bounds a text by a limit the build that compiles the tree fixes, a constant Rust alone reads
 /// (docs/adr/0222).
 const REFUSED: &[(&str, &str)] = &[
-    (
-        "../backends/rust/forge-conformance/fixtures/codec_admission_push.scxml",
-        "the <sce:known id='0x02' keep='shm'> of the <sce:tlv-chain id='extensions'>, which keeps \
-         an entry of the chain in a field of the view, has no Swift lowering yet",
-    ),
-    (
-        "../backends/rust/forge-conformance/fixtures/codec_admission_request.scxml",
-        "the <sce:known id='0x24' keep='target'> of the <sce:tlv-chain id='extensions'>, which \
-         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
-    ),
-    (
-        "../backends/rust/forge-conformance/fixtures/codec_chain_placed.scxml",
-        "the <sce:tlv-chain id='extensions' place=\\\"by-identity\\\">, which places the chain's \
-         entries in the codec's parts by identity, has no Swift lowering yet",
-    ),
     (
         "../backends/rust/forge-conformance/fixtures/codec_crossed_request.scxml",
         "the arm of 'codec_crossed_query' is crossed by a build without its feature \
@@ -94,14 +79,29 @@ const REFUSED: &[(&str, &str)] = &[
          does not lower in a CBOR codec yet",
     ),
     (
+        "../tests/forge/resources/codec_admission_push.scxml",
+        "the <sce:known id='0x02' keep='shm'> of the <sce:tlv-chain id='extensions'>, which keeps \
+         an entry of the chain in a field of the view, has no Swift lowering yet",
+    ),
+    (
         "../tests/forge/resources/codec_admission_query.scxml",
         "the <sce:known id='0x4' keep='shm'> of the <sce:tlv-chain id='exts'>, which keeps an \
          entry of the chain in a field of the view, has no Swift lowering yet",
     ),
     (
+        "../tests/forge/resources/codec_admission_request.scxml",
+        "the <sce:known id='0x24' keep='target'> of the <sce:tlv-chain id='extensions'>, which \
+         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
+    ),
+    (
         "../tests/forge/resources/codec_chain_admit.scxml",
         "the <sce:known id='0x1' keep='ext_one'> of the <sce:tlv-chain id='extensions'>, which \
          keeps an entry of the chain in a field of the view, has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_chain_placed.scxml",
+        "the <sce:tlv-chain id='extensions' place=\\\"by-identity\\\">, which places the chain's \
+         entries in the codec's parts by identity, has no Swift lowering yet",
     ),
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",

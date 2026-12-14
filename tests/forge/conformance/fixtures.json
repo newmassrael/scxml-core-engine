@@ -3414,6 +3414,58 @@
       "fields": []
     },
     {
+      "name": "enum_admission_target",
+      "kind": "enum",
+      "ref_section": "enums",
+      "variants": [
+        { "name": "bestMatching", "value": 0 },
+        { "name": "all", "value": 1 },
+        { "name": "allComplete", "value": 2 }
+      ]
+    },
+    {
+      "name": "codec_admission_target",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_admission_source_info",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_admission_source_info_zid",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_admission_push",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_admission_request",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_chain_placed",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
       "name": "codec_dma_aligned_basic",
       "kind": "codec",
       "ref_section": "codecs",

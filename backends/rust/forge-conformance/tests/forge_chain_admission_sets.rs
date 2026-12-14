@@ -8,13 +8,13 @@
 //! their bodies by codecs of their own, and the entry its admission refuses is
 //! handed to the hook with its identity and its reason (docs/adr/0199).
 //!
-//! `fixtures/codec_admission_push.scxml` holds a chain of Zenoh extensions
+//! The catalog's `codec_admission_push` holds a chain of Zenoh extensions
 //! that reserves the value 0b11 of each entry's `enc`, knows the shared
 //! memory entry 0x02 only under this crate's `gated-known` feature, and reads
 //! the bodies of the timestamp 0x41 and the source info 0x43 by their codecs.
 //! Its document names the sets `lenient`, `strict` and `audit`, each a
 //! `static` of the codec's module; `audit` reads the body of the source info
-//! by a codec of its own. `fixtures/codec_admission_request.scxml` carries that
+//! by a codec of its own. The catalog's `codec_admission_request` carries that
 //! message after a chain of its own, whose target entry 0x24 reads its body by
 //! a codec of a closed set. Every identity is whole, the mandatory mark its
 //! entries bear one of its bits, as zenoh declares each extension

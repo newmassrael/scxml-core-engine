@@ -139,7 +139,9 @@ fn cases() -> Vec<Case> {
         .clone();
     rows.iter()
         .map(|row| {
-            let participant = &row["participant"]["exts"];
+            // What the document's own rule answers: the set a read whose hook
+            // chooses none is judged by.
+            let document = &row["admission"]["document"];
             Case {
                 frame: row["encoded"]
                     .as_array()
@@ -153,14 +155,14 @@ fn cases() -> Vec<Case> {
                     .iter()
                     .map(|entry| byte(&entry["header"]))
                     .collect(),
-                shown: participant["shown"]
+                shown: document["shown"]["exts"]
                     .as_array()
                     .expect("a case says what a participant is shown")
                     .iter()
                     .map(place)
                     .collect(),
-                refused: (!participant["refused"].is_null())
-                    .then(|| place(&participant["refused"])),
+                refused: (!document["refused"].is_null())
+                    .then(|| place(&document["refused"]["entry"])),
                 note: row["note"].as_str().unwrap_or_default().to_string(),
             }
         })

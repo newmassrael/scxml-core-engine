@@ -14,11 +14,12 @@
        byte 1..: extensions, Z set on every entry but the last, where header.Z
        last    : trailer (uint8)
 
-     Read by tests/forge_chain_placed.rs. -->
+     tests/forge/conformance/binary_model.py states its frames by their
+     places; every backend's harness writes the places and reads them back. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="big" name="codec_chain_placed">
-  <sce:import src="../../../../tests/forge/resources/codec_chain_admit_entry.scxml"
+  <sce:import src="codec_chain_admit_entry.scxml"
               kind="codec" as="codec_chain_admit_entry"/>
   <datamodel>
     <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">

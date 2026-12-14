@@ -20,11 +20,13 @@
        byte 1..: extensions, Z set on every entry but the last
        then    : push       (codec_admission_push)
 
-     Read by tests/forge_chain_admission_sets.rs. -->
+     tests/forge/conformance/binary_model.py states its frames and what a
+     participant's read answers of each by every set; every backend's harness
+     reads them. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="big" name="codec_admission_request">
-  <sce:import src="../../../../tests/forge/resources/codec_zenoh_ext_entry.scxml"
+  <sce:import src="codec_zenoh_ext_entry.scxml"
               kind="codec" as="codec_zenoh_ext_entry"/>
   <sce:import src="codec_admission_target.scxml" kind="codec" as="codec_admission_target"/>
   <sce:import src="codec_admission_push.scxml" kind="codec" as="codec_admission_push"/>
