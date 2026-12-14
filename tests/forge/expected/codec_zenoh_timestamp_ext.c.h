@@ -50,7 +50,7 @@ static inline sce_forge_codec_status_t codec_zenoh_timestamp_ext_decode(sce_forg
         size_t _len = (size_t)(_d_ext_size);
         const uint8_t *_raw = sce_forge_cursor_peek(cursor, _len);
         if (_raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-        sce_forge_cursor_t _inner = sce_forge_cursor_init(_raw, _len);
+        sce_forge_cursor_t _inner = sce_forge_cursor_part(cursor, _raw, _len);
         sce_forge_codec_status_t _st = codec_zenoh_timestamp_decode(&_inner, &out->ts);
         if (_st != SCE_FORGE_CODEC_OK) return _st;
         if (!sce_forge_cursor_advance(cursor, _len)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;

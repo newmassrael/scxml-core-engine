@@ -315,6 +315,13 @@ typedef struct {
 }
 
 {% endif %}
+{# docs/adr/0229: the rules of each chain that states which entries it admits,
+   the reads of the bodies a codec reads and the sets the document names, which
+   the walk of each such chain below judges its entries by on a participant's
+   read. #}
+{% if c11_admission_items %}
+{{ c11_admission_items }}
+{% endif %}
 /* Decode the next frame from `cursor`. Returns SCE_FORGE_CODEC_OK on
  * success and advances `cursor`; returns SCE_FORGE_CODEC_NEED_MORE_BYTES
  * (without advancing) when the cursor's tail is shorter than the
@@ -587,6 +594,11 @@ static inline sce_forge_codec_status_t {{ c_struct_snake }}_dispatch(sce_forge_c
     }
 }
 
+{% endif %}
+{# docs/adr/0229: the read of a participant, judged by a set it names, and the
+   entry of each identity the value keeps by name. #}
+{% if c11_admission_entry_points %}
+{{ c11_admission_entry_points }}
 {% endif %}
 {% if c_borrowed %}
 /* A value of the codec that owns no bytes (docs/adr/0111, amendment of

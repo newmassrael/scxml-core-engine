@@ -178,6 +178,13 @@ typedef enum {
      * holds no member of a field fixed whole. Mirrors the typed
      * `CodecError::FixedValueMismatch` of Rust. */
     SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH = 28,
+    /* On a participant's read (`sce_forge_admission_t` on the cursor,
+     * docs/adr/0229), an entry of a chain that states which entries it admits
+     * refused by the admission set the read is judged by (docs/adr/0173
+     * decision 5, docs/adr/0199): the entry and why are in the admission's
+     * `refused`. An observer's read, whose cursor holds no admission, never
+     * answers it. Mirrors the typed `CodecError::ChainEntryRefused` of Rust. */
+    SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED = 29,
 } sce_forge_codec_status_t;
 
 /* A refusal of a node's capacity, noted in `*over`, and every other status as
@@ -216,10 +223,21 @@ static inline size_t sce_forge_codec_hold(void *dst, size_t capacity, const uint
  * Fields are exposed by name (not opaque) so the generated decode
  * bodies can `cursor->data + cursor->pos` for positional reads at
  * fixed offsets without an accessor call per field. */
+/* The admission a participant's read judges the chains it reads by
+ * (docs/adr/0229), declared below. */
+struct sce_forge_admission;
+
 typedef struct {
     const uint8_t *data;
     size_t len;
     size_t pos;
+    /* The admission the read judges each chain that states which entries it
+     * admits by, a participant's read (docs/adr/0173 decision 5,
+     * docs/adr/0229); NULL for an observer's read, which judges nothing and
+     * reads every frame whole. A cursor a decode makes over a part of the
+     * frame inherits it (`sce_forge_cursor_part`), so one read judges every
+     * chain it reads, nested ones included. */
+    struct sce_forge_admission *admission;
 } sce_forge_cursor_t;
 
 static inline sce_forge_cursor_t sce_forge_cursor_init(const uint8_t *data, size_t len) {
@@ -227,6 +245,16 @@ static inline sce_forge_cursor_t sce_forge_cursor_init(const uint8_t *data, size
     c.data = data;
     c.len = len;
     c.pos = 0;
+    c.admission = NULL;
+    return c;
+}
+
+/* A cursor over the `len` bytes at `data`, a part of the frame `parent`
+ * reads, judged by the admission `parent`'s read is (docs/adr/0229). */
+static inline sce_forge_cursor_t sce_forge_cursor_part(const sce_forge_cursor_t *parent, const uint8_t *data,
+                                                       size_t len) {
+    sce_forge_cursor_t c = sce_forge_cursor_init(data, len);
+    c.admission = parent->admission;
     return c;
 }
 
@@ -669,6 +697,270 @@ typedef struct {
  * malformed input surfaces as SCE_FORGE_CODEC_INVALID_UTF8. */
 static inline bool sce_forge_is_valid_utf8(const uint8_t *p, size_t n) {
     return sce_text_is_utf8((const char *)p, n);
+}
+
+/* ---- Admission of a chain's entries (docs/adr/0229) ----------------------
+ *
+ * A chain that states which entries it admits (docs/adr/0173 decision 5,
+ * docs/adr/0199) is judged by a participant's read, entry by entry as the
+ * read reaches it, by the admission set the read names; an observer's read
+ * judges nothing. The read is a participant's where its cursor holds an
+ * admission (`sce_forge_cursor_t::admission`), which a codec's
+ * `<codec>_decode_admitting` sets for the one read. Each chain's rules are a
+ * constant of its codec (`sce_forge_chain_rules_t`), each set a constant of
+ * the codec whose document names it (`sce_forge_admission_set_t`), and one
+ * function judges every entry (`sce_forge_chain_admit`), as the Rust
+ * runtime's `ChainAdmit::admit` does. */
+
+/* The most identities a chain knows: one bit of a read's `seen` each. */
+#define SCE_FORGE_KNOWN_IDENTITIES 64u
+
+/* Why an entry is refused (docs/adr/0199, D5), in the order they are judged
+ * after the reserved value. */
+typedef enum {
+    /* An identity the chain does not know, marked mandatory, where the set
+     * refuses such an entry. */
+    SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY = 1,
+    /* The value the chain reserves of its carrier, where the set refuses it
+     * (D2). */
+    SCE_FORGE_REFUSAL_RESERVED = 2,
+    /* A second entry of a known identity whose repeat the chain refuses. */
+    SCE_FORGE_REFUSAL_REPEATED = 3,
+    /* A known identity's body its codec refuses (D4); the codec's status is
+     * the refused entry's `body_status`. */
+    SCE_FORGE_REFUSAL_MALFORMED_BODY = 4,
+    /* The bytes a known identity's body leaves unread, where the set refuses
+     * them. */
+    SCE_FORGE_REFUSAL_UNREAD_BODY = 5,
+} sce_forge_refusal_t;
+
+/* The read of a known identity's body from a cursor over the bytes of its
+ * entry after the identifier carrier (D4): the status the body's codec
+ * answers, the cursor left where the codec stopped. */
+typedef sce_forge_codec_status_t (*sce_forge_body_read_t)(sce_forge_cursor_t *cursor);
+
+/* The chain of a codec, by the codec's name and the chain's field (D6). */
+typedef struct {
+    const char *codec;
+    const char *field;
+} sce_forge_chain_site_t;
+
+/* One identity a chain knows, whole, its mark among its bits (docs/adr/0199,
+ * amendment of 2026-12-10): whether a second entry of it refuses the frame,
+ * and the read of its body where a codec of the document reads it. */
+typedef struct {
+    uint64_t id;
+    bool refuse_repeat;
+    sce_forge_body_read_t body;
+} sce_forge_known_t;
+
+/* The rules of one chain: the identities it knows, ascending, in a table that
+ * ends with an entry whose `id` is `UINT64_MAX` past its `known_len`, so a
+ * table whose every identity a build leaves out (D3) is no empty array; the
+ * range of the carrier an identity is read off, the bit that marks an entry
+ * mandatory, the reserved value where the chain reserves one (`reserved_mask`
+ * zero where it does not), and the byte a body starts at. */
+typedef struct {
+    sce_forge_chain_site_t site;
+    const sce_forge_known_t *known;
+    size_t known_len;
+    unsigned id_shift;
+    uint64_t id_mask;
+    uint64_t mandatory_mask;
+    uint64_t reserved_mask;
+    uint64_t reserved_bits;
+    size_t body_at;
+} sce_forge_chain_rules_t;
+
+/* A known identity whose body an admission set reads by a codec of its own
+ * (docs/adr/0199, amendment of 2026-12-10). */
+typedef struct {
+    sce_forge_chain_site_t site;
+    uint64_t id;
+    const char *codec;
+    sce_forge_body_read_t read;
+} sce_forge_set_body_t;
+
+/* A set of rules a read judges the chains it reads by (D1). */
+typedef struct {
+    bool refuse_unknown_mandatory;
+    bool refuse_reserved;
+    bool refuse_unread_body;
+    const sce_forge_set_body_t *bodies;
+    size_t bodies_len;
+} sce_forge_admission_set_t;
+
+/* The rules every document states where it names no set: an unknown
+ * mandatory entry refused, the reserved value read, a body's unread bytes
+ * read past. */
+static inline const sce_forge_admission_set_t *sce_forge_admission_document(void) {
+    static const sce_forge_admission_set_t document = {true, false, false, NULL, 0u};
+    return &document;
+}
+
+/* The entry an admission refused: its chain, its place among the chain's
+ * entries, counted from zero, its identity, whole, whether it was marked
+ * mandatory, why, and the status its body's codec answered where that is
+ * why. */
+typedef struct {
+    sce_forge_chain_site_t site;
+    size_t entry;
+    uint64_t identity;
+    bool mandatory;
+    sce_forge_refusal_t why;
+    sce_forge_codec_status_t body_status;
+} sce_forge_refused_entry_t;
+
+/* A participant's read: the set it judges by, and the entry it refused once it
+ * refused one. */
+typedef struct sce_forge_admission {
+    const sce_forge_admission_set_t *set;
+    bool refused_any;
+    sce_forge_refused_entry_t refused;
+} sce_forge_admission_t;
+
+/* The admission of a read judged by `set`, the document's rules where NULL. */
+static inline sce_forge_admission_t sce_forge_admission_init(const sce_forge_admission_set_t *set) {
+    sce_forge_admission_t a;
+    a.set = set != NULL ? set : sce_forge_admission_document();
+    a.refused_any = false;
+    a.refused.site.codec = NULL;
+    a.refused.site.field = NULL;
+    a.refused.entry = 0u;
+    a.refused.identity = 0u;
+    a.refused.mandatory = false;
+    a.refused.why = SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY;
+    a.refused.body_status = SCE_FORGE_CODEC_OK;
+    return a;
+}
+
+/* Whether two sites name one chain. */
+static inline bool sce_forge_chain_site_eq(sce_forge_chain_site_t a, sce_forge_chain_site_t b) {
+    size_t i = 0u;
+    while (a.codec[i] != '\0' && a.codec[i] == b.codec[i]) {
+        ++i;
+    }
+    if (a.codec[i] != b.codec[i]) {
+        return false;
+    }
+    i = 0u;
+    while (a.field[i] != '\0' && a.field[i] == b.field[i]) {
+        ++i;
+    }
+    return a.field[i] == b.field[i];
+}
+
+/* The identity, whole, of the entry whose identifier carrier is `carrier`. */
+static inline uint64_t sce_forge_chain_identity(const sce_forge_chain_rules_t *rules, uint64_t carrier) {
+    return (rules->id_shift >= 64u ? 0u : (carrier >> rules->id_shift)) & rules->id_mask;
+}
+
+/* Whether this build of the chain knows the identity `id` (D3). */
+static inline bool sce_forge_chain_knows(const sce_forge_chain_rules_t *rules, uint64_t id) {
+    for (size_t k = 0u; k < rules->known_len; ++k) {
+        if (rules->known[k].id == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Judge the entry of the chain `rules` states whose identifier carrier is
+ * `carrier`, which occupies the `len` bytes at `entry` and is the chain's
+ * entry `place`, counted from zero, by the set of `admission`, `*seen`
+ * holding the known identities the chain has read before it, which this
+ * notes. The order is fixed (docs/adr/0199, D5): the
+ * reserved value, where the set refuses it, whatever the entry's mark; then
+ * the identity, whole, a known one by its repeat and then its body, read by
+ * the codec the set names for it, else the document's, an unknown one by its
+ * mark where the set refuses such an entry. A body's codec that refuses for
+ * the capacity a deployment gives its value (docs/adr/0077 §7) refuses no
+ * entry: the body is well formed, and the node holds less than it. Answers
+ * SCE_FORGE_CODEC_OK, or SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED with the entry
+ * recorded in `admission->refused`. */
+static inline sce_forge_codec_status_t sce_forge_chain_admit(sce_forge_admission_t *admission,
+                                                             const sce_forge_chain_rules_t *rules, uint64_t carrier,
+                                                             const uint8_t *entry, size_t len, size_t place,
+                                                             uint64_t *seen) {
+    const sce_forge_admission_set_t *set = admission->set;
+    const uint64_t id = sce_forge_chain_identity(rules, carrier);
+    sce_forge_refusal_t why = SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY;
+    sce_forge_codec_status_t body_status = SCE_FORGE_CODEC_OK;
+    bool refused = false;
+    size_t at = rules->known_len;
+    for (size_t k = 0u; k < rules->known_len; ++k) {
+        if (rules->known[k].id == id) {
+            at = k;
+            break;
+        }
+    }
+    if (set->refuse_reserved && rules->reserved_mask != 0u &&
+        (carrier & rules->reserved_mask) == rules->reserved_bits) {
+        why = SCE_FORGE_REFUSAL_RESERVED;
+        refused = true;
+    } else if (at == rules->known_len) {
+        if ((carrier & rules->mandatory_mask) != 0u && set->refuse_unknown_mandatory) {
+            why = SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY;
+            refused = true;
+        }
+    } else {
+        const uint64_t bit = (uint64_t)1u << at;
+        const bool again = (*seen & bit) != 0u;
+        *seen |= bit;
+        if (again && rules->known[at].refuse_repeat) {
+            why = SCE_FORGE_REFUSAL_REPEATED;
+            refused = true;
+        } else {
+            sce_forge_body_read_t read = rules->known[at].body;
+            for (size_t b = 0u; b < set->bodies_len; ++b) {
+                if (set->bodies[b].id == id && sce_forge_chain_site_eq(set->bodies[b].site, rules->site)) {
+                    read = set->bodies[b].read;
+                    break;
+                }
+            }
+            if (read != NULL) {
+                const size_t from = rules->body_at < len ? rules->body_at : len;
+                sce_forge_cursor_t body = sce_forge_cursor_init(entry + from, len - from);
+                const sce_forge_codec_status_t st = read(&body);
+                if (st != SCE_FORGE_CODEC_OK && st != SCE_FORGE_CODEC_CAPACITY_EXCEEDED) {
+                    why = SCE_FORGE_REFUSAL_MALFORMED_BODY;
+                    body_status = st;
+                    refused = true;
+                } else if (set->refuse_unread_body && sce_forge_cursor_remaining(&body) != 0u) {
+                    why = SCE_FORGE_REFUSAL_UNREAD_BODY;
+                    refused = true;
+                }
+            }
+        }
+    }
+    if (!refused) {
+        return SCE_FORGE_CODEC_OK;
+    }
+    admission->refused_any = true;
+    admission->refused.site = rules->site;
+    admission->refused.entry = place;
+    admission->refused.identity = id;
+    admission->refused.mandatory = (carrier & rules->mandatory_mask) != 0u;
+    admission->refused.why = why;
+    admission->refused.body_status = body_status;
+    return SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED;
+}
+
+/* Judge the entry of the chain `rules` states that the read of `cursor` has
+ * just read, from the byte `from` of the cursor's frame to where it stands,
+ * whose identifier carrier is `carrier` and which is the chain's entry `place`
+ * (`sce_forge_chain_admit`), where the read is a participant's. An observer's
+ * read, whose cursor holds no admission, judges nothing and answers
+ * SCE_FORGE_CODEC_OK. Each chain that states which entries it admits calls it
+ * after each entry its walk reads (docs/adr/0229). */
+static inline sce_forge_codec_status_t sce_forge_cursor_admit(const sce_forge_cursor_t *cursor,
+                                                              const sce_forge_chain_rules_t *rules, uint64_t carrier,
+                                                              size_t from, size_t place, uint64_t *seen) {
+    if (cursor->admission == NULL) {
+        return SCE_FORGE_CODEC_OK;
+    }
+    return sce_forge_chain_admit(cursor->admission, rules, carrier, cursor->data + from, cursor->pos - from, place,
+                                 seen);
 }
 
 #ifdef __cplusplus

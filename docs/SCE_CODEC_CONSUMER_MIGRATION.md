@@ -7956,3 +7956,20 @@ Landing: the commits that add this section. No generated tree moves: a codec cha
   of a crossed body; a crossed body with no largest frame is held as a byte string of the codec with no bound is.
 - **The codec is printed, not read by a table** (ADR 0180).
 - C11, C++ and Swift refuse such a codec by name (`generate/unsupported`) until their printers print the crossing.
+## A C11 read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every C11 header of a codec whose chain states which entries it admits,
+which the C11 backend refused before, is now generated; every other C11 header gains no item. No byte a codec writes
+or reads moves, and `<codec>_decode` reads every frame it read.
+
+- **`sce_forge_cursor_t` gains `admission`**, the admission of a participant's read, which
+  `sce_forge_cursor_init` sets to `NULL`. A cursor written member by member, or by a positional initializer that
+  stops at `pos`, is an observer's in C and C++ alike; start one from `sce_forge_cursor_init`. A cursor over a part
+  of a frame a decode reads is made by `sce_forge_cursor_part(parent, data, len)`, which inherits the parent's.
+- **`SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` (29)** is a new status: a participant's read refused an entry of a chain. A
+  `switch` over the statuses that names every value adds it.
+- **A participant's read** is `<codec>_decode_admitting(cursor, out, set, refused)`: `set` is
+  `<codec>_admission_<set>()` or `NULL` for the document's own rules, and `*refused` names the refused entry (its
+  chain's site, its place, its identity, whole, its mark and why). A reader that judged a chain by hand after
+  `<codec>_decode` calls it instead, and reads the entries it is shown with `<codec>_<chain>_shows` and the entry
+  each kept identity names with `<codec>_kept_<keep>`.

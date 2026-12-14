@@ -982,13 +982,13 @@ fn flat_rust_by_tables(xml: &str) -> String {
     code
 }
 
-/// Every backend but Rust, each with the options its generation names: Go
-/// qualifies every import by its module.
-fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
+/// Every backend `keep` holds of, each with the options its generation
+/// names: Go qualifies every import by its module.
+fn backends_where(keep: impl Fn(Language) -> bool) -> Vec<(Language, ForgeCompileOptions)> {
     Language::ALL
         .iter()
         .copied()
-        .filter(|lang| *lang != Language::Rust)
+        .filter(|lang| keep(*lang))
         .map(|lang| {
             let options = ForgeCompileOptions {
                 go_module_prefix: matches!(lang, Language::Go)
@@ -1000,7 +1000,19 @@ fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
         .collect()
 }
 
-/// The sentence every backend but Rust refuses `xml` with.
+/// Every backend but Rust, the one that places a chain's entries by identity
+/// (docs/adr/0199, D7).
+fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
+    backends_where(|lang| lang != Language::Rust)
+}
+
+/// Every backend that prints no admission: all but Rust and C11
+/// (docs/adr/0229).
+fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
+    backends_where(|lang| !matches!(lang, Language::Rust | Language::C11))
+}
+
+/// The sentence the backend of `lang` refuses `xml` with.
 fn refused_on(lang: Language, options: &ForgeCompileOptions, xml: &str) -> String {
     let refused = sce_build::compile_forge_with_imports(
         xml,
@@ -1025,7 +1037,7 @@ fn refused_on(lang: Language, options: &ForgeCompileOptions, xml: &str) -> Strin
 /// and a document whose chains state no admission by its first set, a set
 /// that reads a body by a codec of its own among them.
 #[test]
-fn every_backend_but_rust_refuses_each_construct_by_name() {
+fn every_backend_that_prints_no_admission_refuses_each_construct_by_name() {
     let feature = chain(
         "",
         ADMITS,
@@ -1050,7 +1062,7 @@ fn every_backend_but_rust_refuses_each_construct_by_name() {
   </datamodel>
 </scxml>"#
     );
-    for (lang, options) in non_rust() {
+    for (lang, options) in refusing() {
         assert_eq!(
             refused_on(lang, &options, &feature),
             format!(

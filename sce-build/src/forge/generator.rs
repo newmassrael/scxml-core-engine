@@ -23,7 +23,13 @@ use crate::forge::model::*;
 use crate::generator::{self, GeneratedOutput};
 use std::path::Path;
 
+mod admission_plan;
 mod arm_dispatch;
+mod c11_admission;
+pub(crate) use c11_admission::{
+    entries_fn as c11_chain_entries_fn, entry_type as c11_chain_entry_type, kept_fn as c11_kept_fn,
+    set_fn as c11_admission_set_fn, shows_fn as c11_chain_shows_fn,
+};
 mod c11_scenario_table;
 mod c11_source;
 mod c11_test_tables;
@@ -18489,6 +18495,11 @@ fn render_codec(
                                 );
                             }
                         }
+                        // docs/adr/0229: what a C11 walk judges each entry by
+                        // where the chain states which entries it admits.
+                        let c11_admit = is_c11
+                            .then(|| c11_admission::chain_admit(m, f, imports))
+                            .flatten();
                         let decode_stmt = if f.present_if.is_some() {
                             tlv_chain_streaming_decode_stmt_gated(TlvChainDecodeGated {
                                 field: f,
@@ -18505,6 +18516,7 @@ fn render_codec(
                                 c11_over,
                                 kinds: &kinds,
                                 c11_kinds: &c11_kinds,
+                                c11_admit: c11_admit.as_ref(),
                                 lang,
                             })
                         } else {
@@ -18522,6 +18534,7 @@ fn render_codec(
                                 c11_over,
                                 kinds: &kinds,
                                 c11_kinds: &c11_kinds,
+                                c11_admit: c11_admit.as_ref(),
                                 lang,
                             })
                         };
@@ -20163,6 +20176,29 @@ fn render_codec(
         dispatch_tag_param_first.into(),
     );
     ctx.insert("has_caller_tag".into(), has_caller_tag.into());
+    // docs/adr/0229: the rules, sets and body reads of a C11 codec whose chains
+    // state which entries they admit, before its decode, and its participant's
+    // read and the entries its value keeps, after it.
+    if matches!(lang, crate::generator::Language::C11) {
+        ctx.insert(
+            "c11_admission_items".into(),
+            c11_admission::items(m, imports).into(),
+        );
+        let tag_arg = if has_caller_tag { ", tag" } else { "" };
+        ctx.insert(
+            "c11_admission_entry_points".into(),
+            c11_admission::entry_points(
+                m,
+                imports,
+                &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
+                &format!(
+                    "{}{tag_arg}",
+                    compute_flag_input_call_args(&m.flag_inputs, lang)
+                ),
+            )
+            .into(),
+        );
+    }
     // docs/adr/0180, D4: what a Rust read by the codec's table hands it, the
     // caller's tag, which its variant's row reads as its first input.
     ctx.insert(
@@ -21388,6 +21424,9 @@ fn render_codec(
                     .map(c_feature_macro),
             );
         }
+        // docs/adr/0199, D3: each feature an identity a chain knows is known
+        // under, which its rules and the entry its value keeps are compiled by.
+        feature_macros.extend(c11_admission::feature_macros(m));
         ctx.insert(
             "c_feature_macros".into(),
             serde_json::Value::Array(feature_macros.into_iter().map(Into::into).collect()),
@@ -25670,7 +25709,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                              size_t _len = (size_t)({sibling});\n        \
                              const uint8_t *_raw = sce_forge_cursor_peek(cursor, _len);\n        \
                              if (_raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                             sce_forge_cursor_t _inner = sce_forge_cursor_init(_raw, _len);\n        \
+                             sce_forge_cursor_t _inner = sce_forge_cursor_part(cursor, _raw, _len);\n        \
                              {call}\n        \
                              if (!sce_forge_cursor_advance(cursor, _len)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n    \
                          }}",
@@ -25701,7 +25740,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                          size_t _len = (size_t)({sibling});\n        \
                          const uint8_t *_raw = sce_forge_cursor_peek(cursor, _len);\n        \
                          if (_raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                         sce_forge_cursor_t _inner = sce_forge_cursor_init(_raw, _len);\n        \
+                         sce_forge_cursor_t _inner = sce_forge_cursor_part(cursor, _raw, _len);\n        \
                          {call}\n        \
                          if (!sce_forge_cursor_advance(cursor, _len)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n    \
                      }}",
@@ -25713,7 +25752,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                          size_t _len = (size_t)({sibling});\n        \
                          const uint8_t *_raw = sce_forge_cursor_peek(cursor, _len);\n        \
                          if (_raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                         sce_forge_cursor_t _inner = sce_forge_cursor_init(_raw, _len);\n        \
+                         sce_forge_cursor_t _inner = sce_forge_cursor_part(cursor, _raw, _len);\n        \
                          {call}\n        \
                          if (!sce_forge_cursor_advance(cursor, _len)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
                          out->{id_snake}.present = true;\n    \
@@ -27013,6 +27052,10 @@ struct TlvChainDecode<'a> {
     /// The same kinds as a C11 decode notes them of every entry it reads
     /// ([`c11_chain_kinds`]); empty on any other backend.
     c11_kinds: &'a [C11ChainKind],
+    /// What a C11 walk judges each entry by where the chain states which
+    /// entries it admits ([`c11_admission::chain_admit`], docs/adr/0229);
+    /// `None` for any other chain and on any other backend.
+    c11_admit: Option<&'a c11_admission::C11ChainAdmit>,
     lang: crate::generator::Language,
 }
 
@@ -27777,6 +27820,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
         c11_over,
         kinds,
         c11_kinds,
+        c11_admit,
         lang,
     } = ctx;
     let refill = rust_refill(law_start);
@@ -27833,7 +27877,8 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             let entry_struct_snake = body_decoder.strip_suffix("_decode").unwrap_or(body_decoder);
             let data = format!("out->{id_snake}");
             let len = format!("out->{id_snake}_len");
-            let reads_nothing_off = entry_binds.is_empty() && c11_kinds.is_empty();
+            let reads_nothing_off =
+                entry_binds.is_empty() && c11_kinds.is_empty() && c11_admit.is_none();
             let body = match (&entry_flag_acc, reads_nothing_off, field.capacity) {
                 (None, true, None) => format!(
                     "            if (sce_forge_cursor_remaining(cursor) == 0) break;\n            \
@@ -27860,6 +27905,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                         acc,
                         "if (sce_forge_cursor_remaining(cursor) == 0) break;",
                     );
+                    lines.extend(c11_admit.map(|admit| admit.mark_line()));
                     lines.extend(c11_chain_entry_lines(
                         capacity,
                         &data,
@@ -27868,6 +27914,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                         decode_arg,
                         c11_over,
                     ));
+                    lines.extend(c11_admit.into_iter().flat_map(|admit| admit.judge_lines(&entry)));
                     if let Some(acc) = acc {
                         lines.push(format!("_more = {entry_struct_snake}_{acc}(&{entry});"));
                     }
@@ -27881,10 +27928,13 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "        ");
+            let admit_decls = c11_admit
+                .map(|admit| admit.decls("        "))
+                .unwrap_or_default();
             format!(
                 "{{\n        \
                      out->{id_snake}_len = 0;\n        \
-                     {more_decl}{loop_head}\n{body}\
+                     {admit_decls}{more_decl}{loop_head}\n{body}\
                      }}{overflow_check}\n    \
                  }}"
             )
@@ -28206,6 +28256,8 @@ struct TlvChainDecodeGated<'a> {
     kinds: &'a [RustChainKind],
     /// See [`TlvChainDecode::c11_kinds`].
     c11_kinds: &'a [C11ChainKind],
+    /// See [`TlvChainDecode::c11_admit`].
+    c11_admit: Option<&'a c11_admission::C11ChainAdmit>,
     lang: crate::generator::Language,
 }
 
@@ -28245,6 +28297,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
         c11_over,
         kinds,
         c11_kinds,
+        c11_admit,
         lang,
     } = ctx;
     let refill = rust_refill(law_start);
@@ -28441,7 +28494,8 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             // The array holds the deployment's capacity, which may be fewer
             // entries than the walk reads, as the ungated chain's does
             // (docs/adr/0077 §7): past it an entry is read into the last row.
-            let reads_nothing_off = entry_binds.is_empty() && c11_kinds.is_empty();
+            let reads_nothing_off =
+                entry_binds.is_empty() && c11_kinds.is_empty() && c11_admit.is_none();
             let body = match (&entry_flag_acc, reads_nothing_off, field.capacity) {
                 (None, true, None) => format!(
                     "                if (sce_forge_cursor_remaining(cursor) == 0) break;\n                \
@@ -28460,6 +28514,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
                         acc,
                         "if (sce_forge_cursor_remaining(cursor) == 0) break;",
                     );
+                    lines.extend(c11_admit.map(|admit| admit.mark_line()));
                     lines.extend(c11_chain_entry_lines(
                         capacity,
                         &data,
@@ -28468,6 +28523,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
                         decode_arg,
                         c11_over,
                     ));
+                    lines.extend(c11_admit.into_iter().flat_map(|admit| admit.judge_lines(&entry)));
                     if let Some(acc) = acc {
                         lines.push(format!("_more = {entry_struct_snake}_{acc}(&{entry});"));
                     }
@@ -28481,11 +28537,14 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "            ");
+            let admit_decls = c11_admit
+                .map(|admit| admit.decls("            "))
+                .unwrap_or_default();
             format!(
                 "memset(&out->{id_snake}, 0, sizeof out->{id_snake});\n        \
                  if ({test}) {{\n            \
                      out->{id_snake}.present = true;\n            \
-                     {more_decl}{loop_head}\n{body}\
+                     {admit_decls}{more_decl}{loop_head}\n{body}\
                      }}{overflow_check}\n        \
                  }}"
             )
@@ -34013,12 +34072,25 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
 }
 
 /// Whether the backend of `lang` prints a chain that states which entries it
-/// admits (docs/adr/0173 decision 5): only a backend that shows a chain's
-/// entries to a hook (docs/adr/0130) has a participant's read to judge them
-/// in. The Rust printer prints it, as the chain's scan table judges it; every
-/// other backend refuses a codec that states one by name until it prints a
-/// hook.
+/// admits (docs/adr/0173 decision 5) and the admission sets its document names
+/// (docs/adr/0199): a read its reader hands a set judges each entry by it. The
+/// Rust printer prints it, as the chain's scan table judges it; the C11 printer
+/// as the read's cursor carries the admission and the chain's walk judges each
+/// entry it reads by the runtime's one judge (docs/adr/0229). Every other
+/// backend refuses a codec that states one by name until it prints it.
 pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
+    matches!(
+        lang,
+        crate::generator::Language::Rust | crate::generator::Language::C11
+    )
+}
+
+/// Whether the backend of `lang` prints a chain whose parts are placed by
+/// identity (docs/adr/0199, D7): the Rust printer, whose parts hold the entry of
+/// each known identity in a member of its own. Every other backend refuses such
+/// a chain by its place, whether or not it prints a chain's admission
+/// ([`placed_chain_refusal`]).
+pub(crate) fn prints_placed_chain(lang: crate::generator::Language) -> bool {
     matches!(lang, crate::generator::Language::Rust)
 }
 
@@ -34031,6 +34103,7 @@ pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_identity_dispatch(lang)
         && prints_chain_admission(lang)
+        && prints_placed_chain(lang)
         && prints_feature_group_arm(lang)
         && prints_fixed_value(lang)
         && prints_crossed_arm(lang)
@@ -34199,9 +34272,13 @@ pub(crate) fn codec_construct_refusal(
         .flatten()
         .or_else(|| identity_dispatch_unprinted(lang, m, imports))
         .or_else(|| {
-            (!prints_chain_admission(lang))
-                .then(|| own_chain_admission_refusal(lang, m))
-                .flatten()
+            if prints_chain_admission(lang) {
+                (!prints_placed_chain(lang))
+                    .then(|| placed_chain_refusal(lang, m))
+                    .flatten()
+            } else {
+                own_chain_admission_refusal(lang, m)
+            }
         })
         .or_else(|| {
             (!prints_feature_group_arm(lang))
@@ -34299,17 +34376,12 @@ pub(crate) fn chain_admission_carry_refusal(m: &CodecModel) -> Option<String> {
 /// first. No other backend has a view that keeps an entry, a read that judges
 /// by a set or parts that place a chain's entries.
 fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    // docs/adr/0199, D7: a chain whose parts are placed by identity is named by
+    // its place first, since the parts are what it changes.
+    if let Some(why) = placed_chain_refusal(lang, m) {
+        return Some(why);
+    }
     let chain = m.fields.iter().find_map(|f| match &f.bit_size {
-        // docs/adr/0199, D7: a chain whose parts are placed by identity is
-        // named by its place first, since the parts are what it changes.
-        BitSize::TlvChain {
-            admission: Some(admission),
-            ..
-        } if admission.place_by_identity => Some(format!(
-            "codec '{}': the <sce:tlv-chain id='{}' place=\"by-identity\">, which places the \
-             chain's entries in the codec's parts by identity, has no {lang:?} lowering yet",
-            m.name, f.id
-        )),
         BitSize::TlvChain {
             admission: Some(admission),
             ..
@@ -34365,6 +34437,25 @@ fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel)
                 m.name, set.name
             )
         })
+    })
+}
+
+/// [`codec_construct_refusal`] of a chain of `m` whose parts are placed by
+/// identity (docs/adr/0199, D7), the first in wire order, on a backend that does
+/// not print one ([`prints_placed_chain`]): named by its place. A backend that
+/// prints a chain's admission reads it, and still has parts that hold a chain
+/// as the list of its entries.
+fn placed_chain_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.fields.iter().find_map(|f| match &f.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.place_by_identity => Some(format!(
+            "codec '{}': the <sce:tlv-chain id='{}' place=\"by-identity\">, which places the \
+             chain's entries in the codec's parts by identity, has no {lang:?} lowering yet",
+            m.name, f.id
+        )),
+        _ => None,
     })
 }
 

@@ -4810,6 +4810,186 @@ fn fold_refused_cases(
     Ok(true)
 }
 
+/// Fold the verdicts of a participant's read of a codec fixture's frames
+/// (docs/adr/0173 decision 5, docs/adr/0229) into the value the fragment
+/// renders from, for a backend whose harness reads them: each `sources` row
+/// that states its `admission` (`tests/forge/conformance/binary_model.py`)
+/// becomes its frame and, by the document's own rules and by each set the
+/// document names, the entry the read refuses, or else the places of the
+/// entries it shows of each of the codec's own chains and the place of the entry
+/// each kept identity's member names, with the names the backend's header gives
+/// the set, the chain's functions and its entry type. The Rust harness reads the
+/// oracle's rows itself (`backends/rust/forge-conformance/tests/
+/// forge_chain_admission*.rs`); a backend that prints no admission is never
+/// scheduled for such a codec, and one whose harness does not read them yet is
+/// handed nothing.
+///
+/// Answers whether anything was folded, as [`fold_reject_vectors`] does.
+fn fold_admission_cases(
+    value: &mut serde_json::Value,
+    reference: &serde_json::Value,
+    fixture: &Fixture,
+    language: Language,
+    reference_path: &Path,
+) -> Result<bool, String> {
+    if !matches!(language, Language::C11) {
+        return Ok(false);
+    }
+    let Some(rows) = reference
+        .get(&fixture.ref_section)
+        .and_then(|s| s.get(&fixture.name))
+        .and_then(|e| e.get("sources"))
+        .and_then(|v| v.as_array())
+    else {
+        return Ok(false);
+    };
+    let where_ = format!("fixture {} in {}", fixture.name, reference_path.display());
+    let mut folded = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let Some(admission) = row.get("admission") else {
+            continue;
+        };
+        let at = format!("{where_}: sources[{index}]");
+        let encoded = row
+            .get("encoded")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| format!("{at} must carry an 'encoded' byte array"))?;
+        if encoded.iter().any(|b| b.as_u64().is_none_or(|b| b > 0xFF)) {
+            return Err(format!("{at}: 'encoded' holds a value that is not a byte"));
+        }
+        let verdicts = admission
+            .as_object()
+            .ok_or_else(|| format!("{at}: 'admission' must be an object of verdicts by set"))?
+            .iter()
+            .map(|(set, verdict)| c11_admission_verdict(&fixture.name, set, verdict, &at))
+            .collect::<Result<Vec<_>, String>>()?;
+        folded.push(serde_json::json!({
+            "encoded": encoded,
+            "note": row.get("note").cloned().unwrap_or(serde_json::Value::Null),
+            "verdicts": verdicts,
+        }));
+    }
+    if folded.is_empty() {
+        return Ok(false);
+    }
+    value
+        .as_object_mut()
+        .ok_or_else(|| format!("{where_} did not serialize to a JSON object"))?
+        .insert("admissions".into(), serde_json::Value::Array(folded));
+    Ok(true)
+}
+
+/// One verdict of [`fold_admission_cases`]: what a participant's read of
+/// `codec` judged by `set` (`document`, the document's own rules, or a set it
+/// names) answers, as the oracle states it in `verdict`, with the C11 names of
+/// the set, of the refusal and of each chain's functions. `at` names the row.
+fn c11_admission_verdict(
+    codec: &str,
+    set: &str,
+    verdict: &serde_json::Value,
+    at: &str,
+) -> Result<serde_json::Value, String> {
+    use crate::forge::generator::{
+        c11_admission_set_fn, c11_chain_entries_fn, c11_chain_entry_type, c11_chain_shows_fn,
+        c11_kept_fn,
+    };
+    let symbol = if set == "document" {
+        "NULL".to_string()
+    } else {
+        format!("{}()", c11_admission_set_fn(codec, set))
+    };
+    let refused = match verdict.get("refused") {
+        None | Some(serde_json::Value::Null) => serde_json::Value::Null,
+        Some(refusal) => {
+            let missing =
+                |key: &str| format!("{at}: the refusal by '{set}' must state its '{key}'");
+            let text = |key: &str| {
+                refusal
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| missing(key))
+            };
+            let number = |key: &str| {
+                refusal
+                    .get(key)
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| missing(key))
+            };
+            let why = text("why")?;
+            let why_symbol = match why {
+                "unknown-mandatory" => "SCE_FORGE_REFUSAL_UNKNOWN_MANDATORY",
+                "reserved" => "SCE_FORGE_REFUSAL_RESERVED",
+                "repeated" => "SCE_FORGE_REFUSAL_REPEATED",
+                "malformed-body" => "SCE_FORGE_REFUSAL_MALFORMED_BODY",
+                "unread-body" => "SCE_FORGE_REFUSAL_UNREAD_BODY",
+                other => {
+                    return Err(format!(
+                        "{at}: the refusal by '{set}' names '{other}', which no admission \
+                         refuses for (docs/adr/0199, D5)"
+                    ))
+                }
+            };
+            serde_json::json!({
+                "codec": text("codec")?,
+                "chain": text("chain")?,
+                "entry": number("entry")?,
+                "identity": number("identity")?,
+                "mandatory": refusal
+                    .get("mandatory")
+                    .and_then(|v| v.as_bool())
+                    .ok_or_else(|| missing("mandatory"))?,
+                "why": why,
+                "why_symbol": why_symbol,
+            })
+        }
+    };
+    let mut chains = Vec::new();
+    if refused.is_null() {
+        let object = |key: &str| {
+            verdict
+                .get(key)
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| format!("{at}: the verdict by '{set}' must state '{key}'"))
+        };
+        let kept = object("kept")?;
+        for (chain, places) in object("shown")? {
+            let places = places.as_array().ok_or_else(|| {
+                format!("{at}: the entries '{set}' shows of '{chain}' must be a list")
+            })?;
+            let keeps: Vec<serde_json::Value> = kept
+                .get(chain)
+                .and_then(|v| v.as_object())
+                .map(|keeps| {
+                    keeps
+                        .iter()
+                        .map(|(keep, place)| {
+                            serde_json::json!({
+                                "keep": keep,
+                                "symbol": c11_kept_fn(codec, keep),
+                                "place": place,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            chains.push(serde_json::json!({
+                "chain": chain,
+                "entry_type": c11_chain_entry_type(codec, chain),
+                "entries": c11_chain_entries_fn(codec, chain),
+                "shows": c11_chain_shows_fn(codec, chain),
+                "shown": places,
+                "kept": keeps,
+            }));
+        }
+    }
+    Ok(serde_json::json!({
+        "set": set,
+        "symbol": symbol,
+        "refused": refused,
+        "chains": chains,
+    }))
+}
+
 /// What the conformance run's storing forms hold (docs/adr/0077 §7): the
 /// capacities of the deployment at `deploy_path`
 /// (`tests/forge/conformance/deploy.yaml`, beside the oracle), which the C11
@@ -6162,6 +6342,8 @@ pub fn render_harness(
                 &deployment,
             )?;
             baked_from_reference |= sources || refused;
+            baked_from_reference |=
+                fold_admission_cases(&mut v, &reference, f, language, &reference_path)?;
             fold_enum_identifiers(&mut v, f, language)?;
             fold_event_schema_enum_fields(&mut v, f, language, resource_dir)?;
             if matches!(language, Language::Rust) {
@@ -6716,6 +6898,114 @@ mod tests {
         assert!(
             refused.contains("the C++ backend refuses this codec"),
             "{refused}"
+        );
+    }
+
+    /// docs/adr/0229: the verdicts of a participant's read of each frame of a
+    /// codec whose chain states which entries it admits reach the C11 harness by
+    /// every set, spelled with the names its header gives the set and the
+    /// chain's functions and the refusal by its runtime's name, and reach no
+    /// harness that does not read them.
+    ///
+    /// Turns red where `fold_admission_cases` drops a row or a set, or
+    /// `c11_admission_verdict` spells a set, a function or a refusal otherwise
+    /// than `c11_admission.rs` and `sce/c/forge/codec.h` name it.
+    #[test]
+    fn the_verdicts_of_a_participants_read_reach_the_c11_harness_by_every_set() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("the reference reads"),
+        )
+        .expect("the reference parses");
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "codec_admission_push")
+            .expect("the catalog holds codec_admission_push");
+        let mut value = serde_json::to_value(fixture).expect("a fixture serializes");
+        let folded = fold_admission_cases(
+            &mut value,
+            &reference,
+            fixture,
+            Language::C11,
+            &reference_path,
+        )
+        .expect("every verdict of the push message folds");
+        assert!(folded, "the push message states verdicts");
+        let admissions = value["admissions"]
+            .as_array()
+            .expect("the folded verdicts are a list");
+        assert_eq!(
+            admissions.len(),
+            8,
+            "one entry per frame that states its verdicts"
+        );
+        let first = &admissions[0];
+        assert_eq!(
+            first["encoded"],
+            serde_json::json!([1, 193, 2, 0, 0, 67, 2, 7, 2, 9])
+        );
+        let verdicts = first["verdicts"]
+            .as_array()
+            .expect("the verdicts are a list");
+        let by = |set: &str| {
+            verdicts
+                .iter()
+                .find(|v| v["set"] == set)
+                .unwrap_or_else(|| panic!("no verdict by {set}"))
+        };
+        assert_eq!(by("document")["symbol"], "NULL");
+        assert_eq!(
+            by("lenient")["symbol"],
+            "codec_admission_push_admission_lenient()"
+        );
+        assert_eq!(
+            by("audit")["refused"],
+            serde_json::json!({
+                "codec": "codec_admission_push",
+                "chain": "extensions",
+                "entry": 1,
+                "identity": 67,
+                "mandatory": false,
+                "why": "unread-body",
+                "why_symbol": "SCE_FORGE_REFUSAL_UNREAD_BODY",
+            })
+        );
+        assert_eq!(by("audit")["chains"], serde_json::json!([]));
+        assert_eq!(
+            by("document")["chains"],
+            serde_json::json!([{
+                "chain": "extensions",
+                "entry_type": "codec_admission_push_extensions_entry_t",
+                "entries": "codec_admission_push_extensions_entries",
+                "shows": "codec_admission_push_extensions_shows",
+                "shown": [0, 1],
+                "kept": [
+                    { "keep": "shm", "symbol": "codec_admission_push_kept_shm", "place": null },
+                    {
+                        "keep": "timestamp",
+                        "symbol": "codec_admission_push_kept_timestamp",
+                        "place": 0,
+                    },
+                ],
+            }])
+        );
+        let mut other = serde_json::to_value(fixture).expect("a fixture serializes");
+        let kotlin = fold_admission_cases(
+            &mut other,
+            &reference,
+            fixture,
+            Language::Kotlin,
+            &reference_path,
+        )
+        .expect("Kotlin is handed nothing");
+        assert!(
+            !kotlin && other.get("admissions").is_none(),
+            "a harness that reads no verdict is handed none"
         );
     }
 

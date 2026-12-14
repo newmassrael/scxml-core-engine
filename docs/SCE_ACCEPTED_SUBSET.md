@@ -13928,11 +13928,28 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   `pub const <CODEC>_<FIELD>_SITE` per chain. A codec with a chain placed by
   identity is written printed, whatever its build's cold codecs: no table
   writes the places.
+- **Accepted** on the C11 backend (ADR 0229), but for a chain placed by
+  identity: the read's cursor carries the admission, and the walk of each such
+  chain judges each entry it reads by the runtime's `sce_forge_cursor_admit`.
+  The header prints `<codec>_decode_admitting(cursor, out, set, refused)`, a
+  participant's read judged by `set` (the document's rules where it is
+  `NULL`), which refuses with `SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` and names
+  the entry in `refused`; `<codec>_decode` is an observer's read and judges
+  nothing. A chain of a body the codec holds is judged by the same read. The
+  header holds one `<codec>_admission_<set>()` per set, one
+  `<codec>_<chain>_rules()` per chain, an identity known under a feature
+  compiled under `SCE_FEATURE_<NAME>` (1 unless the build defines it), and,
+  for each chain, `<codec>_<chain>_entries`, `<codec>_<chain>_shows` and one
+  `<codec>_kept_<keep>` per kept identity. A chain placed by identity is
+  refused by its `place`, as below.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
   first chain placed by identity, else the `keep`, `feature` or `body` of
   the first `<sce:known>` that names one, else the chain's
-  reserved value, else its admission, else the first `<sce:admission-set>`. On Rust, a chain that states admission and whose scan
+  reserved value, else its admission, else the first `<sce:admission-set>`. On
+  every backend, a chain that states its admission and carries more than one
+  flag from one entry to the next (`<sce:entry-flag-bind>`) is refused by its
+  binds (ADR 0229, D1). On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of
   another carrier than its identity) is refused the same way, and so is a chain
   placed by identity that a gate group holds or whose entries say an input by a
