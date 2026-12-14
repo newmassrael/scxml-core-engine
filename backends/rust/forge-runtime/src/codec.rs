@@ -1142,6 +1142,31 @@ pub trait SceSinkExt: SceSink {
 
 impl<S: SceSink + ?Sized> SceSinkExt for S {}
 
+/// That a [`ByteSink`] refused a write. It carries nothing: the sink the
+/// write was made through keeps the error its own sink refused with, and its
+/// caller reads that once the body that wrote has returned (docs/adr/0228).
+/// A refusal of this kind only ends the body, as `core::fmt::Error` ends a
+/// formatting whose writer keeps the I/O error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SinkRefused;
+
+/// The one face of a sink a body made once for every sink writes through: a
+/// write of bytes, refused without an error of its own type, so the body that
+/// calls it is generic over nothing (docs/adr/0228).
+///
+/// A trait object's table holds a slot for every method of its trait, linked
+/// whether a program calls it or not, so this trait holds only what such a
+/// body calls: the write of a run's slices (`bounded::write_walked`) writes
+/// bytes and nothing else. No sink implements it: the one implementation is
+/// `table::ErasedSink`, over every [`SceSink`], which keeps the first error
+/// its sink refused with and refuses every write after it.
+pub(crate) trait ByteSink {
+    /// Append `bytes`, as [`SceSink::write_bytes`] of the sink beneath, or
+    /// refuse them where that sink refused this write or one before it. Named
+    /// apart from that write, so a sink of both faces is called unambiguously.
+    fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused>;
+}
+
 /// A bounded sink over a caller-owned `&mut [u8]`, defined once and made twice
 /// ([`SliceSink`], [`WindowSink`]): the two do the same, and differ in how hard
 /// they ask to be inlined. A sink that is asked to be inlined everywhere makes
@@ -3338,9 +3363,39 @@ mod tests {
         );
         assert!(
             body.contains("RunForm::Laid(slices) => write_laid(slices, w)")
-                && body.contains("RunForm::Walked { walk, len } => write_walked(walk, len, w)")
+                && body
+                    .contains("RunForm::Walked { walk, len } => write_walked_into(w, walk, len)")
                 && !body.contains("for "),
             "a run's write calls the write of its form and loops over nothing:\n{body}"
+        );
+        // A walked run's sink is presented by one function for each sink, and
+        // its slices written by one function for every sink, through the one
+        // slot of the presentation's table (docs/adr/0228).
+        let (attrs, body) = function(bounded, "write_walked_into");
+        assert!(
+            attrs.contains("#[inline(never)]")
+                && body
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("fn write_walked_into<K: crate::codec::SceSink + ?Sized>(")
+                && body.contains("crate::table::ErasedSink::new(w)")
+                && body.contains("write_walked(walk, len, &mut erased)")
+                && body.contains("erased.into_result()")
+                && !body.contains("each("),
+            "a walked run's sink is presented out of line, and its walk is not made there:\n{attrs}\n{body}"
+        );
+        let (attrs, body) = function(bounded, "write_walked");
+        assert!(
+            attrs.contains("#[inline(never)]")
+                && body
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("fn write_walked(")
+                && body.contains("w: &mut dyn crate::codec::ByteSink,")
+                && body.contains("written = w.put_bytes(slice);"),
+            "a walked run's slices are written by one function generic over nothing:\n{attrs}\n{body}"
         );
         let (attrs, head) = function(bounded, "write_laid");
         assert!(
@@ -4248,6 +4303,18 @@ mod tests {
             .filter_map(|line| line.strip_prefix("    fn "))
             .map(|rest| rest.split(['(', '<']).next().unwrap_or(rest))
             .collect()
+    }
+
+    /// The face a body made once for every sink writes through has one slot,
+    /// the write of bytes, which is all the write of a run's slices calls: a
+    /// slot is linked for every sink presented whether a body calls it or
+    /// not, so a second one would put that write of every such sink in every
+    /// image (docs/adr/0228). Turns red where `ByteSink` gains a method.
+    #[test]
+    fn the_face_a_body_for_every_sink_writes_through_has_one_slot() {
+        let codec = built(include_str!("codec.rs"));
+        let face = region(codec, "pub(crate) trait ByteSink {", "\n}\n");
+        assert_eq!(methods(face), ["put_bytes"], "the slots of a sink's face");
     }
 
     #[test]

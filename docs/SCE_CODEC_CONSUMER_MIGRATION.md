@@ -7905,3 +7905,25 @@ the build can state as a constant gains an item when it is regenerated. No item 
   (`FrameRun`) and text (`FrameText`), through the runtime's `EmptyRun`. It was a run of entries alone.
 - **A list held to its law** (ADR 0065 §6 R8) is still made by `Lawful::new`, which checks it: what its entries say
   is read off their values (ADR 0065, amendment of 2026-12-13).
+
+## A cold write takes its sink, and a walked run's slices are written once for every sink (ADR 0228)
+
+Landing: the commit that adds this section. No generated tree moves, and no byte a codec writes.
+
+- **`cold::put_u8`, `put_vle`, `put_quic_varint`, `put_slice` and `put_run` take the sink itself**, generic over
+  it (`K: SceSink + ?Sized`), where they took `&mut dyn SceSink<Error = E>`: a call that hands a sink of a known type
+  or a sink object is written as before. A call that named the error (`put_u8::<CodecError>(..)`) names the sink or
+  nothing. Each is one function out of line for each sink type an image writes into, and no sink is made a trait
+  object by them, so an image whose codecs write no QUIC variable-length integer, no position and no fixed-width
+  integer holds no sink's write of one.
+- **A walked run's slices are written by one function for every sink**, `sce_forge_runtime::bounded::write_walked`,
+  generic over nothing, which `bounded::write_walked_into::<K>` calls once it has presented the sink
+  (`table::ErasedSink`). A consumer that reads the worst-case stack of its images states three pairs where it stated
+  two: `write_walked` reaches each `<W as sce_forge_runtime::table::layout::RunWalk>::each`, each of those reaches
+  `write_walked::{closure#0}`, and the closure reaches each
+  `<sce_forge_runtime::table::entry::ErasedSink<K> as sce_forge_runtime::codec::ByteSink>::put_bytes` of the image,
+  which calls the sink's own `write_bytes`. `scripts/codec_frame_probe.sh` states them for
+  `tools/mcu_stack/worst_case_stack.py` (`--dyn`).
+- **`table::ErasedSink` keeps the first error its sink refused with and refuses every write after it** without
+  handing it to the sink, on its `SceSink` face as on the run's. An encode answers what it answered: the sink's error
+  of the first write it refused, after which it was handed nothing.

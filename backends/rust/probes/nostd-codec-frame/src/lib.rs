@@ -43,6 +43,15 @@
 //! hands. A frame of that chain is held to the reply's list, as the other
 //! encode's are.
 //!
+//! One more writes the same chain of chunks through the write of a run a
+//! cold body makes (`cold::put_run`) into a counter (`cold_run_count`), a
+//! second sink type a walked run is written into. It is no root of a stack
+//! reading: the script reads the image's symbols for it, and holds that the
+//! slices of a walked run are written by one function for both sinks, that
+//! the cold write of a run is one function for its one sink, and that no
+//! sink's write of a QUIC variable-length integer or of a fixed-width integer
+//! is in the image, since no codec of its set writes one (docs/adr/0228).
+//!
 //! Two more entry points take a lent value into an owned one
 //! (`try_into_owned_in`), the chain codec's and the paired one's, and are read
 //! for the calls they reach rather than for their frames: the projection walks
@@ -75,8 +84,8 @@ use core::ffi::c_void;
 use core::mem::size_of;
 
 use sce_forge_runtime::codec::{
-    Bounded, CodecError, Copying, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk, SceBytes,
-    SceCursor, SliceSink, Unfilled,
+    Bounded, CodecError, Copying, CountSink, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk,
+    SceBytes, SceCursor, SliceSink, Unfilled,
 };
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
@@ -476,6 +485,28 @@ pub unsafe extern "C" fn sce_codec_frame_reply_walked_encode(
     match written {
         Ok(()) => sink.position() as isize,
         Err(_) => -1,
+    }
+}
+
+/// Count the bytes of the byte string that lies in the chain of chunks that
+/// starts at `first`, written by the write of a run a cold body makes
+/// (`cold::put_run`) into a [`CountSink`]: a sink type of its own beside the
+/// [`SliceSink`] of [`sce_codec_frame_reply_walked_encode`], so the image
+/// holds a walked run's write for two sinks, which the script reads off its
+/// symbols (docs/adr/0228).
+///
+/// # Safety
+///
+/// `first` is null or points at a chain of chunks, each readable, that ends.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_cold_run_count(first: *const c_void) -> usize {
+    let chain = Chained {
+        first: first.cast::<Chunk>().as_ref(),
+    };
+    let mut count = CountSink::new();
+    match sce_forge_runtime::cold::put_run(&mut count, &chain) {
+        Ok(()) => count.len(),
+        Err(never) => match never {},
     }
 }
 

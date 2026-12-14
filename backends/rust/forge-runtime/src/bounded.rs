@@ -989,7 +989,7 @@ pub trait ByteRun: Entries + RunWalk + Copy {
     /// than its length stops the program, naming the run (docs/adr/0204,
     /// decision 4), through the runtime's one stop (docs/adr/0219, D2).
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
-        write_walked(self, RunWalk::len(self), w)
+        write_walked_into(w, self, RunWalk::len(self))
     }
 
     /// Whether `other` holds the same bytes in the same order, however either
@@ -999,30 +999,55 @@ pub trait ByteRun: Entries + RunWalk + Copy {
     }
 }
 
+/// Write the slices `walk` hands into `w`, held to `len`, the length its run
+/// was made with: the write of every run that is not one slice or a run laid
+/// out, in place and out of line ([`crate::cold::put_run`]) alike.
+///
+/// One function out of line for each sink, and no more than the sink's
+/// presentation: `w` is taken as a [`crate::codec::ByteSink`]
+/// ([`crate::table::ErasedSink`]), whose one slot writes bytes, and the
+/// slices are written by [`write_walked`], made once for every sink. What it
+/// answers is the error the presentation kept, the first `w` refused with,
+/// after which no write reached `w` (docs/adr/0228).
+#[inline(never)]
+pub(crate) fn write_walked_into<K: crate::codec::SceSink + ?Sized>(
+    w: &mut K,
+    walk: &dyn RunWalk,
+    len: usize,
+) -> Result<(), K::Error> {
+    let mut erased = crate::table::ErasedSink::new(w);
+    // The walk's own answer only ended it: the presentation kept the refusal,
+    // which is the answer.
+    let _ended = write_walked(walk, len, &mut erased);
+    erased.into_result()
+}
+
 /// Write the slices `walk` hands into `w`, each by one write, in order, and
 /// hold the walk to `len`, the length its run was made with: the length
 /// prefix was written from it, so a walk that hands other bytes has written a
-/// frame no reader takes. The write of every run that is not one slice or a
-/// run laid out, in place and out of line ([`crate::cold::put_run`]) alike.
+/// frame no reader takes. A write refused ends the walk's writes, and the
+/// refusal answers before the length is held.
 ///
-/// It is out of line, one copy for each sink, and the one function in which
-/// a write calls through a walker for its slices: a codec's write holds a
-/// call where its run is walked and no call through a pointer of its own, so
-/// what an encode's stack reaches through a walker is what the call of
-/// `each` here reaches, which a stack reading states once (docs/adr/0204,
-/// decision 8; `scripts/codec_frame_probe.sh`).
+/// It is out of line, generic over nothing, one copy for every sink
+/// (docs/adr/0228), and the one function in which a write calls through a
+/// walker for its slices: a codec's write holds a call where its run is
+/// walked and no call through a pointer of its own, so what an encode's stack
+/// reaches through a walker is what the call of `each` here reaches, which a
+/// stack reading states once (docs/adr/0204, decision 8;
+/// `scripts/codec_frame_probe.sh`). Its closure writes each slice through
+/// the one slot of `w`'s table, which the reading states as well.
 #[inline(never)]
-pub(crate) fn write_walked<K: crate::codec::SceSink + ?Sized>(
+pub(crate) fn write_walked(
     walk: &dyn RunWalk,
     len: usize,
-    w: &mut K,
-) -> Result<(), K::Error> {
-    let mut written: Result<(), K::Error> = Ok(());
+    w: &mut dyn crate::codec::ByteSink,
+) -> Result<(), crate::codec::SinkRefused> {
+    let mut written: Result<(), crate::codec::SinkRefused> = Ok(());
     let mut handed = 0usize;
     walk.each(&mut |slice| {
         if written.is_ok() {
             handed = handed.saturating_add(slice.len());
-            written = w.write_bytes(slice);
+            written = w.put_bytes(slice);
         }
     });
     written?;
@@ -1216,24 +1241,25 @@ impl ByteRun for crate::table::FrameRun<'_> {
     /// (docs/adr/0204). The one writer of a run, whichever form it is in.
     ///
     /// What is held where it is called is the match on the form, no larger
-    /// than a call: each form is written by one function out of line, one
-    /// copy for each sink, a run laid out by `write_laid` and a walked run by
-    /// `write_walked` (docs/adr/0219, D4, amendment of 2026-12-12).
+    /// than a call: each form is written by one function out of line, a run
+    /// laid out by `write_laid`, one copy for each sink, and a walked run by
+    /// `write_walked_into`, which presents the sink to the one `write_walked`
+    /// (docs/adr/0219, D4, amendment of 2026-12-12; docs/adr/0228).
     #[inline]
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         match self.form() {
             RunForm::Laid(slices) => write_laid(slices, w),
-            RunForm::Walked { walk, len } => write_walked(walk, len, w),
+            RunForm::Walked { walk, len } => write_walked_into(w, walk, len),
         }
     }
 }
 
 /// Write the slices of a run laid out into `w`, each by one write, in order.
 ///
-/// Out of line, one copy for each sink, as [`write_walked`] is: a loop of
-/// writes is several times the size of its call, and the inliner, which
-/// judges each call site alone and counts no other copy, held it in every
-/// write of a run (docs/adr/0219, D4, amendment of 2026-12-12).
+/// Out of line, one copy for each sink: a loop of writes is several times the
+/// size of its call, and the inliner, which judges each call site alone and
+/// counts no other copy, held it in every write of a run (docs/adr/0219, D4,
+/// amendment of 2026-12-12).
 #[inline(never)]
 fn write_laid<K: crate::codec::SceSink + ?Sized>(
     slices: crate::table::FrameSlice<'_, crate::table::FrameBytes<'_>>,

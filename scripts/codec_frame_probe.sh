@@ -138,11 +138,14 @@ ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_in
 # and the worst of them taken.
 #
 # The runtime calls through a `&dyn RunWalk` on an encode in one function, the
-# write of a walked run, out of line and one copy for each sink: it reaches
+# write of a walked run, out of line and one copy for every sink: it reaches
 # every `RunWalk::each` of the image, the probe's walker among them. A walk's
 # `each` hands each slice to the closure it was given, and below these roots
 # the write of a walked run alone gives it one, so it reaches that write's
-# closure, which writes the slice into the sink.
+# closure, which writes the slice through the one slot of the sink's
+# presentation (`ByteSink::put_bytes`, docs/adr/0228): the presentation of
+# each sink the image writes a walked run into, which hands the slice to that
+# sink's own write.
 #
 # A run's own `each` (`FrameRun` is a walk too) calls on through a walker it
 # may hold; a cold body's write of a run reaches it (`cold::put_run`), and no
@@ -154,11 +157,13 @@ ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_in
 # makes the walked run is where that length is asked, which the last pair
 # states for a build that leaves the ask a call through the walker.
 RUN_WALK='\sas\ssce_forge_runtime::table::layout::RunWalk>::'
-WALKED_WRITE='^sce_forge_runtime::bounded::write_walked::<.*>'
+WALKED_WRITE='^sce_forge_runtime::bounded::write_walked'
 A_RUN='sce_forge_runtime::table::layout::FrameRun\s'
+BYTE_SINK='\sas\ssce_forge_runtime::codec::ByteSink>::put_bytes$'
 WALKED=(
     --dyn "${WALKED_WRITE}\$=${RUN_WALK}each\$"
     --dyn "^<(?!${A_RUN}).*${RUN_WALK}each\$=${WALKED_WRITE}::\{closure#[0-9]+\}\$"
+    --dyn "${WALKED_WRITE}::\{closure#[0-9]+\}\$=${BYTE_SINK}"
     --dyn "^sce_codec_frame_reply_walked_encode\$=${RUN_WALK}len\$"
 )
 # The shapes whose owned projection is read for the calls it reaches, each
@@ -268,6 +273,52 @@ list_bytes() {
     [[ -n "$size" ]] || return 1
     printf '%d\n' "$((16#$size))"
 }
+
+# The writes a sink is made with (docs/adr/0228), read off the image's
+# function symbols by their demangled names. No sink's write of a QUIC
+# variable-length integer or of a fixed-width integer is in the image: no codec
+# of the probe's set writes one, and no sink is made a trait object whose table
+# would link it. A walked run is written into two sinks, the reply's window
+# (`sce_codec_frame_reply_walked_encode`) and a counter by the cold write of a
+# run (`sce_codec_frame_cold_run_count`): each sink is presented by one
+# function of its own, which is the reading's control that two sinks are
+# written, and the slices are written by one function for both. The cold
+# write of a run is one function, for its one sink.
+"$NM" --defined-only -C "$LIB" >"$WORK/demangled" 2>/dev/null \
+    || { echo "codec_frame_probe: $NM could not read the names of $LIB" >&2; exit 1; }
+# Each function's name, its address and type cut off: a demangled name holds
+# spaces.
+awk '$2 ~ /^[tTwW]$/ { sub(/^[0-9A-Fa-f]+ [A-Za-z] /, ""); print }' "$WORK/demangled" \
+    | sort >"$WORK/functions"
+functions_named() {
+    grep -cE "$1" "$WORK/functions" || true
+}
+writes_refused=0
+held_writes=(
+    'presentations of a sink to a walked run'"'"'s write:^sce_forge_runtime::bounded::write_walked_into::<.*>$:2'
+    'writes of a walked run'"'"'s slices:^sce_forge_runtime::bounded::write_walked$:1'
+    'cold writes of a run:^sce_forge_runtime::cold::put_run(::<.*>)?$:1'
+)
+for held in "${held_writes[@]}"; do
+    what="${held%%:*}"
+    rest="${held#*:}"
+    pattern="${rest%:*}"
+    want="${rest##*:}"
+    found="$(functions_named "$pattern")"
+    printf '  %-48s %d (held to %d)\n' "$what" "$found" "$want"
+    if (( found != want )); then
+        printf '  [sink-writes] %d %s, not %d:\n' "$found" "$what" "$want" >&2
+        grep -E "$pattern" "$WORK/functions" >&2 || true
+        writes_refused=1
+    fi
+done
+unused_writes="$(grep -E 'write_quic_varint|write_u(16|32|64)_(le|be)' "$WORK/functions" || true)"
+if [[ -n "$unused_writes" ]]; then
+    printf '  [sink-writes] a write no codec of the set makes is in the image:\n%s\n' "$unused_writes" >&2
+    writes_refused=1
+else
+    printf '  %-48s none\n' "sinks' writes of a QUIC or fixed-width integer"
+fi
 
 "$OBJDUMP" -d -r -C --no-show-raw-insn "$LIB" >"$WORK/disassembly" 2>/dev/null \
     || { echo "codec_frame_probe: $OBJDUMP could not disassemble $LIB" >&2; exit 1; }
@@ -424,10 +475,13 @@ case "$rc" in
         ;;
 esac
 
-if (( refused || panicking || reaching || stopping )); then
+if (( refused || panicking || reaching || stopping || writes_refused )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic or a proven read can stop (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop or a sink's writes are made otherwise than once (recorded)"
         exit 0
+    fi
+    if (( writes_refused )); then
+        echo "codec_frame_probe: a sink's write is in the image where no codec makes it, or a run's write is made more than once; a cold write takes the sink itself and a walked run's slices are written through the one slot of its presentation (docs/adr/0228)" >&2
     fi
     if (( refused )); then
         echo "codec_frame_probe: a decode's or an encode's frame holds a whole list; it is built in a local and moved" >&2
@@ -446,3 +500,4 @@ fi
 echo "codec_frame_probe: no frame of the four decodes, the two encodes and the writes of a gated list holds a whole list"
 echo "codec_frame_probe: no owned projection reaches a bounds check"
 echo "codec_frame_probe: no root reaches a panic, and no proven read of the algorithm can stop"
+echo "codec_frame_probe: a walked run's slices are written by one function for every sink, and no sink's write of a QUIC or fixed-width integer is in the image"

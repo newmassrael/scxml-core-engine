@@ -18,7 +18,7 @@ use core::ptr::NonNull;
 use super::layout::{TableLayout, TableType};
 use super::rows::TableKey;
 use super::walker::{self, SetFlag};
-use crate::codec::{CodecError, SceSink};
+use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused};
 use crate::reader::SceReader;
 use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, RefusedEntry};
 
@@ -188,18 +188,27 @@ impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<
     }
 }
 
-/// Any sink `K`, presented as the sink the one encoder writes through
-/// (docs/adr/0180, D3): where `K` refuses a write with an error of its own, the
-/// error is kept aside and the encoder is answered `BufferOverflow`, which ends
-/// the write, and the entry point hands the error kept back to its caller.
-/// One instance per sink type an image writes into; the encoder is one.
-pub struct ErasedSink<'k, K: SceSink> {
+/// Any sink `K`, presented as a sink a body made once for every sink writes
+/// through: the one encoder (docs/adr/0180, D3), as a [`SceSink`] whose error
+/// is `CodecError`, and the write of a run's slices (docs/adr/0228), as a
+/// `ByteSink`. Where `K` refuses a write with an error of its own, the error
+/// is kept aside and the body is answered a refusal of its own type
+/// (`BufferOverflow`, `SinkRefused`), which ends it, and the entry point hands
+/// the error kept back to its caller.
+///
+/// The refusal is sticky: the error kept is the first `K` refused with, and
+/// every write after it is refused here without being handed to `K`. So
+/// whatever a body does once it is refused, `K` is handed no write after the
+/// one it refused, and what the entry point answers is that write's error, as
+/// a write of `K` in place answers it, which returns at its first refusal.
+/// One instance per sink type an image writes into; each body is one.
+pub struct ErasedSink<'k, K: SceSink + ?Sized> {
     sink: &'k mut K,
     kept: Option<K::Error>,
 }
 
-impl<'k, K: SceSink> ErasedSink<'k, K> {
-    /// The sink `sink`, presented to the encoder.
+impl<'k, K: SceSink + ?Sized> ErasedSink<'k, K> {
+    /// The sink `sink`, presented to the body.
     pub fn new(sink: &'k mut K) -> Self {
         Self { sink, kept: None }
     }
@@ -209,24 +218,53 @@ impl<'k, K: SceSink> ErasedSink<'k, K> {
         self.kept
     }
 
-    /// `result` of a write of `K`, its error kept aside.
-    fn keep(&mut self, result: Result<(), K::Error>) -> Result<(), CodecError> {
-        match result {
-            Ok(()) => Ok(()),
+    /// What the writes made through this sink answer the caller of `K`: the
+    /// error `K` refused the first of them with, or that `K` took them all.
+    /// Read once the body has returned; what the body itself answered only
+    /// ended it.
+    pub(crate) fn into_result(self) -> Result<(), K::Error> {
+        match self.kept {
+            Some(refused) => Err(refused),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether `write`, a write of `K`, is refused: by `K`, whose error is
+    /// kept, or by an error kept before it, in which case `K` is not handed
+    /// the write.
+    #[inline(always)]
+    fn refuses(&mut self, write: impl FnOnce(&mut K) -> Result<(), K::Error>) -> bool {
+        if self.kept.is_some() {
+            return true;
+        }
+        match write(&mut *self.sink) {
+            Ok(()) => false,
             Err(refused) => {
                 self.kept = Some(refused);
-                Err(CodecError::BufferOverflow)
+                true
             }
+        }
+    }
+
+    /// `write`, a write of `K`, as the encoder is answered it.
+    #[inline(always)]
+    fn keep(
+        &mut self,
+        write: impl FnOnce(&mut K) -> Result<(), K::Error>,
+    ) -> Result<(), CodecError> {
+        if self.refuses(write) {
+            Err(CodecError::BufferOverflow)
+        } else {
+            Ok(())
         }
     }
 }
 
-impl<K: SceSink> SceSink for ErasedSink<'_, K> {
+impl<K: SceSink + ?Sized> SceSink for ErasedSink<'_, K> {
     type Error = CodecError;
 
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
-        let written = self.sink.write_bytes(bytes);
-        self.keep(written)
+        self.keep(|sink| sink.write_bytes(bytes))
     }
 
     fn position(&self) -> usize {
@@ -234,18 +272,28 @@ impl<K: SceSink> SceSink for ErasedSink<'_, K> {
     }
 
     fn write_u8(&mut self, b: u8) -> Result<(), CodecError> {
-        let written = self.sink.write_u8(b);
-        self.keep(written)
+        self.keep(|sink| sink.write_u8(b))
     }
 
     fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
-        let written = self.sink.write_vle_inner(value, max_bits);
-        self.keep(written)
+        self.keep(|sink| sink.write_vle_inner(value, max_bits))
     }
 
     fn write_quic_varint_inner(&mut self, value: u64) -> Result<(), CodecError> {
-        let written = self.sink.write_quic_varint_inner(value);
-        self.keep(written)
+        self.keep(|sink| sink.write_quic_varint_inner(value))
+    }
+}
+
+/// The face the write of a run's slices takes `K` by (docs/adr/0228): the
+/// one slot of its table, the write of bytes, refused as the encoder's face
+/// refuses it.
+impl<K: SceSink + ?Sized> ByteSink for ErasedSink<'_, K> {
+    fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), SinkRefused> {
+        if self.refuses(|sink| sink.write_bytes(bytes)) {
+            Err(SinkRefused)
+        } else {
+            Ok(())
+        }
     }
 }
 

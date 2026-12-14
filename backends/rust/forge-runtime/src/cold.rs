@@ -12,14 +12,22 @@
 //! form however many cold fields the program has. A hot body keeps the forms
 //! of ADR 0140 (`SceReader::take_array`, the reads held in place).
 //!
-//! Each function is out of line and generic over nothing a body reads: a read
-//! takes the frame's reader, a write takes the sink as `dyn`, so a function is
-//! made once for each error a sink answers (`CodecError` and `Infallible`
-//! in a program that writes into a window and counts). Each is a thin entry
-//! over the read or write it replaces, which it calls: what it answers, what
-//! it consumes and what it records of a refusal (docs/adr/0128) are that
-//! read's, and the ZInt is decoded and encoded by the runtime's one copy of
-//! each (docs/adr/0138).
+//! Each function is out of line and generic over nothing a body reads. A read
+//! takes the frame's reader, so it is made once. A write takes the sink a
+//! body writes into, so it is made once for each sink type a program writes
+//! through and holds a call of that sink's own write: no sink is made a trait
+//! object here, so no sink's table of slots is linked, and a write a set's
+//! codecs never make (a QUIC variable-length integer in a set of none, a
+//! position, a fixed-width integer) is in no image of that set: a generic
+//! function is made only where a call names it, where every slot of a table
+//! is linked with the table (docs/adr/0228). The loop of a run's write is
+//! the one write made once for every sink, through the one slot of the face
+//! [`crate::table::ErasedSink`] presents (`bounded::write_walked`).
+//!
+//! Each is a thin entry over the read or write it replaces, which it calls:
+//! what it answers, what it consumes and what it records of a refusal
+//! (docs/adr/0128) are that read's or write's, and the ZInt is decoded and
+//! encoded by the runtime's one copy of each (docs/adr/0138).
 
 use crate::codec::SceSink;
 use crate::reader::SceReader;
@@ -84,10 +92,10 @@ pub fn take_slice<'f>(r: &mut SceReader<'f>, n: usize) -> &'f [u8] {
     r.take_slice(n)
 }
 
-/// One byte written: [`SceSink::write_u8`] out of line, refused as the sink
-/// refuses it.
+/// One byte written: [`SceSink::write_u8`] of `sink` out of line, refused
+/// as the sink refuses it.
 #[inline(never)]
-pub fn put_u8<E: core::fmt::Debug>(sink: &mut dyn SceSink<Error = E>, b: u8) -> Result<(), E> {
+pub fn put_u8<K: SceSink + ?Sized>(sink: &mut K, b: u8) -> Result<(), K::Error> {
     sink.write_u8(b)
 }
 
@@ -96,32 +104,29 @@ pub fn put_u8<E: core::fmt::Debug>(sink: &mut dyn SceSink<Error = E>, b: u8) -> 
 /// out of line, so a VLE that does not fit writes none of its bytes, as in
 /// place.
 #[inline(never)]
-pub fn put_vle<E: core::fmt::Debug>(
-    sink: &mut dyn SceSink<Error = E>,
+pub fn put_vle<K: SceSink + ?Sized>(
+    sink: &mut K,
     value: u64,
     max_bits: u32,
-) -> Result<(), E> {
+) -> Result<(), K::Error> {
     sink.write_vle_inner(value, max_bits)
 }
 
 /// A QUIC variable-length integer written: the sink's own write
 /// ([`SceSink::write_quic_varint_inner`], which each `write_quic_varint_u<N>`
 /// is) out of line, so one that does not fit writes none of its bytes, as in
-/// place (docs/adr/0198).
+/// place (docs/adr/0198). Made only for a sink a codec writes a QUIC
+/// variable-length integer into, so an image whose codecs write none holds no
+/// sink's write of one (docs/adr/0228).
 #[inline(never)]
-pub fn put_quic_varint<E: core::fmt::Debug>(
-    sink: &mut dyn SceSink<Error = E>,
-    value: u64,
-) -> Result<(), E> {
+pub fn put_quic_varint<K: SceSink + ?Sized>(sink: &mut K, value: u64) -> Result<(), K::Error> {
     sink.write_quic_varint_inner(value)
 }
 
-/// `bytes` written by one write: [`SceSink::write_bytes`] out of line.
+/// `bytes` written by one write: [`SceSink::write_bytes`] of `sink` out of
+/// line.
 #[inline(never)]
-pub fn put_slice<E: core::fmt::Debug>(
-    sink: &mut dyn SceSink<Error = E>,
-    bytes: &[u8],
-) -> Result<(), E> {
+pub fn put_slice<K: SceSink + ?Sized>(sink: &mut K, bytes: &[u8]) -> Result<(), K::Error> {
     sink.write_bytes(bytes)
 }
 
@@ -131,19 +136,24 @@ pub fn put_slice<E: core::fmt::Debug>(
 /// alike (docs/adr/0204). The run's length is asked here, of the run: a
 /// walked run answers what it keeps. A walk that hands other bytes than that
 /// length panics, as the run's own write does.
+///
+/// The sink is presented by the one function for each sink that a walked
+/// run's write in place calls too, and the slices are written by the one
+/// function for every sink (docs/adr/0228). What it answers is the first
+/// error the sink refused a slice with, after which the sink is handed no
+/// slice: what the run's own write answers.
 #[inline(never)]
-pub fn put_run<E: core::fmt::Debug>(
-    sink: &mut dyn SceSink<Error = E>,
-    run: &dyn RunWalk,
-) -> Result<(), E> {
-    crate::bounded::write_walked(run, run.len(), sink)
+pub fn put_run<K: SceSink + ?Sized>(sink: &mut K, run: &dyn RunWalk) -> Result<(), K::Error> {
+    crate::bounded::write_walked_into(sink, run, run.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{ByteRun, CodecError, CountSink, SceSinkExt, SliceSink};
-    use crate::table::{FrameBytes, FrameRun};
+    use crate::codec::{
+        ByteRun, ByteSink, CodecError, CountSink, SceSinkExt, SinkRefused, SliceSink,
+    };
+    use crate::table::{ErasedSink, FrameBytes, FrameRun};
 
     /// That a cold read of `bytes` and the read in place it replaces consumed
     /// the same bytes and recorded the same verdict.
@@ -323,6 +333,152 @@ mod tests {
         let mut counted = CountSink::new();
         assert_eq!(put_run(&mut counted, &FrameRun::walked(&CHUNKS)), Ok(()));
         assert_eq!(counted.len(), 3);
+    }
+
+    /// What a [`Rationed`] sink refuses a write with: the number of the
+    /// write, from zero, so an error names the write it refused.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Refused(usize);
+
+    /// A sink that takes its first `room` writes and refuses each after them
+    /// with its number, an error of its own type, and counts every write it is
+    /// handed, refused or not.
+    struct Rationed {
+        room: usize,
+        handed: usize,
+        bytes: [u8; 8],
+        len: usize,
+    }
+
+    impl Rationed {
+        fn new(room: usize) -> Self {
+            Self {
+                room,
+                handed: 0,
+                bytes: [0; 8],
+                len: 0,
+            }
+        }
+
+        fn written(&self) -> &[u8] {
+            &self.bytes[..self.len]
+        }
+    }
+
+    impl SceSink for Rationed {
+        type Error = Refused;
+
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Refused> {
+            let at = self.handed;
+            self.handed += 1;
+            if at >= self.room {
+                return Err(Refused(at));
+            }
+            self.bytes[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+            Ok(())
+        }
+
+        fn write_u8(&mut self, b: u8) -> Result<(), Refused> {
+            self.write_bytes(&[b])
+        }
+
+        fn position(&self) -> usize {
+            self.len
+        }
+    }
+
+    static FOUR: Chunks = Chunks(&[&[1], &[2, 3], &[4], &[5]]);
+    static FOUR_PIECES: [FrameBytes<'static>; 4] = [
+        FrameBytes::new(&[1]),
+        FrameBytes::new(&[2, 3]),
+        FrameBytes::new(&[4]),
+        FrameBytes::new(&[5]),
+    ];
+
+    /// A run of four slices written cold into a sink that refuses its write
+    /// of each slice in turn answers the sink's own error of the first write
+    /// it refused, and the sink is handed no write after that one: what the
+    /// run's own write answers and does, walked or laid out, and what the cold
+    /// write answered when it returned the sink's error itself
+    /// (docs/adr/0228). Turns red where the presentation keeps a later
+    /// refusal, hands the sink a write after a refusal, or answers `Ok` with a
+    /// refusal kept.
+    #[test]
+    fn a_run_refused_part_way_answers_the_first_refusal_and_writes_nothing_after_it() {
+        for room in 0..=4 {
+            let expected = if room < 4 { Err(Refused(room)) } else { Ok(()) };
+            let handed = (room + 1).min(4);
+            for laid in [false, true] {
+                let run = if laid {
+                    FrameRun::new(&FOUR_PIECES)
+                } else {
+                    FrameRun::walked(&FOUR)
+                };
+                let mut cold = Rationed::new(room);
+                let mut held = Rationed::new(room);
+                assert_eq!(put_run(&mut cold, &run), expected, "cold in {room}");
+                assert_eq!(run.write_to(&mut held), expected, "in place in {room}");
+                assert_eq!(cold.handed, handed, "writes handed cold in {room}");
+                assert_eq!(held.handed, handed, "writes handed in place in {room}");
+                assert_eq!(cold.written(), held.written(), "bytes in {room}");
+                assert_eq!(
+                    cold.written(),
+                    &[1, 2, 3, 4, 5][..cold.len],
+                    "bytes in {room}"
+                );
+            }
+        }
+    }
+
+    /// A walk that hands more bytes than its length, into a sink that refuses
+    /// its first write: the refusal is the answer, and the length is not held
+    /// (no stop), as the run's own write answers.
+    #[test]
+    fn a_refusal_answers_before_a_runs_length_is_held() {
+        struct Lying;
+
+        impl RunWalk for Lying {
+            fn len(&self) -> usize {
+                1
+            }
+
+            fn each(&self, f: &mut dyn FnMut(&[u8])) {
+                f(&[1, 2]);
+            }
+        }
+
+        let mut sink = Rationed::new(0);
+        assert_eq!(put_run(&mut sink, &Lying), Err(Refused(0)));
+        assert_eq!(sink.handed, 1);
+    }
+
+    /// The presentation a body made once for every sink writes through keeps
+    /// the first error its sink refused with and refuses every write after it,
+    /// on either face, without handing it to the sink. Turns red where
+    /// `ErasedSink::refuses` hands a write to the sink after a refusal or keeps
+    /// a later error.
+    #[test]
+    fn a_presented_sink_keeps_its_first_refusal_and_is_handed_nothing_after_it() {
+        let mut sink = Rationed::new(1);
+        let mut erased = ErasedSink::new(&mut sink);
+        assert_eq!(erased.put_bytes(&[1]), Ok(()));
+        assert_eq!(erased.put_bytes(&[2]), Err(SinkRefused));
+        assert_eq!(erased.put_bytes(&[3]), Err(SinkRefused));
+        assert_eq!(erased.write_bytes(&[4]), Err(CodecError::BufferOverflow));
+        assert_eq!(erased.write_u8(5), Err(CodecError::BufferOverflow));
+        assert_eq!(erased.into_result(), Err(Refused(1)));
+        assert_eq!(
+            sink.handed, 2,
+            "the sink is handed the write it refused and none after"
+        );
+        assert_eq!(sink.written(), &[1]);
+
+        let mut sink = Rationed::new(2);
+        let mut erased = ErasedSink::new(&mut sink);
+        assert_eq!(erased.put_bytes(&[1]), Ok(()));
+        assert_eq!(erased.write_u8(2), Ok(()));
+        assert_eq!(erased.into_result(), Ok(()));
     }
 
     /// A cold VLE write, at every width and into a window of every room up to

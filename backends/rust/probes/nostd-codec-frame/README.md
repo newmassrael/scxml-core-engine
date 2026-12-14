@@ -32,12 +32,21 @@ value is the caller's in both reply entry points, behind a pointer, so the frame
 (docs/adr/0077 §7, note of 2026-11-05).
 
 An encode writes a byte string from a run its sender may walk, through a `&dyn RunWalk`, a call the disassembly
-names no callee for. The runtime makes that call in one function, `sce_forge_runtime::bounded::write_walked`, and
-the script states what it reaches to the reader (`--dyn`): every `RunWalk::each` of the image, and from each the
-closure of `write_walked` that writes a slice. This crate's `Chained`, a chain of `Chunk`s, is the walker of the
+names no callee for. The runtime makes that call in one function, `sce_forge_runtime::bounded::write_walked`, one
+for every sink, and the script states what it reaches to the reader (`--dyn`): every `RunWalk::each` of the image,
+from each the closure of `write_walked` that writes a slice, and from that closure the one slot of the sink's
+presentation it writes the slice through (`<ErasedSink<K> as ByteSink>::put_bytes`, docs/adr/0228). This crate's `Chained`, a chain of `Chunk`s, is the walker of the
 image, so both encodes are read to a worst-case stack with no allowance for an unknown callee, and
 `sce_codec_frame_reply_walked_encode` is the path that runs through it (docs/adr/0204, decision 8). Its frames are
 held below `SCE_CODEC_FRAME_REPLY_LIST`, the list of the reply the entry is one of.
+
+One more, `sce_codec_frame_cold_run_count`, writes the same chain of chunks through the write of a run a cold body
+makes (`cold::put_run`) into a `CountSink`, a second sink type a walked run is written into. It is read for the
+image's symbols, not its stack (docs/adr/0228): the script holds that a walked run's slices are written by one
+function for both sinks (`bounded::write_walked`), each sink presented by one function of its own
+(`bounded::write_walked_into`, two, the reading's control), that the cold write of a run is one function for its
+one sink, and that no sink's write of a QUIC variable-length integer or of a fixed-width integer is in the image, no
+codec of its set writing one.
 
 Two more entry points are read for the calls they reach, not for their frames:
 
