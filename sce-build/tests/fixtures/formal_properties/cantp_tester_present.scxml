@@ -2,7 +2,7 @@
 <!-- docs/adr/0156, D17: whether a frame of ISO 15765-2 is the single frame
      of the request 3E 80 (a tester present that asks for no response), its
      first three bytes 02 3E 80. A walk over the frame's bytes, which the
-     model writes as a fold of as many passes as the frame's bound. -->
+     model writes as a fold over the bytes the frame holds. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="cantp_tester_present" version="1.0">

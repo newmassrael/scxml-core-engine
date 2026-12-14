@@ -16,10 +16,13 @@
 //! `Beyond` of what it computed, which ends the body; a `<sce:while>` is a
 //! bounded fold (Values.tla's `RepeatStrict`) of at most one pass more than
 //! its `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169,
-//! D2), a `<sce:foreach>` over a byte string a fold of as many passes as the
-//! bound of the string, and one over a list or a map a parameter takes a fold
-//! over the sequence it is (Values.tla's `FoldSeqLeftStrict`), as long as its
-//! argument is, a map's entries in the order their keys were first put. A record
+//! D2), and a `<sce:foreach>` over a byte string, or over a list or a map a
+//! parameter takes, a fold over the sequence the value is when the walk starts
+//! (Values.tla's `FoldSeqLeftStrict`), as long as that value is, a map's
+//! entries in the order their keys were first put: a walk's passes are the
+//! value's elements, as every lane's walk takes them, and the bound of its type
+//! is what a static bound of the walk reads (docs/adr/0169, D2.5), never how
+//! many passes the model makes. A record
 //! local is the record its `<sce:set>` children build or a call answers, and a
 //! text field of one is written as every lane's route judges the write. A
 //! constant (`<sce:const>`) is a definition of the value the build folds it
@@ -1419,14 +1422,17 @@ impl<'b> Body<'b, '_> {
         Ok(self.folded(&fold, &step, "", u64::from(max_iter) + 1, state))
     }
 
-    /// A `<sce:foreach>` over the list or the map `source`, a parameter, holds:
-    /// a fold over the sequence it is (Values.tla's `FoldSeqLeftStrict`), a map's
-    /// entries in the order their keys were first put (docs/adr/0108, D1), each
-    /// pass binding what `walked` names to the next element or entry, of the
-    /// type `elem`, and running the body, a pass after one that failed or
-    /// returned leaving the answer as it was. No statement of a body writes a
-    /// list or a map a parameter takes, so the walk is as long as the argument
-    /// and needs no bound of its own.
+    /// A `<sce:foreach>` over the byte string, the list or the map `source`
+    /// holds: a fold over the sequence it is when the walk starts (Values.tla's
+    /// `FoldSeqLeftStrict`), a map's entries in the order their keys were first
+    /// put (docs/adr/0108, D1), each pass binding what `walked` names to the
+    /// next byte, element or entry, of the type `elem`, and running the body,
+    /// a pass after one that failed or returned leaving the answer as it was.
+    /// The sequence is read once, of the state the walk starts in, so a body
+    /// that writes `source` walks on over the value it started with, as every
+    /// lane walks it; the walk is as long as that value and needs no count of
+    /// passes of its own, so its depth is the value's length and never the
+    /// bound of its type.
     fn foreach_sequence(
         &mut self,
         walked: &Pass<'_>,
@@ -1454,12 +1460,10 @@ impl<'b> Body<'b, '_> {
         ))
     }
 
-    /// A `<sce:foreach>` over the byte string `source` holds when it starts: a
-    /// fold of as many passes as its bound, each binding `item` to the next byte
-    /// and running the body, ending past its last byte and where a pass fails
-    /// or returns. One over a list or a map is [`Self::foreach_sequence`], and
-    /// `key`, the name a walk binds each entry's key to, names a walk over a
-    /// map alone.
+    /// A `<sce:foreach>` over `source`: a walk over the byte string, the list
+    /// or the map it holds ([`Self::foreach_sequence`]), binding `item` to each
+    /// byte, element or entry's value in turn, and `key`, which names a walk
+    /// over a map alone, to each entry's key.
     fn foreach(
         &mut self,
         item: &str,
@@ -1475,40 +1479,18 @@ impl<'b> Body<'b, '_> {
                 return Err(unkeyed(named, source));
             }
         }
-        let bound = match variable {
+        let (walked, elem) = match variable {
             Some(Held::Map {
                 key: kind, value, ..
-            }) => {
-                let entry = format!("<<{}, {}>>", kind.snowcat(), value.snowcat());
-                let walked = Pass::Entry { item, key };
-                return self.foreach_sequence(&walked, source, &entry, body, state, proven);
-            }
-            Some(Held::Bytes { bound }) => *bound,
-            Some(Held::List { elem, .. }) => {
-                let elem = elem.snowcat();
-                let walked = Pass::Element(item);
-                return self.foreach_sequence(&walked, source, &elem, body, state, proven);
-            }
+            }) => (
+                Pass::Entry { item, key },
+                format!("<<{}, {}>>", kind.snowcat(), value.snowcat()),
+            ),
+            Some(Held::Bytes { .. }) => (Pass::Element(item), Held::Integer(BYTE).snowcat()),
+            Some(Held::List { elem, .. }) => (Pass::Element(item), elem.snowcat()),
             _ => return Err(unwalked(item, source)),
         };
-        if bound == 0 {
-            return Ok(format!("Ok({state})"));
-        }
-        let facts = narrowing::loop_entry(proven, body);
-        let walked = self.fresh("Walked");
-        let fold = self.fold();
-        let now = self.fresh("Now");
-        let ran = self.fresh("Ran");
-        let ran_body = self.block(body, &now, &facts)?;
-        let Fold { acc, turn, .. } = &fold;
-        let step = format!(
-            "IF {turn} > Len({walked}) THEN [at |-> {acc}.at, going |-> FALSE] ELSE LET {now} == \
-             [ValueOf({acc}.at) EXCEPT !.vars.{item} = {walked}[{turn}]]\n            {ran} == \
-             {ran_body}\n            IN [at |-> {ran}, going |-> IF IsOk({ran}) THEN \
-             ~ValueOf({ran}).done ELSE FALSE]"
-        );
-        let before = format!("{walked} == {state}.vars.{source}\n        ");
-        Ok(self.folded(&fold, &step, &before, u64::from(bound), state))
+        self.foreach_sequence(&walked, source, &elem, body, state, proven)
     }
 
     /// The names a fold's definitions take, each a fresh one.
@@ -1520,7 +1502,8 @@ impl<'b> Body<'b, '_> {
         }
     }
 
-    /// The fold of `passes` passes of `step` (Apalache's `Repeat`), the
+    /// The fold of `passes` passes of `step` (Values.tla's `RepeatStrict`,
+    /// a `<sce:while>`'s, whose passes are counted by its `max-iter`), the
     /// operator `fold` names of the accumulator and the pass, from 1, started at
     /// the state `state` names: the answer the last pass that ran left. Each
     /// pass after the one that ended the loop leaves the accumulator as it was.
@@ -1988,6 +1971,54 @@ mod tests {
             );
         }
         assert!(!written.text.contains("RepeatStrict("), "{}", written.text);
+        assert_eq!(raw_fold(&written.text), None, "{}", written.text);
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0169, D2: a walk over a byte string is a
+    /// fold over the bytes its value holds when the walk starts, each pass
+    /// binding the item to the next byte, as a walk over a list is: its passes
+    /// are the value's bytes, so the model is as deep as the value is long,
+    /// and a byte string of a protocol's bound (a request of 4095 bytes, a
+    /// bulk message of 262140) given a payload of two bytes makes two passes.
+    /// Turns red if the walk is given a count of passes of its own again,
+    /// the bound of the string's type (`Body::foreach`), which TLC evaluated
+    /// as a recursion as deep as the bound and could not judge past a few
+    /// thousand, or the item is bound to an index.
+    #[test]
+    fn a_byte_string_is_walked_by_a_fold_over_its_value_whatever_its_bound() {
+        let written = translated_in("formal_properties", "blob_holder.scxml");
+        assert_eq!(
+            operator(&written, "StartsWithFf"),
+            "DocAlgorithm_blob_starts_with_ff"
+        );
+        assert_eq!(
+            operator(&written, "BulkStartsWithFf"),
+            "DocAlgorithm_blob_bulk_starts_with_ff"
+        );
+        for (expected, count) in [
+            ("IN FoldSeqLeftStrict(DocLoop", 2),
+            (".vars.payload).at)", 2),
+            ("going: Bool}, Int) => {at: ", 2),
+            (" EXCEPT !.vars.b = DocTurn", 2),
+        ] {
+            assert_eq!(
+                written.text.matches(expected).count(),
+                count,
+                "{expected:?} in\n{}",
+                written.text
+            );
+        }
+        for passes in [
+            "RepeatStrict(",
+            ", 4095, [at |-> Ok(",
+            ", 262140, [at |-> Ok(",
+        ] {
+            assert!(
+                !written.text.contains(passes),
+                "{passes:?} in\n{}",
+                written.text
+            );
+        }
         assert_eq!(raw_fold(&written.text), None, "{}", written.text);
     }
 

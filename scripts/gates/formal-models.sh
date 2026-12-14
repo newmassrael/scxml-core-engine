@@ -469,6 +469,14 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties cantp_properties.scxml cantp_relay_exploration.scxml 1 \
         "CANTP-1 (<sce:always>): violated"
+    # docs/adr/0156, D17: a holder of the payloads of two protocols, of at
+    # most 4095 and 262140 bytes, each read by an algorithm's walk over its
+    # bytes. The walk is a fold over the bytes a payload holds, so payloads
+    # of two bytes are judged at either bound; a walk of a pass for each byte
+    # the type allows was a recursion of TLC's as deep as the bound, and TLC
+    # spent its stack on it and answered 255.
+    judge_properties blob_holder_properties.scxml blob_holder_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0214: a desk that asks a ledger to reserve a seat and hands the
     # ledger's answer on to a clerk, saying it into its journal as a fact.
     # Each send out of its session is an output the observation at the end of

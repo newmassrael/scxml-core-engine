@@ -136,6 +136,7 @@ parse_properties deployed_reads_properties.scxml deployed_reads_exploration.scxm
 parse_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0
 parse_properties cantp_properties.scxml cantp_exploration.scxml 0
 parse_properties cantp_properties.scxml cantp_relay_exploration.scxml 0
+parse_properties blob_holder_properties.scxml blob_holder_exploration.scxml 0
 parse_properties sends_properties.scxml sends_exploration.scxml 0
 parse_properties sends_properties.scxml sends_silent_exploration.scxml 0
 parse_properties sends_alone_properties.scxml sends_alone_exploration.scxml 0

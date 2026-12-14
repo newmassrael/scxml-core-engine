@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: whether the first byte of a payload of at most
+     4095 bytes is FF, read by a walk over its bytes. The model writes the
+     walk as a fold over the bytes the payload holds, so it is as long as the
+     payload, never as the bound of its type. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="blob_starts_with_ff" version="1.0">
+  <sce:signature>
+    <sce:param name="payload" type="bytes[4095]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="k" type="uint32" init="0"/>
+    <sce:var name="first" type="bool" init="false"/>
+    <sce:foreach item="b" in="payload">
+      <sce:if cond="k === 0">
+        <sce:assign target="first" expr="b === 0xFF"/>
+      </sce:if>
+      <sce:if cond="k &lt; 2">
+        <sce:assign target="k" expr="k + 1"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="first"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a bulk message as it comes to blob_holder.scxml from
+     outside, its payload at most 262140 bytes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_bulk_in"
+       sce:event-name="blob.bulk">
+  <datamodel>
+    <data id="payload" sce:type="bytes[262140]" sce:direction="in"/>
+  </datamodel>
+</scxml>

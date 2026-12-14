@@ -9902,8 +9902,8 @@ mod tests {
     /// Turns red if a part of any of them is written so again, as `Taking` was
     /// (`{DOCUMENT_PREFIX}NoEvent`, which SANY refused), of the documents the
     /// tests here read: the turnstile with every form, with and without the
-    /// paths' history, and the door, the counter, the shapes and the
-    /// connection of CAN transport of the fixture.
+    /// paths' history, and the door, the counter, the shapes, the
+    /// connection of CAN transport and the holder of payloads of the fixture.
     #[test]
     fn no_module_the_properties_judge_writes_holds_a_name_left_in_braces() {
         let every_form = documents(EVERY_FORM, true, EXPLORATION);
@@ -9930,6 +9930,10 @@ mod tests {
             ),
             ("cantp_properties.scxml", "cantp_exploration.scxml"),
             ("cantp_properties.scxml", "cantp_relay_exploration.scxml"),
+            (
+                "blob_holder_properties.scxml",
+                "blob_holder_exploration.scxml",
+            ),
             ("sends_properties.scxml", "sends_exploration.scxml"),
             ("sends_properties.scxml", "sends_silent_exploration.scxml"),
             (

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the holder takes each payload the exploration gives,
+     each of which starts with FF (BLOB-1), and has said which it took where
+     it took one (BLOB-2). BLOB-1 holds only where each algorithm walks the
+     payload's bytes and reads its first. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="blob_holder_properties">
+  <sce:machine src="blob_holder.scxml"/>
+  <sce:guarantee>
+    <sce:always req="BLOB-1" cond="!In('refused')"/>
+    <sce:always req="BLOB-2" cond="!In('full') || seen !== 0"/>
+  </sce:guarantee>
+</scxml>

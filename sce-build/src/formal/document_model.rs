@@ -17443,14 +17443,15 @@ topology:
     /// docs/adr/0156, D17: an algorithm a document calls is the operator its
     /// body is, written once in the flat module before the tables, and a call
     /// of it is the operator's answer of the arguments: a byte of a byte
-    /// string read as every lane reads it, a walk over a byte string a fold of
-    /// as many passes as its bound, an append held to the buffer's bound, and
+    /// string read as every lane reads it, a walk over a byte string a fold
+    /// over the bytes it holds, an append held to the buffer's bound, and
     /// a loop a fold of one pass more than its max-iter, the last failing
     /// `loop-passes` (docs/adr/0169, D2), and a buffer returned by its name
     /// whole, as every lane returns it. Turns red if a call is refused
     /// (`static_terms::call`), an operator is written without its type, a
-    /// fold loses its bound (`Body::folded`), or a buffer returned by name is
-    /// judged as a value (`Body::returned_whole`).
+    /// loop's fold loses its bound (`Body::folded`), a walk is given a count
+    /// of passes of its own (`Body::foreach`), or a buffer returned by name
+    /// is judged as a value (`Body::returned_whole`).
     #[test]
     fn an_algorithm_a_document_calls_is_the_operator_its_body_is() {
         let written = write(
@@ -17469,8 +17470,9 @@ topology:
             "ByteAt(",
             ".vars.frame, DocState",
             "Shr(\"uint8\", ValueOf(",
-            "EXCEPT !.vars.b = DocWalked",
-            ", 8, [at |-> Ok(",
+            "EXCEPT !.vars.b = DocTurn",
+            "IN FoldSeqLeftStrict(DocLoop",
+            ".vars.frame).at)",
             "Appended(8, ",
             "Fail(LoopPasses)",
             ", 6, [at |-> Ok(",
@@ -17499,7 +17501,14 @@ topology:
             "{}",
             written.text
         );
-        for word in ["RECURSIVE", "CHOOSE", "ApaFoldSeqLeft", "FoldSeqLeft"] {
+        // No recursion, and no fold but Values.tla's strict ones.
+        for word in [
+            "RECURSIVE",
+            "CHOOSE",
+            "ApaFoldSeqLeft",
+            "FoldSeqLeft(",
+            ", 8, [at |-> Ok(",
+        ] {
             assert!(!written.flat.contains(word), "{word} in\n{}", written.flat);
         }
     }

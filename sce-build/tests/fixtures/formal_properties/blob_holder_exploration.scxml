@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the holder searched with one event from outside, a
+     payload of two bytes of each protocol, far below the bound of its type. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="blob_holder_exploration">
+  <sce:machine src="blob_holder.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="blob.in">
+      <sce:value>{"payload": {"hex": "ff02"}}</sce:value>
+    </sce:event>
+    <sce:event name="blob.bulk">
+      <sce:value>{"payload": {"hex": "ff02"}}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

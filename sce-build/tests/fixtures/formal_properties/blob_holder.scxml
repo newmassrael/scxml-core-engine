@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a holder of the payloads of two protocols, a request
+     of at most 4095 bytes (blob.in) and a bulk message of at most 262140
+     (blob.bulk), each taken where its first byte is FF and refused where it
+     is not, as an algorithm reads it by a walk over its bytes. The bounds are
+     the protocols' own; the walk's depth in the model is the length of the
+     payload given, so TLC judges the holder at these bounds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="blob_holder"
+       sce:interface="closed">
+  <sce:import kind="event-schema" src="blob_in.scxml" as="blob_in"/>
+  <sce:import kind="event-schema" src="blob_bulk_in.scxml" as="blob_bulk_in"/>
+  <sce:import kind="algorithm" src="blob_starts_with_ff.scxml" as="StartsWithFf"/>
+  <sce:import kind="algorithm" src="blob_bulk_starts_with_ff.scxml" as="BulkStartsWithFf"/>
+  <datamodel>
+    <data id="seen" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="blob.in" cond="StartsWithFf(_event.data.payload)" target="full">
+      <assign location="seen" expr="1"/>
+    </transition>
+    <transition event="blob.in" cond="!StartsWithFf(_event.data.payload)" target="refused"/>
+    <transition event="blob.bulk" cond="BulkStartsWithFf(_event.data.payload)" target="full">
+      <assign location="seen" expr="2"/>
+    </transition>
+    <transition event="blob.bulk" cond="!BulkStartsWithFf(_event.data.payload)" target="refused"/>
+  </state>
+  <state id="full"/>
+  <state id="refused"/>
+</scxml>
