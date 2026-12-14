@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ef024b978f4168c3944a244d87cac8d404b639d2faa2953de1d20cbc470237f2
+// source-hash: c365f31c0c8560da5b5f450774e098f9bc1f59e0e62ae6b8cf82a523ef968541
 // source: sce:std/shared/record_list.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: record_list.scxml:215 :: _machine
+// SCE-MAP: record_list.scxml:217 :: _machine
 
 package record_list
 
@@ -4694,11 +4694,11 @@ func (p *RecordListPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) ExecuteEntryActions(state RecordListState, engine *sce.Engine[RecordListState, RecordListEvent], isDefaultEntry bool) {
 	switch state {
 	case RecordListStateRefused:
-//line record_list.scxml:1389
+//line record_list.scxml:1391
 		// W3C SCXML 3.8 + 4.9: onentry block 0, its own function so an
 		// error ends it with `return` from however deep a <foreach> it came.
 		func() {
@@ -4874,7 +4874,7 @@ func (p *RecordListPolicy) ExecuteEntryActions(state RecordListState, engine *sc
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -4882,7 +4882,7 @@ func (p *RecordListPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, e
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) ExecuteExitActions(state RecordListState, engine *sce.Engine[RecordListState, RecordListEvent], configurationBeforeExit []RecordListState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -4899,7 +4899,7 @@ func (p *RecordListPolicy) ExecuteExitActions(state RecordListState, engine *sce
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) BindCurrentEvent(event RecordListEvent, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -4909,7 +4909,7 @@ func (p *RecordListPolicy) BindCurrentEvent(event RecordListEvent, engine *sce.E
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event RecordListEvent, engine *sce.Engine[RecordListState, RecordListEvent]) (sce.EnabledTransition[RecordListState, sce.HistoryID], bool) {
 	switch state {
 	case RecordListStateCopy:
@@ -5235,13 +5235,13 @@ func (p *RecordListPolicy) FirstEnabledTransition(state RecordListState, event R
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line record_list.scxml:215
+//line record_list.scxml:217
 func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, transitionIndex int, engine *sce.Engine[RecordListState, RecordListEvent]) {
 	switch source {
 	case RecordListStateCopy:
 		switch transitionIndex {
 		case 0:
-//line record_list.scxml:466
+//line record_list.scxml:468
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListJoin {
@@ -5257,7 +5257,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 1:
-//line record_list.scxml:474
+//line record_list.scxml:476
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRoom {
@@ -5269,7 +5269,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 2:
-//line record_list.scxml:483
+//line record_list.scxml:485
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRole {
@@ -5283,7 +5283,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 3:
-//line record_list.scxml:492
+//line record_list.scxml:494
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5294,7 +5294,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 4:
-//line record_list.scxml:495
+//line record_list.scxml:497
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5305,7 +5305,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 5:
-//line record_list.scxml:498
+//line record_list.scxml:500
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5316,7 +5316,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 6:
-//line record_list.scxml:512
+//line record_list.scxml:514
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListEdit {
@@ -5410,7 +5410,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 7:
-//line record_list.scxml:538
+//line record_list.scxml:540
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListClear {
@@ -5504,7 +5504,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 8:
-//line record_list.scxml:564
+//line record_list.scxml:566
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRetire {
@@ -5598,7 +5598,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 9:
-//line record_list.scxml:614
+//line record_list.scxml:616
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6132,7 +6132,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 11:
-//line record_list.scxml:763
+//line record_list.scxml:765
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6222,7 +6222,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 12:
-//line record_list.scxml:790
+//line record_list.scxml:792
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListVerdict {
@@ -6634,7 +6634,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 13:
-//line record_list.scxml:854
+//line record_list.scxml:856
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6645,7 +6645,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 14:
-//line record_list.scxml:861
+//line record_list.scxml:863
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6726,7 +6726,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 15:
-//line record_list.scxml:876
+//line record_list.scxml:878
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListChange {
@@ -6817,7 +6817,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 16:
-//line record_list.scxml:911
+//line record_list.scxml:913
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRecall {
@@ -6922,7 +6922,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 17:
-//line record_list.scxml:943
+//line record_list.scxml:945
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6970,7 +6970,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 18:
-//line record_list.scxml:963
+//line record_list.scxml:965
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRestore {
@@ -7027,7 +7027,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 19:
-//line record_list.scxml:981
+//line record_list.scxml:983
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRaise {
@@ -7047,7 +7047,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 20:
-//line record_list.scxml:998
+//line record_list.scxml:1000
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7415,7 +7415,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 21:
-//line record_list.scxml:1100
+//line record_list.scxml:1102
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7501,7 +7501,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 22:
-//line record_list.scxml:1114
+//line record_list.scxml:1116
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListConfirm {
@@ -7726,7 +7726,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 23:
-//line record_list.scxml:1162
+//line record_list.scxml:1164
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListWithdraw {
@@ -7795,7 +7795,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 24:
-//line record_list.scxml:1191
+//line record_list.scxml:1193
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -8257,7 +8257,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 25:
-//line record_list.scxml:1281
+//line record_list.scxml:1283
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListAnnounce {
@@ -8323,7 +8323,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 26:
-//line record_list.scxml:1304
+//line record_list.scxml:1306
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -8748,7 +8748,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 27:
-//line record_list.scxml:1361
+//line record_list.scxml:1363
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -8760,7 +8760,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	case RecordListStateOpen:
 		switch transitionIndex {
 		case 0:
-//line record_list.scxml:1372
+//line record_list.scxml:1374
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ef024b978f4168c3944a244d87cac8d404b639d2faa2953de1d20cbc470237f2
+// source-hash: c365f31c0c8560da5b5f450774e098f9bc1f59e0e62ae6b8cf82a523ef968541
 // source: sce:std/shared/record_list.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce:std/shared/record_list.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: record_list.scxml:215 :: _machine
+// SCE-MAP: record_list.scxml:217 :: _machine
 
 package com.sce.integration.static_datamodel.record_list
 
@@ -2038,7 +2038,7 @@ class RecordListStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: record_list.scxml:215 :: _machine
+    // SCE-MAP: record_list.scxml:217 :: _machine
     override fun onEntry(state: RecordListState, isDefaultEntry: Boolean) {
         when (state) {
             is RecordListState.Copy -> onEntryOfCopy()
@@ -2049,15 +2049,15 @@ class RecordListStateMachine(
 
 
     private fun onEntryOfCopy() {
-                // SCE-MAP: record_list.scxml:465 :: copy :: _state_body
+                // SCE-MAP: record_list.scxml:467 :: copy :: _state_body
     }
 
     private fun onEntryOfOpen() {
-                // SCE-MAP: record_list.scxml:1366 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:1368 :: open :: _state_body
     }
 
     private fun onEntryOfRefused() {
-                // SCE-MAP: record_list.scxml:1389 :: refused :: _state_body
+                // SCE-MAP: record_list.scxml:1391 :: refused :: _state_body
                 // W3C SCXML 3.8: Onentry block 1/1
                 run {
 
@@ -2165,7 +2165,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: record_list.scxml:215 :: _machine
+    // SCE-MAP: record_list.scxml:217 :: _machine
     override fun onExit(state: RecordListState) {
         when (state) {
             is RecordListState.Copy -> onExitOfCopy()
@@ -2176,21 +2176,21 @@ RecordListEvent.RecordList.Refused,
 
 
     private fun onExitOfCopy() {
-                // SCE-MAP: record_list.scxml:465 :: copy :: _state_body
+                // SCE-MAP: record_list.scxml:467 :: copy :: _state_body
     }
 
     private fun onExitOfOpen() {
-                // SCE-MAP: record_list.scxml:1366 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:1368 :: open :: _state_body
     }
 
     private fun onExitOfRefused() {
-                // SCE-MAP: record_list.scxml:1389 :: refused :: _state_body
+                // SCE-MAP: record_list.scxml:1391 :: refused :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: record_list.scxml:215 :: _machine
+    // SCE-MAP: record_list.scxml:217 :: _machine
     override fun executeTransitionContent(source: RecordListState, transitionIndex: Int) {
         when (source) {
             is RecordListState.Copy -> transitionContentOfCopy(transitionIndex)
@@ -2240,7 +2240,7 @@ RecordListEvent.RecordList.Refused,
 
 
     private fun transitionContentOfCopyAt0() {
-                // SCE-MAP: record_list.scxml:466 :: copy :: _transition_0
+                // SCE-MAP: record_list.scxml:468 :: copy :: _transition_0
                 if (pendingRecordListJoinPayload == null) {
                     return
                 }
@@ -2251,7 +2251,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt1() {
-                // SCE-MAP: record_list.scxml:474 :: copy :: _transition_1
+                // SCE-MAP: record_list.scxml:476 :: copy :: _transition_1
                 if (pendingRecordListRoomPayload == null) {
                     return
                 }
@@ -2260,7 +2260,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt2() {
-                // SCE-MAP: record_list.scxml:483 :: copy :: _transition_2
+                // SCE-MAP: record_list.scxml:485 :: copy :: _transition_2
                 if (pendingRecordListRolePayload == null) {
                     return
                 }
@@ -2271,7 +2271,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt3() {
-                // SCE-MAP: record_list.scxml:492 :: copy :: _transition_3
+                // SCE-MAP: record_list.scxml:494 :: copy :: _transition_3
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2279,7 +2279,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt4() {
-                // SCE-MAP: record_list.scxml:495 :: copy :: _transition_4
+                // SCE-MAP: record_list.scxml:497 :: copy :: _transition_4
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2287,7 +2287,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt5() {
-                // SCE-MAP: record_list.scxml:498 :: copy :: _transition_5
+                // SCE-MAP: record_list.scxml:500 :: copy :: _transition_5
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2295,7 +2295,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt6() {
-                // SCE-MAP: record_list.scxml:512 :: copy :: _transition_6
+                // SCE-MAP: record_list.scxml:514 :: copy :: _transition_6
                 if (pendingRecordListEditPayload == null) {
                     return
                 }
@@ -2355,7 +2355,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt7() {
-                // SCE-MAP: record_list.scxml:538 :: copy :: _transition_7
+                // SCE-MAP: record_list.scxml:540 :: copy :: _transition_7
                 if (pendingRecordListClearPayload == null) {
                     return
                 }
@@ -2415,7 +2415,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt8() {
-                // SCE-MAP: record_list.scxml:564 :: copy :: _transition_8
+                // SCE-MAP: record_list.scxml:566 :: copy :: _transition_8
                 if (pendingRecordListRetirePayload == null) {
                     return
                 }
@@ -2475,7 +2475,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt9() {
-                // SCE-MAP: record_list.scxml:614 :: copy :: _transition_9
+                // SCE-MAP: record_list.scxml:616 :: copy :: _transition_9
 
 
             if (!vSpoiled && vRoster.size.toUInt() > 0.toUInt()) {
@@ -2837,7 +2837,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt11() {
-                // SCE-MAP: record_list.scxml:763 :: copy :: _transition_11
+                // SCE-MAP: record_list.scxml:765 :: copy :: _transition_11
 
 
             if (run send@{
@@ -2902,7 +2902,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt12() {
-                // SCE-MAP: record_list.scxml:790 :: copy :: _transition_12
+                // SCE-MAP: record_list.scxml:792 :: copy :: _transition_12
                 if (pendingRecordListVerdictPayload == null) {
                     return
                 }
@@ -3170,7 +3170,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt13() {
-                // SCE-MAP: record_list.scxml:854 :: copy :: _transition_13
+                // SCE-MAP: record_list.scxml:856 :: copy :: _transition_13
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3178,7 +3178,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt14() {
-                // SCE-MAP: record_list.scxml:861 :: copy :: _transition_14
+                // SCE-MAP: record_list.scxml:863 :: copy :: _transition_14
 
 
             if (run send@{
@@ -3235,7 +3235,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt15() {
-                // SCE-MAP: record_list.scxml:876 :: copy :: _transition_15
+                // SCE-MAP: record_list.scxml:878 :: copy :: _transition_15
                 if (pendingRecordListChangePayload == null) {
                     return
                 }
@@ -3299,7 +3299,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt16() {
-                // SCE-MAP: record_list.scxml:911 :: copy :: _transition_16
+                // SCE-MAP: record_list.scxml:913 :: copy :: _transition_16
                 if (pendingRecordListRecallPayload == null) {
                     return
                 }
@@ -3368,7 +3368,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt17() {
-                // SCE-MAP: record_list.scxml:943 :: copy :: _transition_17
+                // SCE-MAP: record_list.scxml:945 :: copy :: _transition_17
 
 
             for (t in vTaking) {
@@ -3405,7 +3405,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt18() {
-                // SCE-MAP: record_list.scxml:963 :: copy :: _transition_18
+                // SCE-MAP: record_list.scxml:965 :: copy :: _transition_18
                 if (pendingRecordListRestorePayload == null) {
                     return
                 }
@@ -3445,7 +3445,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt19() {
-                // SCE-MAP: record_list.scxml:981 :: copy :: _transition_19
+                // SCE-MAP: record_list.scxml:983 :: copy :: _transition_19
                 if (pendingRecordListRaisePayload == null) {
                     return
                 }
@@ -3460,7 +3460,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt20() {
-                // SCE-MAP: record_list.scxml:998 :: copy :: _transition_20
+                // SCE-MAP: record_list.scxml:1000 :: copy :: _transition_20
 
             if (try { vOp = com.sce.forge.runtime.SceChecked.at(vTaking, (vTook).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='op'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3674,7 +3674,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt21() {
-                // SCE-MAP: record_list.scxml:1100 :: copy :: _transition_21
+                // SCE-MAP: record_list.scxml:1102 :: copy :: _transition_21
 
 
             if (run send@{
@@ -3737,7 +3737,7 @@ RecordListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfCopyAt22() {
-                // SCE-MAP: record_list.scxml:1114 :: copy :: _transition_22
+                // SCE-MAP: record_list.scxml:1116 :: copy :: _transition_22
                 if (pendingRecordListConfirmPayload == null) {
                     return
                 }
@@ -3882,7 +3882,7 @@ RecordListEvent.RecordList.Confirmed,
     }
 
     private fun transitionContentOfCopyAt23() {
-                // SCE-MAP: record_list.scxml:1162 :: copy :: _transition_23
+                // SCE-MAP: record_list.scxml:1164 :: copy :: _transition_23
                 if (pendingRecordListWithdrawPayload == null) {
                     return
                 }
@@ -3938,7 +3938,7 @@ RecordListEvent.RecordList.Confirmed,
     }
 
     private fun transitionContentOfCopyAt24() {
-                // SCE-MAP: record_list.scxml:1191 :: copy :: _transition_24
+                // SCE-MAP: record_list.scxml:1193 :: copy :: _transition_24
 
             if (try { vStanding = com.sce.forge.runtime.SceChecked.at(vProvisional, (com.sce.forge.runtime.SceChecked.sub(vProvisional.size.toUInt(), 1.toUInt())).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='standing'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -4213,7 +4213,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt25() {
-                // SCE-MAP: record_list.scxml:1281 :: copy :: _transition_25
+                // SCE-MAP: record_list.scxml:1283 :: copy :: _transition_25
                 if (pendingRecordListAnnouncePayload == null) {
                     return
                 }
@@ -4263,7 +4263,7 @@ RecordListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfCopyAt26() {
-                // SCE-MAP: record_list.scxml:1304 :: copy :: _transition_26
+                // SCE-MAP: record_list.scxml:1306 :: copy :: _transition_26
 
 
             for (named in vMoved) {
@@ -4525,7 +4525,7 @@ RecordListEvent.RecordList.Value,
     }
 
     private fun transitionContentOfCopyAt27() {
-                // SCE-MAP: record_list.scxml:1361 :: copy :: _transition_27
+                // SCE-MAP: record_list.scxml:1363 :: copy :: _transition_27
 
             vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
@@ -4544,7 +4544,7 @@ RecordListEvent.RecordList.Value,
 
 
     private fun transitionContentOfOpenAt0() {
-                // SCE-MAP: record_list.scxml:1372 :: open :: _transition_0
+                // SCE-MAP: record_list.scxml:1374 :: open :: _transition_0
 
             vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
 

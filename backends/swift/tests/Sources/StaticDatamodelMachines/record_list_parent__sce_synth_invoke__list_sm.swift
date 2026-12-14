@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c6aa5ab266de02cf2c77ee0c251b68bfe6d3fcfe4d4244b6abedcc68b5c1221e
+// source-hash: d99e6d308fc933e6deebe2641fc75d4902f26484b19a447f4e648b9bd781b80e
 // source: record_list_parent.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: record_list.scxml:215 :: _machine
+// SCE-MAP: record_list.scxml:217 :: _machine
 
 import SceRuntime
 import SceForgeRuntime
