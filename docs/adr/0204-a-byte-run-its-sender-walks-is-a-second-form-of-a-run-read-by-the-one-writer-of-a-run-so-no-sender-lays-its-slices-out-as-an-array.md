@@ -12,6 +12,9 @@
   form, by the amendment of 2026-12-07 recorded there.
 - Amended 2026-12-09 (section "Amendment of 2026-12-09"): section 4's two refused exits stand, and the exactness a
   list's walk had to be checked for is now carried by its type wherever its entries count themselves.
+- Amended by: ADR 0228 (2026-12-14): decision 8's `write_walked` is one function for every sink, generic over
+  nothing, which writes each slice through the one slot of the sink's presentation (`ByteSink::put_bytes`), and each
+  sink is presented by one function of its own (`write_walked_into`); the reading states that call too.
 - Related: ADR 0061 section 3 (a list whose walk is not its count panics, by one function), ADR 0065 (what an encode
   can refuse), ADR 0173 decision 3 (a cold body's field forms out of line), ADR 0200 (the size of a codec's value,
   which reads a run's length).
