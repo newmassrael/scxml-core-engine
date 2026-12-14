@@ -11,7 +11,9 @@
 //! The module has two texts of one interface. TLC and Apalache read
 //! [`CHECKED`]: each fold is Apalache's own (`ApaFoldSeqLeft`, `Repeat`), which
 //! Apalache knows by its name and unrolls with no recursion, which it refuses
-//! of any other operator, and which TLC evaluates by its definition, and
+//! of any other operator, and which TLC evaluates by the judge's loops in
+//! place of Apalache.tla's recursive definitions (`super::tlc`, the judge's
+//! folds), and
 //! `SeqOf` Apalache's `FunAsSeq`, which Apalache's type system reads as a
 //! sequence where it reads a function's definition as a function. tlapm
 //! reads [`PROVED`]: each fold the value at a count of a function defined

@@ -84,6 +84,10 @@
             "the_graph_labelled_by_the_step_is_the_graph_of_the_module",
             "a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels",
             "the_pinned_tlc_is_read_by_the_codes_of_its_messages",
+            # The judge's folds, which TLC folds a sequence as long as a
+            # protocol's bulk message by where Apalache.tla's recursion spent
+            # its stack.
+            "a_fold_of_a_protocols_length_is_judged_by_tlc",
         ],
         "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs": [
             "the_lamps_obligations_are_discharged_and_judged_by_their_records",

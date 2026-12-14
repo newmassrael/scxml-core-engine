@@ -89,6 +89,19 @@
 //! smaller (the tooltip is written whatever the alias), and a `VIEW` is the
 //! state's fingerprint too, so a graph of fewer values would be a graph of
 //! fewer states.
+//!
+//! Every fold of the semantics is Apalache's `ApaFoldSeqLeft` or `Repeat` in
+//! the text TLC reads (`super::iteration::CHECKED`), and Apalache.tla defines
+//! both by recursion, which TLC evaluates on the Java stack, a level for each
+//! element or count, `ApaFoldSeqLeft` copying the rest of its sequence at each.
+//! A walk over a payload of a protocol's bound, a request of 4095 bytes or a
+//! bulk message of 262140, cannot be judged so, whatever stack TLC is given. A
+//! run that reads Apalache's modules has TLC fold them by the judge's loops
+//! instead ([`FOLDS_SOURCE`]), each an override of TLC's, a Java method TLC
+//! evaluates in place of an operator's definition, as the community modules
+//! evaluate their folds: the judge compiles them in the run's directory, as it
+//! compiles its writer, and names them as the index of TLC's overrides. docs/formal/IterationLaws.tla
+//! holds the folds TLC so reads to the ones tlapm reads.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -1287,8 +1300,9 @@ pub fn run_reading<T: Send>(
         tool: "a working directory".to_string(),
         detail: format!("cannot create {}: {e}", temporary.display()),
     })?;
-    if let Graph::Labelled(_) = run.graph {
-        compile_writer(run, work.path())?;
+    let classes = judges_classes(run);
+    if !classes.is_empty() {
+        compile_classes(run, work.path(), &classes)?;
     }
     let mut command = java_command(run, work.path())?;
     // Each run is shown as it starts, and what TLC says of how far its
@@ -1353,9 +1367,29 @@ const LABELLED_GRAPH_CLASS: &str = "sce.formal.LabelledGraph";
 /// names the file of a public class by the class.
 const WRITER_SOURCE: &str = "LabelledGraph.java";
 
-/// The directory inside a run's own the writer is compiled into, on the run's
-/// class path ([`class_path`]).
-const WRITER_DIR: &str = "writer";
+/// The source of the judge's folds for TLC, the class a run that reads
+/// Apalache's modules names as the index of TLC's overrides
+/// ([`OVERRIDES_PROPERTY`]): Apalache's `ApaFoldSeqLeft` and `Repeat`, the
+/// folds the module `Iteration` folds through in the text TLC reads
+/// (`super::iteration::CHECKED`), each a loop over what it folds, where
+/// Apalache.tla defines each by a recursion TLC evaluates on its stack, a
+/// level for each element or count.
+const FOLDS_SOURCE: &str = include_str!("tlc/Folds.java");
+
+/// The class of the judge's folds, by its package.
+const FOLDS_CLASS: &str = "sce.formal.Folds";
+
+/// The name the folds' source is written as in the run's directory.
+const FOLDS_SOURCE_FILE: &str = "Folds.java";
+
+/// The system property TLC reads the indexes of its overrides from
+/// (`tlc2.tool.impl.SpecProcessor`): each a class that names the classes
+/// whose methods replace the definitions of operators written in TLA+.
+const OVERRIDES_PROPERTY: &str = "tlc2.overrides.TLCOverrides";
+
+/// The directory inside a run's own the judge's classes are compiled into,
+/// on the run's class path ([`class_path`]).
+const CLASSES_DIR: &str = "classes";
 
 /// The system property that names the file the writer writes the graph into,
 /// `FILE_PROPERTY` of [`LABELLED_GRAPH_SOURCE`].
@@ -1500,25 +1534,61 @@ fn unread(e: std::io::Error) -> String {
     format!("the graph TLC wrote is not read: {e}")
 }
 
-/// Compile the judge's writer of the labelled graph ([`LABELLED_GRAPH_SOURCE`])
-/// in the run's directory `work`, by the pinned JDK's `javac` against the
-/// pinned TLC, into [`WRITER_DIR`], where the run's class path finds it. It
-/// is compiled for each run that asks for it, as the semantics' modules are
-/// written into each run's directory (`super::stage_modules`): the writer is
-/// the judge's, written by the source the judge carries, so the graph is
-/// always of the form the judge's reader reads ([`LabelledGraph`]), and no
-/// installation of TLC holds a writer of another release.
-fn compile_writer(run: &Run<'_>, work: &Path) -> Result<(), FormalError> {
+/// The judge's classes `run` loads, each the name its source is written as
+/// in the run's directory and the source: the writer of the labelled graph
+/// where the run asks for that graph ([`Graph::Labelled`]), and the folds
+/// ([`FOLDS_SOURCE`]) where it reads Apalache's modules ([`Tools::library`]),
+/// whose folds they replace. A run that does neither compiles none.
+fn judges_classes(run: &Run<'_>) -> Vec<(&'static str, &'static str)> {
+    let mut classes = Vec::new();
+    if let Graph::Labelled(_) = run.graph {
+        classes.push((WRITER_SOURCE, LABELLED_GRAPH_SOURCE));
+    }
+    if folds_by_the_judge(run) {
+        classes.push((FOLDS_SOURCE_FILE, FOLDS_SOURCE));
+    }
+    classes
+}
+
+/// Whether TLC folds `run`'s folds by the judge's ([`FOLDS_SOURCE`]): where
+/// the run reads Apalache's modules, whose `ApaFoldSeqLeft` and `Repeat`
+/// every fold of the semantics is (`super::iteration::CHECKED`). A fold
+/// TLC evaluates by Apalache.tla's definition is a recursion on its stack a
+/// level deep for each element or count: a walk over a payload of a few
+/// thousand bytes spent the stack of TLC's threads ([`THREAD_STACK_MB`]),
+/// and `ApaFoldSeqLeft` copies the rest of its sequence at every level, the
+/// square of its length in all.
+fn folds_by_the_judge(run: &Run<'_>) -> bool {
+    run.tools.library.is_some()
+}
+
+/// Compile the judge's `classes` ([`judges_classes`]) in the run's directory
+/// `work`, by the pinned JDK's `javac` against the pinned TLC, into
+/// [`CLASSES_DIR`], where the run's class path finds them. They are compiled
+/// for each run that loads them, as the semantics' modules are written into
+/// each run's directory (`super::stage_modules`): each is the judge's,
+/// written by the source the judge carries, so the graph is always of the
+/// form the judge's reader reads ([`LabelledGraph`]), the folds are the ones
+/// docs/formal/IterationLaws.tla holds to the folds tlapm reads, and no
+/// installation of TLC holds a class of another release.
+fn compile_classes(
+    run: &Run<'_>,
+    work: &Path,
+    classes: &[(&str, &str)],
+) -> Result<(), FormalError> {
     let made = |e: std::io::Error| FormalError::ToolUnavailable {
         tool: "a working directory".to_string(),
         detail: format!(
-            "cannot write the judge's writer of the graph into {}: {e}",
+            "cannot write the judge's classes for TLC into {}: {e}",
             work.display()
         ),
     };
-    std::fs::create_dir(work.join(WRITER_DIR)).map_err(made)?;
-    std::fs::write(work.join(WRITER_SOURCE), LABELLED_GRAPH_SOURCE).map_err(made)?;
-    let mut command = javac_command(run, work);
+    std::fs::create_dir(work.join(CLASSES_DIR)).map_err(made)?;
+    for (file, source) in classes {
+        std::fs::write(work.join(file), source).map_err(made)?;
+    }
+    let files: Vec<&str> = classes.iter().map(|(file, _)| *file).collect();
+    let mut command = javac_command(run, work, &files);
     let javac = javac_program(run.tools.java);
     let compiled =
         ending::output(&mut command, &|_: &str| {}).map_err(|e| FormalError::ToolUnavailable {
@@ -1531,9 +1601,9 @@ fn compile_writer(run: &Run<'_>, work: &Path) -> Result<(), FormalError> {
     Err(FormalError::ToolUnavailable {
         tool: "javac".to_string(),
         detail: format!(
-            "the pinned JDK's {} did not compile the judge's writer of the graph against {} \
-             ({}):\n{}{}",
+            "the pinned JDK's {} did not compile the judge's classes ({}) against {} ({}):\n{}{}",
             javac.display(),
+            files.join(", "),
             run.tools.jar.display(),
             compiled.status,
             String::from_utf8_lossy(&compiled.stdout),
@@ -1549,13 +1619,14 @@ fn javac_program(java: &Path) -> PathBuf {
     java.with_file_name("javac")
 }
 
-/// The command that compiles the writer's source in the run's directory
-/// `work` ([`compile_writer`]). Its virtual machine is sized from the
-/// run's resources, as TLC's is ([`java_command`]), and runs before TLC's,
+/// The command that compiles the sources `files` of the judge's classes in
+/// the run's directory `work` ([`compile_classes`]). Its virtual machine is
+/// sized from the run's resources, as TLC's is ([`java_command`]), and runs
+/// before TLC's,
 /// never beside it; it keeps out of the machine's `/tmp` as TLC's does.
 /// `-proc:none` keeps javac from running a processor of annotations it
 /// would find on the class path.
-fn javac_command(run: &Run<'_>, work: &Path) -> Command {
+fn javac_command(run: &Run<'_>, work: &Path, files: &[&str]) -> Command {
     let memory = run.resources.memory;
     let mut temporary = std::ffi::OsString::from("-J-Djava.io.tmpdir=");
     temporary.push(work.join(TEMPORARY_DIR));
@@ -1573,18 +1644,20 @@ fn javac_command(run: &Run<'_>, work: &Path) -> Command {
         .args(["-proc:none", "-nowarn", "-encoding", "UTF-8"])
         .arg("-cp")
         .arg(run.tools.jar)
-        .args(["-d", WRITER_DIR, WRITER_SOURCE]);
+        .args(["-d", CLASSES_DIR])
+        .args(files);
     command
 }
 
-/// The class path of `run`: TLC's jar, and, where the judge's writer writes
-/// the graph, the directory it is compiled into, named from the run's
-/// directory, where the virtual machine runs. A path that holds the
-/// separator of a class path is refused, where Java would read it as two.
+/// The class path of `run`: TLC's jar, and, where the run loads a class of
+/// the judge's ([`judges_classes`]), the directory they are compiled into,
+/// named from the run's directory, where the virtual machine runs. A path
+/// that holds the separator of a class path is refused, where Java would
+/// read it as two.
 fn class_path(run: &Run<'_>) -> Result<std::ffi::OsString, FormalError> {
     let mut entries = vec![run.tools.jar];
-    if let Graph::Labelled(_) = run.graph {
-        entries.push(Path::new(WRITER_DIR));
+    if !judges_classes(run).is_empty() {
+        entries.push(Path::new(CLASSES_DIR));
     }
     std::env::join_paths(entries).map_err(|e| FormalError::ToolUnavailable {
         tool: "TLC".to_string(),
@@ -1726,6 +1799,10 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// The graph of whole states is TLC's `-dump dot`; the labelled graph is
 /// `-dump class,` of the judge's writer, on the class path ([`class_path`]),
 /// told the file and the labels by the system properties it reads.
+/// A run that reads Apalache's modules names the judge's folds, on the class
+/// path too, as the index of TLC's overrides ([`OVERRIDES_PROPERTY`]), so
+/// TLC folds each fold of the semantics by a loop and not by Apalache.tla's
+/// recursion ([`folds_by_the_judge`]).
 /// A run whose configuration names a temporal property ([`checks_liveness`])
 /// is given `-lncheck final`, which defers TLC's liveness checking to the
 /// end of model checking: the pinned TLC reads it into `TLCGlobals.lnCheck`,
@@ -1756,6 +1833,9 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Result<Command, Formal
         let mut property = std::ffi::OsString::from("-DTLA-Library=");
         property.push(library);
         command.arg(property);
+    }
+    if folds_by_the_judge(run) {
+        command.arg(format!("-D{OVERRIDES_PROPERTY}={FOLDS_CLASS}"));
     }
     if let Graph::Labelled(labels) = &run.graph {
         command
@@ -2958,10 +3038,13 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 .any(|arg| arg == "-DTLA-Library=/opt/apalache/modules"),
             "{args:?}"
         );
+        // The jar first, then the judge's folds a run that reads Apalache's
+        // modules loads ([`folds_by_the_judge`]).
+        let path = std::env::join_paths(["tla2tools.jar", "classes"]).expect("a path");
         let jar = args.iter().position(|arg| arg == "-cp").map(|at| at + 1);
         assert_eq!(
-            jar.and_then(|at| args.get(at)).map(String::as_str),
-            Some("tla2tools.jar"),
+            jar.and_then(|at| args.get(at)).cloned(),
+            Some(path.to_string_lossy().into_owned()),
             "{args:?}"
         );
     }
@@ -3472,6 +3555,198 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_eq!(WRITER_SOURCE, format!("{class}.java"));
     }
 
+    /// The judge's folds replace the two folds the text TLC reads folds
+    /// through (`crate::formal::iteration::CHECKED`), Apalache's
+    /// `ApaFoldSeqLeft` and `Repeat`, each by the name and the module
+    /// Apalache.tla defines it in and with its three arguments, and the class
+    /// TLC is told to load as the index of its overrides is the one the source
+    /// declares, an index of TLC's. Turns red if the source names another
+    /// operator, module or class than the judge loads, if a fold of
+    /// `Iteration` is no longer one of the two, or if an override is made to
+    /// warn, which has TLC print a message on every run and warn of a module
+    /// a run that reads no Apalache lacks.
+    #[test]
+    fn the_judges_folds_replace_the_folds_tlc_reads_by_their_names() {
+        let (package, class) = FOLDS_CLASS.rsplit_once('.').expect("a class in a package");
+        assert!(FOLDS_SOURCE.contains(&format!("\npackage {package};\n")));
+        assert!(FOLDS_SOURCE.contains(&format!(
+            "\npublic final class {class} implements ITLCOverrides {{\n"
+        )));
+        assert_eq!(FOLDS_SOURCE_FILE, format!("{class}.java"));
+        assert!(FOLDS_SOURCE.contains("static final String MODULE = \"Apalache\";"));
+        for (operator, method) in [
+            (
+                "ApaFoldSeqLeft",
+                "public static Value foldSeqLeft(final OpValue op, final Value start, \
+                 final Value seq) {",
+            ),
+            (
+                "Repeat",
+                "public static Value repeat(final OpValue op, final Value count, \
+                 final Value start) {",
+            ),
+        ] {
+            let annotated = format!(
+                "@TLAPlusOperator(identifier = \"{operator}\", module = MODULE, warn = false)\n    \
+                 {method}"
+            );
+            assert!(FOLDS_SOURCE.contains(&annotated), "{annotated}");
+            assert!(
+                crate::formal::iteration::CHECKED.contains(&format!("== {operator}(")),
+                "Iteration folds through {operator}"
+            );
+        }
+        assert_eq!(FOLDS_SOURCE.matches("@TLAPlusOperator(").count(), 2);
+    }
+
+    /// A run of a module `M` with `library` and `graph`, made of nothing.
+    fn library_run(library: Option<&'static Path>, graph: Graph) -> Run<'static> {
+        Run {
+            tools: Tools {
+                java: Path::new("/opt/jdk/bin/java"),
+                jar: Path::new("/opt/tlc/tla2tools.jar"),
+                library,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            graph,
+        }
+    }
+
+    /// The names of the sources of the judge's classes `run` compiles.
+    fn compiled_sources(run: &Run<'_>) -> Vec<&'static str> {
+        judges_classes(run).iter().map(|(file, _)| *file).collect()
+    }
+
+    /// A run that reads Apalache's modules has TLC fold by the judge's folds:
+    /// they are compiled for it, beside the writer where it asks for the
+    /// labelled graph, they are on its class path, and TLC is told, before its
+    /// class, to load them as the index of its overrides; a run that reads no
+    /// Apalache compiles none and names none. Turns red if a run that reads
+    /// Apalache's folds leaves them to Apalache.tla's recursion
+    /// (`folds_by_the_judge`), which a walk of a few thousand bytes spent
+    /// TLC's stack on, the folds are left off the class path, or the property
+    /// is given after TLC's class, where the virtual machine hands it to TLC
+    /// as an argument.
+    #[test]
+    fn a_run_that_reads_apalache_has_tlc_fold_by_the_judges_folds() {
+        let apalache = Some(Path::new("/opt/apalache/modules"));
+        let arguments = |command: &Command| -> Vec<String> {
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let work = Path::new("/work");
+        let property = format!("-D{OVERRIDES_PROPERTY}={FOLDS_CLASS}");
+        assert_eq!(property, "-Dtlc2.overrides.TLCOverrides=sce.formal.Folds");
+
+        let folded = library_run(apalache, Graph::Unasked);
+        assert_eq!(compiled_sources(&folded), [FOLDS_SOURCE_FILE]);
+        let args = arguments(&java_command(&folded, work).expect("a command"));
+        let at = |wanted: &str| args.iter().position(|arg| arg == wanted);
+        let class = at("tlc2.TLC").expect("TLC's class");
+        assert!(
+            at(property.as_str()).is_some_and(|given| given < class),
+            "{args:?}"
+        );
+        let path = std::env::join_paths(["/opt/tlc/tla2tools.jar", "classes"]).expect("a path");
+        assert_eq!(
+            at("-cp").map(|cp| args[cp + 1].clone()),
+            Some(path.to_string_lossy().into_owned()),
+            "{args:?}"
+        );
+        let compile = arguments(&javac_command(&folded, work, &compiled_sources(&folded)));
+        assert_eq!(
+            compile[compile.len() - 3..],
+            ["-d", "classes", "Folds.java"],
+            "{compile:?}"
+        );
+
+        let labelled = library_run(apalache, Graph::Labelled(vec!["sce_holds_1".to_string()]));
+        assert_eq!(
+            compiled_sources(&labelled),
+            [WRITER_SOURCE, FOLDS_SOURCE_FILE]
+        );
+        let args = arguments(&java_command(&labelled, work).expect("a command"));
+        assert!(args.contains(&property), "{args:?}");
+
+        for unread in [
+            library_run(None, Graph::Unasked),
+            library_run(None, Graph::Whole),
+        ] {
+            assert_eq!(compiled_sources(&unread), Vec::<&str>::new());
+            let args = arguments(&java_command(&unread, work).expect("a command"));
+            assert!(
+                !args.iter().any(|arg| arg.contains(OVERRIDES_PROPERTY)),
+                "{args:?}"
+            );
+            let cp = args
+                .iter()
+                .position(|arg| arg == "-cp")
+                .expect("a class path");
+            assert_eq!(args[cp + 1], "/opt/tlc/tla2tools.jar", "{args:?}");
+        }
+    }
+
+    /// A module that folds a sequence of 262140 elements, the bound of a
+    /// protocol's bulk message, by each fold of the semantics (Values.tla's
+    /// `FoldSeqLeftStrict` and `RepeatStrict`), each step holding where every
+    /// element or count before it came in order.
+    const DEEP_FOLDS: &str = "---- MODULE DeepFolds ----\n\
+                              EXTENDS Integers, Sequences, Values\n\
+                              VARIABLE folded\n\
+                              Long == [i \\in 1..262140 |-> i]\n\
+                              InOrder(n, e) == IF e = n + 1 THEN n + 1 ELSE -1\n\
+                              Init == folded = <<FoldSeqLeftStrict(InOrder, 0, Long), \
+                              RepeatStrict(InOrder, 262140, 0)>>\n\
+                              Next == UNCHANGED folded\n\
+                              Folded == folded = <<262140, 262140>>\n====\n";
+
+    /// The pinned TLC, run as every run that reads Apalache's modules is,
+    /// folds a sequence as long as a protocol's bulk message, 262140 elements,
+    /// by each fold of the semantics, in order, and holds the module's
+    /// invariant of one state. Turns red if TLC evaluates the folds by
+    /// Apalache.tla's recursion again (`folds_by_the_judge`), whose stack a
+    /// fold of a few thousand passes spent (TLC then answers 255 and judges
+    /// nothing), if the judge's folds skip or reorder an element or a count,
+    /// or if they are not compiled or not loaded. The gate formal-models runs
+    /// it by name with `--ignored`, where the pinned tools are
+    /// (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java, TLC and Apalache's modules: sce-codegen formal install"]
+    fn a_fold_of_a_protocols_length_is_judged_by_tlc() {
+        let admitted =
+            Admitted::pinned(&toolchain::pinned(), true).expect("the pinned TLC is installed");
+        let sources = WorkDir::new("test-deep-folds").expect("a working directory");
+        std::fs::write(sources.path().join("DeepFolds.tla"), DEEP_FOLDS)
+            .expect("the module is written");
+        let ran = run(&Run {
+            tools: admitted.tools(),
+            sources: sources.path(),
+            module: "DeepFolds",
+            config_name: "DeepFolds.cfg",
+            config_text: "CONSTANTS\n    CutToTLC = TRUE\n    BoundInBytes = TRUE\n\
+                          INIT Init\nNEXT Next\nINVARIANT Folded\n",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            graph: Graph::Unasked,
+        })
+        .expect("TLC answers");
+        assert_eq!(ran.status, HOLDS, "{}", ran.output);
+        assert_eq!(ran.distinct_states(), Some(1), "{}", ran.output);
+    }
+
     /// docs/adr/0115, D15, "Written by the judge's writer": a run asked for
     /// the labelled graph has TLC load the judge's writer, compiled into the
     /// run's directory by the javac beside the pinned `java` against the
@@ -3525,7 +3800,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             at("-Dsce.formal.labels=sce_holds_1,sce_holds_2") < class,
             "{args:?}"
         );
-        let path = std::env::join_paths(["/opt/tlc/tla2tools.jar", "writer"]).expect("a path");
+        let path = std::env::join_paths(["/opt/tlc/tla2tools.jar", "classes"]).expect("a path");
         assert_eq!(args[at("-cp") + 1], path.to_string_lossy(), "{args:?}");
         assert_eq!(args[at("-dump") + 1], "class,sce.formal.LabelledGraph");
         assert_eq!(args.iter().filter(|arg| *arg == "-dump").count(), 1);
@@ -3547,7 +3822,12 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert!(!unasked.iter().any(|arg| arg == "-dump"), "{unasked:?}");
         assert_eq!(Graph::Unasked.file(), None);
 
-        let compile = javac_command(&labelled, work);
+        let files: Vec<&str> = judges_classes(&labelled)
+            .iter()
+            .map(|(file, _)| *file)
+            .collect();
+        assert_eq!(files, [WRITER_SOURCE]);
+        let compile = javac_command(&labelled, work, &files);
         assert_eq!(
             Path::new(compile.get_program()),
             Path::new("/opt/jdk/bin/javac")
@@ -3568,7 +3848,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
                 "-cp",
                 "/opt/tlc/tla2tools.jar",
                 "-d",
-                "writer",
+                "classes",
                 "LabelledGraph.java"
             ]
         );

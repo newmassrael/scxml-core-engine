@@ -916,8 +916,9 @@ fi
 # reads, which is the graph TLC writes whole of the module, state for
 # state, and decides each check of it as its run does, the graph labelled by the
 # step, which is the graph of the module it labels, a model of the manifest
-# keeping its states and its verdicts under its labels, and the pinned TLC
-# read by the codes of its messages (docs/adr/0217, D5), and
+# keeping its states and its verdicts under its labels, the pinned TLC
+# read by the codes of its messages (docs/adr/0217, D5), a fold of a
+# sequence as long as a protocol's bulk message by the judge's folds, and
 # the imports fixture's client refining the service it imports, its digest
 # written by --record (docs/adr/0220), a unit of the consumer fixture named
 # with --unit judged alone (docs/adr/0226), and the lamp's obligations discharged
@@ -942,7 +943,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         formal::tlc::tests::the_labelled_graph_is_the_graph_tlc_writes_whole \
         formal::tlc::tests::the_graph_labelled_by_the_step_is_the_graph_of_the_module \
         formal::tlc::tests::a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels \
-        formal::tlc::tests::the_pinned_tlc_is_read_by_the_codes_of_its_messages
+        formal::tlc::tests::the_pinned_tlc_is_read_by_the_codes_of_its_messages \
+        formal::tlc::tests::a_fold_of_a_protocols_length_is_judged_by_tlc
     sce_gate_ignored_tests -p sce-build --features cli \
         --test a_judgment_and_a_grandfather_list_are_written_by_the_generator -- \
         the_lamps_obligations_are_discharged_and_judged_by_their_records \
