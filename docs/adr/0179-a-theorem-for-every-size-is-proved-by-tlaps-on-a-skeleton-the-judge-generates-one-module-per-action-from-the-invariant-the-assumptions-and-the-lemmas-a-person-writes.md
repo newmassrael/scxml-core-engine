@@ -55,6 +55,9 @@
   written and never proved whole is owed, read by SANY and proved by no run unless named, `EventJournalProof` and
   `DoorFlatProof` the first, and each run of tlapm is told as it starts and ends ("Amended 2026-12-14: a theorem
   written and never proved is owed"). It amends ADR 0146 D4 (the TLAPS runner).
+- Amended 2026-12-15 after a walk over a byte string of a protocol's bound spent TLC's stack: TLC folds
+  `ApaFoldSeqLeft` and `Repeat` by the judge's loops, which it loads as overrides ("Amended 2026-12-15: TLC folds by
+  the judge's loops").
 
 ## Context
 
@@ -933,6 +936,28 @@ gate, the fixture's theorems owed are read by SANY and proved by no run
 (`an_owed_theorem_is_read_by_sany_and_proved_by_no_run`) and one named by `--only` is proved, recorded and owed no
 more (`an_owed_theorem_proved_whole_by_name_is_recorded_and_owed_no_more`). The schema takes `owed` with no count
 and refuses it with one (`the_models_schema_rejects_what_the_judge_refuses`).
+
+## Amended 2026-12-15: TLC folds by the judge's loops
+
+Item 1 of "the proof side reads core TLA+" left the text TLC and Apalache read to fold by Apalache's own
+`ApaFoldSeqLeft` and `Repeat`, which TLC evaluates by their definitions in `Apalache.tla`: recursions, a level of
+TLC's Java stack for each element or count, `ApaFoldSeqLeft` copying the rest of its sequence (`Tail`) at each level.
+A fold of a few thousand passes spent the stack TLC's threads are given (ADR 0156, "Amended: a walk over a byte string
+is a fold over its value"), and a fold of a protocol's 262140 bytes would cost the square of that count in copies as
+well.
+
+1. **A run of TLC that reads Apalache's modules evaluates both folds by the judge's loops**: a class the judge carries
+   (`sce-build/src/formal/tlc/Folds.java`), compiled in the run's directory by the pinned JDK against the pinned TLC as
+   its writer of the labelled graph is, and named as the index of TLC's overrides (the system property
+   `tlc2.overrides.TLCOverrides`), so TLC replaces each definition by a method that applies the step once for each
+   element or count, in order. This is TLC's own mechanism for an operator a Java method evaluates, the one the
+   community modules evaluate their folds by. Apalache reads the same text and unrolls its folds by their names as
+   before; tlapm reads the other text of `Iteration`, which nothing here changes, and no module of the semantics
+   changes.
+2. **The two texts stay held to one fold.** `IterationLaws` runs under TLC with Apalache's modules, so it now holds the
+   judge's loops to the folds tlapm reads on every input of its domain; `formal::tlc::tests::
+   a_fold_of_a_protocols_length_is_judged_by_tlc`, which formal-models runs by name, folds 262140 elements in order by
+   each strict fold of `Values`.
 
 ## Sources
 

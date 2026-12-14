@@ -74,6 +74,9 @@
   textbook in its foundations, cost ignored), at a consumer's report: in a product, and in a machine whose model
   composes children, the texts a session normalises from the data of an event another sends it are those the
   sender's sends can give ("Amended: D17's normal forms of a text in a product (2026-12-09)").
+- Amended 2026-12-15 at a consumer's report: a walk over a byte string is a fold over the bytes its value holds, not
+  over as many passes as its type's bound, and TLC folds by the judge's loops ("Amended: a walk over a byte string is
+  a fold over its value (2026-12-15)"); the static bound of the walk still reads the type's bound (ADR 0169 D2.5).
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -2026,6 +2029,26 @@ model composes (ADR 0214, the amendment of 2026-12-09, S20), so the texts are kn
   `properties.rs`, `a_machine_normalises_the_texts_its_child_sends_it`, over the fixture `names_parent.scxml`, and
   `a_child_and_its_parent_that_hold_an_event_by_different_schemas_are_refused`, over `names_apart.scxml`; and in
   `document_model.rs`, `the_data_of_an_event_sent_as_one_value_is_read_by_no_expression`.
+
+## Amended: a walk over a byte string is a fold over its value (2026-12-15)
+
+A downstream census found a machine whose algorithm walks a byte string parameter of a protocol's bound (a request of
+4095 bytes, a bulk message of 262140) not judged: TLC ended 255 with its stack spent ("an incorrect recursive function
+definition"), though the value the exploration gave was two bytes long, and the same bounds with no call of the
+algorithm were judged. "D17's byte strings, values given and algorithms as built" wrote such a walk as a fold of as
+many passes as the string's bound, each pass past the value's last byte doing nothing, and TLC evaluates that fold
+(`Repeat`) by Apalache.tla's recursive definition, a level of its Java stack for each pass.
+
+1. **A walk over a byte string is a fold over the bytes its value holds** when the walk starts (Values.tla's
+   `FoldSeqLeftStrict`), as a walk over a list or a map has been since 2026-12-08: its passes are the value's bytes,
+   as every lane's walk takes them, so the model's evaluation is as deep as the value is long. The bound of the
+   string's type stays what a static bound of the walk reads (ADR 0169 D2.5, a `<sce:foreach>` over `x` costing
+   `|x| * (1 + body)` with `|x|` at most the bound of `x`); only the model's evaluation walks the value.
+2. **TLC folds the semantics by loops** (ADR 0179, "Amended 2026-12-15: TLC folds by the judge's loops"), so a value
+   of a protocol's bound, 262140 bytes, is judged too, where Apalache.tla's recursion could not walk it however TLC's
+   stack were sized.
+3. **The fixture.** `blob_holder.scxml` and its documents under `sce-build/tests/fixtures/formal_properties`, a
+   payload of two bytes of each bound, which formal-models judges and formal-parse reads.
 
 ## Sources
 
