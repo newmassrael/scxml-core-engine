@@ -46,6 +46,10 @@
   left open: a machine that makes a send with a delay is owed its sends by the first send pending of each kind, one
   conjunct by kind and none by send, the same fairness in a form whose normal form does not grow with the capacity
   (section D15, "One conjunct by kind of send").
+- Amended 2026-12-14 a third time by the main session under the owner's standing rule, at the run that judged each
+  pair of the fixture under both forms: the equivalence of the form by kind and the form by mark is the change's
+  evidence, recorded as a table of every pair, and four pairs stay in the gate as the oracle of the writer by kind
+  (section D15, "One conjunct by kind of send", "Held to the form by mark").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -1034,14 +1038,61 @@ Lamport 1994), and no host makes it.
     violated may be broken only on a behaviour the form by mark rules out. No machine of the fixture is so. Fairness
     stated of the machine's own action, without the prophecy, which a prophecy leaves as it was (Lamport and Merz 2022,
     "Prophecy Made Simple"), is the form owed there.
-  - Held to the form by mark: a test of `formal::verdicts::tests` for each pair of a properties document of the fixture
-    whose machine makes a send with a delay and an exploration the gate judges it by (`owed_by_kind_as_by_mark_<pair>`)
-    judges it under both forms and requires the same report of every check; the gate formal-models runs each by name.
-    Each pair is judged with as many slots for its delayed sends as the machine holds pending at once there (1 to 3,
-    each declared with its reason beside the pair): at that peak the marks of the form by mark are every mark a send can
-    take, and each slot more adds two conjuncts, each of which doubles the normal form TLC checks. The 23 pairs judged
-    at 3 slots in one test, on one worker, did not end in four hours (2026-12-14).
-    `time_goes_on_is_written_alike_at_every_capacity` holds the text the same at a capacity of 2 and of 32.
+  - Held to the form by mark (amended 2026-12-14 a third time, at the measurement below). Each pair of a properties
+    document of the fixture whose machine makes a send with a delay and an exploration the gate judges it by was judged
+    under both forms by a test of `formal::verdicts::tests` (`owed_by_kind_as_by_mark_<pair>`), which requires the same
+    report of every check. Each pair is judged with as many slots for its delayed sends as the machine holds pending at
+    once there (1 to 3, each declared with its reason beside the pair): at that peak the marks of the form by mark are
+    every mark a send can take, and each slot more adds two conjuncts, each of which doubles the normal form TLC checks.
+    The 23 pairs judged at 3 slots in one test, on one worker, did not end in four hours. Judged each at its peak, four
+    tests at once on a build machine of 8 processors, TLC given every one of them (2026-12-14):
+
+    | Pair (`owed_by_kind_as_by_mark_<pair>`) | Slots | By kind (s) | By mark (s) | Same report | In the gate |
+    |---|---|---|---|---|---|
+    | `turnstile` | 2 | 56.5 | 60.1 | yes | no |
+    | `turnstile_broken` | 2 | 35.5 | 35.4 | yes | no |
+    | `turnstile_vacuous` | 2 | 25.1 | 30.7 | yes | no |
+    | `turnstile_unreachable` | 1 | 10.3 | 11.3 | yes | no |
+    | `turnstile_refines` | 2 | 24.9 | 21.9 | yes | no |
+    | `turnstile_still_refines` | 2 | 23.7 | 21.9 | yes | no |
+    | `turnstile_unpaid_refines` | 2 | 18.0 | 17.4 | yes | yes |
+    | `bounded_wait` | 1 | 15.2 | 20.8 | yes | no |
+    | `bounded_wait_open` | 1 | 8.5 | 12.0 | yes | no |
+    | `supply` | 1 | 45.4 | 46.2 | yes | no |
+    | `supply_rearmed` | 1 | 27.9 | 27.0 | yes | no |
+    | `pulse` | 3 | 28.4 | 27.9 | yes | yes |
+    | `timer_errors` | 1 | 16.6 | 17.0 | yes | yes |
+    | `internal_timer` | 2 | 24.9 | 21.0 | yes | no |
+    | `internal_timer_external` | 2 | 11.2 | 14.2 | yes | no |
+    | `deployed_delay` | 1 | 8.5 | 10.9 | yes | no |
+    | `beacon` | 1 | 10.4 | 11.8 | yes | no |
+    | `deployed_reads` | 1 | 15.0 | 13.5 | yes | no |
+    | `cantp` | 1 | 7475.9 | over 6,000, unjudged | no verdict | no |
+    | `cantp_relay` | 1 | 7870.8 | over 6,000, unjudged | no verdict | no |
+    | `watch` | 1 | 238.7 | 241.6 | yes | no |
+    | `watch_unarmed` | 1 | 102.3 | 81.0 | yes | yes |
+    | `watch_stale` | 1 | 263.0 | 249.1 | yes | no |
+
+    - 21 pairs: the same report under both forms, every macrostep ending, the machine settling again and each property's
+      verdict, the violated ones among them (each of `turnstile_broken`'s four forms, a leads-to of `bounded_wait_open`,
+      `supply_rearmed` and `watch_unarmed`, `turnstile_unpaid_refines`'s refinement). Neither form was the faster
+      throughout: the time by kind was 0.7 to 1.3 times the time by mark.
+    - `cantp` and `cantp_relay`: inconclusive. The form by kind was judged in about two hours each (every check holds
+      under `cantp_exploration`; CANTP-1 is violated under `cantp_relay_exploration`, the rest hold); the form by mark
+      had judged nothing when the run's four-hour deadline stopped it, about 6,700 s and 6,300 s after it began. At 1
+      slot the two forms are the same size, two conjuncts and 4 disjuncts of the normal form (the machine reads no
+      clock), so the cost is the exploration's and not the fairness's. That cost, about two hours for one exploration of
+      the machine under either form, is an open debt of its own, investigated on the branch `formal-cantp-cost`.
+    - An equivalence of a form and the one it replaces is the evidence that the replacement is right, and belongs to the
+      change, not to every run of the gate: the table above is that evidence, and the 19 tests not kept are gone with it
+      (a test marked `#[ignore]` that no gate runs is refused by the gate registry). Four stay, which the gate
+      formal-models runs by name, as the oracle against the writer by kind drifting from the meaning by mark, one of
+      each shape the form by kind has to get right, about five minutes one after another: `pulse`, the most marks (3
+      slots, the entry that arms three sends and cancels one); `watch_unarmed`, a clock, whose sends of each queue are
+      of two kinds, reached and reachable, so four kinds and the 16 disjuncts of the form with a clock, with a leads-to
+      that is violated; `turnstile_unpaid_refines`, a refinement and its violation; and `timer_errors`, a send that
+      fails to be made, the error path.
+    - `time_goes_on_is_written_alike_at_every_capacity` holds the text the same at a capacity of 2 and of 32.
   - The timed module's `DueFair` and `SendsComeDue` are still written by mark. The same rule holds there over
     `DueNowEnabled` and `DueEnabled`, with a send whose ticks have run out a kind of its own, since a tick passes
     none; it is owed with the generated modules it moves.
