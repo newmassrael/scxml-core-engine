@@ -3077,3 +3077,137 @@ and C11, and every other lane refuses the import of the link by name, as before.
   `each_event_of_a_listened_link_carries_its_listener.rs` hold the grammar, the refusals and what each lane writes.
 - **What remains**: a recorded run of a machine that closes, judged by the model at level 5 (`docs/formal/traces`);
   and a close the C11 lane tells its trace port, when that lane writes the steps of a link table.
+
+## Amendment, 2026-12-15: D7, a slot is lent on, to the host and through it to another machine
+
+A consumer's receiver takes a row whose payload is a byte string of up to 262140 bytes, reads only the frame's
+header, and hands the payload to its host by a duty; the host hands it to a second machine, which imports no link,
+as the data of an event of its own; that machine decides whether to take it and hands it to a duty of its own. Today
+each hand-off is a value. The receiver's duty is lent the bytes for its call (`&[u8]`, a view), so a host that
+hands them on copies them, and the second machine's event holds a `bytes[262140]` member, which every queue entry
+and every move of the event carries: its replay overflowed an 8 MiB stack in a debug build, as the row's event did
+before the amendment "the stack one event takes, measured". What was asked: a field of an event schema that holds a
+slot a pool lent, of which the engine stores only the handle; that field lent on as an argument; a slot no one
+reuses until its last holder releases it, the machine at the end of the event's step, the host at the end of its
+handling, a discarded event where it is discarded; a host path from the first machine's duty to the second
+machine's event that copies nothing and refuses a stale generation; and a model in which an unreleased slot is
+never reused and a released slot is never read. This amendment adds a decision.
+
+### D7. A slot a machine is lent is lent on: to its host by an argument, and by its host to another machine's event, under the pool's count of holds
+
+- **Reference counting, by the pool's book.** D4 lends a receive slot under a count of holds, and the slot returns at
+  the release that leaves none; every event of a frame already holds it so, and D4 names the outputs a host
+  releases as holders too. A slot lent on is held by the same count: the host takes a hold of its own for as long
+  as it keeps the slot, the second machine's event takes one where it is queued, and each releases its own.
+  Rejected: static single ownership, a slot moved from holder to holder with the generator proving that each
+  handle is used once. A frame's slot is shared by every event the frame raises (D4), so one owner is already
+  not the shape of the data; `_event.data` is read by every statement of the transitions an event selects and of
+  their handlers, and SCXML has no move, so a proof of one use would be a linear type discipline over executable
+  content, `<if>` and `<foreach>` among it, which refuses ordinary documents; and the host's side is the host's
+  code, which no generator sees, so a C host that copies the struct would hold a second owner nothing counts. A
+  count costs one atomic step at a hold and one at a release, which the book makes already.
+- **The field.** A field of an event schema is declared lent with `sce:lent="true"` on its `<data>`:
+  `<data id="body" sce:type="bytes[262140]" sce:lent="true"/>`. Only a byte string with a bound is lent: the bound is
+  the most bytes a lent value of the field may hold, and a host's value longer than it is refused where the host
+  hands it to the machine. A lent field is never optional, in a list, a map or a record, and says nothing a held slot
+  has no use for (`sce:retain`, `sce:initial`, `sce:quantity`, `sce:scale`, `sce:offset`, `sce:max-size`,
+  `sce:limit`, `sce:default-covers`, a `sce:since` revision); each refusal is
+  `validation/attribute-rule-violated` on the field. A text is not lent: a C11 machine reads a text as a buffer that
+  ends in a NUL, which the slot holds none of.
+- **What a lent field holds, in each lane.** A view of bytes that lie in a slot a pool lent, which holds the slot by a
+  hold of its own: in Rust the `FrameBytes` of D4, as amended 2026-12-09 (`sce_rust_runtime::portable::FrameBytes`:
+  the pool as `&'static dyn FramePool`, the slot's index, and where the bytes lie in it); in C11
+  `sce_lent_bytes_t` (`sce/lent_bytes.h`): the pool's operations (`sce_slot_lender_t`: `hold`, `release` and
+  `frame`, the operations `FramePool` names), the pool, the index, and where the bytes lie. Either is a few words,
+  whatever the field's bound. A C11 pool over storage its caller holds answers the operations
+  (`<pool>_over_lender`), as a Rust pool whose `<sce:sharing>` is `shared` implements `FramePool`. The bytes are
+  read through the pool by the index each time (`sce_lent_bytes_data`), so a view whose slot was released and
+  lent again at another generation reads nothing.
+- **The machine reads a lent byte string only to lend it on.** A lent field is read by a `<sce:arg>` that lends it
+  (below) and by nothing else: no guard, `<assign>`, `<log>`, `<send>`, `<foreach>` or argument for the call reads
+  it, each refused by `scxml/static-datamodel-rule` where it is written. The machine routes the slot; a machine that
+  reads the bytes declares the field `bytes[N]` and is handed them. So a lent field needs no reader in any lane:
+  its member in the borrowed form every reader reads (docs/adr/0124) is the view that holds, in Rust
+  `&'e FrameBytes` and in C11 the `sce_lent_bytes_t` itself.
+- **An argument lends on.** `<sce:arg name="body" expr="_event.data.body" lent="true"/>` of an `<sce:action>` hands
+  the host the view that holds, in place of the bytes for the call. `expr` is a whole `_event.data.<f>` of an event
+  every event of the transition carries `f` in, as a lent field, or as a byte string of the record of a link's row
+  that holds its frame's slot (D4, the amendments of 2026-12-08 and 2026-12-09: the link is pumped over its rx-pool,
+  shared in Rust, and the row's record views its byte string), which is then read by nothing but the arguments
+  that lend it, as a lent field is. Any other `lent="true"`, and a lent field read by an argument without it, is
+  refused by `scxml/static-datamodel-rule`. The parameter is `&FrameBytes` in Rust and `const sce_lent_bytes_t *`
+  in C11, lent for the call as a view is: a host that keeps the slot past the call takes a hold of its own, by a
+  clone in Rust and `sce_lent_bytes_hold` in C11, and ends it by the drop and `sce_lent_bytes_release`. The
+  signature of an operation says the argument is lent (`lent bytes`), so a call that lends it and a call that does
+  not are two signatures, refused as any two are. A run trace says a lent argument as the bytes it views, read
+  under the machine's hold, and a recording host keeps a copy, never a hold.
+- **A row lent on under the drive.** Under the drive the delivery's hold covers the call and the record holds no
+  slot. The drive entry of a link one of whose rows an argument lends on is handed the frame's index as the post is
+  (`receive_<link>(link, frames, frame, received, header)` in Rust, `<machine>_receive_<link>(sm, instance, frame,
+  received, header)` in C11), and the view the argument lends is made of that slot for the call, so the host may
+  take a hold of it. It answers whether it processed the event, and processes nothing where the index names no
+  slot the pool holds lent or the byte string does not lie in that slot, as the post answers `Unfit`. A link none
+  of whose rows is lent on keeps the drive entry it had.
+- **The host hands it to another machine.** The second machine's event is made by its host alone: in Rust its
+  payload, whose lent member is a `FrameBytes` (the host's clone of the view its duty was lent), is raised
+  (`raise_<event>`) or posted (`InboxInput::external_typed`) as any typed payload is, so no byte moves; in C11 the
+  host hands the payload, whose lent member is the `sce_lent_bytes_t` its duty was lent, to
+  `<machine>_raise_<event>_typed`, which takes the event's own hold of each lent member before the event is queued.
+  A stale generation is refused on both: in Rust no `FrameBytes` names a slot it does not hold, and the one way to
+  make one of an index, `FrameHold::take`, refuses an index of another generation; in C11 the hold is the pool's
+  `hold`, which refuses an index whose generation is not the slot's, and the raise then answers false with nothing
+  queued and nothing held. A C11 machine with an inbox takes the hold where `_inbox_post` takes the input, and
+  releases it where the inbox refuses it.
+- **Where each hold ends.** The machine's hold of a lent field ends where D4 ends the hold of a frame's event: in Rust
+  where the record is dropped, when the engine takes the next event or returns to its host; in C11 when the
+  macrostep of the event is complete; and in both where an entry ends without one (an event discarded where it is
+  taken, an event no transition selects, a queue or an inbox that refuses it or is emptied, the engine dropped or
+  destroyed). A discarded event releases as a taken one does. The host's hold ends where it releases it. The slot
+  is the pool's again at the release that leaves none, and only then is it lent again, at the next generation.
+- **The pool bounds what is held, not the queues.** Every entry that holds a lent field is a hold of a slot, and the
+  slot stays out of the pool while any hold is left; a pump that finds no free slot stops, and the bytes stay with
+  the world (D4's backpressure). So the frames held between the wire and their last holder, in the first machine's
+  queue, its host, the second machine's queue and its host, are at most the pool's count, whatever the queues
+  hold. A queue keeps its own bound (C11: the external queue's capacity and `SCE_MAX_INBOX`; Rust: the inbox
+  takes every post), and an entry of a lent field costs the handle's few words in it rather than the field's bound,
+  so a queue is sized by how many events it holds and not by their bytes. A queue that refuses an event releases
+  its hold at once, and a slot is never held by an event no queue keeps. Holds must end for the pump to go on: a
+  host that keeps a hold while it waits for a later frame of the same pool can hold every slot and wait forever,
+  so a deployment sizes the pool above the most holds its hosts keep at once.
+- **Nothing writes a lent value, and no statement makes one.** A slot is lent to a holder in its own process, and a
+  lent field has no form as text or bytes. So an event whose schema holds one is sent by no `<send>` or `<raise>`
+  (refused, `scxml/static-datamodel-rule`), is lifted out of no delivery's text (the door refuses one that carries
+  no record, as it refuses a row's: docs/adr/0086, section 8, item 8), and is imported by no machine whose own
+  readers read the text of every event (a script engine, an autoforwarded child), nor by any data model but
+  `sce-static`. A saved state leaves out an entry that holds one, as it leaves out a row's record: a restore lends
+  no slot. A run trace says no data of such an event. ADR 0065's totality is not asked: no codec reads or writes
+  the schema. Two views are equal when their bytes are, which no statement asks, since none reads them.
+- **The lanes.** Rust and C11, the two lanes that couple a link, generate it; every other lane refuses a schema
+  that declares a lent field, and an argument that lends, by name, as it refuses the import of a link.
+- **The bounds (ADR 0169).** A lent field queues no event and raises none; the argument that lends it is the host
+  action it stands in, at that action's cost; a hold and a release are each one step of the book. The state an
+  event takes in a queue is the handle's.
+- **The model.** `docs/formal/LentSlot.tla` holds a pool of slots, each free or lent at a generation, a book that
+  counts the holds of each, and holders, each holding no slot or the handle of one: the delivery a frame is lent
+  to, the machines' events and the hosts. A free slot is lent to the delivery at its next generation; a holder takes
+  a hold of a handle another holds or once held, which the book takes only where the slot is lent at the handle's
+  generation; a holder reads the slot it holds and releases its hold; the slot is free again when its count is
+  zero. `Reused` is the invariant that every holder's handle names a slot lent at its generation (an unreleased
+  slot is never reused), `ReadHeld` that a holder reads only a slot it holds (a released slot is never read), and
+  `BookCounts` that the book counts exactly the holders of each slot. Its two mutants fail them: a release that
+  frees the slot while another hold is left, and a hold taken of a stale handle.
+- **Alternatives rejected.** Copying in the host, which is what is done today and what is asked to end. A lent type
+  spelled in `sce:type`, beside `link:<alias>`: a lent byte string is a byte string held another way, and the
+  attribute says how a field is held as `sce:retain` does. Every argument of a byte string of a row that holds its
+  slot lent on, unsaid: an operation's parameter would change with the deployment's pool, and a host that kept the
+  bytes would keep the slot, which only the document that says `lent` accepts. A field the machine may read as
+  bytes: the C11 machine reads every byte string as a view of its own type, so a second reader would be needed in
+  each lane's lowering, for a machine that, by declaring the field lent, says it routes the slot.
+- **Order.** Each step lands with its tests. (a) The grammar and its refusals: `sce:lent`, `lent` on `<sce:arg>`,
+  the lanes that refuse. (b) Rust: the record that holds a lent view, the operation that is lent one, the drive
+  handed the frame, and a receiver and a gate of the conformance documents held to the claim: no byte copied from
+  the wire to the second machine's duty, each slot back with the pool when the last holder releases it, a
+  discarded event releasing, and a stale index refused. (c) C11: `sce/lent_bytes.h`, `<pool>_over_lender`, and the
+  same documents held to the same. (d) The model.
+- **What remains**: a lent text; a machine that reads a lent byte string; a lent field in a list or a record; a slot
+  lent across a process, which no pool spans.
