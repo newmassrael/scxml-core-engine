@@ -722,10 +722,11 @@ What each says, and what is **bounded**:
     bound and a choice of the least number waited on, and it moves with ADR 0113's steps 4 and 5; each move would prove
     again obligations whose number grows with the actions. The argument is per request of one instance (one name, and
     what ran is kept), so a larger size costs Apalache time and no upkeep.
-  - *A follower misses nothing*: **worth its upkeep, and proved.** It is what every follower of every deployment
+  - *A follower misses nothing*: **worth its upkeep, and owed.** It is what every follower of every deployment
     relies on, its argument is linear arithmetic over positions and one holder of a fence per session, which TLAPS's
     SMT back ends discharge, and the protocol of ADR 0114 has landed. The theorem `EventJournalProof` of `models.json`
-    (ADR 0179) proves `FollowerInductive` for every size, its parts named in `EventJournal.tla`: the type invariant
+    (ADR 0179) states `FollowerInductive` for every size, and no run has proved it whole, so the manifest owes it (ADR
+    0179, "Amended 2026-12-14: a theorem written and never proved is owed"); its parts are named in `EventJournal.tla`: the type invariant
     `JournalTypeOK` by a fact of each variable and the lease by three facts of a session, each a cell of its own (ADR
     0221, D1 and D2), with every part of the protocol in (`EventJournalAssumptions.tla`, the one module that assumes
     anything) and the lemmas of `EventJournalLemmas.tla`, each of which assumes the facts of type it reads by their
@@ -965,9 +966,16 @@ whose theorem has parts over a set, a type invariant by its parts and a budget),
 judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves the theorems with the pinned TLAPS and
 reads every printed skeleton with SANY, the tests of `sce-build/tests/formal_judge.rs` that need TLAPS, run by name.
 `docs/formal/models.json` declares two theorems, the follower's (`EventJournalProof`, above) and `DoorFlatProof`
-(below), which the same gate proves after them with `sce-codegen formal theorems --manifest docs/formal/models.json`; it refuses a manifest that
+(below), which the same gate judges after them with `sce-codegen formal theorems --manifest docs/formal/models.json`; it refuses a manifest that
 declares none, since the judge passes one, and `formal-theorems.yml` runs it on a change to a module, the manifest
-or the judge, and once a week. The self-test of the gate registry holds the module of each theorem, its assumptions
+or the judge, and once a week. Neither has been proved whole, and each is owed (ADR 0179, "Amended 2026-12-14: a
+theorem written and never proved is owed"): its `"owed"` names what proving it waits on, it records no count of
+obligations, and the judge reads every module of its skeletons with SANY and proves it only where `--only` names it.
+The judge's last line says how many theorems it proved and how many it owes, and `--record`, once a run proves an
+owed theorem whole, writes its count and takes its `"owed"` out. Declaring a theorem owed says less of a check, so it
+is made apart and for a reason, as the formal-isolation gate holds. Each run of tlapm is told on the standard error as
+it starts and as it ends: the module, its place among those run, the obligations it proved and failed, how long it
+ran, and the most memory it held. The self-test of the gate registry holds the module of each theorem, its assumptions
 and its lemmas to the gate's triggers, read from the manifest.
 
 A theorem may rest on a Houdini record in place of stating its parts (ADR 0179, "Amended 2026-12-06"): its `invariant`

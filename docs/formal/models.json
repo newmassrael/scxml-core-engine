@@ -945,6 +945,7 @@
             }
           },
           "without": "CursorBelowOpen",
+          "owed": "its hints, a person's, have never been run whole: a run must prove it whole before a count is recorded (docs/adr/0179, Amended 2026-12-14: a theorem written and never proved is owed)",
           "obligations": 0
         }
       ]
@@ -2181,6 +2182,7 @@
           ],
           "without": "InactiveBeforeAndAfter",
           "opens": "reached",
+          "owed": "tlapm normalizes every definition an obligation's modules hold, hidden ones too: about 49 GB a module before the stages were operators, and 31 cells undecided at z3's bound since (docs/adr/0179, Amended 2026-12-14: a theorem written and never proved is owed)",
           "obligations": 0
         }
       ]

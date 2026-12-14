@@ -51,6 +51,10 @@
   types of a record are the parts of the type invariant; and a Houdini bound is recorded with the obligations
   ("Amended 2026-12-11: step 5 on the judges of ADRs 0217, 0220 and 0221"). It amends ADR 0115 (the strict folds),
   ADR 0217 (what a line of an obligation not proved names) and ADR 0221 D2 (a theorem on a Houdini record).
+- Amended 2026-12-14 under the owner's standing rule, after the formal-theorems gate turned red on main: a theorem
+  written and never proved whole is owed, read by SANY and proved by no run unless named, `EventJournalProof` and
+  `DoorFlatProof` the first, and each run of tlapm is told as it starts and ends ("Amended 2026-12-14: a theorem
+  written and never proved is owed"). It amends ADR 0146 D4 (the TLAPS runner).
 
 ## Context
 
@@ -855,6 +859,80 @@ table's shape from the cell that reaches it and has the base state it
 `sce-build/src/formal/theorems.rs`: an entry that declares either word, or none, is read so, and another word is
 refused (`a_theorem_opens_what_it_names_unless_its_entry_declares_reached`); and the schema takes both words and
 refuses a third (`the_models_schema_rejects_what_the_judge_refuses`).
+
+## Amended 2026-12-14: a theorem written and never proved is owed
+
+**What the gate and two runs showed.** Since `944765d6ceb` enrolled the theorems of `docs/formal/models.json` in the
+formal-theorems gate, the hosted gate is red on main, from `7ea8195236`: "FAIL EventJournalProof: records no count of
+obligations", and the same of `DoorFlatProof`. No commit has recorded a count of either (`git log -G'"obligations":
+[1-9]' -- docs/formal/models.json` finds none): each was declared with `0`, the place `--record` writes a count, and
+the judge refuses a theorem that records none before any tool runs. To record them, the main session ran `formal
+theorems --record` at `15343089da5` with the pinned tools on the build machine: every theorem, `--jobs 4` and the
+default guard of 14,400 s, ran 3.6 hours, about 42 CPU hours, printed no line, and was cancelled; `--only DoorFlatProof
+--jobs 2 --guard 1800` ran 40 minutes, about 13,000 CPU seconds, printed no line, and was cancelled. The judge held
+each module's line until every run had ended, so a cancelled run left nothing to read. Of `DoorFlatProof` this record
+already says no run proved it whole: the third run of 2026-12-07 ended each module on `SIGABRT` at about 49 GB, and
+the fifth left 31 obligations undecided at z3's bound. `EventJournalProof` has never been run whole.
+
+**The decision: a gate declares only what has been shown to hold.** A theorem written and not proved is an open
+obligation, not a claim, as TLAPS reports a step whose proof is `OMITTED` and never counts it proved. ADRs 0146 and
+0217 give a theorem no such status, so the models manifest gains one.
+
+1. **A theorem may declare `"owed"`**, a text that names what proving it waits on. It records no count (`0`, or
+   none): one that records a count is refused as the manifest is read ("is owed and records N obligation(s)"), by the
+   judge and by the schema (`schemas/sce-formal-models.v1.schema.json`: where `owed` is, `obligations` is at most
+   0), and one whose text is blank is refused. The key is added to a `pre-release` surface without a `v` bump.
+2. **The judge reads an owed theorem and proves it by no run.** Its line is "owed <T>: <what it waits on>; not proved,
+   its skeletons read by SANY", and every module of its skeleton, and of its run without its part, is read by SANY
+   alone, staged as a run of tlapm is, with the standard modules of proofs those modules read beside them; a module SANY
+   refuses fails the judgement. Named by `--only`, an owed theorem is proved as any other; a run that proves it whole
+   says so, and with `--record` writes its count and takes its `"owed"` out, in one edit of the text read back.
+3. **The last line says what was proved:** "every theorem is proved" where the manifest owes none, "every theorem not
+   owed is proved: N proved, M owed and read by SANY", or "no theorem is proved: M owed, each read by SANY and proved
+   by no run". The judge, as before, passes a manifest of no theorem, as a consumer that proves none needs; the gate
+   refuses one and prints how many it owes. What the gate proves is never empty: the fixtures' theorems are proved by
+   the pinned TLAPS in its tests, each run once by name.
+4. **Declaring a theorem owed is a change of what a check says** (ADR 0115 D11): it says less, as taking the theorem
+   out does, so the isolation judge holds it ("declared owed, so no judgement proves it") to a commit of documents
+   that gives a reason. A theorem owed no more, its count recorded, is no change of a check, as a count moved alone is.
+5. **Each run of tlapm is told as it starts and as it ends**, on the standard error at once: "start <module> (<k> of
+   <n>): tlapm, the run that counts" (or "the run that proves"), and "ended <module>: tlapm, <the run>, after <s> s:
+   <count> obligation(s): <p> proved, <f> failed, <c> ended by a clock; <how it ended>; peak resident <MB> MB". The
+   peak is the high-water mark of the tlapm process itself, not of the back ends it starts, read from
+   `/proc/<pid>/status` (`VmHWM`) once a second while it runs; where there is none the line says no peak was read.
+   These lines report; the verdict is still by counts and codes (ADR 0217).
+6. **`EventJournalProof` and `DoorFlatProof` are owed**, each naming what it waits on.
+
+**Open debts: what proving each needs.**
+
+- `DoorFlatProof`: tlapm prepares every obligation by `let_normalize` and `except_normalize`, `Visit.map` visitors
+  whose `hyp` maps every definition of the obligation's context, those a proof keeps hidden as much as those it opens
+  ("What tlapm does with a chain of stages"): about 49 GB a module before the stages were operators of their own. Since
+  then the fifth run proved the base's 109 obligations and `StepArrive`'s, and left 31 undecided at z3's bound, the
+  same cells in every step. Proving it needs those cells decided within the bound (lemmas the flat module's generator
+  states of them, or a change to tlapm that normalizes only what a proof opens, `map_visible_hyp`, which is the
+  owner's call), and then one run that proves it whole, `--only DoorFlatProof --record`, within the memory of the
+  machine it runs on.
+- `EventJournalProof`: its hints are a person's, and since "a proof opens what its entry names" each cell is given
+  only what they name. Proving it needs one run of `--only EventJournalProof --record`, the hints amended where a cell
+  is not proved, read by the lines above as each module ends.
+
+**What is tested.** `sce-build/src/formal/theorems.rs`: an owed theorem is read, and one that names nothing it waits
+on or records a count is refused (`an_owed_theorem_names_what_it_waits_on_and_records_no_count`).
+`sce-build/src/formal/tlaps.rs`: the lines of a run as it starts and ends
+(`a_line_tells_each_run_of_tlapm_as_it_starts_and_as_it_ends`), a recorded count takes an `"owed"` out and moves
+nothing else (`a_count_recorded_of_an_owed_theorem_owes_it_no_more`), and SANY is given the modules of proofs a
+skeleton reads and no other (`sany_is_given_the_modules_of_proofs_a_skeleton_reads_and_no_other`).
+`sce-build/src/formal/ending.rs`: the peak is read while a process runs
+(`the_most_memory_a_run_held_is_read_while_it_runs`). `sce-build/src/formal/isolation.rs`:
+`a_theorem_declared_owed_says_less_and_one_owed_no_more_says_more`. `sce-build/tests/formal_judge.rs`: an owed
+theorem passes its declaration and one that records a count is refused
+(`an_owed_theorem_records_no_count_and_is_read_with_the_pinned_tools`,
+`an_owed_theorem_that_records_a_count_is_refused_with_exit_1`), and, with the pinned tools in the formal-theorems
+gate, the fixture's theorems owed are read by SANY and proved by no run
+(`an_owed_theorem_is_read_by_sany_and_proved_by_no_run`) and one named by `--only` is proved, recorded and owed no
+more (`an_owed_theorem_proved_whole_by_name_is_recorded_and_owed_no_more`). The schema takes `owed` with no count
+and refuses it with one (`the_models_schema_rejects_what_the_judge_refuses`).
 
 ## Sources
 

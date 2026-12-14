@@ -42,6 +42,9 @@
   refused by what SANY said, and the judge's exit is told apart from TLC's statuses; D5, the traces manifest gains
   `events`, runs of a hand-written model read through a map module, in the event run format; D7, a repository with
   several manifests runs the judge once for each.
+- Amended by: ADR 0179 (2026-12-14, "Amended 2026-12-14: a theorem written and never proved is owed"): D4's TLAPS
+  runner reads a theorem the manifest owes with SANY and proves it only where `--only` names it, says in its last line
+  how many theorems it proved and how many it owes, and tells each run of tlapm as it starts and ends.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
