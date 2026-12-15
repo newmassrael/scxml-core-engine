@@ -17,6 +17,10 @@
 //! view and the set's count, as `generate --with-imports --views` generates it.
 //! The set is then compiled with `rustc` and read, so the admission printed in
 //! one module judges the chains of the others.
+//!
+//! An admission that reads a body by a codec is printed once as well, in the
+//! set's module of shared bodies beside the read of each body (docs/adr/0229,
+//! D9), whatever alias each document imports the codec under.
 
 mod common;
 
@@ -24,6 +28,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::shared_set;
 use sce_build::forge::body_reads::BodyReadSites;
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -64,10 +69,16 @@ const CHAINS: [(&str, &str); 3] = [
 /// the identities `known` and refuses an unknown one marked mandatory, and a
 /// trailer byte.
 fn chain_codec(name: &str, known: &str) -> String {
+    chain_codec_importing(name, "", known)
+}
+
+/// [`chain_codec`], its document importing `imports` besides the entry codec.
+fn chain_codec_importing(name: &str, imports: &str, known: &str) -> String {
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="big" name="{name}">
   <sce:import src="{ENTRY}.scxml" kind="codec" as="{ENTRY}"/>
+  {imports}
   <datamodel>
     <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
     <sce:tlv-chain id="extensions" type="{ENTRY}" sce:byte="1"
@@ -408,4 +419,153 @@ fn main() {
             "other ok",
         ]
     );
+}
+
+/// The codec of the tree's fixtures the bodies below are read by: one VLE value,
+/// whose decode takes no input.
+const BODY: &str = "codec_zenoh_ext_zint";
+
+/// The chains of a set whose two chains state one admission that reads the body
+/// of 0x1 by [`BODY`], each document importing it under an alias of its own.
+const READING: [(&str, &str); 2] = [
+    ("codec_reads_a", "zint_body"),
+    ("codec_reads_b", "ext_zint"),
+];
+
+/// The documents of a set of the entry codec, [`BODY`] and the chains
+/// [`READING`], each by its codec's name and its text.
+fn reading_documents() -> Vec<(String, String)> {
+    let body = std::fs::read_to_string(resources().join(format!("{BODY}.scxml")))
+        .expect("the body's codec is a fixture of the tree");
+    let mut set = documents(&[]);
+    set.push((BODY.to_string(), body));
+    for (name, alias) in READING {
+        let imports = format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="{alias}"/>"#);
+        let known = format!(
+            r#"<sce:known id="0x1" mandatory="false" body="{alias}"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#
+        );
+        set.push((
+            name.to_string(),
+            chain_codec_importing(name, &imports, &known),
+        ));
+    }
+    set
+}
+
+/// A set whose two chains state one admission that reads a body by a codec
+/// prints it once, in the set's module of shared bodies, beside the one read
+/// of the body, though each document imports the codec under another alias;
+/// each chain judges and keeps by it there and prints no admission, rules or
+/// read of its own; the entry codec's module prints none of it
+/// (docs/adr/0229, D9). Generated alone, each chain prints its own.
+///
+/// Turns red where `SharedAdmission::of` of `shared_admissions.rs` refuses an
+/// admission that reads a body or holds the alias in place of the codec's name,
+/// where the generator does not hand the admission up as an item of the module
+/// (`rust_shared_admission`), where `SharedAdmission::path` names it in the
+/// entry codec's module, or where `BodyReadSites::shared_admissions` prints it
+/// there.
+#[test]
+fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(dir.path(), &reading_documents(), true);
+    let module = shared_set::flat(&set.shared);
+    let names = shared_of(&module, "CHAIN_ADMIT_");
+    assert_eq!(
+        names.len(),
+        1,
+        "the module of shared bodies prints one admission for the set:\n{module}"
+    );
+    let shared = &names[0];
+    let digest = shared
+        .trim_start_matches("CHAIN_ADMIT_")
+        .to_ascii_lowercase();
+    let read = format!("fn read_chain_admit_{digest}_body_0x1(");
+    assert_eq!(
+        module.matches(&read).count(),
+        1,
+        "the module of shared bodies does not read the body once:\n{module}"
+    );
+    for said in [
+        "let _ = super::codec_zenoh_ext_zint::CodecZenohExtZintView::read(reader);".to_string(),
+        format!("const CHAIN_RULES_{}: ", shared.trim_start_matches("CHAIN_ADMIT_")),
+        format!(
+            "::sce_forge_runtime::codec::KnownBody {{ id: 0x1, read: read_chain_admit_{digest}_body_0x1 }}"
+        ),
+    ] {
+        assert!(
+            module.contains(&said),
+            "the module of shared bodies does not print `{said}`:\n{module}"
+        );
+    }
+    assert_eq!(
+        shared_names(&shared_set::flat(set.code(ENTRY))),
+        Vec::<String>::new(),
+        "the entry codec's module prints an admission that reads a body"
+    );
+    for (name, _) in READING {
+        let code = shared_set::flat(set.code(name));
+        let own = name.to_ascii_uppercase();
+        assert!(
+            code.contains(&format!(".admitting(&super::shared_bodies::{shared});")),
+            "{name} does not judge by the admission its set shares:\n{code}"
+        );
+        assert!(
+            !code.contains(&format!("static {own}_EXTENSIONS_ADMIT"))
+                && !code.contains(&format!("const {own}_EXTENSIONS_RULES"))
+                && !code.contains("_extensions_body_0x1"),
+            "{name} prints an admission, rules or a read of its own:\n{code}"
+        );
+    }
+    let alone = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(alone.path(), &reading_documents(), false);
+    assert!(
+        set.shared.is_empty(),
+        "a document generated alone shares an item"
+    );
+    for (name, _) in READING {
+        let code = shared_set::flat(set.code(name));
+        let own = name.to_ascii_uppercase();
+        assert!(
+            code.contains(&format!("static {own}_EXTENSIONS_ADMIT: "))
+                && code.contains(&format!("fn read_{name}_extensions_body_0x1("))
+                && !code.contains("CHAIN_ADMIT_"),
+            "{name}, generated alone, does not print its own admission:\n{code}"
+        );
+    }
+}
+
+/// Each chain that shares an admission reading a body compiles, every warning
+/// denied, beside the module of shared bodies, the entry codec and the body's
+/// codec alone, and the module compiles where no chain of the set does: a
+/// build that gates the other codecs under features it does not enable
+/// compiles the admission it names (docs/adr/0225, D6; docs/adr/0229, D9).
+///
+/// Turns red where `shared_admission.rs.jinja2` or the macro
+/// `shared_admission` prints the admission where a sibling module cannot name
+/// it, or where an item of it a build may not call is not allowed to be unused.
+#[test]
+fn each_chain_that_shares_an_admission_reading_a_body_compiles_beside_it_alone() {
+    if !shared_set::rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let set = shared_set::generated(dir.path(), &reading_documents(), true);
+    assert!(
+        set.shared.contains("CHAIN_ADMIT_"),
+        "the set shares no admission:\n{}",
+        set.shared
+    );
+    for (name, _) in READING {
+        if let Err(refusal) =
+            shared_set::compile_alone(&dir.path().join(name), &set, &[ENTRY, BODY, name])
+        {
+            panic!("{name} does not compile beside the shared admission alone:\n{refusal}");
+        }
+    }
+    if let Err(refusal) = shared_set::compile_alone(&dir.path().join("none"), &set, &[ENTRY, BODY])
+    {
+        panic!("the module of shared bodies does not compile without its chains:\n{refusal}");
+    }
 }

@@ -8081,3 +8081,14 @@ regenerated; every other generated codec prints what it printed.
   it, and **`ChainRules::reserving` a range of contiguous bits**; **`ChainRules::reading` refuses a body that
   starts past the 255th byte of its entry**. Each is refused where the constant is made.
 - **`ChainAdmit::knows` is a `const fn`.**
+
+## A Rust set prints an admission that reads a body once (ADR 0229, D9)
+
+Landing: the commit that adds this section. No byte a codec reads or writes moves, and no verdict of a chain's
+admission. A generated Rust set whose chains state alike an admission that reads a body by a codec moves when it is
+regenerated; every other set prints what it printed.
+
+- **The set's module of shared bodies holds such an admission**, `CHAIN_ADMIT_<digest>`, with its rules and the
+  read of each body, where each chain that states it printed its own `<CODEC>_<CHAIN>_ADMIT`, `<CODEC>_<CHAIN>_RULES`
+  and `read_<codec>_<chain>_body_<id>`. A consumer whose set shared no item before compiles `shared_bodies.rs`
+  beside its codec modules, under no codec's feature, as it does for every item of it (ADR 0225, D6).

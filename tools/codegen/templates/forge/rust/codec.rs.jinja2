@@ -114,22 +114,12 @@ const _: () = assert!(
 
 {# docs/adr/0225, D1: an admission two chains or more of the set state alike
    over this codec as their entry, printed once, named by the digest of its
-   value; each such chain's scan and keep name it here. A chain whose view the
-   build states as a table judges by the table's own constants and names none,
-   so an admission no chain of the build names is no error. #}
-{% if a.rules %}
-/// What the chains of the set that share `{{ a.name }}` add to the identities
-/// they know (docs/adr/0199, D2), which it is ruled by.
-#[allow(dead_code)]
-const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ layout_table.chain_rules_new(a.rules) }};
-{% endif %}
-/// What the chains of the set over this codec that state it alike admit of the
-/// entries they read (docs/adr/0173 decision 5, docs/adr/0225 D1): the
-/// identities they know, ascending, each with what a second entry of it does;
-/// the bits of the entry's carrier an identity is; and the flag that marks an
-/// entry mandatory.
-#[allow(dead_code)]
-pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ layout_table.chain_admit_new(a) }};
+   value; each such chain's scan and keep name it here. One that reads a body
+   by a codec is printed in the set's module of shared bodies instead
+   (docs/adr/0229, D9). A chain whose view the build states as a table judges
+   by the table's own constants and names none, so an admission no chain of
+   the build names is no error. #}
+{{ layout_table.shared_admission(a) }}
 {% endfor %}
 {% for s in shared_scans %}
 

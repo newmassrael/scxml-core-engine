@@ -1908,12 +1908,18 @@ impl ChainScanPlan {
     /// The table this scan reads as its set compares it with another's
     /// (docs/adr/0225, D3), a set of its chain's document reading a body of
     /// it where `set_reads`; `None` where its admission reads a body by a
-    /// codec the document names, whose read is a function of the chain's own
-    /// module ([`crate::forge::shared_admissions::SharedAdmission::of`]).
+    /// codec the document names. A shared table is printed in its entry
+    /// codec's module beside the admission it points at, and such an admission
+    /// is printed in the set's module of shared bodies, where the table could
+    /// not point at it in every build (docs/adr/0229, D9), so its chains each
+    /// print their own table: the admission is no admission of a shared table,
+    /// whose alias names no codec here.
     pub(super) fn shared(&self, set_reads: bool) -> Option<crate::forge::shared_scans::SharedScan> {
         let admit = match &self.admit {
             Some(spans) => Some(crate::forge::shared_admissions::SharedAdmission::of(
-                spans, set_reads,
+                spans,
+                set_reads,
+                |_| None,
             )?),
             None => None,
         };
@@ -2257,22 +2263,68 @@ pub(super) fn chain_body_reads_item(
         let Some(view) = view(alias) else {
             continue;
         };
-        let cfg = known
-            .feature
-            .as_deref()
-            .map(|feature| format!("{}\n", super::rust_feature_cfg(feature)))
-            .unwrap_or_default();
-        item.push_str(&format!(
-            "/// The read of the body of an entry of the identity {id:#x} the chain `{field}`\n\
-             /// knows, by `{alias}` (docs/adr/0199, D4).\n\
-             {cfg}fn {name}(reader: &mut {RUNTIME_CODEC}::SceReader<'_>) {{\n    \
-                 let _ = {view}::read(reader);\n\
-             }}\n",
-            id = known.id,
-            name = chain_body_read_name(codec, field, known.id),
+        item.push_str(&body_read_item(
+            &chain_body_read_name(codec, field, known.id),
+            (known.id, known.feature.as_deref()),
+            (&format!("the chain `{field}`"), alias),
+            &view,
+            "",
         ));
     }
     item
+}
+
+/// The functions that read the bodies of the admission `admission` reads by a
+/// codec, as its set prints it once in its module of shared bodies
+/// (docs/adr/0229, D9): each as [`chain_body_reads_item`] prints the read of
+/// one chain, named by the admission's digest and the identity, `view` naming
+/// the view of a codec by its path for the codec's name. Each is allowed to be
+/// unused, as every item of that module is: a build may compile the module and
+/// no chain that names the admission. `None` where `view` names no view for
+/// one of them.
+pub(super) fn shared_admission_body_reads(
+    admission: &crate::forge::shared_admissions::SharedAdmission,
+    view: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let reader = format!("the chains that share `{}`", admission.name());
+    admission
+        .body_reads()
+        .into_iter()
+        .map(|(id, feature, codec, name)| {
+            Some(body_read_item(
+                &name,
+                (id, feature),
+                (&reader, codec),
+                &view(codec)?,
+                "#[allow(dead_code)]\n",
+            ))
+        })
+        .collect()
+}
+
+/// The function named `name` that reads the body of an entry of the identity
+/// `known.0`, known under the build feature `known.1`, by the view `view` of
+/// the codec `said.1` names, for `said.0`, the chains that know the identity
+/// (docs/adr/0199, D4), `attrs` the attributes it holds besides its cfg.
+fn body_read_item(
+    name: &str,
+    known: (u64, Option<&str>),
+    said: (&str, &str),
+    view: &str,
+    attrs: &str,
+) -> String {
+    let (id, feature) = known;
+    let (reader, by) = said;
+    let cfg = feature
+        .map(|feature| format!("{}\n", super::rust_feature_cfg(feature)))
+        .unwrap_or_default();
+    format!(
+        "/// The read of the body of an entry of the identity {id:#x} {reader}\n\
+         /// knows, by `{by}` (docs/adr/0199, D4).\n\
+         {cfg}{attrs}fn {name}(reader: &mut {RUNTIME_CODEC}::SceReader<'_>) {{\n    \
+             let _ = {view}::read(reader);\n\
+         }}\n"
+    )
 }
 
 /// How a view's scan reads where the chain whose rule is `rule` ends, off the

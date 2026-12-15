@@ -7,7 +7,8 @@
   Python judges every extension chain by hand, and a Query whose chain carries the flag of a shared memory marker and
   states its admission is refused on every backend.
 - Amended: 2026-12-15 (D8: an admission's constant is numbers where its identities allow, and a view's kept places
-  are its table's row's), at a downstream MCU consumer's request.
+  are its table's row's; D9: an admission the chains of a set state alike is one constant, whatever bodies it reads),
+  at a downstream MCU consumer's request.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -179,6 +180,33 @@ set for a body it names of the chain, where it asked none; no generated set name
 of a chain rules the chain (ADR 0199, amendment of 2026-12-10).
 
 
+### D9. An admission the chains of a set state alike is one constant, whatever bodies it reads
+
+Amendment of 2026-12-15, beside D8. ADR 0225 D1 prints once, in the entry codec's module, an admission two chains or
+more of a set state alike, and left with its chain every admission that reads a body by a codec its document names,
+since the read of the body was a function of that chain's module. A downstream MCU consumer's set states several
+admissions alike, one of them by three chains and two others by two chains each, and each of those chains printed its
+own admission, its rules and the read of each body.
+
+- Such an admission is one item of the set's module of shared bodies (ADR 0225, D6): the read of each body, the
+  rules that name the reads, and the admission, named `CHAIN_ADMIT_` and the digest of its value as D1 names one,
+  each read named by that digest and its identity. Each chain that states it hands the item up
+  (`SharedItem::admission`) and names the admission there, `super::shared_bodies::CHAIN_ADMIT_<digest>`, for its
+  scan and its keep, and prints no admission, rules or read of its own. It is printed there and not in the entry
+  codec's module because it names each body's codec, which the entry codec does not import and a build may leave out
+  under a feature of its own: the module of shared bodies is where an item that names codecs of the set goes (D6),
+  and every item of it a build may not call is allowed to be unused.
+- The value two admissions are compared and named by (`SharedAdmission`) holds each body's codec by its name, not by
+  the alias a document imports it under, so two documents that read one codec under two aliases state one
+  admission. An admission that reads no body by a codec has the value, the name and the place it had.
+- A scan table whose admission reads a body by a codec stays with its chain: D3 shares a table only beside the
+  admission it points at, in the entry codec's module.
+- A codec whose bodies are its own (`render_codec_sharing_bodies`, where an item would name something of the
+  codec's module) prints such an admission itself, as it prints every other body.
+
+One body read and one rules constant per distinct admission, and one admission, are then what a set holds, however
+many chains state it.
+
 ## Consequences
 
 - A C11 node reads a frame as a participant through `<codec>_decode_admitting` and as an observer through
@@ -233,6 +261,14 @@ of a chain rules the chain (ADR 0199, amendment of 2026-12-10).
   array; a C++ printer may compute them in a `constexpr` constructor as Rust does. The Go, Kotlin, Swift and Python
   runtimes hold their rules as values of a managed heap or of the module, where a reference costs no start-up
   relocation, and owe nothing for this.
+- A Rust set holds one admission, one rules constant and one read of each body per distinct admission (D9). A
+  consumer whose set shared no item before may now have a module of shared bodies to compile, `shared_bodies.rs`,
+  beside its codec modules, as ADR 0225 D6 states for every item of it.
+- The lanes owe D9 as follows. A C11 `sce_forge_chain_rules_t` and the C++ rules hold their chain's site, so the
+  chains of a set cannot share one until the site is handed beside the rules, as ADR 0225 D3 hands it beside a Rust
+  scan table; that move comes first, then one constant per distinct admission in a module of the set's. The Go,
+  Kotlin, Swift and Python rules are values of their runtime's heap or module, one per chain, which cost no start-up
+  relocation; sharing them is no requirement there.
 
 ## Alternatives considered
 

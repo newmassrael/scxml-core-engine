@@ -42,6 +42,28 @@
     .reading({{ rules.body_at }}, &[{% for b in rules.bodies %}{% if b.cfg %}{{ b.cfg }} {% endif %}::sce_forge_runtime::codec::KnownBody { id: {{ b.id }}, read: {{ b.read }} }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}
 {%- endmacro %}
 
+{#- An admission two chains or more of a set state alike (docs/adr/0225, D1),
+    printed once, named by the digest of its value, from the context
+    `SharedAdmission::context` writes: what it adds to the identities it knows,
+    where it adds anything, and the admission. It is printed in its entry
+    codec's module, or in the set's module of shared bodies beside the read of
+    each body it reads by a codec (docs/adr/0229, D9); either names it
+    `pub(super)`, so a sibling module names it by its path. #}
+{%- macro shared_admission(a) %}
+{% if a.rules %}
+/// What the chains of the set that share `{{ a.name }}` add to the identities
+/// they know (docs/adr/0199, D2 and D4), which it is ruled by.
+#[allow(dead_code)]
+const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ chain_rules_new(a.rules) }};
+{% endif %}
+/// What the chains of the set that state it alike admit of the entries they
+/// read (docs/adr/0173 decision 5, docs/adr/0225 D1): the identities they know,
+/// ascending, each with what a second entry of it does; the bits of the entry's
+/// carrier an identity is; and the flag that marks an entry mandatory.
+#[allow(dead_code)]
+pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ chain_admit_new(a) }};
+{%- endmacro %}
+
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it
     ends, its depth, the bits of its entry's carrier that end it, the inputs
     each entry is handed and the carrier's place among the entry's fields. The

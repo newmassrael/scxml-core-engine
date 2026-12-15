@@ -267,6 +267,7 @@ mod tests {
                 body_at: None,
             },
             false,
+            |_| None,
         );
         for other in [
             SharedScan::new(false, None, (7, 1), 0, 0, None),

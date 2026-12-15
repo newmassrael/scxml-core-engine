@@ -118,6 +118,13 @@ impl SharedItem {
         }
     }
 
+    /// An admission of the module, `text` its `static` and the constant and the
+    /// functions it points at, named `name` (docs/adr/0229, D9), which names
+    /// no `Self` and carries no `use` line: it names the runtime by its path.
+    pub(crate) fn admission(name: String, text: String) -> Self {
+        Self::function(name, text)
+    }
+
     /// A type of the module and the impl of it, `text` the two items, named
     /// `name`, which carries no `use` line yet.
     pub(crate) fn with_impl(name: String, text: String) -> Self {
