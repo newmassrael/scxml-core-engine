@@ -31,6 +31,7 @@
 // when these tests are built.
 
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+use sce_build::forge::cross_print::CrossLowering;
 use sce_build::parser::SCXMLParser;
 use sce_build::{
     analyzer, compile_forge_with_imports,
@@ -432,7 +433,10 @@ fn main() {
     // whose put arm every build reads, the query's extensions the catalog's
     // `codec_zenoh_ext_entry` (Step 2). This crate's `crossed-arm` feature
     // decides whether the query is compiled, and `forge_crossed_arm.rs`
-    // reads the same frames in either build.
+    // reads the same frames in either build. The request's crossing is
+    // printed here, a function per routine of its program, and the program's
+    // words read by the runtime's interpreter in `crossed_table`, which
+    // `forge_crossed_arm_by_table.rs` reads (section H of the amendment).
     generate_stripped_fixtures(
         &[
             "codec_crossed_put",
@@ -441,7 +445,22 @@ fn main() {
         ],
         &source_fixtures,
         &out_dir,
-        &options,
+        &ForgeCompileOptions {
+            cross_lowering: CrossLowering::Printed,
+            ..options.clone()
+        },
+    );
+    let crossed_table = Path::new(&out_dir).join("crossed_table");
+    std::fs::create_dir_all(&crossed_table)
+        .unwrap_or_else(|e| panic!("create {}: {e}", crossed_table.display()));
+    generate_stripped_fixtures(
+        &["codec_crossed_request"],
+        &source_fixtures,
+        &crossed_table.display().to_string(),
+        &ForgeCompileOptions {
+            cross_lowering: CrossLowering::Table,
+            ..options.clone()
+        },
     );
 
     // Step 7b'': a gated arm compiled under a build feature (docs/adr/0201):

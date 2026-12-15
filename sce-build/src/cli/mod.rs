@@ -2481,6 +2481,15 @@ struct GenerateArgs {
         requires = "inline_decode_for"
     )]
     printed: Vec<String>,
+    /// Rust only: the lowering of each codec's crossing of an arm a build
+    /// leaves out (docs/adr/0072, amendment of 2026-12-15, section H): a
+    /// function per routine of its program (`printed`), the program's words
+    /// read by the runtime's one interpreter (`table`), or the smaller of the
+    /// two by the size model (`smaller`, docs/adr/0203), whose figures the
+    /// unit says. Either reads past every frame alike; ignored for other
+    /// languages.
+    #[arg(long, value_enum, default_value_t = CrossLoweringArg::Smaller, value_name = "LOWERING")]
+    cross_lowering: CrossLoweringArg,
     /// Path to a .clang-format file for C++ output formatting.
     /// When omitted, the built-in default style is used.
     #[arg(long)]
@@ -2819,6 +2828,28 @@ struct GenerateArgs {
     /// tests always.
     #[arg(long)]
     test_vectors: bool,
+}
+
+/// The lowering of a codec's crossing (`--cross-lowering`, docs/adr/0072,
+/// amendment of 2026-12-15, section H).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum CrossLoweringArg {
+    /// The smaller of the two by the size model (docs/adr/0203).
+    Smaller,
+    /// A function per routine of the program.
+    Printed,
+    /// The program's words, read by the runtime's one interpreter.
+    Table,
+}
+
+impl From<CrossLoweringArg> for crate::forge::cross_print::CrossLowering {
+    fn from(arg: CrossLoweringArg) -> Self {
+        match arg {
+            CrossLoweringArg::Smaller => Self::Smaller,
+            CrossLoweringArg::Printed => Self::Printed,
+            CrossLoweringArg::Table => Self::Table,
+        }
+    }
 }
 
 /// The form `generate` writes its files in (`--emit`, docs/adr/0111, D6).
@@ -9324,6 +9355,7 @@ fn forge_compile_options(
         views: args.views,
         inline_encode: args.inline_encode,
         inline_decode,
+        cross_lowering: args.cross_lowering.into(),
         body_reads: set.sites.clone(),
         // docs/adr/0174, D1: the units the run names by their path, the same
         // for every document of its set.
@@ -9400,6 +9432,8 @@ fn cmd_generate(
         // here as `set.hot` (docs/adr/0139, docs/adr/0180).
         inline_decode_for: _,
         printed: _,
+        // A forge document's alone, which `forge_compile_options` reads.
+        cross_lowering: _,
     } = args;
     // `--inline-decode` asks every body read inlined; otherwise the set names
     // the codecs whose reads are, if any (docs/adr/0136, docs/adr/0139).

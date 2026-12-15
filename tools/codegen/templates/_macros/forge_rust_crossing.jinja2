@@ -4,15 +4,23 @@
     (docs/adr/0072, amendment of 2026-12-15), as each form of a Rust codec
     prints it. The context is the variant's `crossing` (`rust_crossing_ctx`). #}
 
-{#- The program that crosses the codec's crossed arms, and the least frame the
-    value made by default holds where it starts at one: constants of the unit,
-    read only by a build that leaves such an arm out. #}
+{#- The crossing of the codec's crossed arms, printed or the program its
+    routines are (section H), and the least frame the value made by default
+    holds where it starts at one: items of the unit, read only by a build that
+    leaves such an arm out. #}
 {% macro constants(crossing) %}
+{% if crossing.routines %}
+// The read past each arm of this codec's variant a build without the arm's
+// feature crosses, printed: a function per routine of its program
+// (docs/adr/0072, amendment of 2026-12-15, section H); {{ crossing.lowering }}.
+{{ crossing.routines }}
+{% else %}
 /// The program the runtime's one interpreter crosses each arm of this codec's
 /// variant by, in a build that leaves the arm out (docs/adr/0072, amendment of
-/// 2026-12-15).
+/// 2026-12-15); {{ crossing.lowering }}.
 #[allow(dead_code)]
 static {{ crossing.program }}: [u64; {{ crossing.words | length }}] = [{{ crossing.words | join(", ") }}];
+{% endif %}
 {% if crossing.least %}
 
 /// The frame the value made by default holds where it starts at an arm the
@@ -66,5 +74,10 @@ static {{ crossing.least_name }}: [u8; {{ crossing.least_count }}] = {{ crossing
 {% endmacro %}
 
 {#- The crossing of the arm `arm`, of the tag `tag`, read from the reader
-    `reader`: its bytes, lent from the frame. #}
-{% macro read(crossing, arm, tag, reader) %}{{ crossing.read }}({{ reader }}, &{{ crossing.program }}, {{ arm.cross_routine }}, {{ tag }}){% endmacro %}
+    `reader`: its bytes, lent from the frame, by the arm's printed routine or by
+    the interpreter of the program. #}
+{% macro read(crossing, arm, tag, reader) %}{% if crossing.hold %}{{ crossing.hold }}({{ reader }}, {{ tag }}, {{ arm.cross_body }}){% else %}{{ crossing.read }}({{ reader }}, &{{ crossing.program }}, {{ arm.cross_routine }}, {{ tag }}){% endif %}{% endmacro %}
+
+{#- The record of the arm `arm`, of the tag `tag`, a sequence of records
+    crosses: `None` where the sequence refuses it. #}
+{% macro record(crossing, arm, tag) %}{% if crossing.hold %}self.0.hold_crossed::<_, {{ crossing.bound }}>({{ tag }}, {{ arm.cross_body }}){% else %}self.0.cross::<_, {{ crossing.bound }}>(&{{ crossing.program }}, {{ arm.cross_routine }}, {{ tag }}){% endif %}{% endmacro %}

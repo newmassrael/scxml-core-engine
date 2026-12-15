@@ -370,12 +370,16 @@ pub(crate) fn rust_feature_cfg_off(feature: &str) -> String {
 /// share the preprocessor's macro. The other backends keep the arm in every
 /// build, which is the feature on, the default meaning, and read neither key.
 /// Where that build crosses the arm (amendment of 2026-12-15), `crosses`, and
-/// `cross_routine`, where the routine of its body starts in `crossing`.
+/// `cross_routine`, where the routine of its body starts in `crossing`; and,
+/// where a Rust unit's crossing is printed (section H), `cross_body`, the body
+/// of the arm `printed` holds, which the runtime's `cross::hold` reads a frame
+/// of the arm by.
 fn insert_arm_feature(
     obj: &mut serde_json::Map<String, serde_json::Value>,
     arm: &VariantArm,
     lang: crate::generator::Language,
     crossing: Option<&crossing::Crossing>,
+    printed: Option<&crate::forge::cross_print::RustRoutines>,
 ) {
     let Some(feature) = &arm.feature else {
         return;
@@ -399,6 +403,9 @@ fn insert_arm_feature(
     {
         obj.insert("crosses".into(), true.into());
         obj.insert("cross_routine".into(), routine.into());
+        if let Some(body) = printed.and_then(|p| p.body(routine)) {
+            obj.insert("cross_body".into(), body.into());
+        }
     }
 }
 
@@ -541,14 +548,54 @@ fn c11_crossing_ctx(
     Ok(obj)
 }
 
+/// The lowering a Rust unit's crossing is printed in (docs/adr/0072,
+/// amendment of 2026-12-15, section H), and the size model's figures for both.
+struct RustCrossingForm {
+    /// The figures of the two lowerings.
+    size: crate::forge::cross_print::CrossingSize,
+    /// The functions of the routines, where the unit's crossing is printed;
+    /// `None` where the runtime's interpreter reads its program.
+    printed: Option<crate::forge::cross_print::RustRoutines>,
+}
+
+/// The lowering of the crossing of `m` that `lowering` chooses, by the size
+/// model's figures where it asks the smaller (docs/adr/0203). Words the
+/// printer cannot read are a defect of the generator, refused by name.
+fn rust_crossing_form(
+    m: &CodecModel,
+    crossing: &crossing::Crossing,
+    lowering: crate::forge::cross_print::CrossLowering,
+) -> Result<RustCrossingForm, ForgeError> {
+    use crate::forge::cross_print::{CrossingSize, Malformed, RustRoutines};
+    let defect = |why: Malformed| {
+        ForgeError::from(GenerateError::TemplateRender(format!(
+            "codec '{}': {why} (docs/adr/0072, amendment of 2026-12-15)",
+            m.name
+        )))
+    };
+    let size = CrossingSize::of(
+        &crossing.program,
+        &crate::forge::size_model::SizeModel::default(),
+    )
+    .map_err(defect)?;
+    let printed = if lowering.prints(size) {
+        Some(RustRoutines::of(&crossing.program).map_err(defect)?)
+    } else {
+        None
+    };
+    Ok(RustCrossingForm { size, printed })
+}
+
 /// The Rust context of the crossing of the variant `v` of `m` (docs/adr/0072,
-/// amendment of 2026-12-15): the constant its program is, the alternative that
-/// holds a crossed arm and its type in each form, and, where the value made by
+/// amendment of 2026-12-15): the constant its program is, or the functions of
+/// its routines where `form` prints it (section H), the alternative that holds
+/// a crossed arm and its type in each form, and, where the value made by
 /// default starts at an arm the build crosses, the least frame it holds there.
 fn rust_crossing_ctx(
     m: &CodecModel,
     v: &CodecVariant,
     crossing: &crossing::Crossing,
+    form: &RustCrossingForm,
     tag_native: &str,
     tag_suffix: &str,
 ) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
@@ -587,6 +634,23 @@ fn rust_crossing_ctx(
         "read".into(),
         format!("{RUNTIME_CROSS}::read::<_, {bound}>").into(),
     );
+    // Section H: the lowering the unit is printed in, and the size model's
+    // figures for both, which the unit says.
+    obj.insert(
+        "lowering".into(),
+        format!(
+            "the size model (docs/adr/0203) counts {} bytes printed and {} as a table",
+            form.size.printed, form.size.table
+        )
+        .into(),
+    );
+    if let Some(printed) = &form.printed {
+        obj.insert("routines".into(), printed.text().into());
+        obj.insert(
+            "hold".into(),
+            format!("{RUNTIME_CROSS}::hold::<_, {bound}>").into(),
+        );
+    }
     obj.insert(
         "least_owned".into(),
         format!("{RUNTIME_CROSS}::least::<{STORAGE_PARAM}, {tag}, _, {bound}>").into(),
@@ -20788,6 +20852,17 @@ fn render_codec(
         } else {
             None
         };
+        // Section H of the amendment: a Rust unit's crossing is printed or its
+        // program's words, as the build chooses.
+        let rust_crossing_form = match (&crossing, lang) {
+            (Some(c), crate::generator::Language::Rust) => {
+                Some(rust_crossing_form(m, c, options.cross_lowering)?)
+            }
+            _ => None,
+        };
+        let printed_crossing = rust_crossing_form
+            .as_ref()
+            .and_then(|form| form.printed.as_ref());
         let arm_ctx: Vec<serde_json::Value> = v
             .arms
             .iter()
@@ -20946,7 +21021,7 @@ fn render_codec(
                 // one arm per variant carries this (parse-time guard
                 // `codec/variant-duplicate-default-arm`).
                 obj.insert("is_default".into(), arm.is_default.into());
-                insert_arm_feature(&mut obj, arm, lang, crossing.as_ref());
+                insert_arm_feature(&mut obj, arm, lang, crossing.as_ref(), printed_crossing);
                 // RFC variant-default-uniformity on Go: the Go
                 // template emits a `NewT()` constructor on the outer
                 // codec that calls into the declared default arm's own
@@ -21110,7 +21185,7 @@ fn render_codec(
                     "body_encode_args_with_leading_comma".into(),
                     body_encode_args_with_leading_comma.into(),
                 );
-                insert_arm_feature(&mut obj, d, lang, crossing.as_ref());
+                insert_arm_feature(&mut obj, d, lang, crossing.as_ref(), printed_crossing);
                 Ok::<_, ForgeError>(serde_json::Value::Object(obj))
             })
             .transpose()?;
@@ -21238,14 +21313,14 @@ fn render_codec(
         );
         // docs/adr/0072, amendment of 2026-12-15: the alternative that holds an
         // arm a build without its feature crosses, in every build.
-        match (lang, &crossing) {
-            (crate::generator::Language::Rust, Some(crossing)) => {
+        match (lang, &crossing, &rust_crossing_form) {
+            (crate::generator::Language::Rust, Some(crossing), Some(form)) => {
                 variant_obj.insert(
                     "crossing".into(),
-                    rust_crossing_ctx(m, v, crossing, &tag_native, arm_value_suffix)?.into(),
+                    rust_crossing_ctx(m, v, crossing, form, &tag_native, arm_value_suffix)?.into(),
                 );
             }
-            (crate::generator::Language::C11, Some(crossing)) => {
+            (crate::generator::Language::C11, Some(crossing), _) => {
                 variant_obj.insert(
                     "c_crossing".into(),
                     c11_crossing_ctx(m, v, crossing, &tag_native)?.into(),

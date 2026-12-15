@@ -38,24 +38,24 @@ use crate::forge::model::{
 /// The slots a routine reads into, its inputs first: the runtime's `SLOTS`.
 pub const SLOTS: usize = 16;
 
-const NONE: u64 = 0xFF;
+pub(crate) const NONE: u64 = 0xFF;
 
-const END: u64 = 0;
-const TAKE: u64 = 1;
-const PICK: u64 = 2;
-const WORD: u64 = 3;
-const ZINT: u64 = 4;
-const QUIC: u64 = 5;
-const SKIP: u64 = 6;
-const REST: u64 = 7;
-const CALL: u64 = 8;
-const LIST: u64 = 9;
-const CHAIN: u64 = 10;
-const VARIANT: u64 = 11;
+pub(crate) const END: u64 = 0;
+pub(crate) const TAKE: u64 = 1;
+pub(crate) const PICK: u64 = 2;
+pub(crate) const WORD: u64 = 3;
+pub(crate) const ZINT: u64 = 4;
+pub(crate) const QUIC: u64 = 5;
+pub(crate) const SKIP: u64 = 6;
+pub(crate) const REST: u64 = 7;
+pub(crate) const CALL: u64 = 8;
+pub(crate) const LIST: u64 = 9;
+pub(crate) const CHAIN: u64 = 10;
+pub(crate) const VARIANT: u64 = 11;
 
-const INPUT_BITS: u64 = 0;
-const INPUT_CONSTANT: u64 = 1;
-const INPUT_FOLLOWS: u64 = 2;
+pub(crate) const INPUT_BITS: u64 = 0;
+pub(crate) const INPUT_CONSTANT: u64 = 1;
+pub(crate) const INPUT_FOLLOWS: u64 = 2;
 
 /// Why a codec cannot be crossed: the codec, and the clause that follows "it
 /// cannot be crossed: ".
@@ -96,6 +96,27 @@ impl Program {
     /// Where the routine of the codec named `codec` starts.
     pub fn routine(&self, codec: &str) -> Option<usize> {
         self.routines.get(codec).copied()
+    }
+
+    /// The program of `words`, each routine of `routines` a codec's name and
+    /// where its routine starts: a program written by hand, for a test of what
+    /// reads one.
+    #[cfg(test)]
+    pub(crate) fn of_words(words: Vec<u64>, routines: &[(&str, usize)]) -> Self {
+        Self {
+            words,
+            routines: routines
+                .iter()
+                .map(|(codec, at)| ((*codec).to_string(), *at))
+                .collect(),
+        }
+    }
+
+    /// Each codec's name and where its routine starts.
+    pub fn routines(&self) -> impl Iterator<Item = (&str, usize)> + '_ {
+        self.routines
+            .iter()
+            .map(|(codec, at)| (codec.as_str(), *at))
     }
 }
 

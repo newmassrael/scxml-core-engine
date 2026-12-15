@@ -5781,6 +5781,13 @@ pub struct ForgeCompileOptions {
     /// [`Self::body_reads`] it is a property of a SET, and every document of
     /// the set is generated with the same value.
     pub cold_codecs: forge::body_reads::ColdCodecs,
+    /// Rust only: the lowering each codec's crossing of an arm a build leaves
+    /// out is printed in (docs/adr/0072, amendment of 2026-12-15, section H):
+    /// a function per routine of its program, the program's words read by the
+    /// runtime's one interpreter, or, by default, the smaller of the two by the
+    /// size model (docs/adr/0203). Each reads past every frame alike, so the
+    /// choice is the build's, and a property of one document.
+    pub cross_lowering: forge::cross_print::CrossLowering,
     /// RFC §synth-5-F build-time const-fold iteration budget. When set, caps
     /// the total iteration count across every `<sce:fold>` body in the
     /// document. `None` = use the SSoT default

@@ -1715,7 +1715,7 @@ impl<'f> {{ struct_name }}Records<'f> {
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
 {% if arm.crosses %}
-            {{ arm.value_literal }} => self.0.cross::<_, {{ variant.crossing.bound }}>(&{{ variant.crossing.program }}, {{ arm.cross_routine }}, {{ arm.value_literal }}).map({{ struct_name }}Record::{{ variant.crossing.alternative }}),
+            {{ arm.value_literal }} => {{ crossing.record(variant.crossing, arm, arm.value_literal) }}.map({{ struct_name }}Record::{{ variant.crossing.alternative }}),
 {% else %}
             {{ arm.value_literal }} => {
                 self.0.fail(CodecError::VariantArmNotBuilt);

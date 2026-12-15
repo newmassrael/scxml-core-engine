@@ -246,6 +246,17 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
         "prefixes the emitted C++ namespace",
     ),
     f(
+        "--cross-lowering",
+        Reach::Emission,
+        Some(&["--cross-lowering", "table"]),
+        "rust",
+        "chooses whether a Rust codec's crossing of an arm a build leaves out is \
+         printed or its program's words (docs/adr/0072, amendment of 2026-12-15, \
+         section H); either reads past every frame alike, so what is written \
+         changes and what is accepted does not, and it is ignored for other \
+         languages, so `check` needs no counterpart",
+    ),
+    f(
         "--deploy",
         Reach::Verdict,
         None,
