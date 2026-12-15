@@ -221,15 +221,32 @@ bits) is refused by name.
   an arm is printed, not read by a table (ADR 0180): the table has no row for a crossing. A
   dispatch (ADR 0202) gains `crossed(arm)`, which every visitor answers, since a crossed frame
   is a value of every build and not a refusal.
-- C, C++ and Swift leave a gated arm out (section 3) and do not print the crossing yet; see
-  below.
+- C, C++ and Swift leave a gated arm out (section 3) and do not print the crossing yet. Each
+  refuses a codec that crosses an arm by name, as Swift refused a gated arm by name until its
+  turn (amendment of 2026-11-16); see below.
 - Go, Kotlin and Python read every arm in every build (section 3), so `unbuilt` changes nothing
   there.
 
-A lane whose printer does not print the crossing yet refuses a codec that crosses an arm by name
-(`prints_crossed_arm` in `sce-build/src/forge/generator.rs`, `generate/unsupported` naming the
-arm), so no build of a lane refuses the frames frame by frame where the document said to cross
-them. Each lane's landing turns its answer to true with its printer and its tests.
+Which lanes cross and which refuse, until when:
+
+| Lane | A codec that crosses an arm | Until |
+|---|---|---|
+| Rust | printed: the crossing build reads past the arm | landed with this amendment |
+| C | refused by name | its round lands its runtime's interpreter, its printer and its harness |
+| C++ | refused by name | the same, for C++ |
+| Swift | refused by name | the same, for Swift |
+| Go, Kotlin, Python | printed: every arm read in every build | nothing to cross |
+
+A lane that refuses answers `prints_crossed_arm` false (`sce-build/src/forge/generator.rs`), and
+the generator refuses the codec with `generate/unsupported`: "codec '<name>': the arm of '<body>'
+is crossed by a build without its feature (unbuilt="cross"), which has no <lane> lowering yet",
+the first crossed arm named, the catch-all last. So no build of such a lane leaves the arm out and
+refuses its frames one by one where the document said to cross them: the document is refused
+before any code is written. `sce-build/tests/a_build_may_cross_an_arm_it_leaves_out.rs`
+(`a_lane_that_prints_no_crossing_refuses_the_codec_by_name`) holds each refusing lane to it. A
+lane's round turns its answer to true together with its printer, its runtime's interpreter of the
+program (section B) and its harness: the batch of section A in both builds, a malformed crossed
+body refused, a crossed body written back byte for byte, and the size statement of section G.
 
 ### F. Analyses and printers
 

@@ -234,8 +234,13 @@ fn the_overlay_may_make_a_crossed_arm_the_default() {
 }
 
 /// A lane whose printer does not print the crossing refuses a codec that
-/// crosses an arm by name, naming the arm, where it would otherwise leave the
-/// arm out and refuse its frames one by one; the Rust printer prints it.
+/// crosses an arm by name, naming the arm and the lane, where it would
+/// otherwise leave the arm out and refuse its frames one by one; the Rust
+/// printer prints it, and the lanes that read every arm in every build have
+/// nothing to cross (docs/adr/0072, amendment of 2026-12-15, section E).
+///
+/// Turns red where `prints_crossed_arm` answers true for C11, C++ or Swift
+/// before that lane prints the crossing, or false for Rust, Kotlin or Python.
 #[test]
 fn a_lane_that_prints_no_crossing_refuses_the_codec_by_name() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -248,10 +253,15 @@ fn a_lane_that_prints_no_crossing_refuses_the_codec_by_name() {
         };
         assert!(
             refusal.contains("UnsupportedFeature")
-                && refusal.contains("the arm of 'codec_crossed_query' is crossed by a build"),
+                && refusal.contains("the arm of 'codec_crossed_query' is crossed by a build")
+                && refusal.contains(&format!("which has no {language:?} lowering yet")),
             "{language:?} refuses the codec by its crossed arm: {refusal}"
         );
     }
     compile_forge_file(&path, Language::Rust, &[], &options)
         .unwrap_or_else(|e| panic!("the Rust printer prints the crossing: {e:?}"));
+    for language in [Language::Kotlin, Language::Python] {
+        compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("{language:?} reads every arm in every build: {e:?}"));
+    }
 }
