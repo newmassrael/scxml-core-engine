@@ -51,7 +51,7 @@ public struct CodecZenohSourceInfoExt: Equatable, Sendable, CodecZenohSourceInfo
         var reader = cursor
         let ext_size = try reader.readVle(UInt64.self)
         let info_inner_length = Int(clamping: ext_size)
-        var info_inner = SceCursor(Array(try reader.peekSlice(info_inner_length)))
+        var info_inner = reader.part(Array(try reader.peekSlice(info_inner_length)))
         let info = try CodecZenohSourceInfo.decode(&info_inner)
         try reader.advance(info_inner_length)
         cursor = reader

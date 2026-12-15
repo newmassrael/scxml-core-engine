@@ -180,7 +180,7 @@ public struct CodecQuicVarintPositions: Equatable, Sendable, CodecQuicVarintPosi
         let items = try BoundedList<CodecRepeatElem, CodecQuicVarintPositions.ItemsBound>(decoding: items_items)
         let inner_len = try reader.readQuicVarint(UInt32.self)
         let inner_inner_length = Int(clamping: inner_len)
-        var inner_inner = SceCursor(Array(try reader.peekSlice(inner_inner_length)))
+        var inner_inner = reader.part(Array(try reader.peekSlice(inner_inner_length)))
         let inner = try CodecRepeatElem.decode(&inner_inner)
         try reader.advance(inner_inner_length)
         let kind = try reader.readQuicVarint(UInt32.self)

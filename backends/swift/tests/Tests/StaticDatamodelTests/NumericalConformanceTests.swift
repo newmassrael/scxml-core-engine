@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: de0f763630b2957b08bc9a9b82fc940baab19e726bfd6223bc13c5b85de1955b
+// source-hash: f817ba99043ec39e2524fbd3e77e789015f4d6341b1f04de134ec4bc6dd06a46
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -1087,6 +1087,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_simple_frame
@@ -1160,6 +1161,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.length == value.length, "codec_simple_frame source 1: the decode presents another length")
         #expect(decoded.payload == value.payload, "codec_simple_frame source 2: the decode presents another payload")
     }
+
 
 
 }
@@ -1263,6 +1265,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_optional_field_attributes
@@ -1344,6 +1347,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.status == value.status, "codec_optional_field_attributes source 0: the decode presents another status")
         #expect(decoded.reading == value.reading, "codec_optional_field_attributes source 1: the decode presents another reading")
     }
+
 
 
 }
@@ -1431,6 +1435,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 35, "codec_tail reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_length_ref
@@ -1533,6 +1538,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_length_ref reject 3: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_length_ref_named
@@ -1608,6 +1614,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 3, "codec_length_ref_named reject 1: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_vle_zint_u16
@@ -1663,6 +1670,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 8, "codec_vle_zint_u16 reject 2: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_vle_zint_u32
@@ -1718,6 +1726,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 5, "codec_vle_zint_u32 reject 2: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_vle_zint_u64
@@ -1858,6 +1867,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 8, "codec_vle_zint_u64 reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_quic_varint_positions
@@ -1977,6 +1987,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_quic_varint_positions refused 1: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_zenoh_close
@@ -2031,6 +2042,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_close source 1: the decode left bytes of the frame unread")
         #expect(decoded.reason == value.reason, "codec_zenoh_close source 0: the decode presents another reason")
     }
+
 
 
 }
@@ -2107,6 +2119,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_qos_byte
@@ -2174,6 +2187,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_keep_alive
@@ -2216,6 +2230,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_keep_alive source 0: the decode left bytes of the frame unread")
         _ = decoded
     }
+
 
 
 }
@@ -2312,6 +2327,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_put
@@ -2357,6 +2373,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_del
@@ -2399,6 +2416,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_del source 0: the decode left bytes of the frame unread")
         _ = decoded
     }
+
 
 
 }
@@ -2462,6 +2480,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_decl_final
@@ -2504,6 +2523,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_decl_final source 0: the decode left bytes of the frame unread")
         _ = decoded
     }
+
 
 
 }
@@ -2594,6 +2614,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 1, "codec_length_ref_dotted_basic reject 1: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - lookup: lookup_engine_status
@@ -6796,6 +6817,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 5, "codec_declared_bounds reject 7: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_declared_bounds_gated
@@ -6900,6 +6922,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_declared_bounds_gated reject 4: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_declared_bounds_to_end
@@ -6949,6 +6972,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 5, "codec_declared_bounds_to_end reject 1: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_origin_leaf
@@ -6984,6 +7008,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_origin_scalar
@@ -7015,6 +7040,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_origin_scalar source 1: the decode left bytes of the frame unread")
         #expect(decoded.value == value.value, "codec_origin_scalar source 0: the decode presents another value")
     }
+
 
 
 }
@@ -7087,6 +7113,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_origin_choice
@@ -7133,6 +7160,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_has_slice
@@ -7168,6 +7196,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.kind == value.kind, "codec_chain_has_slice source 0: the decode presents another kind")
         #expect(decoded.bytes == value.bytes, "codec_chain_has_slice source 1: the decode presents another bytes")
     }
+
 
 
 }
@@ -7242,6 +7271,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_has_marker_slice
@@ -7277,6 +7307,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.kind == value.kind, "codec_chain_has_marker_slice source 0: the decode presents another kind")
         #expect(decoded.data == value.data, "codec_chain_has_marker_slice source 1: the decode presents another data")
     }
+
 
 
 }
@@ -7346,6 +7377,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_has_tagged_entry
@@ -7381,6 +7413,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.ctl == value.ctl, "codec_chain_has_tagged_entry source 1: the decode presents another ctl")
         #expect(decoded.body == value.body, "codec_chain_has_tagged_entry source 2: the decode presents another body")
     }
+
 
 
 }
@@ -7464,6 +7497,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_flag_entry
@@ -7499,6 +7533,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.wide == value.wide, "codec_chain_flag_entry source 1: the decode presents another wide")
         #expect(CodecChainFlagEntry.inputWide(value) == 1, "codec_chain_flag_entry source 2: the decode presents another flag input wide")
     }
+
 
 
 }
@@ -7538,6 +7573,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head == value.head, "codec_chain_flag_carrier source 0: the decode presents another head")
         #expect(decoded.entries == value.entries, "codec_chain_flag_carrier source 1: the decode presents another entries")
     }
+
 
 
 }
@@ -7594,6 +7630,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_prev_entry
@@ -7635,6 +7672,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_prev_carrier
@@ -7674,6 +7712,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_prev_gated
@@ -7711,6 +7750,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_prev_tail
@@ -7734,6 +7774,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head == value.head, "codec_chain_prev_tail source 0: the decode presents another head")
         #expect(decoded.entries == value.entries, "codec_chain_prev_tail source 1: the decode presents another entries")
     }
+
 
 
 }
@@ -7773,6 +7814,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_admit_entry
@@ -7808,6 +7850,251 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
+}
+
+// MARK: - codec: codec_chain_admit
+
+@Test func codecChainAdmitMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecChainAdmit.frameLength
+
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 129, value: 5), CodecChainAdmitEntry(header: 2, value: 6)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 129, 5, 2, 6, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 0: two kinds the chain knows: both shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 0: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 129, value: 1), CodecChainAdmitEntry(header: 131, value: 2), CodecChainAdmitEntry(header: 2, value: 3)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 129, 1, 131, 2, 2, 3, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 1: a kind the chain does not know, unmarked: read past and not shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 1: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 129, value: 1), CodecChainAdmitEntry(header: 147, value: 2), CodecChainAdmitEntry(header: 2, value: 3)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 129, 1, 147, 2, 2, 3, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 2: a kind the chain does not know, marked mandatory: the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 2: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 17, value: 4)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 17, 4, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 3: a known kind marked mandatory, where its identity states it is not: an identity the chain does not know, so the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 3: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 130, value: 1), CodecChainAdmitEntry(header: 129, value: 2), CodecChainAdmitEntry(header: 2, value: 3)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 130, 1, 129, 2, 2, 3, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 4: a second entry of the kind 2, whose repeat is refused: the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 4: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecChainAdmitEntry, CodecChainAdmit.ExtensionsBound>([CodecChainAdmitEntry(header: 129, value: 1), CodecChainAdmitEntry(header: 1, value: 2)]))
+        let value = CodecChainAdmit(kind: 7, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecChainAdmit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 129, 1, 1, 2, 9]
+        #expect(sink.bytes == expected, "codec_chain_admit source 5: a second entry of the kind 1, whose repeat is the last: both shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit source 5: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_chain_admit source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_chain_admit source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_chain_admit source 2: the decode presents another trailer")
+    }
+
+
+
+    do {
+        let frame: [UInt8] = [7, 129, 5, 2, 6, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_chain_admit admission 0 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): two kinds the chain knows: both shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecChainAdmit.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_chain_admit admission 0 by document: the read shows other entries of extensions: two kinds the chain knows: both shown")
+                    #expect(
+                        value.keptExtOne().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_chain_admit admission 0 by document: ext_one keeps another entry of extensions: two kinds the chain knows: both shown")
+                    #expect(
+                        value.keptExtTwo().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_chain_admit admission 0 by document: ext_two keeps another entry of extensions: two kinds the chain knows: both shown")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 129, 1, 131, 2, 2, 3, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_chain_admit admission 1 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a kind the chain does not know, unmarked: read past and not shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecChainAdmit.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 2], "codec_chain_admit admission 1 by document: the read shows other entries of extensions: a kind the chain does not know, unmarked: read past and not shown")
+                    #expect(
+                        value.keptExtOne().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_chain_admit admission 1 by document: ext_one keeps another entry of extensions: a kind the chain does not know, unmarked: read past and not shown")
+                    #expect(
+                        value.keptExtTwo().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 2,
+                        "codec_chain_admit admission 1 by document: ext_two keeps another entry of extensions: a kind the chain does not know, unmarked: read past and not shown")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 129, 1, 147, 2, 2, 3, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_chain_admit", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 19
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_chain_admit admission 2 by document: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): a kind the chain does not know, marked mandatory: the participant refuses the frame there")
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 17, 4, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_chain_admit", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 17
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_chain_admit admission 3 by document: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): a known kind marked mandatory, where its identity states it is not: an identity the chain does not know, so the participant refuses the frame there")
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 130, 1, 129, 2, 2, 3, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_chain_admit", "extensions")
+                    && refused?.entry == 2 && refused?.identity == 2
+                    && refused?.mandatory == false && refused?.why == Refusal.repeated,
+                "codec_chain_admit admission 4 by document: the read did not refuse entry 2 of extensions as repeated (\(String(describing: thrown)), \(String(describing: refused))): a second entry of the kind 2, whose repeat is refused: the participant refuses the frame there")
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 129, 1, 1, 2, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecChainAdmit? = nil
+            do throws(CodecError) {
+                decoded = try CodecChainAdmit.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_chain_admit admission 5 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a second entry of the kind 1, whose repeat is the last: both shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecChainAdmit.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_chain_admit admission 5 by document: the read shows other entries of extensions: a second entry of the kind 1, whose repeat is the last: both shown")
+                    #expect(
+                        value.keptExtOne().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_chain_admit admission 5 by document: ext_one keeps another entry of extensions: a second entry of the kind 1, whose repeat is the last: both shown")
+                    #expect(value.keptExtTwo() == nil, "codec_chain_admit admission 5 by document: ext_two keeps an entry of extensions: a second entry of the kind 1, whose repeat is the last: both shown")
+                }
+            }
+        }
+    }
 }
 
 // MARK: - codec: codec_zenoh_value_slice
@@ -7856,6 +8143,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.kind == value.kind, "codec_zenoh_value_slice source 0: the decode presents another kind")
         #expect(decoded.data == value.data, "codec_zenoh_value_slice source 1: the decode presents another data")
     }
+
 
 
 }
@@ -7908,6 +8196,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.after_shm == value.after_shm, "codec_zenoh_value_zbuf source 0: the decode presents another after_shm")
         #expect(CodecZenohValueZbuf.inputAfterShm(value) == 1, "codec_zenoh_value_zbuf source 1: the decode presents another flag input after_shm")
     }
+
 
 
 }
@@ -7963,6 +8252,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_query_value
@@ -8003,6 +8293,1762 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
+}
+
+// MARK: - codec: codec_admission_query
+
+@Test func codecAdmissionQueryMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionQuery.frameLength
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueSlice.DataBound>([1]))
+        let bound1 = try #require(BoundedList<CodecZenohValueSlice, CodecZenohValueZbuf.SlicesBound>([CodecZenohValueSlice(kind: 0, data: bound0)]))
+        let bound2 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 132, body: .codecZenohExtUnit(CodecZenohExtUnit())), CodecZenohValueEntry(header: 67, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.afterShm(encoding: 2, slices: bound1, value_len: 1))))]))
+        let bound3 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound2))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound3, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 132, 67, 1, 2, 1, 0, 1, 1, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 0: the marker, then the value handed after_shm: both known, both shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 0: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 67, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound0))))]))
+        let bound2 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound1))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 67, 1, 7, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 1: the value first: nothing before it, so its value inline, shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 1: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 195, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound0)))), CodecZenohValueEntry(header: 33, body: .codecZenohExtZint(CodecZenohExtZint(value: 4)))]))
+        let bound2 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound1))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 195, 1, 7, 33, 4, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 2: a kind the chain does not know, unmarked: read past and not shown")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 2: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 195, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound0)))), CodecZenohValueEntry(header: 49, body: .codecZenohExtZint(CodecZenohExtZint(value: 4)))]))
+        let bound2 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound1))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 195, 1, 7, 49, 4, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 3: a kind the chain does not know, marked mandatory: the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 3: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([8]))
+        let bound2 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 195, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound0)))), CodecZenohValueEntry(header: 67, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound1))))]))
+        let bound3 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound2))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound3, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 195, 1, 7, 67, 1, 8, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 4: a second value, whose repeat is refused: the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 4: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohValueZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>([CodecZenohValueEntry(header: 148, body: .codecZenohExtUnit(CodecZenohExtUnit())), CodecZenohValueEntry(header: 67, body: .codecZenohValueZbuf(CodecZenohValueZbuf(after_shm: CodecZenohValueZbufAfterShm.notAfterShm(value: bound0))))]))
+        let bound2 = try #require(Lawful<BoundedList<CodecZenohValueEntry, CodecAdmissionQuery.ExtsBound>, CodecAdmissionQuery.ExtsLaw<CodecZenohValueEntry>>(start: SceFixedStart(), list: bound1))
+        let value = CodecAdmissionQuery(kind: 7, exts: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionQuery.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7, 148, 67, 1, 7, 9]
+        #expect(sink.bytes == expected, "codec_admission_query source 5: the marker marked mandatory, where its identity states it is not: no marker, so the value after it is inline, and an identity the chain does not know, so the participant refuses the frame there")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionQuery.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_query source 5: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_query source 0: the decode presents another kind")
+        #expect(decoded.exts == value.exts, "codec_admission_query source 1: the decode presents another exts")
+        #expect(decoded.trailer == value.trailer, "codec_admission_query source 2: the decode presents another trailer")
+    }
+
+
+
+    do {
+        let frame: [UInt8] = [7, 132, 67, 1, 2, 1, 0, 1, 1, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_query admission 0 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the marker, then the value handed after_shm: both known, both shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExts()
+                    let shown = entries.indices.filter { CodecAdmissionQuery.chainShowsExts(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_query admission 0 by document: the read shows other entries of exts: the marker, then the value handed after_shm: both known, both shown")
+                    #expect(
+                        value.keptShm().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_query admission 0 by document: shm keeps another entry of exts: the marker, then the value handed after_shm: both known, both shown")
+                    #expect(
+                        value.keptValue().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_query admission 0 by document: value keeps another entry of exts: the marker, then the value handed after_shm: both known, both shown")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 67, 1, 7, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_query admission 1 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the value first: nothing before it, so its value inline, shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExts()
+                    let shown = entries.indices.filter { CodecAdmissionQuery.chainShowsExts(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_query admission 1 by document: the read shows other entries of exts: the value first: nothing before it, so its value inline, shown")
+                    #expect(value.keptShm() == nil, "codec_admission_query admission 1 by document: shm keeps an entry of exts: the value first: nothing before it, so its value inline, shown")
+                    #expect(
+                        value.keptValue().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_query admission 1 by document: value keeps another entry of exts: the value first: nothing before it, so its value inline, shown")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 195, 1, 7, 33, 4, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_query admission 2 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a kind the chain does not know, unmarked: read past and not shown")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExts()
+                    let shown = entries.indices.filter { CodecAdmissionQuery.chainShowsExts(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_query admission 2 by document: the read shows other entries of exts: a kind the chain does not know, unmarked: read past and not shown")
+                    #expect(value.keptShm() == nil, "codec_admission_query admission 2 by document: shm keeps an entry of exts: a kind the chain does not know, unmarked: read past and not shown")
+                    #expect(
+                        value.keptValue().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_query admission 2 by document: value keeps another entry of exts: a kind the chain does not know, unmarked: read past and not shown")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 195, 1, 7, 49, 4, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_query", "exts")
+                    && refused?.entry == 1 && refused?.identity == 49
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_query admission 3 by document: the read did not refuse entry 1 of exts as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): a kind the chain does not know, marked mandatory: the participant refuses the frame there")
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 195, 1, 7, 67, 1, 8, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_query", "exts")
+                    && refused?.entry == 1 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.repeated,
+                "codec_admission_query admission 4 by document: the read did not refuse entry 1 of exts as repeated (\(String(describing: thrown)), \(String(describing: refused))): a second value, whose repeat is refused: the participant refuses the frame there")
+        }
+    }
+    do {
+        let frame: [UInt8] = [7, 148, 67, 1, 7, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionQuery? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionQuery.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_query", "exts")
+                    && refused?.entry == 0 && refused?.identity == 20
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_query admission 5 by document: the read did not refuse entry 0 of exts as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the marker marked mandatory, where its identity states it is not: no marker, so the value after it is inline, and an identity the chain does not know, so the participant refuses the frame there")
+        }
+    }
+}
+
+// MARK: - enum: enum_admission_target
+
+@Test func enumAdmissionTargetMatchesReference() throws {
+
+    let spec = try oracleSpec("enums", "enum_admission_target")
+    let variants = try oracleArray(spec.member("variants"))
+
+    // Count first: a vocabulary that gained or lost a variant without the manifest moving
+    // would otherwise satisfy every assertion below.
+    #expect(variants.count == 3, "enum_admission_target: oracle variant count")
+    guard variants.count == 3 else {
+        return
+    }
+
+    #expect(try oracleText(variants[0].member("name")) == "bestMatching", "enum_admission_target variant 0 name")
+    #expect(
+        try oracleNumberText(variants[0].member("value")) == String(EnumAdmissionTarget.bestMatching.rawValue),
+        "enum_admission_target.bestMatching"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(EnumAdmissionTarget.bestMatching.declaredName == "bestMatching", "enum_admission_target.bestMatching declared name")
+    #expect(try oracleText(variants[1].member("name")) == "all", "enum_admission_target variant 1 name")
+    #expect(
+        try oracleNumberText(variants[1].member("value")) == String(EnumAdmissionTarget.all.rawValue),
+        "enum_admission_target.all"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(EnumAdmissionTarget.all.declaredName == "all", "enum_admission_target.all declared name")
+    #expect(try oracleText(variants[2].member("name")) == "allComplete", "enum_admission_target variant 2 name")
+    #expect(
+        try oracleNumberText(variants[2].member("value")) == String(EnumAdmissionTarget.allComplete.rawValue),
+        "enum_admission_target.allComplete"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(EnumAdmissionTarget.allComplete.declaredName == "allComplete", "enum_admission_target.allComplete declared name")
+}
+
+// MARK: - codec: codec_admission_target
+
+@Test func codecAdmissionTargetMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionTarget.frameLength
+
+    do {
+        let value = CodecAdmissionTarget(target: EnumAdmissionTarget.bestMatching)
+        var sink = BytesSink()
+        try CodecAdmissionTarget.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [0]
+        #expect(sink.bytes == expected, "codec_admission_target source 0: the first variant")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionTarget.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_target source 0: the decode left bytes of the frame unread")
+        #expect(decoded.target == value.target, "codec_admission_target source 0: the decode presents another target")
+    }
+    do {
+        let value = CodecAdmissionTarget(target: EnumAdmissionTarget.allComplete)
+        var sink = BytesSink()
+        try CodecAdmissionTarget.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [2]
+        #expect(sink.bytes == expected, "codec_admission_target source 1: the last variant")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionTarget.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_target source 1: the decode left bytes of the frame unread")
+        #expect(decoded.target == value.target, "codec_admission_target source 0: the decode presents another target")
+    }
+
+
+
+}
+
+// MARK: - codec: codec_admission_source_info
+
+@Test func codecAdmissionSourceInfoMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionSourceInfo.frameLength
+
+    do {
+        let value = CodecAdmissionSourceInfo(ext_size: 2, zid: 7, sn: 2)
+        var sink = BytesSink()
+        try CodecAdmissionSourceInfo.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [2, 7, 2]
+        #expect(sink.bytes == expected, "codec_admission_source_info source 0: a size, a zenoh id and a sequence number")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionSourceInfo.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_source_info source 0: the decode left bytes of the frame unread")
+        #expect(decoded.ext_size == value.ext_size, "codec_admission_source_info source 0: the decode presents another ext_size")
+        #expect(decoded.zid == value.zid, "codec_admission_source_info source 1: the decode presents another zid")
+        #expect(decoded.sn == value.sn, "codec_admission_source_info source 2: the decode presents another sn")
+    }
+
+
+
+}
+
+// MARK: - codec: codec_admission_source_info_zid
+
+@Test func codecAdmissionSourceInfoZidMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionSourceInfoZid.frameLength
+
+    do {
+        let value = CodecAdmissionSourceInfoZid(ext_size: 2, zid: 7)
+        var sink = BytesSink()
+        try CodecAdmissionSourceInfoZid.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [2, 7]
+        #expect(sink.bytes == expected, "codec_admission_source_info_zid source 0: a size and a zenoh id")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionSourceInfoZid.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_source_info_zid source 0: the decode left bytes of the frame unread")
+        #expect(decoded.ext_size == value.ext_size, "codec_admission_source_info_zid source 0: the decode presents another ext_size")
+        #expect(decoded.zid == value.zid, "codec_admission_source_info_zid source 1: the decode presents another zid")
+    }
+
+
+
+}
+
+// MARK: - codec: codec_admission_push
+
+@Test func codecAdmissionPushMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionPush.frameLength
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([7, 2]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 193, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound0))), CodecZenohExtEntry(header: 67, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 193, 2, 0, 0, 67, 2, 7, 2, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 0: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 0: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([7]))
+        let bound1 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 67, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound0)))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound1, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 67, 1, 7, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 1: the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 1: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 146, body: .codecZenohExtUnit(CodecZenohExtUnit())), CodecZenohExtEntry(header: 21, body: .codecZenohExtUnit(CodecZenohExtUnit()))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound0, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 146, 21, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 2: the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 2: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(CodecZenohExtEntryUnknownTag(0x3))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 230, body: .default(tag: bound0, body: CodecZenohExtUnit())), CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 230, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 3: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 3: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(CodecZenohExtEntryUnknownTag(0x3))
+        let bound1 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 118, body: .default(tag: bound0, body: CodecZenohExtUnit()))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound1, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 118, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 4: the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 4: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([7, 2]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([8, 3]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 195, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound0))), CodecZenohExtEntry(header: 67, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 195, 2, 7, 2, 67, 2, 8, 3, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 5: a second source information, whose repeat is refused; the audit set refuses the first already, for the byte its codec leaves unread")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 5: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([1, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 130, body: .codecZenohExtUnit(CodecZenohExtUnit())), CodecZenohExtEntry(header: 193, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound0))), CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound2, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 130, 193, 2, 0, 0, 65, 2, 1, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 6: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 6: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+    do {
+        let bound0 = try #require(CodecZenohExtEntryUnknownTag(0x3))
+        let bound1 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 230, body: .default(tag: bound0, body: CodecZenohExtUnit())), CodecZenohExtEntry(header: 21, body: .codecZenohExtUnit(CodecZenohExtUnit()))]))
+        let value = CodecAdmissionPush(kind: 1, extensions: bound1, trailer: 9)
+        var sink = BytesSink()
+        try CodecAdmissionPush.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 230, 21, 9]
+        #expect(sink.bytes == expected, "codec_admission_push source 7: the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionPush.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_push source 7: the decode left bytes of the frame unread")
+        #expect(decoded.kind == value.kind, "codec_admission_push source 0: the decode presents another kind")
+        #expect(decoded.extensions == value.extensions, "codec_admission_push source 1: the decode presents another extensions")
+        #expect(decoded.trailer == value.trailer, "codec_admission_push source 2: the decode presents another trailer")
+    }
+
+
+
+    do {
+        let frame: [UInt8] = [1, 193, 2, 0, 0, 67, 2, 7, 2, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.unreadBody,
+                "codec_admission_push admission 0 by audit: the read did not refuse entry 1 of extensions as unread-body (\(String(describing: thrown)), \(String(describing: refused))): a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 0 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_push admission 0 by document: the read shows other entries of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 0 by document: shm keeps an entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_push admission 0 by document: timestamp keeps another entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 0 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_push admission 0 by lenient: the read shows other entries of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 0 by lenient: shm keeps an entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_push admission 0 by lenient: timestamp keeps another entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 0 by strict: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_push admission 0 by strict: the read shows other entries of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 0 by strict: shm keeps an entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_push admission 0 by strict: timestamp keeps another entry of extensions: a timestamp and the source information, each body read whole by its document's codec; the audit set reads the second by a codec that leaves its sequence number unread, which it refuses")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 67, 1, 7, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 1 by audit: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_push admission 1 by audit: the read shows other entries of extensions: the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 1 by audit: shm keeps an entry of extensions: the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+                    #expect(value.keptTimestamp() == nil, "codec_admission_push admission 1 by audit: timestamp keeps an entry of extensions: the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.malformedBody,
+                "codec_admission_push admission 1 by document: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.malformedBody,
+                "codec_admission_push admission 1 by lenient: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.malformedBody,
+                "codec_admission_push admission 1 by strict: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): the source information with no sequence number: the document's codec refuses the body, and the audit set's reads it whole")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 146, 21, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 2 by audit: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 2 by document: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 2 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_push admission 2 by lenient: the read shows other entries of extensions: the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+                    #expect(
+                        value.keptShm().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 0,
+                        "codec_admission_push admission 2 by lenient: shm keeps another entry of extensions: the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+                    #expect(value.keptTimestamp() == nil, "codec_admission_push admission 2 by lenient: timestamp keeps an entry of extensions: the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 2 by strict: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the shared-memory marker, known under a feature and marked mandatory as its identity states, then a kind the chain does not know, marked mandatory: refused, but by the lenient set, which reads it past")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 230, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 3 by audit: the read refused (\(String(describing: thrown)), \(String(describing: refused))): an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_push admission 3 by audit: the read shows other entries of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 3 by audit: shm keeps an entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_push admission 3 by audit: timestamp keeps another entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 3 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_push admission 3 by document: the read shows other entries of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 3 by document: shm keeps an entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_push admission 3 by document: timestamp keeps another entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 3 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_push admission 3 by lenient: the read shows other entries of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 3 by lenient: shm keeps an entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_push admission 3 by lenient: timestamp keeps another entry of extensions: an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 102
+                    && refused?.mandatory == false && refused?.why == Refusal.reserved,
+                "codec_admission_push admission 3 by strict: the read did not refuse entry 0 of extensions as reserved (\(String(describing: thrown)), \(String(describing: refused))): an entry of the reserved encoding 0b11, unmarked: read past, but by the strict set, which refuses it")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 118, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 118
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 4 by audit: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 118
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 4 by document: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 4 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [], "codec_admission_push admission 4 by lenient: the read shows other entries of extensions: the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 4 by lenient: shm keeps an entry of extensions: the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+                    #expect(value.keptTimestamp() == nil, "codec_admission_push admission 4 by lenient: timestamp keeps an entry of extensions: the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 118
+                    && refused?.mandatory == true && refused?.why == Refusal.reserved,
+                "codec_admission_push admission 4 by strict: the read did not refuse entry 0 of extensions as reserved (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding on an entry marked mandatory: the strict set refuses it as reserved, which it judges first, and the document's rule as an unknown mandatory entry")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 195, 2, 7, 2, 67, 2, 8, 3, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.unreadBody,
+                "codec_admission_push admission 5 by audit: the read did not refuse entry 0 of extensions as unread-body (\(String(describing: thrown)), \(String(describing: refused))): a second source information, whose repeat is refused; the audit set refuses the first already, for the byte its codec leaves unread")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.repeated,
+                "codec_admission_push admission 5 by document: the read did not refuse entry 1 of extensions as repeated (\(String(describing: thrown)), \(String(describing: refused))): a second source information, whose repeat is refused; the audit set refuses the first already, for the byte its codec leaves unread")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.repeated,
+                "codec_admission_push admission 5 by lenient: the read did not refuse entry 1 of extensions as repeated (\(String(describing: thrown)), \(String(describing: refused))): a second source information, whose repeat is refused; the audit set refuses the first already, for the byte its codec leaves unread")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 67
+                    && refused?.mandatory == false && refused?.why == Refusal.repeated,
+                "codec_admission_push admission 5 by strict: the read did not refuse entry 1 of extensions as repeated (\(String(describing: thrown)), \(String(describing: refused))): a second source information, whose repeat is refused; the audit set refuses the first already, for the byte its codec leaves unread")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 130, 193, 2, 0, 0, 65, 2, 1, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 6 by audit: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1, 2], "codec_admission_push admission 6 by audit: the read shows other entries of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 6 by audit: shm keeps an entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 2,
+                        "codec_admission_push admission 6 by audit: timestamp keeps another entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 6 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1, 2], "codec_admission_push admission 6 by document: the read shows other entries of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 6 by document: shm keeps an entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 2,
+                        "codec_admission_push admission 6 by document: timestamp keeps another entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 6 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1, 2], "codec_admission_push admission 6 by lenient: the read shows other entries of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 6 by lenient: shm keeps an entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 2,
+                        "codec_admission_push admission 6 by lenient: timestamp keeps another entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 6 by strict: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1, 2], "codec_admission_push admission 6 by strict: the read shows other entries of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 6 by strict: shm keeps an entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                    #expect(
+                        value.keptTimestamp().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 2,
+                        "codec_admission_push admission 6 by strict: timestamp keeps another entry of extensions: the marker unmarked, where its identity states it mandatory: a kind the chain does not know, read past; then two timestamps, the view keeping the last")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 230, 21, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionAudit, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 7 by audit: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 1 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_push admission 7 by document: the read did not refuse entry 1 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_push admission 7 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionPush.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [], "codec_admission_push admission 7 by lenient: the read shows other entries of extensions: the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+                    #expect(value.keptShm() == nil, "codec_admission_push admission 7 by lenient: shm keeps an entry of extensions: the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+                    #expect(value.keptTimestamp() == nil, "codec_admission_push admission 7 by lenient: timestamp keeps an entry of extensions: the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionPush? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionPush.decodeAdmitting(&cursor, admissionSet: CodecAdmissionPush.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 102
+                    && refused?.mandatory == false && refused?.why == Refusal.reserved,
+                "codec_admission_push admission 7 by strict: the read did not refuse entry 0 of extensions as reserved (\(String(describing: thrown)), \(String(describing: refused))): the reserved encoding, then a kind the chain does not know, marked mandatory: each set refuses the first entry it refuses, the strict set the first, the document's rule the second")
+        }
+    }
+}
+
+// MARK: - codec: codec_admission_request
+
+@Test func codecAdmissionRequestMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecAdmissionRequest.frameLength
+
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 161, body: .codecZenohExtZint(CodecZenohExtZint(value: 4))), CodecZenohExtEntry(header: 52, body: .codecZenohExtZint(CodecZenohExtZint(value: 1)))]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 2, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 161, 4, 52, 1, 2, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 0: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 0: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 52, body: .codecZenohExtZint(CodecZenohExtZint(value: 3)))]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 2, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 52, 3, 2, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 1: a target of 3, which no variant of its enum declares: the target's codec refuses the body by every set")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 1: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 33, body: .codecZenohExtZint(CodecZenohExtZint(value: 4)))]))
+        let bound1 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 21, body: .codecZenohExtUnit(CodecZenohExtUnit()))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 1, extensions: bound1, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 33, 4, 1, 21, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 2: the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 2: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 33, body: .codecZenohExtZint(CodecZenohExtZint(value: 4)))]))
+        let bound1 = try #require(CodecZenohExtEntryUnknownTag(0x3))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 102, body: .default(tag: bound1, body: CodecZenohExtUnit()))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 1, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 33, 4, 1, 102, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 3: the push holds an entry of the reserved encoding: the request's strict set refuses it")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 3: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 23, body: .codecZenohExtUnit(CodecZenohExtUnit()))]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 2, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 23, 2, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 4: the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 4: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 177, body: .codecZenohExtZint(CodecZenohExtZint(value: 5))), CodecZenohExtEntry(header: 52, body: .codecZenohExtZint(CodecZenohExtZint(value: 1)))]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 2, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 177, 5, 52, 1, 2, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 5: the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 5: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+    do {
+        let bound0 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionRequest.ExtensionsBound>([CodecZenohExtEntry(header: 164, body: .codecZenohExtZint(CodecZenohExtZint(value: 3))), CodecZenohExtEntry(header: 52, body: .codecZenohExtZint(CodecZenohExtZint(value: 1)))]))
+        let bound1 = try #require(BoundedBytes<CodecZenohExtZbuf.ValueBound>([0, 0]))
+        let bound2 = try #require(BoundedList<CodecZenohExtEntry, CodecAdmissionPush.ExtensionsBound>([CodecZenohExtEntry(header: 65, body: .codecZenohExtZbuf(CodecZenohExtZbuf(value: bound1)))]))
+        let value = CodecAdmissionRequest(id: 1, extensions: bound0, push: CodecAdmissionPush(kind: 2, extensions: bound2, trailer: 9))
+        var sink = BytesSink()
+        try CodecAdmissionRequest.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 164, 3, 52, 1, 2, 65, 2, 0, 0, 9]
+        #expect(sink.bytes == expected, "codec_admission_request source 6: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecAdmissionRequest.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_admission_request source 6: the decode left bytes of the frame unread")
+        #expect(decoded.id == value.id, "codec_admission_request source 0: the decode presents another id")
+        #expect(decoded.extensions == value.extensions, "codec_admission_request source 1: the decode presents another extensions")
+        #expect(decoded.push == value.push, "codec_admission_request source 2: the decode presents another push")
+    }
+
+
+
+    do {
+        let frame: [UInt8] = [1, 161, 4, 52, 1, 2, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 0 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_request admission 0 by document: the read shows other entries of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 0 by document: target keeps another entry of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 0 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_request admission 0 by lenient: the read shows other entries of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 0 by lenient: target keeps another entry of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 0 by strict: the read refused (\(String(describing: thrown)), \(String(describing: refused))): a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0, 1], "codec_admission_request admission 0 by strict: the read shows other entries of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 0 by strict: target keeps another entry of extensions: a known kind, then the target, marked mandatory as its identity states and read by the target's codec, which the view keeps; the push after it admitted")
+                }
+            }
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 52, 3, 2, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 52
+                    && refused?.mandatory == true && refused?.why == Refusal.malformedBody,
+                "codec_admission_request admission 1 by document: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): a target of 3, which no variant of its enum declares: the target's codec refuses the body by every set")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 52
+                    && refused?.mandatory == true && refused?.why == Refusal.malformedBody,
+                "codec_admission_request admission 1 by lenient: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): a target of 3, which no variant of its enum declares: the target's codec refuses the body by every set")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 52
+                    && refused?.mandatory == true && refused?.why == Refusal.malformedBody,
+                "codec_admission_request admission 1 by strict: the read did not refuse entry 0 of extensions as malformed-body (\(String(describing: thrown)), \(String(describing: refused))): a target of 3, which no variant of its enum declares: the target's codec refuses the body by every set")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 33, 4, 1, 21, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 2 by document: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 2 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_request admission 2 by lenient: the read shows other entries of extensions: the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+                    #expect(value.keptTarget() == nil, "codec_admission_request admission 2 by lenient: target keeps an entry of extensions: the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 21
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 2 by strict: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the push holds a kind its chain does not know, marked mandatory: the read of the request refuses it there, but by the request's lenient set, which judges the push's chain too")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 33, 4, 1, 102, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 3 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the push holds an entry of the reserved encoding: the request's strict set refuses it")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_request admission 3 by document: the read shows other entries of extensions: the push holds an entry of the reserved encoding: the request's strict set refuses it")
+                    #expect(value.keptTarget() == nil, "codec_admission_request admission 3 by document: target keeps an entry of extensions: the push holds an entry of the reserved encoding: the request's strict set refuses it")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 3 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the push holds an entry of the reserved encoding: the request's strict set refuses it")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [0], "codec_admission_request admission 3 by lenient: the read shows other entries of extensions: the push holds an entry of the reserved encoding: the request's strict set refuses it")
+                    #expect(value.keptTarget() == nil, "codec_admission_request admission 3 by lenient: target keeps an entry of extensions: the push holds an entry of the reserved encoding: the request's strict set refuses it")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_push", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 102
+                    && refused?.mandatory == false && refused?.why == Refusal.reserved,
+                "codec_admission_request admission 3 by strict: the read did not refuse entry 0 of extensions as reserved (\(String(describing: thrown)), \(String(describing: refused))): the push holds an entry of the reserved encoding: the request's strict set refuses it")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 23, 2, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 23
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 4 by document: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 4 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [], "codec_admission_request admission 4 by lenient: the read shows other entries of extensions: the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+                    #expect(value.keptTarget() == nil, "codec_admission_request admission 4 by lenient: target keeps an entry of extensions: the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 23
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 4 by strict: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the request's own chain holds a kind it does not know, marked mandatory: refused before the push is read, but by the lenient set")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 177, 5, 52, 1, 2, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 49
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 5 by document: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 5 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_request admission 5 by lenient: the read shows other entries of extensions: the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 5 by lenient: target keeps another entry of extensions: the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("codec_admission_request", "extensions")
+                    && refused?.entry == 0 && refused?.identity == 49
+                    && refused?.mandatory == true && refused?.why == Refusal.unknownMandatory,
+                "codec_admission_request admission 5 by strict: the read did not refuse entry 0 of extensions as unknown-mandatory (\(String(describing: thrown)), \(String(describing: refused))): the QoS kind marked mandatory, where its identity states it is not: an unknown mandatory entry, whose identity, whole, holds the mark")
+        }
+    }
+    do {
+        let frame: [UInt8] = [1, 164, 3, 52, 1, 2, 65, 2, 0, 0, 9]
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: nil, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 6 by document: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_request admission 6 by document: the read shows other entries of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 6 by document: target keeps another entry of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionLenient, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 6 by lenient: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_request admission 6 by lenient: the read shows other entries of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 6 by lenient: target keeps another entry of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                }
+            }
+        }
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: CodecAdmissionRequest? = nil
+            do throws(CodecError) {
+                decoded = try CodecAdmissionRequest.decodeAdmitting(&cursor, admissionSet: CodecAdmissionRequest.admissionStrict, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "codec_admission_request admission 6 by strict: the read refused (\(String(describing: thrown)), \(String(describing: refused))): the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+            if let value = decoded {
+                do {
+                    let entries = value.chainEntriesExtensions()
+                    let shown = entries.indices.filter { CodecAdmissionRequest.chainShowsExtensions(entries[$0]) }
+                    #expect(shown == [1], "codec_admission_request admission 6 by strict: the read shows other entries of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                    #expect(
+                        value.keptTarget().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == 1,
+                        "codec_admission_request admission 6 by strict: target keeps another entry of extensions: the target unmarked, where its identity states it mandatory, its body outside its enum: read past, its body unread and kept nowhere; the marked one after it kept")
+                }
+            }
+        }
+    }
 }
 
 // MARK: - codec: codec_embed_basic
@@ -8040,6 +10086,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_ext_attachment
@@ -8073,6 +10120,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_ext_attachment source 1: the decode left bytes of the frame unread")
         #expect(decoded.body == value.body, "codec_ext_attachment source 0: the decode presents another body")
     }
+
 
 
 }
@@ -8136,6 +10184,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_ext_timestamp
@@ -8171,6 +10220,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.time == value.time, "codec_ext_timestamp source 0: the decode presents another time")
         #expect(decoded.zid == value.zid, "codec_ext_timestamp source 1: the decode presents another zid")
     }
+
 
 
 }
@@ -8261,6 +10311,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 2, "codec_cbor_map reject 6: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_content_line_enums
@@ -10318,6 +12369,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_init_cookie_body
@@ -10370,6 +12422,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_init_syn_body
@@ -10405,6 +12458,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.s == value.s, "codec_init_syn_body source 1: the decode presents another S")
         #expect(CodecInitSynBody.inputS(value) == 1, "codec_init_syn_body source 2: the decode presents another flag input S")
     }
+
 
 
 }
@@ -10455,6 +12509,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_peek_arm_a
@@ -10478,6 +12533,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_peek_arm_b
@@ -10499,6 +12555,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.header == value.header, "codec_peek_arm_b source 0: the decode presents another header")
         #expect(decoded.payload == value.payload, "codec_peek_arm_b source 1: the decode presents another payload")
     }
+
 
 
 }
@@ -10570,6 +12627,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.flags == value.flags, "codec_present_if_basic source 0: the decode presents another flags")
         #expect(decoded.seq == value.seq, "codec_present_if_basic source 1: the decode presents another seq")
     }
+
 
 
 }
@@ -10680,6 +12738,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_present_if_checked refused 3: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_length_shared
@@ -10752,6 +12811,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(sink.bytes.isEmpty, "codec_length_shared refused 1: the encode wrote bytes before it refused")
     }
+
 
 }
 
@@ -10896,6 +12956,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_length_stated refused 2: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_encoded_length_checked
@@ -10965,6 +13026,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(sink.bytes.isEmpty, "codec_encoded_length_checked refused 1: the encode wrote bytes before it refused")
     }
+
 
 }
 
@@ -11056,6 +13118,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 3, "codec_group_enum reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_chain_has_input
@@ -11159,6 +13222,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_chain_has_input refused 2: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_chain_handed_entry
@@ -11254,6 +13318,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_chain_handed_entry refused 2: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_chain_handed
@@ -11340,6 +13405,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_chain_handed refused 2: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_source_leaf
@@ -11385,6 +13451,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.body == value.body, "codec_source_leaf source 0: the decode presents another body")
         #expect(decoded.body.tag == 1 && value.body.tag == 1, "codec_source_leaf source 1: the decode presents another caller tag")
     }
+
 
 
 }
@@ -11458,6 +13525,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_every_arm_says_near
@@ -11524,6 +13592,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_every_arm_says_far
@@ -11557,6 +13626,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.route == value.route, "codec_every_arm_says_far source 0: the decode presents another route")
         #expect(CodecEveryArmSaysFar.inputBare(value) == 1, "codec_every_arm_says_far source 1: the decode presents another flag input bare")
     }
+
 
 
 }
@@ -11621,6 +13691,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.body.tag == 0 && value.body.tag == 0, "codec_every_arm_says source 1: the decode presents another caller tag")
         #expect(CodecEveryArmSays.inputN(value) == 1, "codec_every_arm_says source 2: the decode presents another flag input N")
     }
+
 
 
 }
@@ -11695,6 +13766,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_some_arms_say_plain
@@ -11726,6 +13798,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_some_arms_say_plain source 1: the decode left bytes of the frame unread")
         #expect(decoded.id == value.id, "codec_some_arms_say_plain source 0: the decode presents another id")
     }
+
 
 
 }
@@ -11790,6 +13863,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.body.tag == 0 && value.body.tag == 0, "codec_some_arms_say source 1: the decode presents another caller tag")
         #expect((CodecSomeArmsSay.inputN(value).map { $0 == 1 } ?? true), "codec_some_arms_say source 2: the decode presents another flag input N")
     }
+
 
 
 }
@@ -11881,6 +13955,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(sink.bytes.isEmpty, "codec_some_arms_say_parent refused 1: the encode wrote bytes before it refused")
     }
 
+
 }
 
 // MARK: - codec: codec_some_arms_say_forward
@@ -11889,6 +13964,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
 
     // Compile-only probe: the oracle holds no case this fixture's field shape can express.
     _ = CodecSomeArmsSayForward.frameLength
+
 
 
 
@@ -11963,6 +14039,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_present_if_length_ref
@@ -12022,6 +14099,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.flags == value.flags, "codec_present_if_length_ref source 0: the decode presents another flags")
         #expect(decoded.flags_has_payload == value.flags_has_payload, "codec_present_if_length_ref source 1: the decode presents another flags.has_payload")
     }
+
 
 
 }
@@ -12085,6 +14163,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_present_if_negation
@@ -12142,6 +14221,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.flags == value.flags, "codec_present_if_negation source 0: the decode presents another flags")
         #expect(decoded.seq == value.seq, "codec_present_if_negation source 1: the decode presents another seq")
     }
+
 
 
 }
@@ -12220,6 +14300,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 5, "codec_present_if_string reject 1: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_present_if_tail
@@ -12269,6 +14350,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_present_if_vle
@@ -12314,6 +14396,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.flags == value.flags, "codec_present_if_vle source 0: the decode presents another flags")
         #expect(decoded.optional_id == value.optional_id, "codec_present_if_vle source 1: the decode presents another optional_id")
     }
+
 
 
 }
@@ -12363,6 +14446,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_repeat_elem
@@ -12394,6 +14478,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_repeat_elem source 1: the decode left bytes of the frame unread")
         #expect(decoded.seq == value.seq, "codec_repeat_elem source 0: the decode presents another seq")
     }
+
 
 
 }
@@ -12450,6 +14535,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_repeat_flag_carrier
@@ -12503,6 +14589,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_repeat_flag_gated
@@ -12550,6 +14637,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head == value.head, "codec_repeat_flag_gated source 0: the decode presents another head")
         #expect(decoded.entries == value.entries, "codec_repeat_flag_gated source 1: the decode presents another entries")
     }
+
 
 
 }
@@ -12655,6 +14743,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head == value.head, "codec_repeat_flag_group source 0: the decode presents another head")
         #expect(decoded.head_l == value.head_l, "codec_repeat_flag_group source 1: the decode presents another head.L")
     }
+
 
 
 }
@@ -12780,6 +14869,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head_l == value.head_l, "codec_repeat_flag_forward_group source 1: the decode presents another head.L")
         #expect((CodecRepeatFlagForwardGroup.inputWide(value).map { $0 == 0 } ?? true), "codec_repeat_flag_forward_group source 2: the decode presents another flag input wide")
     }
+
 
 
 }
@@ -12910,6 +15000,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.head == value.head, "codec_repeat_flag_aligned_group source 0: the decode presents another head")
         #expect(decoded.head_h == value.head_h, "codec_repeat_flag_aligned_group source 1: the decode presents another head.H")
     }
+
 
 
 }
@@ -13043,6 +15134,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_repeat_present_if_basic
@@ -13092,6 +15184,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_scout_zid_body
@@ -13125,6 +15218,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_scout_zid_body source 1: the decode left bytes of the frame unread")
         #expect(decoded.zid == value.zid, "codec_scout_zid_body source 0: the decode presents another zid")
     }
+
 
 
 }
@@ -13166,6 +15260,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_tlv_chain_present_if_basic
@@ -13203,6 +15298,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_chain_depth_entry
@@ -13234,6 +15330,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_chain_depth_entry source 1: the decode left bytes of the frame unread")
         #expect(decoded.header == value.header, "codec_chain_depth_entry source 0: the decode presents another header")
     }
+
 
 
 }
@@ -13280,6 +15377,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 10, "codec_chain_depth_plain reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_chain_depth_gated
@@ -13327,6 +15425,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 14, "codec_chain_depth_gated reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_tlv_entry
@@ -13362,6 +15461,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.entry_type == value.entry_type, "codec_tlv_entry source 0: the decode presents another entry_type")
         #expect(decoded.entry_body == value.entry_body, "codec_tlv_entry source 1: the decode presents another entry_body")
     }
+
 
 
 }
@@ -13452,6 +15552,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_until_eof_basic
@@ -13485,6 +15586,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_until_eof_basic source 1: the decode left bytes of the frame unread")
         #expect(decoded.msgs == value.msgs, "codec_until_eof_basic source 0: the decode presents another msgs")
     }
+
 
 
 }
@@ -13532,6 +15634,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_variant_peek_basic
@@ -13576,6 +15679,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_variant_session_close
@@ -13596,6 +15700,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_variant_session_close source 0: the decode left bytes of the frame unread")
         #expect(decoded.reason == value.reason, "codec_variant_session_close source 0: the decode presents another reason")
     }
+
 
 
 }
@@ -13620,6 +15725,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_variant_tag_except_unit
@@ -13640,6 +15746,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_variant_tag_except_unit source 0: the decode left bytes of the frame unread")
         _ = decoded
     }
+
 
 
 }
@@ -13675,6 +15782,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_variant_tag_except_node_id
@@ -13706,6 +15814,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_variant_tag_except_node_id source 1: the decode left bytes of the frame unread")
         #expect(decoded.value == value.value, "codec_variant_tag_except_node_id source 0: the decode presents another value")
     }
+
 
 
 }
@@ -13753,6 +15862,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_variant_tag_except_timestamp source 2: the decode left bytes of the frame unread")
         #expect(decoded.value == value.value, "codec_variant_tag_except_timestamp source 0: the decode presents another value")
     }
+
 
 
 }
@@ -13829,6 +15939,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_fixed
@@ -13892,6 +16003,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_fixed reject 3: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_fixed_other
@@ -13948,6 +16060,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_fixed_other reject 2: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_fixed_parent
@@ -14013,6 +16126,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_fixed_parent reject 2: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_fixed_sync
@@ -14056,6 +16170,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 3, "codec_fixed_sync reject 2: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_fixed_tagged
@@ -14115,6 +16230,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 3, "codec_fixed_tagged reject 1: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_zenoh_decl_ext_keyexpr
@@ -14149,6 +16265,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.outer_header == value.outer_header, "codec_zenoh_decl_ext_keyexpr source 0: the decode presents another outer_header")
         #expect(decoded.inner == value.inner, "codec_zenoh_decl_ext_keyexpr source 1: the decode presents another inner")
     }
+
 
 
 }
@@ -14216,6 +16333,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_decl_kexpr
@@ -14252,6 +16370,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.wireexpr == value.wireexpr, "codec_zenoh_decl_kexpr source 1: the decode presents another wireexpr")
         #expect(CodecZenohDeclKexpr.inputN(value) == 1, "codec_zenoh_decl_kexpr source 2: the decode presents another flag input N")
     }
+
 
 
 }
@@ -14311,6 +16430,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_decl_subscriber
@@ -14349,6 +16469,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_decl_token
@@ -14385,6 +16506,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.wireexpr == value.wireexpr, "codec_zenoh_decl_token source 1: the decode presents another wireexpr")
         #expect(CodecZenohDeclToken.inputN(value) == 1, "codec_zenoh_decl_token source 2: the decode presents another flag input N")
     }
+
 
 
 }
@@ -14472,6 +16594,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_declare
@@ -14510,6 +16633,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.extensions == value.extensions, "codec_zenoh_declare source 2: the decode presents another extensions")
         #expect(decoded.declaration == value.declaration, "codec_zenoh_declare source 3: the decode presents another declaration")
     }
+
 
 
 }
@@ -14558,6 +16682,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.packed_id == value.packed_id, "codec_zenoh_encoding source 0: the decode presents another packed_id")
         #expect(decoded.schema == value.schema, "codec_zenoh_encoding source 1: the decode presents another schema")
     }
+
 
 
 }
@@ -14621,6 +16746,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_ext_envelope
@@ -14679,6 +16805,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         #expect(rejectCursor.remaining == 4, "codec_zenoh_ext_envelope reject 0: the refused decode moved the cursor")
     }
+
 }
 
 // MARK: - codec: codec_zenoh_ext_unit
@@ -14699,6 +16826,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_ext_unit source 0: the decode left bytes of the frame unread")
         _ = decoded
     }
+
 
 
 }
@@ -14748,6 +16876,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_ext_zint
@@ -14779,6 +16908,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_ext_zint source 1: the decode left bytes of the frame unread")
         #expect(decoded.value == value.value, "codec_zenoh_ext_zint source 0: the decode presents another value")
     }
+
 
 
 }
@@ -14827,6 +16957,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_init_body
@@ -14873,6 +17004,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(CodecZenohInitBody.inputS(value) == 1, "codec_zenoh_init_body source 5: the decode presents another flag input S")
         #expect(CodecZenohInitBody.inputA(value) == 1, "codec_zenoh_init_body source 6: the decode presents another flag input A")
     }
+
 
 
 }
@@ -14944,6 +17076,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_interest_body
@@ -14990,6 +17123,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.header == value.header, "codec_zenoh_interest_body source 0: the decode presents another header")
         #expect(decoded.keyexpr == value.keyexpr, "codec_zenoh_interest_body source 1: the decode presents another keyexpr")
     }
+
 
 
 }
@@ -15041,6 +17175,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_msg_del
@@ -15078,6 +17213,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.timestamp == value.timestamp, "codec_zenoh_msg_del source 1: the decode presents another timestamp")
         #expect(decoded.extensions == value.extensions, "codec_zenoh_msg_del source 2: the decode presents another extensions")
     }
+
 
 
 }
@@ -15122,6 +17258,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.extensions == value.extensions, "codec_zenoh_err source 2: the decode presents another extensions")
         #expect(decoded.payload == value.payload, "codec_zenoh_err source 3: the decode presents another payload")
     }
+
 
 
 }
@@ -15169,6 +17306,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_reply
@@ -15207,6 +17345,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.extensions == value.extensions, "codec_zenoh_reply source 2: the decode presents another extensions")
         #expect(decoded.body == value.body, "codec_zenoh_reply source 3: the decode presents another body")
     }
+
 
 
 }
@@ -15310,6 +17449,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_oam
@@ -15349,6 +17489,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.extensions == value.extensions, "codec_zenoh_oam source 2: the decode presents another extensions")
         #expect(decoded.body == value.body, "codec_zenoh_oam source 3: the decode presents another body")
     }
+
 
 
 }
@@ -15406,6 +17547,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_push
@@ -15440,6 +17582,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.header == value.header, "codec_zenoh_push source 0: the decode presents another header")
         #expect(decoded.body == value.body, "codec_zenoh_push source 1: the decode presents another body")
     }
+
 
 
 }
@@ -15490,6 +17633,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_query
@@ -15529,6 +17673,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.parameters == value.parameters, "codec_zenoh_query source 2: the decode presents another parameters")
         #expect(decoded.extensions == value.extensions, "codec_zenoh_query source 3: the decode presents another extensions")
     }
+
 
 
 }
@@ -15605,6 +17750,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_response
@@ -15667,6 +17813,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_response_final
@@ -15703,6 +17850,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.request_id == value.request_id, "codec_zenoh_response_final source 1: the decode presents another request_id")
         #expect(decoded.extensions == value.extensions, "codec_zenoh_response_final source 2: the decode presents another extensions")
     }
+
 
 
 }
@@ -15770,6 +17918,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_source_info
@@ -15811,6 +17960,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_source_info_ext
@@ -15844,6 +17994,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_source_info_ext source 1: the decode left bytes of the frame unread")
         #expect(decoded.info == value.info, "codec_zenoh_source_info_ext source 0: the decode presents another info")
     }
+
 
 
 }
@@ -15883,6 +18034,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_timestamp_ext
@@ -15918,6 +18070,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_undecl_kexpr
@@ -15949,6 +18102,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_zenoh_undecl_kexpr source 1: the decode left bytes of the frame unread")
         #expect(decoded.id == value.id, "codec_zenoh_undecl_kexpr source 0: the decode presents another id")
     }
+
 
 
 }
@@ -15986,6 +18140,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.ext_keyexpr == value.ext_keyexpr, "codec_zenoh_undecl_queryable source 1: the decode presents another ext_keyexpr")
         #expect(CodecZenohUndeclQueryable.inputZ(value) == 1, "codec_zenoh_undecl_queryable source 2: the decode presents another flag input Z")
     }
+
 
 
 }
@@ -16026,6 +18181,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+
 }
 
 // MARK: - codec: codec_zenoh_undecl_token
@@ -16061,6 +18217,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.ext_keyexpr == value.ext_keyexpr, "codec_zenoh_undecl_token source 1: the decode presents another ext_keyexpr")
         #expect(CodecZenohUndeclToken.inputZ(value) == 1, "codec_zenoh_undecl_token source 2: the decode presents another flag input Z")
     }
+
 
 
 }
@@ -16113,6 +18270,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.suffix == value.suffix, "codec_zenoh_wireexpr source 1: the decode presents another suffix")
         #expect(CodecZenohWireexpr.inputN(value) == 1, "codec_zenoh_wireexpr source 2: the decode presents another flag input N")
     }
+
 
 
 }
@@ -16804,6 +18962,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     // Compile-only probe: the oracle holds no case this fixture's field shape can express.
     // A map has no fixed length; the type is named by the initializer every codec offers.
     _ = Envelope()
+
 
 
 

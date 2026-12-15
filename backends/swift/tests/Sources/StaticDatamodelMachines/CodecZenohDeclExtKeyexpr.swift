@@ -83,7 +83,7 @@ public struct CodecZenohDeclExtKeyexpr: Equatable, Sendable, CodecZenohDeclExtKe
         let outer_header = try reader.readInteger(UInt8.self, .big)
         let total_length = try reader.readVle(UInt64.self)
         let inner_inner_length = Int(clamping: total_length)
-        var inner_inner = SceCursor(Array(try reader.peekSlice(inner_inner_length)))
+        var inner_inner = reader.part(Array(try reader.peekSlice(inner_inner_length)))
         let inner = try CodecZenohDeclExtKeyexprInner.decode(&inner_inner)
         try reader.advance(inner_inner_length)
         cursor = reader

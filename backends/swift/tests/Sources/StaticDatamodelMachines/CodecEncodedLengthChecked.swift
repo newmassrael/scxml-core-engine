@@ -51,7 +51,7 @@ public struct CodecEncodedLengthChecked: Equatable, Sendable, CodecEncodedLength
         var reader = cursor
         let inner_size = try reader.readInteger(UInt8.self, .big)
         let inner_inner_length = Int(clamping: inner_size)
-        var inner_inner = SceCursor(Array(try reader.peekSlice(inner_inner_length)))
+        var inner_inner = reader.part(Array(try reader.peekSlice(inner_inner_length)))
         let inner = try CodecLengthShared.decode(&inner_inner)
         try reader.advance(inner_inner_length)
         cursor = reader

@@ -89,7 +89,7 @@ public struct CodecPresentIfLengthFrom: Equatable, Sendable, CodecPresentIfLengt
         var ts: CodecZenohTimestamp? = nil
         if (flags & 0x1) != 0 {
             let ts_inner_length = Int(clamping: ext_size)
-            var ts_inner = SceCursor(Array(try reader.peekSlice(ts_inner_length)))
+            var ts_inner = reader.part(Array(try reader.peekSlice(ts_inner_length)))
             ts = try CodecZenohTimestamp.decode(&ts_inner)
             try reader.advance(ts_inner_length)
         }
