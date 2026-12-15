@@ -67,6 +67,10 @@ pub mod codec;
 // (docs/adr/0173 decision 3).
 pub mod cold;
 pub mod content_line;
+// The crossing read of a variant's arm a build leaves out, one interpreter over
+// the program a generated unit prints of the codecs it crosses (docs/adr/0072,
+// amendment of 2026-12-15).
+pub mod cross;
 pub mod filter;
 // A value printed as the JSON text of its type by one walker over the type's
 // plan (docs/adr/0185, D3), and, with `grammar-text`, a text read into a value

@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The crossing read: a frame of a variant's arm that a build leaves out, read
+//! past by its framing alone (docs/adr/0072, amendment of 2026-12-15).
+//!
+//! A build without an arm's feature holds none of the arm's codec, so it cannot
+//! read the arm's body. Where the document says the build crosses the arm
+//! (`unbuilt="cross"`), the decode reads past the body by what makes its
+//! length: the numbers a gate, a length, a count, a tag or the end of a chain
+//! reads, kept, and every other value skipped by its width. The body is handed
+//! over as its bytes ([`Crossed`]), and the frames after it are read as usual.
+//!
+//! What to read is data: a program of 64-bit words, which `sce-build`'s
+//! `forge::cross_plan` prints from the same codec model the full read is
+//! printed from, one routine per codec the crossing reaches, shared by every arm
+//! and every crossing of one generated unit. This module is its one interpreter,
+//! [`cross`]: the crossing of a program links it once, and no code of the
+//! codecs it crosses.
+//!
+//! It judges nothing but what keeps it from the end of the body: a frame shorter
+//! than what it says (`NeedMoreBytes`), a length no input holds
+//! (`LengthOutOfRange`), a tag
+//! no arm of a variant inside the body names (`UndeclaredEnumValue`), and a
+//! list or a chain whose entry takes no byte where the frame decides its end
+//! (`TooManyElements`). Bounds, fixed values, enums, texts, admissions and
+//! depths are the full read's to judge: for every frame a build that reads the
+//! arm accepts, the crossing consumes the same bytes, and it crosses content
+//! such a build refuses.
+//!
+//! # The program
+//!
+//! A codec's routine is a run of instructions ending with `END`. Each starts
+//! with a word whose low byte is its operation and whose next byte is the count
+//! of the clauses of its gate, which follow it, two words each; the instruction
+//! runs where one clause holds, or where it has none. A clause holds where the
+//! bits `mask` of slot `slot` are not all zero, or, where `set` is 0, where they
+//! are. A routine reads into sixteen slots of its own, the inputs its caller
+//! hands it first.
+//!
+//! | op | word 0 above the clause count | then |
+//! |---|---|---|
+//! | 0 `END` | | |
+//! | 1 `TAKE` | | count of bytes |
+//! | 2 `PICK` | slot, order, bytes, shift | offset from the routine's start, mask |
+//! | 3 `WORD` | slot, order, bytes | |
+//! | 4 `ZINT` | slot | |
+//! | 5 `QUIC` | slot | |
+//! | 6 `SKIP` | slot, shift | mask, signed addend |
+//! | 7 `REST` | | |
+//! | 8 `CALL` | inputs | routine, inputs |
+//! | 9 `LIST` | inputs, counted, slot, shift | routine, mask, inputs |
+//! | 10 `CHAIN` | inputs, by flag, watches, by id | routine, end, end mask, id, id mask, watches, inputs |
+//! | 11 `VARIANT` | peek, arms, otherwise | tag, tag mask, arms, otherwise |
+//!
+//! Each field of word 0 is a byte, from bit 16 up, in the order the table names
+//! them; a slot of 255 keeps nothing. An order is 0 for big-endian, 1 for
+//! little-endian. A word that names bits of a slot holds the slot in its low
+//! byte and the shift in the next. An input is two words: its kind (0 bits of a
+//! slot, 1 a constant, 2 whether the entry before in a chain had the given
+//! identifier) in the low byte of the first, with the slot and shift above it,
+//! and the mask, the constant or the identifier in the second. A watch is the
+//! identifier and the slot set to 1 when an entry of the chain has it. An arm is
+//! its tag, its routine, its count of inputs and its inputs; the otherwise arm
+//! is its routine, count and inputs.
+
+use crate::codec::CodecError;
+use crate::reader::SceReader;
+
+/// The slots a routine reads into, its inputs first.
+pub const SLOTS: usize = 16;
+
+/// The slot of an instruction that keeps nothing.
+const NONE: usize = 0xFF;
+
+const END: u64 = 0;
+const TAKE: u64 = 1;
+const PICK: u64 = 2;
+const WORD: u64 = 3;
+const ZINT: u64 = 4;
+const QUIC: u64 = 5;
+const SKIP: u64 = 6;
+const REST: u64 = 7;
+const CALL: u64 = 8;
+const LIST: u64 = 9;
+const CHAIN: u64 = 10;
+const VARIANT: u64 = 11;
+
+/// An input bound to bits of a slot.
+const INPUT_BITS: u64 = 0;
+/// An input of a constant.
+const INPUT_CONSTANT: u64 = 1;
+/// An input that says whether the entry before in a chain had an identifier.
+const INPUT_FOLLOWS: u64 = 2;
+
+/// The arm of a variant a build crossed: the tag its frame named and the bytes
+/// of its body as the frame holds them, the peeked byte among them where the
+/// variant peeks (docs/adr/0072, amendment of 2026-12-15).
+///
+/// A decode makes one, and so does the `Default` of a variant whose default arm
+/// the build crosses; the encode writes the bytes as they are. Two are equal
+/// where their tags and their bytes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Crossed<T, B> {
+    tag: T,
+    body: B,
+}
+
+impl<T: Copy, B> Crossed<T, B> {
+    /// The crossed arm of `tag` whose body is `body`: what a generated decode
+    /// makes of the bytes the crossing read past, and its `Default` of the
+    /// least frame of the arm. A value made otherwise holds bytes no read
+    /// promised are a frame.
+    #[doc(hidden)]
+    pub const fn read(tag: T, body: B) -> Self {
+        Self { tag, body }
+    }
+
+    /// The tag the frame named.
+    pub const fn tag(&self) -> T {
+        self.tag
+    }
+
+    /// The bytes of the body.
+    pub const fn body(&self) -> &B {
+        &self.body
+    }
+
+    /// The same arm, its body held as `f` makes it: how an owned form takes
+    /// the bytes a view of the frame holds.
+    pub fn map<C>(self, f: impl FnOnce(B) -> C) -> Crossed<T, C> {
+        Crossed {
+            tag: self.tag,
+            body: f(self.body),
+        }
+    }
+}
+
+/// Read past the body the routine at `at` of `program` crosses, its inputs
+/// `inputs`, and answer its bytes: empty where the reader refused the frame,
+/// whose verdict the reader holds.
+#[inline(never)]
+pub fn crossed<'a>(r: &mut SceReader<'a>, program: &[u64], at: usize, inputs: &[u64]) -> &'a [u8] {
+    let from = r.mark();
+    cross(r, program, at, inputs);
+    r.since(from)
+}
+
+/// Read past the body the routine at `at` of `program` crosses, its inputs
+/// `inputs`, recording in `r` what keeps it from the body's end.
+pub fn cross(r: &mut SceReader<'_>, program: &[u64], at: usize, inputs: &[u64]) {
+    let mut slots = [0u64; SLOTS];
+    for (slot, value) in slots.iter_mut().zip(inputs) {
+        *slot = *value;
+    }
+    run(r, program, at, &mut slots);
+}
+
+/// The word at `i`, and 0, which ends a routine, past the program's end.
+fn word(p: &[u64], i: usize) -> u64 {
+    p.get(i).copied().unwrap_or(0)
+}
+
+/// Byte `n` of `w`, counted from the least significant.
+fn byte(w: u64, n: u32) -> usize {
+    ((w >> (8 * n)) & 0xFF) as usize
+}
+
+/// Slot `slot`, and 0 for a slot past the routine's.
+fn slot(slots: &[u64; SLOTS], slot: usize) -> u64 {
+    slots.get(slot).copied().unwrap_or(0)
+}
+
+/// The bits of a slot a word names (its low byte the slot, its next the
+/// shift) under `mask`.
+fn bits(slots: &[u64; SLOTS], w: u64, mask: u64) -> u64 {
+    slot(slots, byte(w, 0))
+        .checked_shr(byte(w, 1) as u32)
+        .unwrap_or(0)
+        & mask
+}
+
+/// Keep `value` in slot `at`, where the instruction keeps it.
+fn keep(slots: &mut [u64; SLOTS], at: usize, value: u64) {
+    if let Some(slot) = slots.get_mut(at) {
+        *slot = value;
+    }
+}
+
+/// Whether the gate of `clauses` clauses from `i` holds.
+fn holds(p: &[u64], i: usize, clauses: usize, slots: &[u64; SLOTS]) -> bool {
+    clauses == 0
+        || (0..clauses).any(|c| {
+            let w = word(p, i + 2 * c);
+            let set = (slot(slots, byte(w, 0)) & word(p, i + 2 * c + 1)) != 0;
+            set == (byte(w, 1) != 0)
+        })
+}
+
+/// The integer of `bytes` in `order`: 0 big-endian, 1 little-endian.
+fn integer(bytes: &[u8], order: usize) -> u64 {
+    let fold = |acc: u64, b: &u8| (acc << 8) | u64::from(*b);
+    if order == 1 {
+        bytes.iter().rev().fold(0, fold)
+    } else {
+        bytes.iter().fold(0, fold)
+    }
+}
+
+/// The `n` inputs from `i` as the callee's slots, with `previous` the
+/// identifier of the entry before in a chain. Answers the slots and the index
+/// past the inputs.
+fn inputs(
+    p: &[u64],
+    i: usize,
+    n: usize,
+    slots: &[u64; SLOTS],
+    previous: Option<u64>,
+) -> ([u64; SLOTS], usize) {
+    let mut callee = [0u64; SLOTS];
+    for (k, input) in callee.iter_mut().enumerate().take(n) {
+        let w = word(p, i + 2 * k);
+        let second = word(p, i + 2 * k + 1);
+        *input = match w & 0xFF {
+            INPUT_BITS => bits(slots, w >> 8, second),
+            INPUT_CONSTANT => second,
+            INPUT_FOLLOWS => u64::from(previous == Some(second)),
+            _ => 0,
+        };
+    }
+    (callee, i + 2 * n)
+}
+
+/// Run the routine at `pc` over `slots`.
+fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]) {
+    let start = r.mark();
+    while !r.failed() {
+        let w = word(p, pc);
+        let op = w & 0xFF;
+        if op == END {
+            return;
+        }
+        let clauses = byte(w, 1);
+        let on = holds(p, pc + 1, clauses, slots);
+        pc += 1 + 2 * clauses;
+        match op {
+            TAKE => {
+                if on {
+                    match usize::try_from(word(p, pc)) {
+                        Ok(n) => r.advance(n),
+                        Err(_) => r.fail(CodecError::LengthOutOfRange),
+                    }
+                }
+                pc += 1;
+            }
+            PICK => {
+                if on {
+                    let head = r.since(start);
+                    let at = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
+                    let n = byte(w, 4);
+                    let value = at
+                        .checked_add(n)
+                        .and_then(|end| head.get(at..end))
+                        .map_or(0, |b| integer(b, byte(w, 3)));
+                    let shifted = value.checked_shr(byte(w, 5) as u32).unwrap_or(0);
+                    keep(slots, byte(w, 2), shifted & word(p, pc + 1));
+                }
+                pc += 2;
+            }
+            WORD => {
+                if on {
+                    let b = r.take_slice(byte(w, 4));
+                    if byte(w, 2) != NONE {
+                        keep(slots, byte(w, 2), integer(b, byte(w, 3)));
+                    }
+                }
+            }
+            ZINT | QUIC => {
+                if on {
+                    let value = if op == ZINT {
+                        r.read_vle_u64()
+                    } else {
+                        r.read_quic_varint_u64()
+                    };
+                    if byte(w, 2) != NONE {
+                        keep(slots, byte(w, 2), value);
+                    }
+                }
+            }
+            SKIP => {
+                if on {
+                    let length = bits(slots, w >> 16, word(p, pc));
+                    match length
+                        .checked_add_signed(word(p, pc + 1) as i64)
+                        .and_then(|n| usize::try_from(n).ok())
+                    {
+                        Some(n) => r.advance(n),
+                        None => r.fail(CodecError::LengthOutOfRange),
+                    }
+                }
+                pc += 2;
+            }
+            REST => {
+                if on {
+                    r.take_rest();
+                }
+            }
+            CALL => {
+                let routine = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
+                let (mut callee, next) = inputs(p, pc + 1, byte(w, 2), slots, None);
+                if on {
+                    run(r, p, routine, &mut callee);
+                }
+                pc = next;
+            }
+            LIST => {
+                let routine = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
+                let count = bits(slots, w >> 32, word(p, pc + 1));
+                let counted = byte(w, 3) != 0;
+                let (callee, next) = inputs(p, pc + 2, byte(w, 2), slots, None);
+                if on {
+                    list(r, p, routine, &callee, counted.then_some(count));
+                }
+                pc = next;
+            }
+            CHAIN => {
+                let routine = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
+                let watches = byte(w, 4);
+                let chain = Chain {
+                    routine,
+                    by_flag: byte(w, 3) != 0,
+                    end: (word(p, pc + 1), word(p, pc + 2)),
+                    id: (byte(w, 5) != 0).then(|| (word(p, pc + 3), word(p, pc + 4))),
+                    watches: pc + 5,
+                    count: watches,
+                    inputs: pc + 5 + 2 * watches,
+                    arity: byte(w, 2),
+                };
+                if on {
+                    chain.read(r, p, slots);
+                }
+                pc = chain.inputs + 2 * chain.arity;
+            }
+            VARIANT => {
+                let tag = if byte(w, 2) != 0 {
+                    u64::from(r.peek_u8())
+                        .checked_shr(byte(word(p, pc), 1) as u32)
+                        .unwrap_or(0)
+                        & word(p, pc + 1)
+                } else {
+                    bits(slots, word(p, pc), word(p, pc + 1))
+                };
+                pc += 2;
+                let mut taken = false;
+                for _ in 0..byte(w, 3) {
+                    let value = word(p, pc);
+                    let routine = usize::try_from(word(p, pc + 1)).unwrap_or(usize::MAX);
+                    let arity = usize::try_from(word(p, pc + 2)).unwrap_or(0);
+                    let (mut callee, next) = inputs(p, pc + 3, arity, slots, None);
+                    if !taken && value == tag {
+                        run(r, p, routine, &mut callee);
+                        taken = true;
+                    }
+                    pc = next;
+                }
+                if byte(w, 4) != 0 {
+                    let routine = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
+                    let arity = usize::try_from(word(p, pc + 1)).unwrap_or(0);
+                    let (mut callee, next) = inputs(p, pc + 2, arity, slots, None);
+                    if !taken {
+                        run(r, p, routine, &mut callee);
+                        taken = true;
+                    }
+                    pc = next;
+                }
+                if !taken {
+                    r.fail(CodecError::UndeclaredEnumValue);
+                }
+            }
+            _ => {
+                r.fail(CodecError::UndeclaredEnumValue);
+                return;
+            }
+        }
+    }
+}
+
+/// The entries of a list, `count` of them or, where it is `None`, as many as
+/// the frame holds.
+fn list(
+    r: &mut SceReader<'_>,
+    p: &[u64],
+    routine: usize,
+    inputs: &[u64; SLOTS],
+    count: Option<u64>,
+) {
+    match count {
+        // Entries of one routine and the same inputs that take no byte are
+        // alike: once one takes none, every one after it does, so the list
+        // ends there whatever its count.
+        Some(count) => {
+            for _ in 0..count {
+                let before = r.position();
+                let mut entry = *inputs;
+                run(r, p, routine, &mut entry);
+                if r.failed() || r.position() == before {
+                    return;
+                }
+            }
+        }
+        None => {
+            while r.remaining() > 0 {
+                let before = r.position();
+                let mut entry = *inputs;
+                run(r, p, routine, &mut entry);
+                if r.position() == before && !r.failed() {
+                    r.fail(CodecError::TooManyElements);
+                }
+            }
+        }
+    }
+}
+
+/// A chain's instruction, its operands read off the program.
+struct Chain {
+    /// The routine of an entry.
+    routine: usize,
+    /// Whether the chain ends at the entry whose end bits are clear, rather
+    /// than with its frame.
+    by_flag: bool,
+    /// The word naming the entry's end bits, and their mask.
+    end: (u64, u64),
+    /// The word naming the entry's identifier bits, and their mask.
+    id: Option<(u64, u64)>,
+    /// Where the watches start.
+    watches: usize,
+    /// How many watches there are.
+    count: usize,
+    /// Where the inputs start.
+    inputs: usize,
+    /// How many inputs an entry takes.
+    arity: usize,
+}
+
+impl Chain {
+    /// Read the chain's entries, setting each watch whose identifier an entry
+    /// has.
+    fn read(&self, r: &mut SceReader<'_>, p: &[u64], slots: &mut [u64; SLOTS]) {
+        let mut previous = None;
+        loop {
+            if !self.by_flag && r.remaining() == 0 {
+                return;
+            }
+            let before = r.position();
+            let (mut entry, _) = inputs(p, self.inputs, self.arity, slots, previous);
+            run(r, p, self.routine, &mut entry);
+            if r.failed() {
+                return;
+            }
+            if r.position() == before {
+                r.fail(CodecError::TooManyElements);
+                return;
+            }
+            if let Some((at, mask)) = self.id {
+                let id = bits(&entry, at, mask);
+                for k in 0..self.count {
+                    if word(p, self.watches + 2 * k) == id {
+                        let watch = usize::try_from(word(p, self.watches + 2 * k + 1));
+                        keep(slots, watch.unwrap_or(NONE), 1);
+                    }
+                }
+                previous = Some(id);
+            }
+            if self.by_flag && bits(&entry, self.end.0, self.end.1) == 0 {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A routine of a flags byte whose bit 0 gates a ZInt length and the bytes
+    /// it counts, then a ZInt kept nowhere.
+    const GATED: [u64; 9] = [
+        // WORD slot 0, big-endian, 1 byte.
+        WORD | (1 << 32),
+        // ZINT slot 1, gated on bit 0 of slot 0.
+        ZINT | (1 << 8) | (1 << 16),
+        1 << 8,
+        1,
+        // SKIP by slot 1, gated alike.
+        SKIP | (1 << 8) | (1 << 16),
+        1 << 8,
+        1,
+        u64::MAX,
+        0,
+    ];
+
+    fn program_of(routine: &[u64], tail: &[u64]) -> ([u64; 64], usize) {
+        let mut p = [0u64; 64];
+        let mut n = 0;
+        for w in routine.iter().chain(tail) {
+            p[n] = *w;
+            n += 1;
+        }
+        (p, n)
+    }
+
+    fn crossing(program: &[u64], at: usize, frame: &[u8]) -> (Result<(), CodecError>, usize) {
+        let mut r = SceReader::new(frame);
+        cross(&mut r, program, at, &[]);
+        (r.verdict(), r.position())
+    }
+
+    #[test]
+    fn a_gated_length_is_read_where_its_gate_holds_and_skipped_where_not() {
+        let (p, _) = program_of(&GATED, &[ZINT | (0xFF << 16), END]);
+        assert_eq!(
+            crossing(&p, 0, &[0x01, 0x02, 0xAA, 0xBB, 0x05]),
+            (Ok(()), 5)
+        );
+        assert_eq!(crossing(&p, 0, &[0x00, 0x05, 0x99]), (Ok(()), 2));
+    }
+
+    #[test]
+    fn a_length_past_the_frame_needs_more_bytes() {
+        let (p, _) = program_of(&GATED, &[ZINT | (0xFF << 16), END]);
+        let (verdict, _) = crossing(&p, 0, &[0x01, 0x05, 0xAA]);
+        assert_eq!(verdict, Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn a_zint_the_frame_ends_inside_needs_more_bytes() {
+        let p = [ZINT | (0xFF << 16), END];
+        let (verdict, _) = crossing(&p, 0, &[0x80]);
+        assert_eq!(verdict, Err(CodecError::NeedMoreBytes));
+        assert_eq!(crossing(&p, 0, &[0xFF; 10]), (Ok(()), 9));
+    }
+
+    #[test]
+    fn a_negative_length_is_out_of_range() {
+        // WORD slot 0, then SKIP by slot 0 minus 2.
+        let p = [WORD | (1 << 32), SKIP, u64::MAX, (-2i64) as u64, END];
+        let (verdict, _) = crossing(&p, 0, &[0x01, 0xAA]);
+        assert_eq!(verdict, Err(CodecError::LengthOutOfRange));
+        assert_eq!(crossing(&p, 0, &[0x03, 0xAA]), (Ok(()), 2));
+    }
+
+    /// A chain of one-byte entries whose bit 7 says another follows, each with
+    /// a ZInt when its bit 0 is set, then one byte after the chain.
+    #[test]
+    fn a_flag_chain_ends_at_the_entry_whose_flag_is_clear() {
+        let entry = [
+            WORD | (1 << 32),
+            ZINT | (1 << 8) | (0xFF << 16),
+            1 << 8,
+            1,
+            END,
+        ];
+        let chain = [
+            CHAIN | (1 << 24) | (1 << 32) | (1 << 40),
+            0,
+            0,
+            0x80,
+            0,
+            0x7F,
+            // Watch identifier 0x01 into slot 0.
+            0x01,
+            0,
+            TAKE,
+            1,
+            END,
+        ];
+        let mut p = [0u64; 32];
+        p[..entry.len()].copy_from_slice(&entry);
+        let at = entry.len();
+        p[at..at + chain.len()].copy_from_slice(&chain);
+        // The routine of an entry is at 0.
+        let frame = [0x81, 0x05, 0x02, 0x77];
+        assert_eq!(crossing(&p, at, &frame), (Ok(()), 4));
+        let short = [0x81, 0x05, 0x82];
+        assert_eq!(crossing(&p, at, &short).0, Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn a_peeked_tag_names_the_arm_and_the_arm_reads_the_byte_again() {
+        // Arm 1 at 0: a byte and a ZInt. Arm 2 at 3: a byte and two bytes.
+        let p = [
+            WORD | (1 << 32),
+            ZINT | (0xFF << 16),
+            END,
+            WORD | (0xFF << 16) | (3 << 32),
+            END,
+            VARIANT | (1 << 16) | (2 << 24),
+            0,
+            0x1F,
+            1,
+            0,
+            0,
+            2,
+            3,
+            0,
+            END,
+        ];
+        assert_eq!(crossing(&p, 5, &[0x01, 0x7F, 0xEE]), (Ok(()), 2));
+        assert_eq!(crossing(&p, 5, &[0x02, 0x10, 0x11, 0xEE]), (Ok(()), 3));
+        let (verdict, _) = crossing(&p, 5, &[0x03, 0x00]);
+        assert_eq!(verdict, Err(CodecError::UndeclaredEnumValue));
+    }
+
+    #[test]
+    fn a_list_until_the_frame_ends_refuses_an_entry_that_takes_no_byte() {
+        let p = [END, LIST, 0, 0, END];
+        let (verdict, _) = crossing(&p, 1, &[0x00]);
+        assert_eq!(verdict, Err(CodecError::TooManyElements));
+    }
+
+    #[test]
+    fn a_counted_list_of_empty_entries_ends_at_once() {
+        // WORD slot 0; LIST counted by slot 0 of the empty routine at 0.
+        let p = [END, WORD | (1 << 32), LIST | (1 << 24), 0, u64::MAX, END];
+        assert_eq!(crossing(&p, 1, &[0xFF]), (Ok(()), 1));
+    }
+
+    #[test]
+    fn a_positional_head_is_picked_by_its_bits() {
+        // TAKE 2; PICK slot 0 from byte 1, bits 4..8; SKIP by it; END.
+        let p = [
+            TAKE,
+            2,
+            PICK | (1 << 32) | (4 << 40),
+            1,
+            0x0F,
+            SKIP,
+            0x0F,
+            0,
+            END,
+        ];
+        assert_eq!(
+            crossing(&p, 0, &[0x00, 0x20, 0xAA, 0xBB, 0xCC]),
+            (Ok(()), 4)
+        );
+    }
+
+    #[test]
+    fn the_bytes_crossed_are_the_body_and_nothing_after_it() {
+        let (p, _) = program_of(&GATED, &[END]);
+        let frame = [0x01, 0x01, 0xAA, 0x42];
+        let mut r = SceReader::new(&frame);
+        assert_eq!(crossed(&mut r, &p, 0, &[]), &frame[..3]);
+        assert_eq!(r.verdict(), Ok(()));
+    }
+}
