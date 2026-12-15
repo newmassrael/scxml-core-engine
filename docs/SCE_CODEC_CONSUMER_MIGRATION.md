@@ -8048,3 +8048,22 @@ or reads moves, and `decode` reads every frame it read.
   none. A reader that judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with
   the value's `chainEntries<Chain>()` and `Codec.chainShows<Chain>(_:)`, and the entry each kept identity names with
   `kept<Keep>()`.
+
+## A Python read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every Python module of a codec whose chain states which entries it admits,
+which the Python backend refused before, is now generated; every other module gains no member. No byte a codec writes
+or reads moves, and `decode` reads every frame it read.
+
+- **`SceCursor` gains `admission`**, the set a participant's read judges by, `None` from its constructor, and `part`
+  and `since`. A cursor over a part of a frame a decode reads is made by `cursor.part(buf)`, which carries the
+  parent's; a decode that made one with the constructor now reads an observer's part of a participant's read.
+- **`ChainEntryRefused`** is a new subclass of `CodecError` in `sce_forge_runtime.codec`: a participant's read
+  refused an entry of a chain, and its `entry` is that entry (`sce_forge_runtime.admission.RefusedEntry`). A handler
+  of `CodecError` catches it as it catches every refusal.
+- **A participant's read** is the class method `decode_admitting(cursor, ..., admission_set=None)` of the codec's
+  class: `admission_set` is the module's `ADMISSION_<SET>`, or `None` for the document's own rules, and the entry the
+  read refused (its chain's site, its place, its identity, whole, its mark and why) is the `entry` of the
+  `ChainEntryRefused` it raises. A reader that judged a chain by hand after `decode` calls it instead, and reads the
+  entries it is shown with the value's `chain_entries_<chain>()` and the module's `chain_shows_<chain>(entry)`, and
+  the entry each kept identity names with `kept_<keep>()`.

@@ -45,6 +45,11 @@ from sce_forge_runtime.codec import BytearraySink, CodecError, {{ "FixedValueMis
 {% if python_source.runtime %}
 {{ python_source.runtime }}
 {% endif %}
+{# docs/adr/0229: the runtime's judge of a chain's entries, under a name no
+   module of a codec is imported under. #}
+{% if python_admission_module %}
+from sce_forge_runtime import admission as _sce_admission
+{% endif %}
 {% if all_imports %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}
@@ -417,3 +422,14 @@ class {{ struct_name }}:
         _dst = bytearray()
         self.encode(BytearraySink(_dst){{ encode_args_with_comma }})
         return bytes(_dst)
+{# docs/adr/0229: the read of a participant and the entries the value holds
+   and keeps of each chain that states which entries it admits, in the class;
+   the rules of each such chain, each set the document names and whether a
+   participant's read shows an entry, in the module. #}
+{% if python_admission_members %}
+
+{{ python_admission_members }}{% endif %}
+{% if python_admission_module %}
+
+
+{{ python_admission_module }}{% endif %}

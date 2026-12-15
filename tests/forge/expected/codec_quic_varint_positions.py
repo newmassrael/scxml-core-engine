@@ -187,7 +187,7 @@ class CodecQuicVarintPositions:
             f_items.append(CodecRepeatElem.decode(cursor))
         f_inner_len = cursor.read_quic_varint_u32()
         _len = int(f_inner_len)
-        _inner = SceCursor(bytes(cursor.peek_slice(_len)))
+        _inner = cursor.part(bytes(cursor.peek_slice(_len)))
         f_inner = CodecRepeatElem.decode(_inner)
         cursor.advance(_len)
         f_kind = cursor.read_quic_varint_u32()

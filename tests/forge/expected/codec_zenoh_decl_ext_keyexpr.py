@@ -93,7 +93,7 @@ class CodecZenohDeclExtKeyexpr:
         cursor.advance(1)
         f_total_length = cursor.read_vle_u64()
         _len = int(f_total_length)
-        _inner = SceCursor(bytes(cursor.peek_slice(_len)))
+        _inner = cursor.part(bytes(cursor.peek_slice(_len)))
         f_inner = CodecZenohDeclExtKeyexprInner.decode(_inner)
         cursor.advance(_len)
         return cls(

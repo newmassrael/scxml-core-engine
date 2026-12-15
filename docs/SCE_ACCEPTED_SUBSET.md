@@ -13989,12 +13989,26 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   chain a group of its memberships holds keeps the template's encode. A body
   bounded by a length is read through `reader.part`, which carries the same
   admission.
-- **Refused by name** on every other backend, and in every document that
-  imports such a codec: `generate/unsupported-feature`, the `place` of the
-  first chain placed by identity, else the `keep`, `feature` or `body` of
-  the first `<sce:known>` that names one, else the chain's
-  reserved value, else its admission, else the first `<sce:admission-set>`. On
-  every backend, a chain that states its admission and carries more than one
+- **Accepted** on the Python backend (ADR 0229), but for a chain placed by
+  identity, as on C11: the cursor carries the set a participant's read judges
+  by, and the walk judges each entry by the runtime's `cursor_admit`
+  (`sce_forge_runtime.admission`). The value's class holds the class method
+  `decode_admitting(cursor, ..., admission_set=None)`, which raises
+  `ChainEntryRefused` where the set refused an entry, its `entry` that entry.
+  The codec's module holds one `ADMISSION_<SET>` per set, and
+  `CHAIN_RULES_<CHAIN>` and `chain_shows_<chain>(entry)` per chain; the value
+  answers `chain_entries_<chain>()` and one `kept_<keep>()` per kept identity,
+  a chain a gate group holds read off the arm the value holds. An identity
+  known under a feature is known in every Python build, as Python keeps every
+  arm (ADR 0072). A body bounded by a length is read through `cursor.part`,
+  which carries the same admission.
+- **Refused by name** on a backend that prints no admission, which none of
+  the backends is, and in every document that imports such a codec:
+  `generate/unsupported-feature`, the `place` of the first chain placed by
+  identity, else the `keep`, `feature` or `body` of the first `<sce:known>`
+  that names one, else the chain's reserved value, else its admission, else
+  the first `<sce:admission-set>`. On every backend but Rust, a chain placed by
+  identity is refused by its `place`. On every backend, a chain that states its admission and carries more than one
   flag from one entry to the next (`<sce:entry-flag-bind>`) is refused by its
   binds (ADR 0229, D1). On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of

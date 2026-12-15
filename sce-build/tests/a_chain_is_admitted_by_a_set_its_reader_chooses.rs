@@ -1006,8 +1006,10 @@ fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
     backends_where(|lang| lang != Language::Rust)
 }
 
-/// Every backend that prints no admission: all but Rust, C11, C++, Go, Kotlin
-/// and Swift (docs/adr/0229).
+/// Every backend that prints no admission: all but Rust, C11, C++, Go, Kotlin,
+/// Swift and Python, which is none of the backends there are (docs/adr/0229);
+/// a backend added to `Language` is held to refuse each construct by name
+/// until it prints them.
 fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
     backends_where(|lang| {
         !matches!(
@@ -1018,6 +1020,7 @@ fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
                 | Language::Go
                 | Language::Kotlin
                 | Language::Swift
+                | Language::Python
         )
     })
 }

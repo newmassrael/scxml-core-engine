@@ -1419,11 +1419,19 @@ fn a_streamed_field_of_part_of_its_bytes_is_refused_before_the_printer() {
 }
 
 /// The codecs of `tests/forge/resources` the Python backend prints, by
-/// document stem, in order: every one of them.
+/// document stem, in order: every one of them but a codec a construct refuses
+/// by name, a chain placed by identity (docs/adr/0199, D7).
 const PRINTED: &[&str] = &[
     "broadcast_log_conformance_event",
     "broadcast_log_conformance_record",
+    "codec_admission_push",
+    "codec_admission_query",
+    "codec_admission_request",
+    "codec_admission_source_info",
+    "codec_admission_source_info_zid",
+    "codec_admission_target",
     "codec_cbor_map",
+    "codec_chain_admit",
     "codec_chain_admit_entry",
     "codec_chain_depth_entry",
     "codec_chain_depth_gated",
@@ -1733,10 +1741,10 @@ fn the_python_backend_prints_each_codec_of_the_resources_or_refuses_it_by_name()
             Some(Some(forms.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
-        // A construct the backend refuses by name (a chain that states which
-        // entries it admits, docs/adr/0173 decision 5) refuses the codec
-        // whatever its forms; the sentence the conformance schedule reads says
-        // so, and such a codec is neither printed nor refused for a form.
+        // A construct the backend refuses by name (a chain placed by
+        // identity, docs/adr/0199 D7) refuses the codec whatever its forms;
+        // the sentence the conformance schedule reads says so, and such a
+        // codec is neither printed nor refused for a form.
         let refused_by_name = sce_build::codec_construct_refusal_file(
             path,
             &[],

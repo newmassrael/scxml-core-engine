@@ -37,6 +37,7 @@ mod c11_test_template;
 mod cpp_admission;
 mod go_admission;
 mod kotlin_admission;
+mod python_admission;
 mod swift_admission;
 pub(crate) use cpp_admission::{
     entries_fn as cpp_chain_entries_fn, kept_fn as cpp_kept_fn, set_fn as cpp_admission_set_fn,
@@ -49,6 +50,10 @@ pub(crate) use go_admission::{
 pub(crate) use kotlin_admission::{
     entries_fn as kotlin_chain_entries_fn, kept_fn as kotlin_kept_fn,
     set_val as kotlin_admission_set_val, shows_fn as kotlin_chain_shows_fn,
+};
+pub(crate) use python_admission::{
+    entries_fn as python_chain_entries_fn, kept_fn as python_kept_fn,
+    set_const as python_admission_set_const, shows_fn as python_chain_shows_fn,
 };
 pub(crate) use swift_admission::{
     entries_fn as swift_chain_entries_fn, kept_fn as swift_kept_fn,
@@ -20280,6 +20285,27 @@ fn render_codec(
             .into(),
         );
     }
+    // docs/adr/0229: what a Python codec whose chains state which entries they
+    // admit holds for them: the rules, sets and body reads its decode judges
+    // by and whether a participant's read shows an entry, in its module, and
+    // its participant's read and the entries its value keeps, in its class.
+    // A Python codec is printed from its plan, or refused.
+    if let Some((plan, _)) = &python_printed {
+        let tag_arg = if has_caller_tag { ", tag" } else { "" };
+        let admission = python_admission::items(
+            m,
+            imports,
+            &l,
+            &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
+            &format!(
+                "{}{tag_arg}",
+                compute_flag_input_call_args(&m.flag_inputs, lang)
+            ),
+            plan,
+        );
+        ctx.insert("python_admission_members".into(), admission.members.into());
+        ctx.insert("python_admission_module".into(), admission.module.into());
+    }
     // docs/adr/0180, D4: what a Rust read by the codec's table hands it, the
     // caller's tag, which its variant's row reads as its first input.
     ctx.insert(
@@ -25845,7 +25871,9 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
         Language::Python => {
             let py_id = id;
             // A refusal of the body, or of the cursor, is the `CodecError` it
-            // raises, which leaves this decode as it is.
+            // raises, which leaves this decode as it is. A body a length
+            // bounds is read through a part of the cursor, which carries the
+            // read's admission (docs/adr/0229).
             match (&test_lit, len_expr(Language::Python)) {
                 (None, None) => format!("{py_id} = {body_type}.decode(cursor{thread_arg})"),
                 (Some(test), None) => format!(
@@ -25856,14 +25884,14 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                 ),
                 (None, Some(sibling)) => format!(
                     "_len = int({sibling})\n        \
-                     _inner = SceCursor(bytes(cursor.peek_slice(_len)))\n        \
+                     _inner = cursor.part(bytes(cursor.peek_slice(_len)))\n        \
                      {py_id} = {body_type}.decode(_inner{thread_arg})\n        \
                      cursor.advance(_len)"
                 ),
                 (Some(test), Some(sibling)) => format!(
                     "if {test}:\n            \
                          _len = int({sibling})\n            \
-                         _inner = SceCursor(bytes(cursor.peek_slice(_len)))\n            \
+                         _inner = cursor.part(bytes(cursor.peek_slice(_len)))\n            \
                          {py_id} = {body_type}.decode(_inner{thread_arg})\n            \
                          cursor.advance(_len)\n        \
                      else:\n            \
@@ -28216,21 +28244,29 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             let py_id = id;
             let overflow_check =
                 tlv_chain_guard(lang, entry_flag_acc.is_some(), max_depth, "        ");
-            let body = match (&entry_flag_acc, entry_binds.is_empty()) {
+            let body = match (&entry_flag_acc, entry_binds.is_empty() && admit.is_none()) {
                 (None, true) => format!(
                     "            if cursor.remaining() == 0:\n                \
                          break\n            \
                      {py_id}.append({body_type}.decode(cursor{decode_arg}))"
                 ),
                 // `_elem` is read when the loop reads something off the
-                // entry, before it is appended.
+                // entry, before it is appended: the flag that ends the chain,
+                // the identifier a per-entry flag-input waits for, and the
+                // identity its admission judges (docs/adr/0229).
                 (acc, _) => {
                     let indent = "            ";
                     let mut lines = chain_end_of_frame_stop(
                         acc,
                         "if cursor.remaining() == 0:\n                break",
                     );
+                    lines.extend(admit.map(|admit| admit.mark_line()));
                     lines.push(format!("_elem = {body_type}.decode(cursor{decode_arg})"));
+                    lines.extend(
+                        admit
+                            .into_iter()
+                            .flat_map(|admit| admit.judge_lines("_elem", indent)),
+                    );
                     if let Some(acc) = acc {
                         lines.push(format!("_more = _elem.{acc}()"));
                     }
@@ -28244,9 +28280,12 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "        ");
+            let admit_decls = admit
+                .map(|admit| admit.decls("        "))
+                .unwrap_or_default();
             format!(
                 "{py_id} = []\n        \
-                 {more_decl}{loop_head}\n{body}{overflow_check}"
+                 {admit_decls}{more_decl}{loop_head}\n{body}{overflow_check}"
             )
         }
     }
@@ -28695,19 +28734,27 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             let py_id = id;
             let overflow_check =
                 tlv_chain_guard(lang, entry_flag_acc.is_some(), max_depth, "            ");
-            let body = match (&entry_flag_acc, entry_binds.is_empty()) {
+            let body = match (&entry_flag_acc, entry_binds.is_empty() && admit.is_none()) {
                 (None, true) => format!(
                     "                if cursor.remaining() == 0:\n                    \
                          break\n                \
                      {py_id}.append({body_type}.decode(cursor{decode_arg}))"
                 ),
+                // The identity of each entry is judged by the chain's admission
+                // where it states one (docs/adr/0229).
                 (acc, _) => {
                     let indent = "                ";
                     let mut lines = chain_end_of_frame_stop(
                         acc,
                         "if cursor.remaining() == 0:\n                    break",
                     );
+                    lines.extend(admit.map(|admit| admit.mark_line()));
                     lines.push(format!("_elem = {body_type}.decode(cursor{decode_arg})"));
+                    lines.extend(
+                        admit
+                            .into_iter()
+                            .flat_map(|admit| admit.judge_lines("_elem", indent)),
+                    );
                     if let Some(acc) = acc {
                         lines.push(format!("_more = _elem.{acc}()"));
                     }
@@ -28721,10 +28768,13 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "            ");
+            let admit_decls = admit
+                .map(|admit| admit.decls("            "))
+                .unwrap_or_default();
             format!(
                 "if {test}:\n            \
                      {py_id} = []\n            \
-                     {more_decl}{loop_head}\n{body}{overflow_check}\n        \
+                     {admit_decls}{more_decl}{loop_head}\n{body}{overflow_check}\n        \
                  else:\n            \
                      {py_id} = None"
             )
@@ -34217,20 +34267,23 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
 /// admits (docs/adr/0173 decision 5) and the admission sets its document names
 /// (docs/adr/0199): a read its reader hands a set judges each entry by it. The
 /// Rust printer prints it, as the chain's scan table judges it; the C11, the
-/// C++, the Go, the Kotlin and the Swift printer as the read's cursor carries the
-/// admission and the chain's walk judges each entry it reads by the runtime's
-/// one judge (docs/adr/0229). Every other backend refuses a codec that states
-/// one by name until it prints it.
+/// C++, the Go, the Kotlin, the Swift and the Python printer as the read's
+/// cursor carries the admission and the chain's walk judges each entry it reads
+/// by the runtime's one judge (docs/adr/0229). Every backend prints one, so no
+/// codec is refused for stating its admission alone; the answer is kept per
+/// backend, as [`prints_fixed_value`] keeps its, for a backend still to come,
+/// which refuses such a codec by name ([`own_chain_admission_refusal`]) until
+/// it prints it.
 pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
-    matches!(
-        lang,
+    match lang {
         crate::generator::Language::Rust
-            | crate::generator::Language::C11
-            | crate::generator::Language::Cpp
-            | crate::generator::Language::Go
-            | crate::generator::Language::Kotlin
-            | crate::generator::Language::Swift
-    )
+        | crate::generator::Language::C11
+        | crate::generator::Language::Cpp
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Swift
+        | crate::generator::Language::Python => true,
+    }
 }
 
 /// Whether the backend of `lang` prints a chain whose parts are placed by

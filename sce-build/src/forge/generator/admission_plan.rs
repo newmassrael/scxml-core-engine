@@ -183,7 +183,11 @@ impl ChainAdmit {
             Language::Go => format!("var _seen uint64\n{indent}_place := 0\n{indent}"),
             Language::Kotlin => format!("val _walk = com.sce.forge.runtime.ChainWalk()\n{indent}"),
             Language::Swift => format!("var _walk = ChainWalk()\n{indent}"),
-            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+            Language::Python => format!(
+                "_walk = {}.ChainWalk()\n{indent}",
+                super::python_admission::RUNTIME
+            ),
+            Language::Rust => unreachable!("Rust judges no chain in its walk ({})", self.rules),
         }
     }
 
@@ -196,7 +200,8 @@ impl ChainAdmit {
             Language::Kotlin => "val _from = cursor.position()".to_string(),
             // A Swift decode reads its frame through a copy of its cursor.
             Language::Swift => "let _from = reader.position".to_string(),
-            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+            Language::Python => "_from = cursor.mark()".to_string(),
+            Language::Rust => unreachable!("Rust judges no chain in its walk ({})", self.rules),
         }
     }
 
@@ -213,7 +218,8 @@ impl ChainAdmit {
             }
             Language::Kotlin => format!("{entry}.{carrier}.toULong()"),
             Language::Swift => format!("chainIdentifier({entry}.{carrier})"),
-            other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
+            Language::Python => format!("int({entry}.{carrier})"),
+            Language::Rust => unreachable!("Rust judges no chain in its walk ({})", self.rules),
         }
     }
 
@@ -259,7 +265,13 @@ impl ChainAdmit {
             Language::Swift => vec![format!(
                 "try cursorAdmit(reader, Self.{rules}, {carrier}, from: _from, &_walk)"
             )],
-            other => unreachable!("{other:?} judges no chain in its walk ({rules})"),
+            // Python's walk notes its place and the identities it has read in
+            // the runtime's `ChainWalk`, and the judge raises the refusal.
+            Language::Python => vec![format!(
+                "{}.cursor_admit(cursor, {rules}, {carrier}, _from, _walk)",
+                super::python_admission::RUNTIME
+            )],
+            Language::Rust => unreachable!("Rust judges no chain in its walk ({rules})"),
         }
     }
 }
@@ -281,7 +293,8 @@ pub(crate) fn chain_admit(
         Language::Go => super::go_admission::rules_fn(&f.id),
         Language::Kotlin => super::kotlin_admission::rules_val(&f.id),
         Language::Swift => super::swift_admission::rules_member(&f.id),
-        Language::Rust | Language::Python => return None,
+        Language::Python => super::python_admission::rules_const(&f.id),
+        Language::Rust => return None,
     };
     Some(ChainAdmit {
         lang,

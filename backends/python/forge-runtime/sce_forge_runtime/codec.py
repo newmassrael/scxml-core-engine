@@ -14,6 +14,12 @@ are not provided until a consumer needs them.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+from typing import Optional as _Optional
+
+if _TYPE_CHECKING:
+    from .admission import AdmissionSet, RefusedEntry
+
 
 class CodecError(Exception):
     """Base class for typed codec decode errors.
@@ -128,6 +134,18 @@ class FixedValueMismatch(CodecError):
     presents."""
 
 
+class ChainEntryRefused(CodecError):
+    """Raised where a participant's read refused an entry of a chain that
+    states which entries it admits (docs/adr/0229): the first entry the set
+    the read judges by refuses ends the read, and ``entry`` is that entry
+    (:class:`sce_forge_runtime.admission.RefusedEntry`). An observer's read
+    judges nothing, so it never raises it."""
+
+    def __init__(self, entry: RefusedEntry) -> None:
+        super().__init__(entry)
+        self.entry = entry
+
+
 # The bytes of a ZInt that carry a continuation flag: a chain of this many
 # flagged bytes ends with a ninth that holds a full 8 data bits, so no ZInt is
 # longer than nine bytes, whatever the width of the field that reads it (the
@@ -140,13 +158,32 @@ class SceCursor:
 
     Decode bodies use ``peek_slice`` to bounds-check + read fixed-offset
     bytes positionally, then ``advance`` after the construction succeeds.
+
+    ``admission`` is the set a participant's read judges each chain that
+    states which entries it admits by (docs/adr/0229), ``None`` for an
+    observer's read, which judges nothing; a codec's ``decode_admitting``
+    sets it for the one read.
     """
 
-    __slots__ = ("_buf", "_pos")
+    __slots__ = ("_buf", "_pos", "admission")
 
     def __init__(self, buf: bytes) -> None:
         self._buf = buf
         self._pos = 0
+        self.admission: _Optional[AdmissionSet] = None
+
+    def part(self, buf: bytes) -> SceCursor:
+        """A cursor over ``buf``, a part of the frame this cursor reads that
+        a decode reads through a cursor of its own (a body a length bounds),
+        holding this cursor's admission, so the part is read as the frame is."""
+        part = SceCursor(buf)
+        part.admission = self.admission
+        return part
+
+    def since(self, start: int) -> bytes:
+        """The bytes from the position ``start`` (a :meth:`mark`) to where the
+        cursor stands: the bytes an entry the read has just read occupies."""
+        return bytes(self._buf[start : self._pos])
 
     def remaining(self) -> int:
         return len(self._buf) - self._pos

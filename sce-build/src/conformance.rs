@@ -4846,6 +4846,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
         c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn,
         go_admission_set_fn, go_chain_entries_fn, go_chain_shows_fn, go_kept_fn,
         kotlin_admission_set_val, kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn,
+        python_admission_set_const, python_chain_entries_fn, python_chain_shows_fn, python_kept_fn,
         swift_admission_set_member, swift_chain_entries_fn, swift_chain_shows_fn, swift_kept_fn,
     };
     match language {
@@ -4949,7 +4950,26 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             },
             kept: |_, keep| swift_kept_fn(keep),
         }),
-        Language::Rust | Language::Python => None,
+        // The Python fragment names the codec's module by the fixture's name;
+        // a set and whether the read shows an entry are a constant and a
+        // function of it, the entries and a kept entry methods of the value,
+        // and a refusal a member of the runtime's `Refusal`, which the fragment
+        // imports whole.
+        Language::Python => Some(AdmissionSpelling {
+            document: "None",
+            set: |codec, set| format!("{codec}.{}", python_admission_set_const(set)),
+            refusal: |why| {
+                format!(
+                    "sce_forge_runtime.admission.Refusal.{}",
+                    why.to_uppercase().replace('-', "_")
+                )
+            },
+            entry_type: None,
+            entries: |_, chain| python_chain_entries_fn(chain),
+            shows: |codec, chain| format!("{codec}.{}", python_chain_shows_fn(chain)),
+            kept: |_, keep| python_kept_fn(keep),
+        }),
+        Language::Rust => None,
     }
 }
 
@@ -7273,6 +7293,74 @@ mod tests {
                 "kept": [
                     { "keep": "shm", "symbol": "keptShm", "place": null },
                     { "keep": "timestamp", "symbol": "keptTimestamp", "place": 0 },
+                ],
+            }])
+        );
+    }
+
+    /// docs/adr/0229: the verdicts reach the Python harness spelled with the
+    /// constant and the function the codec's module gives the set and whether
+    /// the read shows an entry, the methods of the value for the chain's
+    /// entries and its kept entries, and the refusal by the runtime's
+    /// `Refusal`, the word the document names it with in upper case.
+    ///
+    /// Turns red where the Python row of `admission_spelling` spells a set, a
+    /// member or a refusal otherwise than `python_admission.rs` and
+    /// `admission.py` name it.
+    #[test]
+    fn the_verdicts_of_a_participants_read_reach_the_python_harness_by_its_module() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("the reference reads"),
+        )
+        .expect("the reference parses");
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "codec_admission_push")
+            .expect("the catalog holds codec_admission_push");
+        let mut value = serde_json::to_value(fixture).expect("a fixture serializes");
+        let folded = fold_admission_cases(
+            &mut value,
+            &reference,
+            fixture,
+            Language::Python,
+            &reference_path,
+        )
+        .expect("every verdict of the push message folds");
+        assert!(folded, "the push message states verdicts");
+        let verdicts = value["admissions"][0]["verdicts"]
+            .as_array()
+            .expect("the verdicts are a list");
+        let by = |set: &str| {
+            verdicts
+                .iter()
+                .find(|v| v["set"] == set)
+                .unwrap_or_else(|| panic!("no verdict by {set}"))
+        };
+        assert_eq!(by("document")["symbol"], "None");
+        assert_eq!(
+            by("lenient")["symbol"],
+            "codec_admission_push.ADMISSION_LENIENT"
+        );
+        assert_eq!(
+            by("audit")["refused"]["why_symbol"],
+            "sce_forge_runtime.admission.Refusal.UNREAD_BODY"
+        );
+        assert_eq!(
+            by("document")["chains"],
+            serde_json::json!([{
+                "chain": "extensions",
+                "entries": "chain_entries_extensions",
+                "shows": "codec_admission_push.chain_shows_extensions",
+                "shown": [0, 1],
+                "kept": [
+                    { "keep": "shm", "symbol": "kept_shm", "place": null },
+                    { "keep": "timestamp", "symbol": "kept_timestamp", "place": 0 },
                 ],
             }])
         );

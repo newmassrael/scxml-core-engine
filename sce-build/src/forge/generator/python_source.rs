@@ -404,6 +404,43 @@ pub(super) fn derived_field(plan: &EncodePlan<'_>, id: &str) -> bool {
         && element_of(plan, id).is_none()
 }
 
+/// The chain `id` the value `value` of `plan`, whose class is `struct_name`,
+/// holds (docs/adr/0229): its attribute, or, for a chain a gate group holds
+/// (docs/adr/0065 §6 R4), its member of the arm the value holds, read as the
+/// encode reads a member ([`off_arm`]); and whether it is `None` where the
+/// value holds no chain, a chain a gate decides or a group holds. Whatever
+/// the class it is held in (a bound's, a law's, an arm's `Chain` or
+/// `Placed`), it is its entries in the order the frame holds them.
+pub(super) fn chain_entries(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    struct_name: &str,
+    id: &str,
+    value: &str,
+) -> (String, bool) {
+    match plan.roles.group_of(id) {
+        Some(group) => {
+            let held = format!("{value}.{}", super::rust_source::group_accessor(group));
+            (
+                off_arm(
+                    l,
+                    struct_name,
+                    group,
+                    id,
+                    &held,
+                    &|read: &str| read.to_string(),
+                    Some("None"),
+                ),
+                true,
+            )
+        }
+        None => (
+            format!("{value}.{}", l.codec_field_id(id)),
+            element_of(plan, id).is_some_and(|element| element.presence.optional()),
+        ),
+    }
+}
+
 /// The expression the encode reads the element `id` by: an attribute of the
 /// source, or, for a member of a group, the local the encode binds it to off
 /// the arm the value holds, `None` where that arm does not hold it.

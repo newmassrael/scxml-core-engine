@@ -62,7 +62,7 @@ class CodecZenohTimestampExt:
         # consumed; a refusal raises the `CodecError` that names it.
         f_ext_size = cursor.read_vle_u64()
         _len = int(f_ext_size)
-        _inner = SceCursor(bytes(cursor.peek_slice(_len)))
+        _inner = cursor.part(bytes(cursor.peek_slice(_len)))
         f_ts = CodecZenohTimestamp.decode(_inner)
         cursor.advance(_len)
         return cls(

@@ -151,3 +151,63 @@
             "{{ f.name }} reject {{ loop.index0 }} is refused as {{ r.error }}: {{ r.why }}",
         )
 {% endfor %}
+
+{# Verdicts of a participant's read (docs/adr/0173 decision 5, docs/adr/0229): each frame the page
+   states an `admission` of is read by `decode_admitting`, by the document's own rules (`None`) and by
+   each set the document names, and the read either refuses the entry the page names, raising
+   `ChainEntryRefused` with that entry, or reads the frame, its value showing the entries the page
+   names and keeping the entry each kept identity's member names. Independent of `oracle_eligible`,
+   as the sources are. #}
+{% for a in f.admissions %}
+{% set admission_index = loop.index0 %}
+        import sce_forge_runtime.admission
+        from sce_forge_runtime.codec import ChainEntryRefused as _ChainEntryRefused, SceCursor as _SceCursor
+        _frame = bytes([{{ a.encoded | join(", ") }}])
+{% for v in a.verdicts %}
+{% if v.refused %}
+        with self.assertRaises(
+            _ChainEntryRefused,
+            msg="{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read did not refuse entry {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }}: {{ a.note }}",
+        ) as _refused:
+            {{ f.name }}.{{ f.name | to_pascal_case }}.decode_admitting(_SceCursor(_frame), admission_set={{ v.symbol }})
+        _entry = _refused.exception.entry
+        self.assertEqual(
+            (_entry.site, _entry.entry, _entry.identity, _entry.mandatory, _entry.why),
+            (
+                sce_forge_runtime.admission.ChainSite("{{ v.refused.codec }}", "{{ v.refused.chain }}"),
+                {{ v.refused.entry }},
+                {{ v.refused.identity }},
+                {{ "True" if v.refused.mandatory else "False" }},
+                {{ v.refused.why_symbol }},
+            ),
+            "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read refused another entry than {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }}: {{ a.note }}",
+        )
+{% else %}
+{# A read that refuses raises, which fails the test with the entry it refused. #}
+        _decoded = {{ f.name }}.{{ f.name | to_pascal_case }}.decode_admitting(_SceCursor(_frame), admission_set={{ v.symbol }})
+{% for c in v.chains %}
+        _entries = _decoded.{{ c.entries }}()
+        self.assertEqual(
+            [_i for _i, _e in enumerate(_entries) if {{ c.shows }}(_e)],
+            [{{ c.shown | join(", ") }}],
+            "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read shows other entries of {{ c.chain }}: {{ a.note }}",
+        )
+{% for k in c.kept %}
+{% if k.place is none %}
+        self.assertIsNone(
+            _decoded.{{ k.symbol }}(),
+            "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps an entry of {{ c.chain }}: {{ a.note }}",
+        )
+{% else %}
+        _kept = _decoded.{{ k.symbol }}()
+        self.assertEqual(
+            max((_i for _i, _e in enumerate(_entries) if _e is _kept), default=None),
+            {{ k.place }},
+            "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: {{ a.note }}",
+        )
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% endfor %}
