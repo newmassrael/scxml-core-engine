@@ -189,6 +189,7 @@ pub mod quantities;
 pub mod recompute;
 pub mod replay;
 pub mod requires;
+pub mod run_store;
 pub mod schedules;
 pub mod seam_model;
 #[cfg(not(target_arch = "wasm32"))]
@@ -441,14 +442,59 @@ fn carried_modules(reader: iteration::Reader) -> Vec<(&'static str, &'static str
         .collect()
 }
 
-/// Copy every module of `sources` (each `.tla` there) into `into`, where a
-/// tool reads them, then the judge's own copy of each module of the semantics
-/// it carries as `reader` reads it ([`carried_modules`]), and write `extra`
-/// (name, text) beside them. Every runner stages a run so: each reads the
-/// modules of one directory, the semantics the judge carries and the files
-/// the judge writes for that run. A module of the semantics in `sources` that
-/// is not the judge's is refused ([`semantics_problems`]), never staged over,
-/// and so is a module there written over other semantics than the judge's.
+/// Every file a run is staged with, by the name it is staged under, with its
+/// bytes: every module of `sources` (each `.tla` there), then the judge's own
+/// copy of each module of the semantics it carries as `reader` reads it
+/// ([`carried_modules`]), then `extra` (name, text), each over a file of the
+/// same name before it. It is the one account of what a run reads beside the
+/// tool: [`stage_modules`] writes it, and the store of runs keys a run by it
+/// (`run_store`), so no run reads what its key leaves out.
+pub(crate) fn staged_files(
+    sources: &std::path::Path,
+    extra: &[(String, String)],
+    reader: iteration::Reader,
+) -> Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>, FormalError> {
+    let read_failed = |e: std::io::Error| FormalError::ToolUnavailable {
+        tool: "a working directory".to_string(),
+        detail: format!("cannot read the modules of {}: {e}", sources.display()),
+    };
+    let mut staged = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(sources).map_err(read_failed)? {
+        let path = entry.map_err(read_failed)?.path();
+        if path.extension().is_some_and(|ext| ext == "tla") {
+            if let Some(name) = path.file_name() {
+                let bytes = std::fs::read(&path).map_err(read_failed)?;
+                staged.insert(name.to_os_string(), bytes);
+            }
+        }
+    }
+    // One module of the semantics, `Iteration`, has two texts of one
+    // interface, and the reader of the run chooses which is staged: TLC and
+    // Apalache read Apalache's own folds, which Apalache unrolls as built-ins
+    // and refuses of a recursive operator, and tlapm reads each defined by a
+    // function defined by recursion over the naturals, since it reads neither
+    // Apalache.tla nor an operator declared RECURSIVE (docs/adr/0179, "Amended
+    // 2026-12-06: the proof side reads core TLA+"). Every run is given those
+    // definitions as a module of their own too, `IterationDefined`, which a
+    // model of TLC holds to the folds the checkers read.
+    for (module, text) in carried_modules(reader) {
+        staged.insert(format!("{module}.tla").into(), text.as_bytes().to_vec());
+    }
+    for (name, text) in extra {
+        staged.insert(name.into(), text.as_bytes().to_vec());
+    }
+    Ok(staged)
+}
+
+/// Write every file a run is staged with ([`staged_files`]) into `into`,
+/// where a tool reads them: the modules of `sources`, the judge's own copy
+/// of each module of the semantics it carries as `reader` reads it, and
+/// `extra` (name, text) beside them. Every runner stages a run so: each reads
+/// the modules of one directory, the semantics the judge carries and the
+/// files the judge writes for that run. A module of the semantics in
+/// `sources` that is not the judge's is refused ([`semantics_problems`]),
+/// never staged over, and so is a module there written over other semantics
+/// than the judge's.
 pub(crate) fn stage_modules(
     sources: &std::path::Path,
     into: &std::path::Path,
@@ -470,28 +516,8 @@ pub(crate) fn stage_modules(
             into.display()
         ),
     };
-    for entry in std::fs::read_dir(sources).map_err(copy_failed)? {
-        let path = entry.map_err(copy_failed)?.path();
-        if path.extension().is_some_and(|ext| ext == "tla") {
-            if let Some(name) = path.file_name() {
-                std::fs::copy(&path, into.join(name)).map_err(copy_failed)?;
-            }
-        }
-    }
-    // One module of the semantics, `Iteration`, has two texts of one
-    // interface, and the reader of the run chooses which is staged: TLC and
-    // Apalache read Apalache's own folds, which Apalache unrolls as built-ins
-    // and refuses of a recursive operator, and tlapm reads each defined by a
-    // function defined by recursion over the naturals, since it reads neither
-    // Apalache.tla nor an operator declared RECURSIVE (docs/adr/0179, "Amended
-    // 2026-12-06: the proof side reads core TLA+"). Every run is given those
-    // definitions as a module of their own too, `IterationDefined`, which a
-    // model of TLC holds to the folds the checkers read.
-    for (module, text) in carried_modules(reader) {
-        std::fs::write(into.join(format!("{module}.tla")), text).map_err(copy_failed)?;
-    }
-    for (name, text) in extra {
-        std::fs::write(into.join(name), text).map_err(copy_failed)?;
+    for (name, bytes) in staged_files(sources, extra, reader)? {
+        std::fs::write(into.join(name), bytes).map_err(copy_failed)?;
     }
     Ok(())
 }

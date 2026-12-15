@@ -37,12 +37,13 @@ use super::{
     GuaranteeChecks, PropertyVerdict, Searched, Searches, Verdict,
 };
 use crate::formal::models::{
-    decided_over_graph, read_roots, semantics_extend_apalache, Over, Parsed, Report,
+    decided_over_graph, read_roots, semantics_extend_apalache, Carrying, Over, Parsed, Report,
 };
 use crate::formal::properties::deployment::{self as product, Documents, Product};
 use crate::formal::properties::{
     Check, Judged, HAND_OFF_BOUND, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
 };
+use crate::formal::run_store::{self, RunStore};
 use crate::formal::{tlc, toolchain, FormalError, WorkDir};
 
 /// A judgement of a deployment's properties: each guarantee's verdict, in
@@ -89,11 +90,15 @@ impl Judgement {
 /// temporal property by a run of its own, `at_once` of those searches made
 /// at the same time, each given an equal share of `resources` ("Searches
 /// made at once"), and an invariant the graph found broken alone, for the
-/// account TLC gives of the run that breaks it.
+/// account TLC gives of the run that breaks it. Each run is read from
+/// `stored`, the store of runs, where it is given and holds the run
+/// (docs/adr/0230): a run of the product reads every member, and is keyed by
+/// what each of them is.
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
     at_once: NonZeroUsize,
+    stored: Option<&RunStore>,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = product::write(documents)?;
@@ -112,6 +117,7 @@ pub fn judge(
         sources: stage.path(),
         product: &written,
         resources,
+        stored,
     };
 
     let questions = questions(&written);
@@ -315,12 +321,15 @@ fn stage_product(dir: &Path, written: &Product) -> Result<(), FormalError> {
     Ok(())
 }
 
-/// The runs of one judgement of a product, over the modules staged once.
+/// The runs of one judgement of a product, over the modules staged once,
+/// each read from `stored`, the store of runs, where it is given and holds
+/// the run.
 struct Runner<'a> {
     tools: tlc::Tools<'a>,
     sources: &'a Path,
     product: &'a Product,
     resources: tlc::Resources,
+    stored: Option<&'a RunStore>,
 }
 
 /// The searches of a judgement of a product, as of one machine: the graph
@@ -337,11 +346,15 @@ impl Searches for Runner<'_> {
         let (name, text) = self.product.carrying_module(predicates);
         let _step = crate::formal::progress::step(together::step_of_names(predicates));
         decided_over_graph(
-            self.tools,
-            self.sources,
-            (name.as_str(), text.as_str()),
-            &self.product.config(Check::Nothing),
-            self.resources,
+            self.stored,
+            &Carrying {
+                tools: self.tools,
+                sources: self.sources,
+                carried: (name.as_str(), text.as_str()),
+                beside: &[],
+                config_text: &self.product.config(Check::Nothing),
+                resources: self.resources,
+            },
             over,
         )
     }
@@ -362,6 +375,7 @@ impl Searches for Runner<'_> {
             sources: self.sources,
             product: self.product,
             resources: self.resources.shared(at_once),
+            stored: self.stored,
         }
     }
 }
@@ -372,16 +386,19 @@ impl Runner<'_> {
     fn run(&self, check: Check<'_>) -> Result<tlc::Answer, FormalError> {
         let module = &self.product.module;
         let config_name = format!("{module}.cfg");
-        let answer = tlc::run(&tlc::Run {
-            tools: self.tools,
-            sources: self.sources,
-            module,
-            config_name: &config_name,
-            config_text: &self.product.config(check),
-            extra: &[],
-            resources: self.resources,
-            graph: tlc::Graph::Unasked,
-        })?;
+        let answer = run_store::answer(
+            self.stored,
+            &tlc::Run {
+                tools: self.tools,
+                sources: self.sources,
+                module,
+                config_name: &config_name,
+                config_text: &self.product.config(check),
+                extra: &[],
+                resources: self.resources,
+                graph: tlc::Graph::Unasked,
+            },
+        )?;
         match overflowed(module, &answer) {
             Some(refused) => Err(refused),
             None => Ok(answer),

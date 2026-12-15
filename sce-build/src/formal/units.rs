@@ -18,7 +18,7 @@
 //! [`UNIT_KEY_SCHEME`], which changes whenever the definition does.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +27,9 @@ use super::discharge::{sha256_hex, KeyInputs};
 use super::imports::{self, Imported, Source};
 use super::iteration::Reader;
 use super::models::{self, Manifest, Report, UnitName, Units};
+use super::properties::{
+    Check, Documents, Guarantee, Judged, PropertiesModule, Spec, MACROSTEPS_END, SETTLES_AGAIN,
+};
 use super::verdicts::{self, Reads};
 use super::{houdini, inductive, tla_lex, FormalError};
 
@@ -44,6 +47,15 @@ pub const UNIT_LIST_SCHEMA_STATUS: &str = "pre-release";
 /// file name.
 const DECLARATION: &str = "declaration";
 
+/// What the unit of a judgement of properties that says what it says of the
+/// machine itself is named, after the properties module's name.
+const MACHINE: &str = "machine";
+
+/// What a judgement of properties that takes its declaration alone
+/// (`formal properties --unit <file>/declaration`) says once the documents
+/// are read and written as a model.
+pub const PROPERTIES_DECLARED: &str = "every property is written as declared";
+
 /// What a unit is, as a line of the list names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -58,8 +70,18 @@ pub enum Kind {
     Symbolic,
     /// What every judgement of the manifest judges before any unit, over
     /// every file beside it and every file its imports read: its
-    /// declaration, and that each import is what it records.
+    /// declaration, and that each import is what it records. Of a
+    /// judgement of properties, the documents, read and written as a model.
     Declaration,
+    /// Of a judgement of the properties of one machine, what it says of the
+    /// machine itself (docs/adr/0230, D6): the bounds its search reaches,
+    /// that every macrostep ends, that it settles again and keeps within the
+    /// capacities declared.
+    Machine,
+    /// One guarantee of the properties of one machine.
+    Guarantee,
+    /// One invariant of the machine's own state (docs/adr/0115, D16).
+    Invariant,
 }
 
 impl Kind {
@@ -71,6 +93,9 @@ impl Kind {
             Kind::Houdini => "houdini",
             Kind::Symbolic => "symbolic",
             Kind::Declaration => DECLARATION,
+            Kind::Machine => MACHINE,
+            Kind::Guarantee => "guarantee",
+            Kind::Invariant => "invariant",
         }
     }
 }
@@ -405,8 +430,14 @@ pub fn list(
     units: Units,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
-    for listed in listed(manifest_path, units, report)? {
-        let line = serde_json::to_string(&listed).map_err(|e| FormalError::ToolUnavailable {
+    let listed = listed(manifest_path, units, report)?;
+    write_lines(&listed, report)
+}
+
+/// Write each of `listed` to `report`, one JSON line each.
+fn write_lines(listed: &[Listed], report: &mut Report<'_>) -> Result<(), FormalError> {
+    for listed in listed {
+        let line = serde_json::to_string(listed).map_err(|e| FormalError::ToolUnavailable {
             tool: "the list of units".to_string(),
             detail: format!("cannot write the line of {}: {e}", listed.unit),
         })?;
@@ -491,6 +522,365 @@ fn line_of(
         scheme: UNIT_KEY_SCHEME,
         generator: crate::GENERATOR_SOURCE_DIGEST,
     }
+}
+
+/// One unit of a judgement of the properties of one machine
+/// (docs/adr/0230, D6): what the judgement says of the machine itself, or of
+/// one guarantee or one invariant of its own state, by its name.
+struct PropertiesUnit<'w> {
+    name: String,
+    kind: Kind,
+    /// The guarantee or the invariant it judges; none of the machine's.
+    guarantee: Option<&'w Guarantee>,
+}
+
+/// Every unit of a judgement of `written`, the properties module of one
+/// machine, after the unit of its documents' declaration, in the order the
+/// judge says them: the machine's own, named `<module>/machine`; then each
+/// guarantee and each invariant of the machine's own state, named
+/// `<module>/<req>`.
+fn properties_units(written: &PropertiesModule) -> Vec<PropertiesUnit<'_>> {
+    let named = |req: &str| format!("{}/{req}", written.module);
+    let mut taken = vec![PropertiesUnit {
+        name: named(MACHINE),
+        kind: Kind::Machine,
+        guarantee: None,
+    }];
+    for (kind, guarantees) in [
+        (Kind::Guarantee, &written.guarantees),
+        (Kind::Invariant, &written.invariants),
+    ] {
+        taken.extend(guarantees.iter().map(|guarantee| PropertiesUnit {
+            name: named(&guarantee.req),
+            kind,
+            guarantee: Some(guarantee),
+        }));
+    }
+    taken
+}
+
+/// The name of the unit of the declaration of `documents`: their properties
+/// document's file name, and `declaration` ([`declaration_name`]).
+fn properties_declaration(documents: &Documents) -> String {
+    shown(&declaration_name(&documents.properties.path))
+}
+
+/// The list of the units of a judgement of `written`, the properties module
+/// `documents` are written as (`formal properties --list`): the unit of the
+/// documents' declaration, then each unit in the order the judge says them
+/// ([`properties_units`]), each with what the judge reads when it judges it
+/// and its key ([`line_of`]). Nothing is judged and no tool is admitted.
+///
+/// The declaration reads each document. A unit of the machine or of a
+/// guarantee reads each module its runs are staged with, the properties
+/// module holding the definitions those runs read
+/// ([`PropertiesModule::text_read_by`]), and the configuration of each run
+/// it plans: of the machine, the graph of the states, which decides the
+/// bounds the search reaches, every macrostep ending, settling again where
+/// the environment waits, and each capacity declared; of a guarantee, the
+/// graph where it is a check of the states, its own run otherwise, and the
+/// runs of its parts made stronger and of its witness.
+pub fn properties_listed(documents: &Documents, written: &PropertiesModule) -> Vec<Listed> {
+    let judge = verdicts::tool_digest();
+    let mut read: Vec<(String, Source)> = vec![
+        document("machine", &documents.machine.path, &documents.machine.text),
+        document(
+            "properties",
+            &documents.properties.path,
+            &documents.properties.text,
+        ),
+        document(
+            "exploration",
+            &documents.exploration.path,
+            &documents.exploration.text,
+        ),
+    ];
+    for observer in &documents.observers {
+        read.push(document(
+            &format!("observer {}", observer.id),
+            &observer.document.path,
+            &observer.document.text,
+        ));
+    }
+    if let Some(promise) = &documents.promise {
+        let beside = promise.path.parent().unwrap_or(Path::new(""));
+        for (module, text) in &promise.modules {
+            read.push(document(
+                "promise",
+                &beside.join(format!("{module}.tla")),
+                text,
+            ));
+        }
+    }
+    for child in &documents.children {
+        if let Some(read_child) = &child.document {
+            read.push(document(
+                &format!("child {}", child.id),
+                &read_child.path,
+                &read_child.text,
+            ));
+        }
+    }
+    let read: Vec<(String, &Source)> = read
+        .iter()
+        .map(|(name, source)| (name.clone(), source))
+        .collect();
+    let mut listed = vec![line_of(
+        Kind::Declaration,
+        properties_declaration(documents),
+        1,
+        &Value::Null,
+        &read,
+        &judge,
+    )];
+    for unit in properties_units(written) {
+        let (entry, operators, configs) = match unit.guarantee {
+            None => machine_reads(written),
+            Some(guarantee) => guarantee_reads(written, guarantee),
+        };
+        let mut roots: Vec<&str> = operators.iter().map(String::as_str).collect();
+        roots.extend(configs.iter().map(|(_, _, text)| text.as_str()));
+        let modules = written.modules();
+        for (module, text) in &modules {
+            if *module != written.module {
+                roots.push(*text);
+            }
+        }
+        let properties = written.text_read_by(&roots);
+        let mut sources: Vec<(String, Source)> = modules
+            .iter()
+            .map(|(module, text)| {
+                let text = if *module == written.module {
+                    properties.clone()
+                } else {
+                    (*text).to_string()
+                };
+                (
+                    format!("file {module}.tla"),
+                    Source {
+                        path: PathBuf::from(format!("{module}.tla")),
+                        text,
+                    },
+                )
+            })
+            .collect();
+        sources.extend(configs.into_iter().map(|(run, file, text)| {
+            let named = format!("{file} [{run}]");
+            (
+                format!("file {named}"),
+                Source {
+                    path: PathBuf::from(named),
+                    text,
+                },
+            )
+        }));
+        let read: Vec<(String, &Source)> = sources
+            .iter()
+            .map(|(name, source)| (name.clone(), source))
+            .collect();
+        listed.push(line_of(unit.kind, unit.name, 1, &entry, &read, &judge));
+    }
+    listed
+}
+
+/// A document read at `path` whose text is `text`, read as `role`, as the
+/// key of a unit names it: by its role and its file's name, where it is read
+/// from no part of the name.
+fn document(role: &str, path: &Path, text: &str) -> (String, Source) {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    (
+        format!("file {role} {name}"),
+        Source {
+            path: path.to_path_buf(),
+            text: text.to_string(),
+        },
+    )
+}
+
+/// What a unit reads beside the modules: its entry, the operators it states,
+/// and the configuration of each run it plans, by what the run checks, the
+/// file it is written as, and its text.
+type UnitRuns = (Value, Vec<String>, Vec<(String, String, String)>);
+
+/// What the unit of the machine `written` is of reads ([`UnitRuns`]).
+fn machine_reads(written: &PropertiesModule) -> UnitRuns {
+    let module = &written.module;
+    let mut configs = vec![
+        (
+            "the graph of the states".to_string(),
+            format!("{module}Possible.cfg"),
+            written.config(Spec::Possible, Check::Nothing),
+        ),
+        (
+            MACROSTEPS_END.to_string(),
+            format!("{module}.cfg"),
+            written.config(Spec::Live, Check::Property(MACROSTEPS_END)),
+        ),
+    ];
+    if written.arrives_settled {
+        configs.push((
+            SETTLES_AGAIN.to_string(),
+            format!("{module}.cfg"),
+            written.config(Spec::Live, Check::Property(SETTLES_AGAIN)),
+        ));
+    }
+    for capacity in written
+        .capacities
+        .iter()
+        .filter(|capacity| capacity.declared)
+    {
+        let invariant = capacity.queue.invariant();
+        configs.push((
+            invariant.to_string(),
+            format!("{module}.cfg"),
+            written.config(Spec::Safe, Check::Invariant(invariant)),
+        ));
+    }
+    let entry = serde_json::json!({
+        "most": written.most,
+        "arrives_settled": written.arrives_settled,
+    });
+    (entry, Vec::new(), configs)
+}
+
+/// What the unit of `guarantee`, of `written`, reads ([`UnitRuns`]).
+fn guarantee_reads(written: &PropertiesModule, guarantee: &Guarantee) -> UnitRuns {
+    let module = &written.module;
+    let mut operators = vec![guarantee.operator.clone()];
+    operators.extend(guarantee.witness.iter().cloned());
+    operators.extend(guarantee.from.iter().cloned());
+    for stronger in &guarantee.strengthened {
+        operators.push(stronger.operator.clone());
+        operators.extend(stronger.from.iter().cloned());
+    }
+    let alone = |spec: Spec, operator: &str, property: bool| {
+        let check = if property {
+            Check::Property(operator)
+        } else {
+            Check::Invariant(operator)
+        };
+        (
+            operator.to_string(),
+            format!("{module}.cfg"),
+            written.config(spec, check),
+        )
+    };
+    let graph = || {
+        (
+            "the graph of the states".to_string(),
+            format!("{module}Possible.cfg"),
+            written.config(Spec::Possible, Check::Nothing),
+        )
+    };
+    let mut configs = Vec::new();
+    match guarantee.judged {
+        Judged::Invariant => {
+            configs.push(graph());
+            configs.push(alone(Spec::Safe, guarantee.operator.as_str(), false));
+        }
+        Judged::Possible => {
+            configs.push(graph());
+            if let Some(witness) = &guarantee.witness {
+                configs.push(alone(Spec::Safe, witness.as_str(), false));
+            }
+        }
+        Judged::Temporal | Judged::Refinement => {
+            let spec = if guarantee.judged == Judged::Temporal {
+                Spec::Live
+            } else {
+                Spec::Refine
+            };
+            configs.push(alone(spec, guarantee.operator.as_str(), true));
+            for stronger in &guarantee.strengthened {
+                configs.push(alone(spec, stronger.operator.as_str(), true));
+            }
+        }
+        Judged::Noninterference => {
+            if let Some(composed) = &written.composed {
+                configs.push((
+                    guarantee.operator.clone(),
+                    format!("{}.cfg", composed.environment),
+                    written.composed_config(&guarantee.operator),
+                ));
+            }
+        }
+    }
+    let entry = serde_json::json!({
+        "req": guarantee.req,
+        "form": guarantee.form,
+        "operator": guarantee.operator,
+    });
+    (entry, operators, configs)
+}
+
+/// Write the list of the units of a judgement of `written`, the properties
+/// module `documents` are written as ([`properties_listed`]), to `report`,
+/// one JSON line per unit.
+pub fn properties_list(
+    documents: &Documents,
+    written: &PropertiesModule,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    write_lines(&properties_listed(documents, written), report)
+}
+
+/// What a judgement of `written`, the properties module `documents` are
+/// written as, takes of the units `named` names (`formal properties
+/// --unit`; docs/adr/0230, D6).
+pub enum Taken {
+    /// The declaration alone: the documents were read and written as a
+    /// model, and no run is made.
+    Declaration,
+    /// The module with the guarantees and the invariants named alone. The
+    /// machine's own unit is judged with any other, since every verdict is
+    /// said within the bounds its search reaches.
+    Module(Box<PropertiesModule>),
+}
+
+/// What a judgement of `written` takes of the units `named` names
+/// ([`Taken`]); a name of no unit of it is refused as a problem of the
+/// declaration, naming it.
+pub fn properties_taken(
+    documents: &Documents,
+    written: &PropertiesModule,
+    named: &[String],
+) -> Result<Taken, FormalError> {
+    let declaration = properties_declaration(documents);
+    let units = properties_units(written);
+    let unknown: Vec<&str> = named
+        .iter()
+        .map(String::as_str)
+        .filter(|name| *name != declaration && !units.iter().any(|unit| unit.name == *name))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: documents.properties.path.display().to_string(),
+            problems: vec![format!(
+                "--unit {}: no unit this judgement takes is named so; formal properties --list \
+                 names each",
+                unknown.join(", ")
+            )],
+        });
+    }
+    if named.iter().all(|name| *name == declaration) {
+        return Ok(Taken::Declaration);
+    }
+    let reqs: Vec<&str> = units
+        .iter()
+        .filter(|unit| named.contains(&unit.name))
+        .filter_map(|unit| unit.guarantee.map(|guarantee| guarantee.req.as_str()))
+        .collect();
+    let mut taken = written.clone();
+    taken
+        .guarantees
+        .retain(|guarantee| reqs.contains(&guarantee.req.as_str()));
+    taken
+        .invariants
+        .retain(|invariant| reqs.contains(&invariant.req.as_str()));
+    Ok(Taken::Module(Box::new(taken)))
 }
 
 #[cfg(test)]
@@ -883,6 +1273,183 @@ mod tests {
                 !schema_errors(&validator, &line).is_empty(),
                 "the schema accepts a line with {what}"
             );
+        }
+    }
+
+    /// The turnstile's properties, with the documents they read, copied into
+    /// a directory of their own, where a test may write them otherwise.
+    fn turnstile_copy() -> WorkDir {
+        let dir = WorkDir::new("test-units").expect("a working directory");
+        for name in [
+            "turnstile.scxml",
+            "since_coin.scxml",
+            "turnstile_properties.scxml",
+            "turnstile_exploration.scxml",
+        ] {
+            std::fs::copy(
+                fixtures().join("formal_properties").join(name),
+                dir.path().join(name),
+            )
+            .expect("copied");
+        }
+        dir
+    }
+
+    /// The documents of the turnstile's properties in `dir`, and the module
+    /// written of them.
+    fn turnstile_in(dir: &Path) -> (Documents, PropertiesModule) {
+        let documents = crate::formal::properties::read(
+            &dir.join("turnstile_properties.scxml"),
+            &dir.join("turnstile_exploration.scxml"),
+            crate::formal::document_model::Reading::default(),
+        )
+        .expect("the turnstile's documents");
+        let written = crate::formal::properties::write(&documents).expect("a module");
+        (documents, written)
+    }
+
+    /// The key of each unit of the judgement of the turnstile's properties in
+    /// `dir`, by its name.
+    fn properties_keys(dir: &Path) -> BTreeMap<String, String> {
+        let (documents, written) = turnstile_in(dir);
+        properties_listed(&documents, &written)
+            .into_iter()
+            .map(|line| (line.unit, line.key))
+            .collect()
+    }
+
+    /// docs/adr/0230, D6: the list of a judgement of the properties of one
+    /// machine names the declaration of its documents first, then the
+    /// machine's own unit, then each guarantee by its `sce:req`, each line of
+    /// a kind the schema has and valid against it. Turns red if a unit is
+    /// left out or named otherwise than `--unit` takes it, or a line of a
+    /// judgement of properties is written in a shape the schema refuses.
+    #[test]
+    fn a_list_of_properties_names_each_unit_and_validates_against_the_schema() {
+        let dir = turnstile_copy();
+        let (documents, written) = turnstile_in(dir.path());
+        let list = properties_listed(&documents, &written);
+        let module = &written.module;
+        let names: Vec<&str> = list.iter().map(|line| line.unit.as_str()).collect();
+        let mut expected = vec![
+            "turnstile_properties.scxml/declaration".to_string(),
+            format!("{module}/machine"),
+        ];
+        expected.extend((1..=5).map(|n| format!("{module}/TURN-{n}")));
+        assert_eq!(names, expected);
+        let kinds: Vec<&str> = list.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                "declaration",
+                "machine",
+                "guarantee",
+                "guarantee",
+                "guarantee",
+                "guarantee",
+                "guarantee"
+            ]
+        );
+        let (_, validator) = list_schema();
+        for line in &list {
+            let value = serde_json::to_value(line).expect("a line is JSON");
+            let found = schema_errors(&validator, &value);
+            assert!(found.is_empty(), "{}: {found:?}", line.unit);
+        }
+        let mut out = Vec::new();
+        let mut write = |line: &str| out.push(line.to_string());
+        let mut detail = |_: &str| {};
+        let mut report = Report {
+            out: &mut write,
+            detail: &mut detail,
+        };
+        properties_list(&documents, &written, &mut report).expect("listed");
+        assert_eq!(out.len(), list.len(), "one JSON line per unit");
+    }
+
+    /// docs/adr/0230, D6: a guarantee written otherwise moves the key of its
+    /// own unit and of the declaration, whose inputs are the documents, and
+    /// of no other unit; the bound of the search, which every run reads,
+    /// moves every unit's. Turns red if a unit's key holds the whole
+    /// properties module in place of the definitions its runs read, or
+    /// leaves out what every run reads.
+    #[test]
+    fn a_guarantee_written_otherwise_moves_its_own_key_alone() {
+        let dir = turnstile_copy();
+        let before = properties_keys(dir.path());
+        let module = turnstile_in(dir.path()).1.module;
+        let properties = dir.path().join("turnstile_properties.scxml");
+        let text = std::fs::read_to_string(&properties).expect("the properties");
+        let otherwise = text.replace(
+            r#"req="TURN-4" cond="In('locked')""#,
+            r#"req="TURN-4" cond="!In('unlocked')""#,
+        );
+        assert_ne!(otherwise, text, "the guarantee is written otherwise");
+        std::fs::write(&properties, otherwise).expect("written");
+        assert_eq!(
+            moved(&before, &properties_keys(dir.path())),
+            BTreeSet::from([
+                "turnstile_properties.scxml/declaration".to_string(),
+                format!("{module}/TURN-4"),
+            ])
+        );
+        std::fs::write(&properties, text).expect("restored");
+        assert_eq!(properties_keys(dir.path()), before, "restored, unmoved");
+        let exploration = dir.path().join("turnstile_exploration.scxml");
+        let bound = std::fs::read_to_string(&exploration).expect("the exploration");
+        std::fs::write(&exploration, bound.replace(r#"most="4""#, r#"most="3""#)).expect("written");
+        let after = properties_keys(dir.path());
+        assert_eq!(
+            moved(&before, &after),
+            before.keys().cloned().collect::<BTreeSet<_>>(),
+            "the bound of the search moves every unit"
+        );
+    }
+
+    /// docs/adr/0230, D6: `--unit` takes the guarantees it names and the
+    /// machine's own unit with them; the declaration alone judges nothing;
+    /// a name of no unit is refused as a problem of the declaration, named.
+    /// Turns red if a unit not named is judged, one named is left out, or an
+    /// unknown name is judged as no unit at all.
+    #[test]
+    fn a_unit_of_properties_takes_the_guarantees_it_names() {
+        let dir = turnstile_copy();
+        let (documents, written) = turnstile_in(dir.path());
+        let module = &written.module;
+        let named = |names: &[String]| properties_taken(&documents, &written, names);
+        match named(&[format!("{module}/TURN-4"), format!("{module}/TURN-1")]) {
+            Ok(Taken::Module(taken)) => {
+                let reqs: Vec<&str> = taken
+                    .guarantees
+                    .iter()
+                    .map(|guarantee| guarantee.req.as_str())
+                    .collect();
+                assert_eq!(reqs, ["TURN-1", "TURN-4"], "in the document's order");
+                assert!(taken.invariants.is_empty());
+                assert_eq!(taken.text, written.text, "the module is written alike");
+            }
+            Ok(Taken::Declaration) => panic!("two guarantees are taken"),
+            Err(refused) => panic!("refused: {refused}"),
+        }
+        match named(&[format!("{module}/machine")]) {
+            Ok(Taken::Module(taken)) => assert!(taken.guarantees.is_empty()),
+            Ok(Taken::Declaration) => panic!("the machine's unit is judged"),
+            Err(refused) => panic!("refused: {refused}"),
+        }
+        assert!(matches!(
+            named(&["turnstile_properties.scxml/declaration".to_string()]),
+            Ok(Taken::Declaration)
+        ));
+        match named(&[format!("{module}/TURN-9")]) {
+            Err(FormalError::Declaration { problems, .. }) => {
+                assert_eq!(problems.len(), 1);
+                assert!(
+                    problems[0].contains(&format!("{module}/TURN-9")),
+                    "{problems:?}"
+                );
+            }
+            Err(other) => panic!("refused otherwise: {other}"),
+            Ok(_) => panic!("an unknown unit is taken"),
         }
     }
 }

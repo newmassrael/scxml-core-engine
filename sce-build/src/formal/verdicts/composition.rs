@@ -58,7 +58,8 @@ use crate::formal::properties::composition::{
 };
 use crate::formal::properties::deployment::Documents;
 use crate::formal::properties::Strengthened;
-use crate::formal::{tlc, toolchain, FormalError, WorkDir};
+use crate::formal::run_store::{self, RunStore};
+use crate::formal::{progress, tlc, toolchain, FormalError, WorkDir};
 
 /// One machine of the deployment as it was judged alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,20 +235,27 @@ const BROKEN_ALONE: &str =
 /// composition with the pinned TLC, `resources` the processors and memory
 /// each run is given, and write what each is said to be. Each machine is
 /// judged alone with `at_once` of the searches it plans made at the same
-/// time (docs/adr/0115, D15, "Searches made at once").
+/// time (docs/adr/0115, D15, "Searches made at once"). Each run is read from
+/// `stored`, the store of runs, where it is given and holds the run
+/// (docs/adr/0230): a run of a machine is keyed by what that machine's
+/// judgement reads, so a machine whose documents did not move is judged of
+/// the answers its runs gave before.
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
     at_once: NonZeroUsize,
+    stored: Option<&RunStore>,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = composition::write(documents)?;
     let mut members = Vec::with_capacity(written.members.len());
-    for member in &written.members {
+    let count = written.members.len();
+    for (at, member) in written.members.iter().enumerate() {
         // The machine's own lines are written with its name once it is
         // judged.
         let mut quiet = |_: &str| {};
         let mut silent = |_: &str| {};
+        let _step = progress::step(format!("member {} of {count}, {}", at + 1, member.name));
         let judgement = judge_written(
             &member.documents,
             &member.written,
@@ -255,6 +263,7 @@ pub fn judge(
             Asked {
                 coverage: false,
                 at_once,
+                stored,
             },
             &mut Report {
                 out: &mut quiet,
@@ -296,6 +305,7 @@ pub fn judge(
         sources: stage.path(),
         written: &written,
         resources,
+        stored,
     });
     if let Some(runner) = &runner {
         for assumption in &written.assumptions {
@@ -940,12 +950,14 @@ fn through_named(joined: &Joined, members: &[Alone]) -> String {
     named.join(", ")
 }
 
-/// The runs of the module of the discharges, staged once.
+/// The runs of the module of the discharges, staged once, each read from
+/// `stored`, the store of runs, where it is given and holds the run.
 struct Runner<'a> {
     tools: tlc::Tools<'a>,
     sources: &'a Path,
     written: &'a Composition,
     resources: tlc::Resources,
+    stored: Option<&'a RunStore>,
 }
 
 impl Runner<'_> {
@@ -1017,16 +1029,19 @@ impl Runner<'_> {
     fn holds(&self, invariant: &str, what: &str) -> Result<Result<bool, String>, FormalError> {
         let module = &self.written.module;
         let config_name = format!("{module}.cfg");
-        let answer = tlc::run(&tlc::Run {
-            tools: self.tools,
-            sources: self.sources,
-            module,
-            config_name: &config_name,
-            config_text: &self.written.config(invariant),
-            extra: &[],
-            resources: self.resources,
-            graph: tlc::Graph::Unasked,
-        })?;
+        let answer = run_store::answer(
+            self.stored,
+            &tlc::Run {
+                tools: self.tools,
+                sources: self.sources,
+                module,
+                config_name: &config_name,
+                config_text: &self.written.config(invariant),
+                extra: &[],
+                resources: self.resources,
+                graph: tlc::Graph::Unasked,
+            },
+        )?;
         Ok(match answer.status {
             tlc::HOLDS => Ok(true),
             tlc::SAFETY => Ok(false),

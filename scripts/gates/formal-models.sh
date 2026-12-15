@@ -921,7 +921,10 @@ fi
 # sequence as long as a protocol's bulk message by the judge's folds, and
 # the imports fixture's client refining the service it imports, its digest
 # written by --record (docs/adr/0220), a unit of the consumer fixture named
-# with --unit judged alone (docs/adr/0226), and the lamp's obligations discharged
+# with --unit judged alone (docs/adr/0226), a judgement of properties asked
+# again with --stored, which reads each run whose key did not move, of the
+# turnstile and of the members of a deployment (docs/adr/0230), and the lamp's
+# obligations discharged
 # under Apalache, their judgments written, judged and recomputed
 # (docs/adr/0169, D6 and D9). The fixture of event runs is formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
@@ -931,7 +934,9 @@ if [[ "$FIRST_PART" == 1 ]]; then
         the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
         every_printed_form_is_the_formula_it_means \
         the_imports_fixture_refines_the_service_it_imports \
-        a_unit_named_is_the_only_unit_judged
+        a_unit_named_is_the_only_unit_judged \
+        a_judgement_asked_again_reads_each_run_whose_key_did_not_move \
+        a_deployment_judges_again_the_member_that_moved_alone
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::tests::each_verdict_of_a_judgement_is_tlcs_of_its_check_alone \

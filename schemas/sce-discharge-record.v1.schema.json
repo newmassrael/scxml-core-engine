@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-discharge-record.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE discharge record (wire schema v1)",
-  "description": "One record of the discharge cache (docs/adr/0169, D6; docs/adr/0179, D5): a discharger's statement that every obligation of what it was given was discharged, kept under the sha256 of every input the discharger declares, at <root>/local/<first two digits of the key>/<key>.json. Only a discharge is kept: no refutation, and no result that is no verdict. Written and read by sce-build/src/formal/discharge.rs, whose first discharger is TLAPS on one module of a theorem's proof (sce-build/src/formal/tlaps.rs), whose second is Kani on the harnesses of one implementation of a seam (sce-build/src/formal/seams.rs; docs/adr/0170, D6), and whose third is Verus on the specification of one implementation of a pure seam (sce-build/src/formal/seam_verus.rs; docs/adr/0170, the amendment in order step 7). A record of the local namespace carries no attestation: it is a machine's memory of its own runs, and the integrator's signed namespace is not built. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "One record of the discharge cache (docs/adr/0169, D6; docs/adr/0179, D5): a discharger's statement that every obligation of what it was given was discharged, kept under the sha256 of every input the discharger declares, at <root>/local/<first two digits of the key>/<key>.json. Of a prover only a discharge is kept: no refutation, and no result that is no verdict. Written and read by sce-build/src/formal/discharge.rs, whose first discharger is TLAPS on one module of a theorem's proof (sce-build/src/formal/tlaps.rs), whose second is Kani on the harnesses of one implementation of a seam (sce-build/src/formal/seams.rs; docs/adr/0170, D6), and whose third is Verus on the specification of one implementation of a pure seam (sce-build/src/formal/seam_verus.rs; docs/adr/0170, the amendment in order step 7). Beside the provers, TLC on one run of the properties judge (sce-build/src/formal/run_store.rs; docs/adr/0230), of which the record keeps the answer TLC gave, a property held or the behaviour that breaks one, where every part of it is a function of the key, and never a result that is no verdict; its verdict is `answered`, and a prover's is `discharged`. A record of the local namespace carries no attestation: it is a machine's memory of its own runs, and the integrator's signed namespace is not built. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "record",
@@ -42,13 +42,14 @@
         "tlaps",
         "kani",
         "verus",
-        "cbmc"
+        "cbmc",
+        "tlc"
       ]
     },
     "subject": {
       "type": "string",
       "minLength": 1,
-      "description": "What was discharged, for a person reading the store: for TLAPS, a module's name; for Kani and for Verus, the implementing type and the seam; for CBMC, the body's file and the seam."
+      "description": "What was discharged, for a person reading the store: for TLAPS, a module's name; for Kani and for Verus, the implementing type and the seam; for CBMC, the body's file and the seam; for TLC, the module the run checks and the configuration it reads."
     },
     "tool": {
       "type": "object",
@@ -74,8 +75,10 @@
     },
     "verdict": {
       "enum": [
-        "discharged"
-      ]
+        "discharged",
+        "answered"
+      ],
+      "description": "What the record says of what it covers: a prover's discharge of every obligation, or TLC's answer to one run, which the record's result holds."
     },
     "counts": {
       "type": "object",
@@ -83,7 +86,7 @@
         "type": "integer",
         "minimum": 0
       },
-      "description": "The counts the tool reported, by what they count: for TLAPS, the obligations proved; for Kani, the harnesses verified and the covers satisfied; for Verus, the operations of the specification and the functions it verified."
+      "description": "The counts the tool reported, by what they count: for TLAPS, the obligations proved; for Kani, the harnesses verified and the covers satisfied; for Verus, the operations of the specification and the functions it verified; for TLC, the distinct states its search found, where it said."
     },
     "output_sha256": {
       "type": "string",
@@ -99,7 +102,7 @@
     },
     "result": {
       "type": "object",
-      "description": "What the discharger reads back as its result, in its own shape: for TLAPS, the status of each obligation of the module (definitions/tlaps_result); for Kani, each harness and the covers it satisfied; for Verus, each operation the specification verified."
+      "description": "What the discharger reads back as its result, in its own shape: for TLAPS, the status of each obligation of the module (definitions/tlaps_result); for Kani, each harness and the covers it satisfied; for Verus, each operation the specification verified; for TLC, its exit status, what it printed and what the judge read of the graph it wrote (definitions/tlc_result)."
     }
   },
   "allOf": [
@@ -118,6 +121,35 @@
         "properties": {
           "result": {
             "$ref": "#/definitions/tlaps_result"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "discharger": {
+            "const": "tlc"
+          }
+        },
+        "required": [
+          "discharger"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verdict": {
+            "const": "answered"
+          },
+          "result": {
+            "$ref": "#/definitions/tlc_result"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "verdict": {
+            "const": "discharged"
           }
         }
       }
@@ -173,6 +205,32 @@
               }
             }
           }
+        }
+      }
+    },
+    "tlc_result": {
+      "type": "object",
+      "required": [
+        "status",
+        "output",
+        "read"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            0,
+            12,
+            13
+          ],
+          "description": "TLC's exit status: 0 where every property it checked holds, 12 or 13 where it found a behaviour that breaks a safety or a liveness property."
+        },
+        "output": {
+          "type": "string",
+          "description": "What TLC printed, its messages framed as its tool mode frames them, which the judge reads the verdict and any behaviour of."
+        },
+        "read": {
+          "description": "What the judge read of the graph TLC wrote as it searched, in the reader's own shape; null where the run was asked for no graph."
         }
       }
     }

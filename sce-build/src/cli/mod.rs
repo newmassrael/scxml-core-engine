@@ -18606,6 +18606,31 @@ enum FormalCommand {
         /// (exit 1); a document the judge refuses is refused as it is.
         #[arg(long, conflicts_with_all = ["record", "recorded", "scenarios", "coverage"])]
         parse: bool,
+        /// Read the answer of each run of TLC from this machine's store of
+        /// runs where it holds one under the run's key, and keep there each
+        /// answer a run gives that is a function of its key: a run that holds,
+        /// and a violation found with one worker (docs/adr/0230). The store
+        /// is the discharge store's namespace of this machine
+        /// (`SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`),
+        /// which no gate and no landing judge reads. The report says of each
+        /// run whether it was judged or read, and under which key.
+        #[arg(long, conflicts_with_all = ["recorded", "parse"])]
+        stored: bool,
+        /// Judge this unit, by its name as `--list` prints it
+        /// (`<module>/<unit>`), and the declaration; given again, each one
+        /// named (docs/adr/0230, D6). The machine's own unit is judged with any
+        /// other. Of the judgement of one machine; takes no `--record`,
+        /// `--recorded` or `--parse`.
+        #[arg(long = "unit", value_name = "MODULE/UNIT")]
+        unit: Vec<String>,
+        /// Judge nothing: list the units of the judgement, one JSON line each,
+        /// the declaration first, each with what the judge reads when it
+        /// judges it and the key of that
+        /// (`schemas/sce-formal-unit-list.v1.schema.json`, docs/adr/0230, D6).
+        /// Of the judgement of one machine; takes no `--unit`, `--record`,
+        /// `--recorded`, `--scenarios`, `--coverage`, `--parse` or `--stored`.
+        #[arg(long)]
+        list: bool,
         #[command(flatten)]
         reading: ReadingArgs,
     },
@@ -19328,6 +19353,19 @@ fn cmd_formal(judge: FormalCommand) {
         }
     }
 
+    /// Write what became of each run of TLC a judgement made with `store`,
+    /// the store of runs, in the order the runs were numbered: judged, or
+    /// read from the store under its key (docs/adr/0230, D7). A judgement
+    /// made without one says nothing more.
+    fn say_runs(
+        store: Option<&crate::formal::run_store::RunStore>,
+        report: &mut models::Report<'_>,
+    ) {
+        for line in store.map(|store| store.said()).unwrap_or_default() {
+            (report.out)(&line);
+        }
+    }
+
     // Each run of TLC is shown as it starts and as its search goes on, on
     // stderr, where the human form shows what a long judgement does as it
     // goes; the form of records leaves stderr to records alone and stdout to
@@ -19509,9 +19547,49 @@ fn cmd_formal(judge: FormalCommand) {
             scenarios,
             coverage,
             parse,
+            stored,
+            unit,
+            list,
             reading,
         } => {
+            use crate::formal::run_store::RunStore;
+            use crate::formal::units::{self as judged_units, Taken};
             use crate::formal::{properties as judged_properties, verdicts};
+            // docs/adr/0230, D6: what `--list` and `--unit` take no part of is
+            // refused before anything is read, as of `formal models`.
+            if list
+                && (!unit.is_empty()
+                    || record.is_some()
+                    || recorded.is_some()
+                    || scenarios.is_some()
+                    || coverage
+                    || parse
+                    || stored)
+            {
+                cli_exit(CliError::Usage {
+                    detail: "formal properties: --list judges nothing and lists every unit of the \
+                             judgement; it takes no --unit, --record, --recorded, --scenarios, \
+                             --coverage, --parse or --stored"
+                        .to_string(),
+                });
+            }
+            if !unit.is_empty() && (record.is_some() || recorded.is_some() || parse) {
+                cli_exit(CliError::Usage {
+                    detail: "formal properties: --unit judges the units it names, and a record is \
+                             of a whole judgement; it takes no --record, --recorded or --parse"
+                        .to_string(),
+                });
+            }
+            // docs/adr/0230, D5: the store of runs is read only where it is
+            // asked for, which no gate and no landing judge does.
+            let store = if stored {
+                match RunStore::local() {
+                    Ok(store) => Some(store),
+                    Err(err) => leave(err),
+                }
+            } else {
+                None
+            };
             let subject =
                 match judged_properties::read_subject(&properties, &exploration, reading.reading())
                 {
@@ -19533,6 +19611,8 @@ fn cmd_formal(judge: FormalCommand) {
                         ("--recorded", recorded.is_some()),
                         ("--scenarios", scenarios.is_some()),
                         ("--coverage", coverage),
+                        ("--list", list),
+                        ("--unit", !unit.is_empty()),
                     ]
                     .into_iter()
                     .filter_map(|(option, asked)| asked.then_some(option))
@@ -19568,14 +19648,27 @@ fn cmd_formal(judge: FormalCommand) {
                         // docs/adr/0214, D9: an exploration that writes
                         // <sce:composed/> searches no product, and the
                         // machines' own judgements are composed.
-                        let failure = if documents.exploration.model.composed {
-                            verdicts::composition::judge(&documents, resources, jobs, report)?
-                                .failure(&shown)
+                        let judged = if documents.exploration.model.composed {
+                            verdicts::composition::judge(
+                                &documents,
+                                resources,
+                                jobs,
+                                store.as_ref(),
+                                report,
+                            )
+                            .map(|judgement| judgement.failure(&shown))
                         } else {
-                            verdicts::deployment::judge(&documents, resources, jobs, report)?
-                                .failure(&shown)
+                            verdicts::deployment::judge(
+                                &documents,
+                                resources,
+                                jobs,
+                                store.as_ref(),
+                                report,
+                            )
+                            .map(|judgement| judgement.failure(&shown))
                         };
-                        if let Some(err) = failure {
+                        say_runs(store.as_ref(), report);
+                        if let Some(err) = judged? {
                             return Err(err);
                         }
                         (report.out)("every property holds as judged");
@@ -19619,6 +19712,18 @@ fn cmd_formal(judge: FormalCommand) {
                 });
                 return;
             }
+            if list {
+                // The documents are written as every judgement of them writes
+                // them, refused alike, and no tool is admitted.
+                let listing = judged(|report| -> Result<(), FormalError> {
+                    let written = judged_properties::write(&documents)?;
+                    judged_units::properties_list(&documents, &written, report)
+                });
+                if let Err(err) = listing {
+                    leave(err);
+                }
+                return;
+            }
             let judging = judged(|report| -> Result<(), FormalError> {
                 let judgement = match &recorded {
                     Some(path) => {
@@ -19638,15 +19743,33 @@ fn cmd_formal(judge: FormalCommand) {
                         verdicts::report(&judgement, report);
                         judgement
                     }
-                    None => verdicts::judge(
-                        &documents,
-                        crate::formal::tlc::Resources { workers, memory },
-                        verdicts::Asked {
-                            coverage,
-                            at_once: jobs,
-                        },
-                        report,
-                    )?,
+                    None => {
+                        let written = judged_properties::write(&documents)?;
+                        let written = if unit.is_empty() {
+                            written
+                        } else {
+                            match judged_units::properties_taken(&documents, &written, &unit)? {
+                                Taken::Declaration => {
+                                    (report.out)(judged_units::PROPERTIES_DECLARED);
+                                    return Ok(());
+                                }
+                                Taken::Module(taken) => *taken,
+                            }
+                        };
+                        let judged = verdicts::judge_written(
+                            &documents,
+                            &written,
+                            crate::formal::tlc::Resources { workers, memory },
+                            verdicts::Asked {
+                                coverage,
+                                at_once: jobs,
+                                stored: store.as_ref(),
+                            },
+                            report,
+                        );
+                        say_runs(store.as_ref(), report);
+                        judged?
+                    }
                 };
                 if let Some(dir) = &scenarios {
                     std::fs::create_dir_all(dir)

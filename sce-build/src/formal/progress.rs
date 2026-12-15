@@ -26,7 +26,8 @@ type Sink = Box<dyn Fn(&str) + Send + Sync>;
 
 static SHOWN: OnceLock<Sink> = OnceLock::new();
 
-/// The runs of TLC this process has started.
+/// The runs of TLC this process has made, each started or read from the
+/// store of runs (`super::run_store`).
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 
 /// What opens each line TLC prints that says how far its search has gone:
@@ -95,6 +96,35 @@ pub(crate) fn tlc_started(module: &str, config: &str) -> usize {
     run
 }
 
+/// Count a run of TLC whose answer is read from the store of runs under
+/// `key` (`super::run_store`), `module` checked under `config`, and show
+/// its line as a run's that starts is shown, with where its answer was read.
+/// The run's number is returned, which the account of a violation it
+/// answered is headed by ([`violation_head`]).
+pub(crate) fn tlc_read(module: &str, config: &str, key: &str) -> usize {
+    let run = RUNS.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(sink) = SHOWN.get() {
+        sink(&format!(
+            "formal: {}: {}",
+            run_named(run, module, config),
+            read_from(key)
+        ));
+    }
+    run
+}
+
+/// The run numbered `run`, `module` checked under `config`, named with the
+/// steps of the judgement on this thread, as its line names it.
+pub(crate) fn run_named(run: usize, module: &str, config: &str) -> String {
+    STEPS.with(|steps| named(run, &steps.borrow(), module, config))
+}
+
+/// What says of a run that its answer was read from the store of runs under
+/// `key`.
+pub(crate) fn read_from(key: &str) -> String {
+    format!("read from the store under {key}")
+}
+
 /// Show `line`, which the run of TLC numbered `run` printed, where it says
 /// how far the search has gone.
 pub(crate) fn tlc_printed(run: usize, line: &str) {
@@ -107,12 +137,17 @@ pub(crate) fn tlc_printed(run: usize, line: &str) {
 
 /// The line that shows the run numbered `run` starting in `steps`.
 fn started_line(run: usize, steps: &[String], module: &str, config: &str) -> String {
+    format!("formal: {}", named(run, steps, module, config))
+}
+
+/// The run numbered `run` in `steps`, `module` checked under `config`.
+fn named(run: usize, steps: &[String], module: &str, config: &str) -> String {
     let within = if steps.is_empty() {
         String::new()
     } else {
         format!(" ({})", steps.join(", "))
     };
-    format!("formal: TLC run {run}{within}: module {module}, configuration {config}")
+    format!("TLC run {run}{within}: module {module}, configuration {config}")
 }
 
 /// The line that heads the account of a violation the run of TLC numbered
@@ -157,6 +192,23 @@ mod tests {
 
     /// Turns red if the account of a violation is not headed as the run's
     /// own line is, by its number, with what it broke.
+    /// docs/adr/0230, D7: a run read from the store of runs is named as a
+    /// run started is, with the steps of this thread, and said read under
+    /// its key. Turns red if the report names a read run otherwise than the
+    /// run it stands for.
+    #[test]
+    fn a_run_read_from_the_store_is_named_as_a_run_started() {
+        let _step = step("guarantee 4 of 5, TURN-4".to_string());
+        assert_eq!(
+            run_named(9, "Props", "Props.cfg"),
+            "TLC run 9 (guarantee 4 of 5, TURN-4): module Props, configuration Props.cfg"
+        );
+        assert_eq!(
+            read_from(&"a".repeat(64)),
+            format!("read from the store under {}", "a".repeat(64))
+        );
+    }
+
     #[test]
     fn a_violation_is_headed_by_its_run_and_what_it_broke() {
         assert_eq!(

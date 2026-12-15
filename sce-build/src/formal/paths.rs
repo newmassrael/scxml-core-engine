@@ -517,6 +517,7 @@ pub fn choose(
             workers: NonZeroUsize::MIN,
             memory,
         },
+        stored: None,
     };
     let (holding, _) = runner.bounds()?;
     select(

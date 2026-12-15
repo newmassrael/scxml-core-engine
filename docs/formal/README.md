@@ -868,6 +868,18 @@ where that gate judges a pair it does not read. It also runs by name, with `--ig
 imitates a generation defining `Refines` twice, which must be refused though SANY ends 0: the test needs the pinned
 tools, which no Rust lane has, and `ignored_tests` in the gate's registry entry binds it there.
 
+A judgement of properties is made of units too (docs/adr/0230, D6): the declaration of the documents, the machine's
+own unit (the bounds its search reaches, every macrostep ending, settling again, each capacity declared) and each
+guarantee and invariant, `<module>/<sce:req>`. `formal properties --list` prints a line of the same schema per unit,
+by the same writer of a line and of a key, and admits no tool; `--unit` judges the units it names, the machine's own
+with any other. Each run of the judgement is staged with the definitions of the properties module it reads and no
+other, so a guarantee written otherwise moves the keys of the runs that read it alone. `--stored` keys each run of TLC
+by everything its answer is a function of (the judge's digest, the module and the configuration's name, the graph it
+asks for and how it is read, and every file it is staged with) and reads it from this machine's discharge store where
+the store holds it, under the discharger `tlc`; it keeps a run that holds, and a violation found with one worker, and
+nothing that is no verdict. The report says of each run whether it was judged or read from the store, and under which
+key. No gate passes `--stored`: the store is this machine's memory of its own runs, never evidence (docs/adr/0169, D6).
+
 A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
 under it, or `{"run", "module", "config"}`, the run and the module and the configuration Apalache reads in its place,

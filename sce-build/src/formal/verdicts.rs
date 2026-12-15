@@ -66,12 +66,16 @@ use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
-use super::models::{read_roots, semantics_extend_apalache, Over, ParseRoot, Parsed, Report};
+use super::iteration::Reader;
+use super::models::{
+    read_roots, semantics_extend_apalache, Carrying, Over, ParseRoot, Parsed, Report,
+};
 use super::properties::{
     Check, Documents, Guarantee, Judged, PropertiesModule, Spec, Strengthened, COPIES_NO_OVERFLOW,
     HAND_OFF_BOUND, INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN,
     WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
+use super::run_store::{self, RunStore};
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
 use states::{Found, StateCheck};
@@ -617,8 +621,8 @@ pub const UNBROKEN: &str =
     "no alteration of the machine breaks it, so it says nothing of what the machine does";
 
 /// What a judgement is asked for beside the verdicts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Asked {
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'s> {
     /// Alter the machine in each way of the closed list and judge the
     /// guarantees that held over each (docs/adr/0115, D15).
     pub coverage: bool,
@@ -628,14 +632,20 @@ pub struct Asked {
     /// the judge was given (docs/adr/0115, D15, "Searches made at once"):
     /// one makes them one after another, each given the whole.
     pub at_once: NonZeroUsize,
+    /// The store of runs each run is read from where it holds the run's
+    /// answer, and kept in where it is made (docs/adr/0230): this machine's,
+    /// where the judgement is asked to read it (`--stored`); none makes
+    /// every run.
+    pub stored: Option<&'s RunStore>,
 }
 
-impl Default for Asked {
-    /// No coverage, and one search at a time.
+impl Default for Asked<'_> {
+    /// No coverage, one search at a time, and every run made.
     fn default() -> Self {
         Self {
             coverage: false,
             at_once: NonZeroUsize::MIN,
+            stored: None,
         }
     }
 }
@@ -646,7 +656,7 @@ impl Default for Asked {
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
-    asked: Asked,
+    asked: Asked<'_>,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = super::properties::write(documents)?;
@@ -670,11 +680,11 @@ pub fn judge(
 /// `<sce:possible>` that holds. A part of a temporal guarantee made stronger,
 /// which a guarantee that holds is expected to break, is run alone once its
 /// guarantee holds.
-fn judge_written(
+pub fn judge_written(
     documents: &Documents,
     written: &PropertiesModule,
     resources: tlc::Resources,
-    asked: Asked,
+    asked: Asked<'_>,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     // A document's model reads Appendix D, whose values are the pinned
@@ -690,6 +700,7 @@ fn judge_written(
         sources: stage.path(),
         written,
         resources,
+        stored: asked.stored,
     };
 
     let questions = questions(written);
@@ -803,7 +814,7 @@ fn judge_written(
 
     let coverage = if asked.coverage {
         let judged: Vec<PropertyVerdict> = verdicts.iter().chain(&invariants).cloned().collect();
-        let coverage = judge_coverage(documents, written, &judged, tools, resources)?;
+        let coverage = judge_coverage(documents, written, &judged, tools, resources, asked.stored)?;
         report_coverage(&coverage, report_to);
         Some(coverage)
     } else {
@@ -1153,13 +1164,15 @@ struct Bounds {
 /// Judge every guarantee in `verdicts` that held over each alteration of
 /// the machine of `documents`, whose properties are `written`: every check
 /// of an altered machine's states over its one graph, and each of its
-/// temporal properties by a run of its own, as of the machine.
+/// temporal properties by a run of its own, as of the machine, each run read
+/// from `stored` where it is given and holds it.
 fn judge_coverage(
     documents: &Documents,
     written: &PropertiesModule,
     verdicts: &[PropertyVerdict],
     tools: tlc::Tools<'_>,
     resources: tlc::Resources,
+    stored: Option<&RunStore>,
 ) -> Result<Coverage, FormalError> {
     let held: Vec<&Guarantee> = written
         .guarantees
@@ -1208,6 +1221,7 @@ fn judge_coverage(
             sources: stage.path(),
             written: &altered,
             resources,
+            stored,
         };
         // The altered module states each guarantee by the operator the
         // machine's own does: they are written from the same properties.
@@ -1370,12 +1384,16 @@ pub(super) fn stage_file(dir: &Path, file: &str, text: &str) -> Result<(), Forma
     })
 }
 
-/// The runs of one judgement, over the modules staged once.
+/// The runs of one judgement, over the modules staged once, each staged with
+/// the properties module as it reads it
+/// ([`PropertiesModule::text_read_by`]) and read from `stored`, the store
+/// of runs, where it is given and holds the run (docs/adr/0230).
 pub(super) struct Runner<'a> {
     pub(super) tools: tlc::Tools<'a>,
     pub(super) sources: &'a Path,
     pub(super) written: &'a PropertiesModule,
     pub(super) resources: tlc::Resources,
+    pub(super) stored: Option<&'a RunStore>,
 }
 
 /// Why a check that was never asked is not judged.
@@ -1680,12 +1698,18 @@ impl Searches for Runner<'_> {
         }
         let (name, text) = self.written.carrying_module(predicates);
         let _step = super::progress::step(together::step_of_names(predicates));
+        let config = self.written.config(Spec::Possible, Check::Nothing);
+        let beside = [self.properties_read_by(&config, &[(format!("{name}.tla"), text.clone())])?];
         super::models::decided_over_graph(
-            self.tools,
-            self.sources,
-            (name.as_str(), text.as_str()),
-            &self.written.config(Spec::Possible, Check::Nothing),
-            self.resources,
+            self.stored,
+            &Carrying {
+                tools: self.tools,
+                sources: self.sources,
+                carried: (name.as_str(), text.as_str()),
+                beside: &beside,
+                config_text: &config,
+                resources: self.resources,
+            },
             over,
         )
     }
@@ -1706,11 +1730,36 @@ impl Searches for Runner<'_> {
             sources: self.sources,
             written: self.written,
             resources: self.resources.shared(at_once),
+            stored: self.stored,
         }
     }
 }
 
 impl Runner<'_> {
+    /// The properties module as a run of this judgement whose configuration
+    /// is `config` and that is written `beside` is staged with it, by the
+    /// name of its file: with the definitions the files it reads beside it
+    /// name ([`PropertiesModule::text_read_by`]), the modules staged in
+    /// `sources`, those the judge carries, `beside` and `config` among them.
+    /// It is written over the module of the same name in `sources`.
+    fn properties_read_by(
+        &self,
+        config: &str,
+        beside: &[(String, String)],
+    ) -> Result<(String, String), FormalError> {
+        let file = format!("{}.tla", self.written.module);
+        let staged = super::staged_files(self.sources, beside, Reader::Checker)?;
+        let texts: Vec<String> = staged
+            .iter()
+            .filter(|(name, _)| name.as_os_str() != std::ffi::OsStr::new(&file))
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        let mut read: Vec<&str> = texts.iter().map(String::as_str).collect();
+        read.push(config);
+        let text = self.written.text_read_by(&read);
+        Ok((file, text))
+    }
+
     /// Every one of `checks` of the states the search reaches, over the one
     /// graph of a run whose states carry each ([`states_by`]).
     fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
@@ -2027,16 +2076,21 @@ impl Runner<'_> {
             return Err(refused);
         }
         let config_name = format!("{module}.cfg");
-        let answer = tlc::run(&tlc::Run {
-            tools: self.tools,
-            sources: self.sources,
-            module,
-            config_name: &config_name,
-            config_text: &self.written.config(spec, check),
-            extra: &[],
-            resources: self.resources,
-            graph: tlc::Graph::Unasked,
-        })?;
+        let config_text = self.written.config(spec, check);
+        let extra = [self.properties_read_by(&config_text, &[])?];
+        let answer = run_store::answer(
+            self.stored,
+            &tlc::Run {
+                tools: self.tools,
+                sources: self.sources,
+                module,
+                config_name: &config_name,
+                config_text: &config_text,
+                extra: &extra,
+                resources: self.resources,
+                graph: tlc::Graph::Unasked,
+            },
+        )?;
         match overflowed(module, &answer) {
             Some(refused) => Err(refused),
             None => Ok(answer),
@@ -2063,16 +2117,21 @@ impl Runner<'_> {
             return Err(refused);
         }
         let config_name = format!("{module}.cfg");
-        let answer = tlc::run(&tlc::Run {
-            tools: self.tools,
-            sources: self.sources,
-            module,
-            config_name: &config_name,
-            config_text: &self.written.composed_config(invariant),
-            extra: &[],
-            resources: self.resources,
-            graph: tlc::Graph::Unasked,
-        })?;
+        let config_text = self.written.composed_config(invariant);
+        let extra = [self.properties_read_by(&config_text, &[])?];
+        let answer = run_store::answer(
+            self.stored,
+            &tlc::Run {
+                tools: self.tools,
+                sources: self.sources,
+                module,
+                config_name: &config_name,
+                config_text: &config_text,
+                extra: &extra,
+                resources: self.resources,
+                graph: tlc::Graph::Unasked,
+            },
+        )?;
         match overflowed_past(module, &answer, &[super::self_composed::NO_OVERFLOW]) {
             Some(refused) => Err(refused),
             None => Ok(answer),
@@ -4270,6 +4329,7 @@ mod tests {
                 sources: stage.path(),
                 written: &written,
                 resources,
+                stored: None,
             };
             let questions = questions(&written);
             let (names, over) = states::asked(&questions.states);
@@ -4351,6 +4411,7 @@ mod tests {
                 sources: stage.path(),
                 written: &written,
                 resources,
+                stored: None,
             };
             let questions = questions(&written);
             let states = runner.states(&questions.states).expect("the run is made");

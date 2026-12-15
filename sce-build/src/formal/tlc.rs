@@ -1233,6 +1233,26 @@ pub struct Run<'a> {
     pub graph: Graph,
 }
 
+impl Run<'_> {
+    /// The files the judge writes beside the modules of `sources` for this
+    /// run: `extra`, then the configuration.
+    fn written_beside(&self) -> Vec<(String, String)> {
+        let mut staged = self.extra.to_vec();
+        staged.push((self.config_name.to_string(), self.config_text.to_string()));
+        staged
+    }
+
+    /// Every file the run is staged with, by the name it is staged under,
+    /// with its bytes ([`super::staged_files`]): what [`run_reading`]
+    /// writes into the run's directory, and what the store of runs keys it
+    /// by (`super::run_store`).
+    pub(crate) fn staged_files(
+        &self,
+    ) -> Result<BTreeMap<std::ffi::OsString, Vec<u8>>, FormalError> {
+        super::staged_files(self.sources, &self.written_beside(), Reader::Checker)
+    }
+}
+
 /// The state graph a run asks TLC to write as it searches, into a pipe the
 /// judge reads ([`run_reading`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1292,9 +1312,12 @@ pub fn run_reading<T: Send>(
     read: impl FnOnce(&mut dyn BufRead) -> T + Send,
 ) -> Result<(Answer, T), FormalError> {
     let work = WorkDir::new("tlc")?;
-    let mut staged = run.extra.to_vec();
-    staged.push((run.config_name.to_string(), run.config_text.to_string()));
-    stage_modules(run.sources, work.path(), &staged, Reader::Checker)?;
+    stage_modules(
+        run.sources,
+        work.path(),
+        &run.written_beside(),
+        Reader::Checker,
+    )?;
     let temporary = work.path().join(TEMPORARY_DIR);
     std::fs::create_dir(&temporary).map_err(|e| FormalError::ToolUnavailable {
         tool: "a working directory".to_string(),
@@ -4134,7 +4157,9 @@ Finished in 00s at (2026-12-05 02:30:00)";
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn the_labelled_graph_is_the_graph_tlc_writes_whole() {
-        use crate::formal::models::{carrying_module_each, labelled_over, staged_variables, Over};
+        use crate::formal::models::{
+            carrying_module_each, labelled_over, staged_variables, Carrying, Over,
+        };
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
         let sources = WorkDir::new("test-graph-grid").expect("a working directory");
@@ -4270,12 +4295,15 @@ Finished in 00s at (2026-12-05 02:30:00)";
             .collect();
         let asked: Vec<(String, Over)> = labels.iter().cloned().zip(over.iter().copied()).collect();
         let read = labelled_over(
-            admitted.tools(),
-            sources.path(),
-            (carried, text.as_str()),
-            &[],
-            config,
-            resources,
+            None,
+            &Carrying {
+                tools: admitted.tools(),
+                sources: sources.path(),
+                carried: (carried, text.as_str()),
+                beside: &[],
+                config_text: config,
+                resources,
+            },
             &asked,
         )
         .expect("TLC runs")
@@ -4286,16 +4314,19 @@ Finished in 00s at (2026-12-05 02:30:00)";
         expected[8] = true;
         assert_eq!(read.held, expected);
         let unlabelled = labelled_over(
-            admitted.tools(),
-            sources.path(),
-            (
-                "GridAlone",
-                "---- MODULE GridAlone ----\nEXTENDS GridChecks\n\
-                 AloneSpec == Init /\\ [][Next]_vars\n====\n",
-            ),
-            &[],
-            "SPECIFICATION AloneSpec\n",
-            resources,
+            None,
+            &Carrying {
+                tools: admitted.tools(),
+                sources: sources.path(),
+                carried: (
+                    "GridAlone",
+                    "---- MODULE GridAlone ----\nEXTENDS GridChecks\n\
+                     AloneSpec == Init /\\ [][Next]_vars\n====\n",
+                ),
+                beside: &[],
+                config_text: "SPECIFICATION AloneSpec\n",
+                resources,
+            },
             &asked,
         )
         .expect("TLC runs");
@@ -4353,7 +4384,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
     #[test]
     #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
     fn the_graph_labelled_by_the_step_is_the_graph_of_the_module() {
-        use crate::formal::models::{carrying_module_each, decided_over_graph, Over};
+        use crate::formal::models::{carrying_module_each, decided_over_graph, Carrying, Over};
         use std::collections::BTreeSet;
         let admitted =
             Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
@@ -4458,11 +4489,15 @@ Finished in 00s at (2026-12-05 02:30:00)";
             }
         }
         let decided = decided_over_graph(
-            admitted.tools(),
-            sources.path(),
-            (carried, text.as_str()),
-            "SPECIFICATION PossibleSpec\n",
-            resources,
+            None,
+            &Carrying {
+                tools: admitted.tools(),
+                sources: sources.path(),
+                carried: (carried, text.as_str()),
+                beside: &[],
+                config_text: "SPECIFICATION PossibleSpec\n",
+                resources,
+            },
             &over,
         )
         .expect("TLC runs")
@@ -4486,7 +4521,8 @@ Finished in 00s at (2026-12-05 02:30:00)";
     #[ignore = "needs the pinned Java, TLC and Apalache's modules: sce-codegen formal install"]
     fn a_model_of_the_manifest_keeps_its_states_and_its_verdicts_under_its_labels() {
         use crate::formal::models::{
-            labelled_over, parse, possible_config, possible_module, staged_variables, Over,
+            labelled_over, parse, possible_config, possible_module, staged_variables, Carrying,
+            Over,
         };
         let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/formal");
         let manifest = parse(
@@ -4521,12 +4557,15 @@ Finished in 00s at (2026-12-05 02:30:00)";
             let config =
                 std::fs::read_to_string(formal.join(&run.config)).expect("the run's configuration");
             let read = labelled_over(
-                admitted.tools(),
-                &formal,
-                (carried.as_str(), text.as_str()),
-                &[],
-                &possible_config(&config),
-                resources,
+                None,
+                &Carrying {
+                    tools: admitted.tools(),
+                    sources: &formal,
+                    carried: (carried.as_str(), text.as_str()),
+                    beside: &[],
+                    config_text: &possible_config(&config),
+                    resources,
+                },
                 &[("sce_holds".to_string(), Over::Possible)],
             )
             .expect("TLC runs")

@@ -817,6 +817,9 @@ pub struct PropertiesModule {
     /// The module's name and its text.
     pub module: String,
     pub text: String,
+    /// Where in `text` each definition its properties state is: a run is
+    /// staged with those it reads alone ([`PropertiesModule::text_read_by`]).
+    pub(super) definitions: Vec<Definition>,
     pub guarantees: Vec<Guarantee>,
     /// The invariants of the machine's own state, each by its id and judged
     /// as an `<sce:always>` is (docs/adr/0115, D16): no guarantee, and no
@@ -1369,7 +1372,106 @@ impl Capacity {
     }
 }
 
+/// One definition the properties state of a guarantee or of a part of one
+/// (the guarantee, its witness, the condition it is asked from, each part made
+/// stronger): the operator it defines, and where its text, with the comment
+/// that names the guarantee, is in the module's, and that text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Definition {
+    operator: String,
+    at: std::ops::Range<usize>,
+    stated: String,
+}
+
+/// The definitions the properties state, written in order, each by the
+/// operator it defines ([`Writer::stated`]).
+#[derive(Debug, Default)]
+struct Statements {
+    text: String,
+    each: Vec<Definition>,
+}
+
+impl Statements {
+    /// Write `text`, the definition of `operator`, after the others.
+    fn define(&mut self, operator: &str, text: String) {
+        let start = self.text.len();
+        self.text.push_str(&text);
+        self.each.push(Definition {
+            operator: operator.to_string(),
+            at: start..self.text.len(),
+            stated: text,
+        });
+    }
+
+    /// Each definition, placed in a module whose text holds the statements
+    /// from `at` on.
+    fn placed(self, at: usize) -> Vec<Definition> {
+        self.each
+            .into_iter()
+            .map(|definition| Definition {
+                at: at + definition.at.start..at + definition.at.end,
+                ..definition
+            })
+            .collect()
+    }
+}
+
+/// Whether `text` names `operator`: holds it with no character of a TLA+
+/// identifier on either side.
+fn names_operator(text: &str, operator: &str) -> bool {
+    let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(operator).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(identifier)
+            && !text[at + operator.len()..]
+                .chars()
+                .next()
+                .is_some_and(identifier)
+    })
+}
+
 impl PropertiesModule {
+    /// The text of the module as a run that reads `read` beside it (its
+    /// configuration and every other module it is staged with) is staged
+    /// with it (docs/adr/0230, D3): the module's own text with every
+    /// definition the properties state that a text of `read`, the module's
+    /// text around the definitions, or a definition kept names, and no other.
+    /// A definition no text the run reads names is no part of what TLC
+    /// evaluates, so the run answers alike without it; and a run is keyed by
+    /// what it is staged with, so a guarantee written otherwise moves the key
+    /// of each run that reads it, and of no other. A text that no longer
+    /// holds each definition where it was written, written over since, is
+    /// staged whole: what it states apart is then not known.
+    pub fn text_read_by(&self, read: &[&str]) -> String {
+        let (Some(first), Some(last)) = (self.definitions.first(), self.definitions.last()) else {
+            return self.text.clone();
+        };
+        let placed = self.definitions.iter().all(|definition| {
+            self.text.get(definition.at.clone()) == Some(definition.stated.as_str())
+        });
+        if !placed {
+            return self.text.clone();
+        }
+        let around = [&self.text[..first.at.start], &self.text[last.at.end..]];
+        let mut kept = vec![false; self.definitions.len()];
+        let mut reading: Vec<&str> = around.into_iter().chain(read.iter().copied()).collect();
+        while let Some(text) = reading.pop() {
+            for (at, definition) in self.definitions.iter().enumerate() {
+                if !kept[at] && names_operator(text, &definition.operator) {
+                    kept[at] = true;
+                    reading.push(&self.text[definition.at.clone()]);
+                }
+            }
+        }
+        let mut text = around[0].to_string();
+        for (definition, kept) in self.definitions.iter().zip(kept) {
+            if kept {
+                text.push_str(&self.text[definition.at.clone()]);
+            }
+        }
+        text.push_str(around[1]);
+        text
+    }
+
     /// The definition of `operator` the module states, as `Name == formula`:
     /// the statement of the obligation of an invariant (docs/adr/0115, D16).
     /// None where the module states no such operator.
@@ -1955,7 +2057,7 @@ fn write_as(
     // (docs/adr/0156, D17).
     let bounded = exploration.most.is_some_and(|most| most > 0) || cuts || !children.is_empty();
     let mut guarantees = Vec::new();
-    let mut statements = String::new();
+    let mut statements = Statements::default();
     // docs/adr/0214, D16: the counts each guarantee of the order of sends
     // compares, by their numbers.
     let mut order_counts: BTreeSet<usize> = BTreeSet::new();
@@ -2195,7 +2297,7 @@ fn write_as(
     } else {
         counts_text(&contract.counted, &machine.tables.sends, &order_counts)
     };
-    let text = module_text(&ModuleParts {
+    let (text, stated_at) = module_text(&ModuleParts {
         module: &module,
         machine: &machine.module,
         properties: &properties_label,
@@ -2209,7 +2311,7 @@ fn write_as(
         capacities: &capacities,
         assumed: &assumed,
         recurring: &recurring,
-        statements: &statements,
+        statements: &statements.text,
         refinement: refined.as_ref(),
         met,
         cuts,
@@ -2248,6 +2350,7 @@ fn write_as(
         machine,
         composed,
         module,
+        definitions: statements.placed(stated_at),
         text,
         guarantees,
         invariants,
@@ -2909,8 +3012,8 @@ impl Pending<'_> {
     }
 }
 
-/// The text of the properties module.
-fn module_text(parts: &ModuleParts<'_>) -> String {
+/// The text of the properties module, with where in it its statements are.
+fn module_text(parts: &ModuleParts<'_>) -> (String, usize) {
     let mut text = format!("---- MODULE {} ----\n", parts.module);
     for comment in [
         format!(
@@ -3465,12 +3568,13 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             at_withheld(composed.is_some())
         ));
     }
+    let stated_at = text.len();
     text.push_str(parts.statements);
     if let Some(written) = parts.refinement {
         text.push_str(&written.text);
     }
     text.push_str("====\n");
-    text
+    (text, stated_at)
 }
 
 /// The comment that says a behaviour ends at a hand-off withheld, where the
@@ -4303,7 +4407,7 @@ impl Writer {
     fn stated(
         &mut self,
         world: &World<'_>,
-        statements: &mut String,
+        statements: &mut Statements,
         property: &Property,
         operator: String,
         how: How<'_>,
@@ -4340,14 +4444,17 @@ impl Writer {
             Some(unheld) => at_each_send(&texts[0], unheld),
             None => formula(form, texts, &over),
         };
-        statements.push_str(&format!(
-            "\\* {}\n{operator} ==\n    {}\n\n",
-            property.req,
-            written(&texts)
-        ));
+        statements.define(
+            &operator,
+            format!(
+                "\\* {}\n{operator} ==\n    {}\n\n",
+                property.req,
+                written(&texts)
+            ),
+        );
         let witness = (judged == Judged::Possible).then(|| {
             let name = format!("{operator}Unseen");
-            statements.push_str(&format!("{name} == ~{operator}\n\n"));
+            statements.define(&name, format!("{name} == ~{operator}\n\n"));
             name
         });
         // docs/adr/0115, D9, the amendment of 2026-12-11: the condition a
@@ -4355,10 +4462,10 @@ impl Writer {
         let asked = asked_from(form);
         let from = asked.then(|| {
             let name = format!("{operator}From");
-            statements.push_str(&format!(
-                "{name} ==\n    {}\n\n",
-                condition_asked_from(&texts, &over)
-            ));
+            statements.define(
+                &name,
+                format!("{name} ==\n    {}\n\n", condition_asked_from(&texts, &over)),
+            );
             name
         });
         let mut strengthened = Vec::new();
@@ -4374,15 +4481,18 @@ impl Writer {
                 let mut replaced = texts.clone();
                 replaced[index] = text;
                 let name = format!("{operator}Stronger{number}");
-                statements.push_str(&format!("{name} ==\n    {}\n\n", written(&replaced)));
+                statements.define(&name, format!("{name} ==\n    {}\n\n", written(&replaced)));
                 // A part of the condition it is asked from makes a condition of
                 // its own; a part of its `cond` keeps the guarantee's.
                 let from = if asked && index == texts.len() - 1 {
                     let from = format!("{name}From");
-                    statements.push_str(&format!(
-                        "{from} ==\n    {}\n\n",
-                        condition_asked_from(&replaced, &over)
-                    ));
+                    statements.define(
+                        &from,
+                        format!(
+                            "{from} ==\n    {}\n\n",
+                            condition_asked_from(&replaced, &over)
+                        ),
+                    );
                     Some(from)
                 } else {
                     from.clone()
@@ -7296,6 +7406,57 @@ mod tests {
             .expect("the documents"),
         )
         .expect("a module")
+    }
+
+    /// docs/adr/0230, D3: a run is staged with the definitions of the
+    /// properties module that what it reads names, each of those the kept
+    /// ones name, and the text around them, in the module's order: a run of
+    /// one guarantee holds none of another's. A module whose text was written
+    /// over is staged whole. Turns red if a definition a run names is left
+    /// out (SANY would refuse the run), one it does not name is kept (its
+    /// key would move with a guarantee it does not read), or a module
+    /// written over is sliced by places that no longer hold its definitions.
+    #[test]
+    fn a_run_is_staged_with_the_definitions_it_reads_alone() {
+        let written = written_of("turnstile_properties.scxml", "turnstile_exploration.scxml");
+        let operator = |req: &str| {
+            written
+                .guarantees
+                .iter()
+                .find(|guarantee| guarantee.req == req)
+                .map(|guarantee| guarantee.operator.clone())
+                .expect("the guarantee")
+        };
+        let (first, fourth) = (operator("TURN-1"), operator("TURN-4"));
+        let config = written.config(Spec::Live, Check::Property(&fourth));
+        let sliced = written.text_read_by(&[config.as_str()]);
+        let defines = |text: &str, operator: &str| text.contains(&format!("\n{operator} ==\n"));
+        assert!(defines(&written.text, &first) && defines(&written.text, &fourth));
+        assert!(defines(&sliced, &fourth), "{sliced}");
+        assert!(!defines(&sliced, &first), "{sliced}");
+        assert!(sliced.starts_with(&written.text[..written.definitions[0].at.start]));
+        assert!(
+            sliced.ends_with("====\n") || sliced.ends_with("===="),
+            "{sliced}"
+        );
+        let every: Vec<&str> = written
+            .definitions
+            .iter()
+            .map(|definition| definition.operator.as_str())
+            .collect();
+        let named = every.join(" ");
+        assert_eq!(
+            written.text_read_by(&[named.as_str()]),
+            written.text,
+            "a run that names every definition is staged with the module whole"
+        );
+        let mut over = written.clone();
+        over.text = format!("\\* written over\n{}", written.text);
+        assert_eq!(
+            over.text_read_by(&[config.as_str()]),
+            over.text,
+            "a module written over is staged whole"
+        );
     }
 
     /// docs/adr/0156, D17: an enum value and a list of union values are sent

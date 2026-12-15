@@ -1350,6 +1350,361 @@ fn the_properties_judge_reads_its_modules_alone_with_parse() {
     }
 }
 
+/// The units of the turnstile fixture's judgement, as `formal properties
+/// --list` prints them, each line read as JSON.
+fn properties_list(properties: &Path, exploration: &Path) -> Vec<serde_json::Value> {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let (status, stdout, record) = formal(
+        &[
+            "properties",
+            "--properties",
+            shown(properties),
+            "--exploration",
+            shown(exploration),
+            "--list",
+        ],
+        &missing,
+    );
+    assert_eq!(status, Some(0), "a list admits no tool: {record:?}");
+    stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of the list is JSON"))
+        .collect()
+}
+
+/// `formal properties --list` judges nothing and admits no tool: it names
+/// the declaration of the documents, the machine's own unit and each
+/// guarantee, each with its key (docs/adr/0230, D6). `--unit` of the
+/// declaration alone writes the module and judges nothing; of a guarantee,
+/// it asks for TLC; of no unit, it is refused by name. Turns red if a list
+/// admits a tool or names a unit otherwise than `--unit` takes it, the
+/// declaration alone asks for a tool, or an unknown unit is judged.
+#[test]
+fn a_list_of_properties_judges_nothing_and_a_unit_named_is_judged_alone() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("turnstile_properties.scxml");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    let lines = properties_list(&properties, &exploration);
+    let units: Vec<&str> = lines
+        .iter()
+        .map(|line| line["unit"].as_str().expect("a unit"))
+        .collect();
+    let module = units
+        .get(1)
+        .and_then(|unit| unit.strip_suffix("/machine"))
+        .expect("the machine's unit second");
+    let mut expected = vec![
+        "turnstile_properties.scxml/declaration".to_string(),
+        format!("{module}/machine"),
+    ];
+    expected.extend((1..=5).map(|n| format!("{module}/TURN-{n}")));
+    assert_eq!(units, expected);
+    for line in &lines {
+        assert_eq!(line["scheme"], "sce-formal-unit-key.1", "{line}");
+        assert_eq!(line["key"].as_str().map(str::len), Some(64), "{line}");
+    }
+    let unit = |name: &str| {
+        formal(
+            &[
+                "properties",
+                "--properties",
+                shown(&properties),
+                "--exploration",
+                shown(&exploration),
+                "--unit",
+                name,
+            ],
+            &missing,
+        )
+    };
+    let (status, stdout, record) = unit("turnstile_properties.scxml/declaration");
+    assert_eq!(status, Some(0), "{record:?}");
+    assert_eq!(stdout.trim_end(), "every property is written as declared");
+
+    let (status, _, record) = unit(&format!("{module}/TURN-4"));
+    assert_eq!(
+        status,
+        Some(15),
+        "a guarantee named asks for TLC: {record:?}"
+    );
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+
+    let gone = format!("{module}/TURN-9");
+    let (status, _, record) = unit(&gone);
+    assert_eq!(status, Some(1), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(&gone)),
+        "{record}"
+    );
+}
+
+/// What `--list`, `--unit` and `--stored` of `formal properties` take no part
+/// of is refused as `cli/usage` before anything is read (docs/adr/0230), and
+/// a list or a unit of a deployment of machines is refused by name as
+/// `formal/declaration`, as its record is. Turns red if any of these is
+/// taken.
+#[test]
+fn a_list_and_a_unit_of_properties_refuse_what_they_take_no_part_of() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("turnstile_properties.scxml");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    let nowhere = repo_root().join("target/no-such-properties-output");
+    let at = shown(&nowhere);
+    for asked in [
+        vec!["--list", "--unit", "Props/TURN-1"],
+        vec!["--list", "--coverage"],
+        vec!["--list", "--stored"],
+        vec!["--list", "--parse"],
+        vec!["--list", "--record", at],
+        vec!["--list", "--recorded", at],
+        vec!["--list", "--scenarios", at],
+        vec!["--unit", "Props/TURN-1", "--record", at],
+        vec!["--unit", "Props/TURN-1", "--recorded", at],
+        vec!["--unit", "Props/TURN-1", "--parse"],
+        vec!["--stored", "--parse"],
+        vec!["--stored", "--recorded", at],
+    ] {
+        let mut args = vec![
+            "properties",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+        ];
+        args.extend(&asked);
+        let (status, stdout, record) = formal(&args, &missing);
+        assert_eq!(status, Some(20), "{asked:?}: {record:?}");
+        assert_eq!(stdout, "", "{asked:?}");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "cli/usage", "{asked:?}: {record}");
+    }
+    let deployment = properties_fixture("guard_properties.scxml");
+    let composed = properties_fixture("guard_composed_exploration.scxml");
+    for asked in [
+        vec!["--list"],
+        vec!["--unit", "guard_properties.scxml/declaration"],
+    ] {
+        let mut args = vec![
+            "properties",
+            "--properties",
+            shown(&deployment),
+            "--exploration",
+            shown(&composed),
+        ];
+        args.extend(&asked);
+        let (status, _, record) = formal(&args, &missing);
+        assert_eq!(status, Some(1), "{asked:?}: {record:?}");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/declaration", "{asked:?}: {record}");
+        assert!(
+            record["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(asked[0])),
+            "{record}"
+        );
+    }
+}
+
+/// A copy of each file of the properties fixtures whose name starts with one
+/// of `prefixes`, in a directory of its own named by `name`.
+fn properties_copy(name: &str, prefixes: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sce-formal-properties-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let fixtures = repo_root().join("sce-build/tests/fixtures/formal_properties");
+    for entry in std::fs::read_dir(&fixtures).expect("the fixtures") {
+        let path = entry.expect("an entry").path();
+        let file = path
+            .file_name()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned();
+        if prefixes.iter().any(|prefix| file.starts_with(prefix)) {
+            std::fs::copy(&path, dir.join(&file)).expect("copied");
+        }
+    }
+    dir
+}
+
+/// Write `file` in `dir` with `from` replaced once by `to`.
+fn rewrite(dir: &Path, file: &str, from: &str, to: &str) {
+    let path = dir.join(file);
+    let text = std::fs::read_to_string(&path).expect("the file");
+    assert!(text.contains(from), "{file} holds {from:?}");
+    std::fs::write(&path, text.replacen(from, to, 1)).expect("written");
+}
+
+/// What a judgement with the store of runs under `store` said of each run:
+/// each line that names a run of TLC and ends `: judged` or says where it
+/// was read from, as (the line, whether it was read from the store).
+struct Runs(Vec<(String, bool)>);
+
+impl Runs {
+    fn judged(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(_, read)| !read)
+            .map(|(line, _)| line.as_str())
+            .collect()
+    }
+
+    fn read(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(_, read)| *read)
+            .map(|(line, _)| line.as_str())
+            .collect()
+    }
+}
+
+/// Judge the properties `properties` in `dir` under `exploration` with one
+/// worker and the store of runs under `store` (`--stored`), and answer what
+/// was said of each run and every other line of the answer.
+fn stored_judgement(
+    dir: &Path,
+    (properties, exploration): (&str, &str),
+    store: &Path,
+) -> (Runs, Vec<String>) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args([
+            "formal",
+            "properties",
+            "--properties",
+            shown(&dir.join(properties)),
+            "--exploration",
+            shown(&dir.join(exploration)),
+            "--workers",
+            "1",
+            "--stored",
+        ])
+        .env("SCE_DISCHARGE_CACHE", store)
+        .output()
+        .expect("sce-codegen runs");
+    let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let mut runs = Vec::new();
+    let mut said = Vec::new();
+    for line in stdout.lines() {
+        if !line.starts_with("TLC run ") {
+            said.push(line.to_string());
+        } else if line.ends_with(": judged") {
+            runs.push((line.to_string(), false));
+        } else {
+            let key = line
+                .rsplit_once(": read from the store under ")
+                .map(|(_, key)| key)
+                .unwrap_or_else(|| panic!("a run judged or read: {line}"));
+            assert_eq!(key.len(), 64, "{line}");
+            runs.push((line.to_string(), true));
+        }
+    }
+    assert!(!runs.is_empty(), "every run is said: {stdout}");
+    (Runs(runs), said)
+}
+
+/// docs/adr/0230: the turnstile's properties judged twice with `--stored`
+/// and nothing changed: the second judgement reads every run from the store
+/// and says so of each, and says what the first said of every guarantee.
+/// Then TURN-4 written otherwise but alike: only the runs that read it are
+/// judged again; then the bound of the search moved, which every run reads:
+/// every run is judged again. Turns red if a run whose inputs did not move is
+/// judged again, one whose inputs moved is read from the store, or a verdict
+/// read from the store is said otherwise than the run said it.
+#[test]
+#[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+fn a_judgement_asked_again_reads_each_run_whose_key_did_not_move() {
+    let dir = properties_copy(
+        "stored-turnstile",
+        &[
+            "turnstile.scxml",
+            "turnstile_properties.scxml",
+            "turnstile_exploration.scxml",
+            "since_coin.scxml",
+        ],
+    );
+    let store = dir.join("store");
+    let documents = ("turnstile_properties.scxml", "turnstile_exploration.scxml");
+    let (first, said) = stored_judgement(&dir, documents, &store);
+    assert!(first.read().is_empty(), "an empty store holds no run");
+    let (second, said_again) = stored_judgement(&dir, documents, &store);
+    assert!(second.judged().is_empty(), "{:?}", second.judged());
+    assert_eq!(second.0.len(), first.0.len());
+    assert_eq!(said_again, said, "a run read says what the run made said");
+
+    rewrite(
+        &dir,
+        "turnstile_properties.scxml",
+        r#"req="TURN-4" cond="In('locked')""#,
+        r#"req="TURN-4" cond="!In('unlocked')""#,
+    );
+    let (third, _) = stored_judgement(&dir, documents, &store);
+    let judged = third.judged();
+    assert!(!judged.is_empty(), "the runs that read TURN-4 are judged");
+    for line in &judged {
+        assert!(
+            line.contains("TURN-4") || line.contains("Guarantee4"),
+            "a run that does not read TURN-4 is judged: {line}"
+        );
+    }
+    assert!(!third.read().is_empty(), "every other run is read");
+
+    rewrite(
+        &dir,
+        "turnstile_exploration.scxml",
+        r#"most="4""#,
+        r#"most="3""#,
+    );
+    let (fourth, _) = stored_judgement(&dir, documents, &store);
+    assert!(fourth.read().is_empty(), "{:?}", fourth.read());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// docs/adr/0230: a deployment judged by composition with `--stored`, then
+/// again with the gate's contract written otherwise but alike: the post's
+/// runs are read from the store, each named by its member, and the gate's
+/// are judged again. Turns red if a member whose documents did not move is
+/// judged again, or one whose documents moved is read.
+#[test]
+#[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+fn a_deployment_judges_again_the_member_that_moved_alone() {
+    let dir = properties_copy("stored-guard", &["guard_"]);
+    let store = dir.join("store");
+    let documents = ("guard_properties.scxml", "guard_composed_exploration.scxml");
+    let (first, _) = stored_judgement(&dir, documents, &store);
+    assert!(first.read().is_empty(), "an empty store holds no run");
+    rewrite(
+        &dir,
+        "guard_gate_properties.scxml",
+        r#"cond="!sent('#post', 'post.revoke')""#,
+        r#"cond="!(sent('#post', 'post.revoke'))""#,
+    );
+    let (second, _) = stored_judgement(&dir, documents, &store);
+    let of = |runs: &[&str], member: &str| -> usize {
+        let named = format!(", {member}");
+        runs.iter()
+            .filter(|line| line.contains("member ") && line.contains(&named))
+            .count()
+    };
+    assert_eq!(of(&second.judged(), "post"), 0, "{:?}", second.judged());
+    assert!(of(&second.read(), "post") > 0, "{:?}", second.read());
+    assert!(of(&second.judged(), "gate") > 0, "{:?}", second.judged());
+    assert_eq!(of(&second.read(), "gate"), 0, "{:?}", second.read());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A module the judge writes that SANY refuses is found by `--parse`, though
 /// SANY ends 0 on it (docs/adr/0115, D15): the properties module of the
 /// refinement's fixture, as the judge writes it, is read; the same module as

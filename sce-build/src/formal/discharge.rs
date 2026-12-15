@@ -15,11 +15,16 @@
 //! Jones, Build Systems a la Carte, 2018). Every input is declared by the
 //! discharger that keys it; none is discovered by watching a run.
 //!
-//! Only a discharge is kept. A result that is no verdict (a tool out of
-//! memory, a run cut short, a tool that could not run) and a refutation are
-//! never stored, so a record read is always the statement that every
-//! obligation it covers was discharged, by the tool and the release it names,
-//! with the counts and the per-obligation result that tool reported.
+//! Of a prover only a discharge is kept. A result that is no verdict (a tool
+//! out of memory, a run cut short, a tool that could not run) and a
+//! refutation are never stored, so a record of a prover read is always the
+//! statement that every obligation it covers was discharged, by the tool and
+//! the release it names, with the counts and the per-obligation result that
+//! tool reported. Of TLC, a run of the properties judge, the store keeps the
+//! answer whose every part is a function of the run's key, the property it
+//! holds or the behaviour it found that breaks one, and no result that is no
+//! verdict ([`super::run_store`]; docs/adr/0230): which run a judgement
+//! passes by is the judgement's to say, not the run's.
 //!
 //! A record that cannot be read, is of another version or another key, or
 //! names another discharger is no record: the judge runs the discharger again
@@ -38,7 +43,12 @@
 //! specification of an implementation of a pure seam that verified, keyed by
 //! the seam and the documents it imports, the specification with the body's
 //! blocks written in, the pinned release and the version of the reader of
-//! Verus's output (docs/adr/0170, the amendment in order step 7).
+//! Verus's output (docs/adr/0170, the amendment in order step 7). Beside the
+//! provers it keeps TLC's (`super::run_store`): one run of the properties judge, keyed by
+//! every file it is staged with, the module it checks, the graph it is asked
+//! to write and how it is read, whether it is given Apalache's modules, and
+//! the judge's digest, which holds the pinned TLC, Java and Apalache and the
+//! sources of this generator (docs/adr/0230).
 //!
 //! This module is a machine's own namespace (`local`), written and read by
 //! the judges run on it: a record of it is a machine's memory of its own runs,
@@ -90,6 +100,8 @@ pub enum Discharger {
     /// CBMC, on the harness of one C11 implementation of a seam
     /// (docs/adr/0170, the amendment of order step 4).
     Cbmc,
+    /// TLC, on one run of the properties judge (docs/adr/0230).
+    Tlc,
 }
 
 impl Discharger {
@@ -100,6 +112,18 @@ impl Discharger {
             Discharger::Kani => "kani",
             Discharger::Verus => "verus",
             Discharger::Cbmc => "cbmc",
+            Discharger::Tlc => "tlc",
+        }
+    }
+
+    /// What a record of this discharger says, the one verdict the store
+    /// keeps of it: a prover's discharge, or TLC's answer.
+    pub fn kept(self) -> Verdict {
+        match self {
+            Discharger::Tlaps | Discharger::Kani | Discharger::Verus | Discharger::Cbmc => {
+                Verdict::Discharged
+            }
+            Discharger::Tlc => Verdict::Answered,
         }
     }
 }
@@ -199,12 +223,16 @@ pub struct Tool {
     pub sha256: String,
 }
 
-/// What a record says of the obligations it covers. Only a discharge is kept.
+/// What a record says of what it covers ([`Discharger::kept`]). No
+/// refutation of a prover is kept, and no result that is no verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     /// Every obligation it covers was discharged.
     Discharged,
+    /// TLC answered the run it covers with a verdict, which the record's
+    /// result holds: the property held, or the behaviour that breaks it.
+    Answered,
 }
 
 /// One discharge, as the store keeps it
@@ -234,7 +262,8 @@ pub struct Record {
 }
 
 impl Record {
-    /// A discharge under `key`, written by this judge.
+    /// A record under `key` of what `discharger` concluded, written by this
+    /// judge: the one verdict the store keeps of it ([`Discharger::kept`]).
     pub fn discharged(
         key: &Key,
         discharger: Discharger,
@@ -252,7 +281,7 @@ impl Record {
             discharger,
             subject: subject.to_string(),
             tool,
-            verdict: Verdict::Discharged,
+            verdict: discharger.kept(),
             counts,
             output_sha256: sha256_hex(output),
             ran_on: host_name(),
@@ -325,7 +354,7 @@ impl Store {
             && record.v == VERSION
             && record.key == key.as_str()
             && record.discharger == discharger
-            && record.verdict == Verdict::Discharged;
+            && record.verdict == discharger.kept();
         fits.then_some(record)
     }
 
@@ -546,6 +575,7 @@ mod tests {
             Discharger::Kani,
             Discharger::Verus,
             Discharger::Cbmc,
+            Discharger::Tlc,
         ] {
             assert_ne!(inductive, KeyInputs::of(discharger).field("x", b"1").key());
             assert_ne!(
@@ -567,7 +597,8 @@ mod tests {
         let kani = KeyInputs::of(Discharger::Kani).field("x", b"1").key();
         let verus = KeyInputs::of(Discharger::Verus).field("x", b"1").key();
         let cbmc = KeyInputs::of(Discharger::Cbmc).field("x", b"1").key();
-        let keys = [&tlaps, &kani, &verus, &cbmc];
+        let tlc = KeyInputs::of(Discharger::Tlc).field("x", b"1").key();
+        let keys = [&tlaps, &kani, &verus, &cbmc, &tlc];
         for (i, a) in keys.iter().enumerate() {
             for b in &keys[i + 1..] {
                 assert_ne!(a, b, "the discharger's name is input");
@@ -625,6 +656,81 @@ mod tests {
         store.put(&proved).expect("kept");
         assert_eq!(store.get(&cbmc, Discharger::Cbmc), Some(proved));
         assert_eq!(store.get(&cbmc, Discharger::Kani), None);
+    }
+
+    /// docs/adr/0230: a run of TLC is kept as its answer, `answered`, with
+    /// what TLC said and what the judge read, valid against the schema, and
+    /// read back as TLC's alone; the schema refuses an answer kept as a
+    /// prover's discharge, a prover's discharge kept as an answer, a status
+    /// that is no verdict, and a result of another shape. Turns red if a
+    /// record of TLC is kept or read as another discharger's, or the schema
+    /// takes what the store of runs never writes.
+    #[test]
+    fn a_run_of_tlc_is_kept_as_its_answer() {
+        let key = KeyInputs::of(Discharger::Tlc).field("x", b"1").key();
+        let answered = Record::discharged(
+            &key,
+            Discharger::Tlc,
+            "Turnstile under Turnstile.cfg",
+            Tool {
+                name: "tla2tools".to_string(),
+                version: "1.8.0".to_string(),
+                sha256: "e".repeat(64),
+            },
+            BTreeMap::from([("distinct_states".to_string(), 12)]),
+            b"Model checking completed. No error has been found.\n",
+            serde_json::json!({
+                "status": 0,
+                "output": "Model checking completed. No error has been found.\n",
+                "read": null
+            }),
+        );
+        assert_eq!(answered.verdict, Verdict::Answered);
+        let schema = schema();
+        let validator = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(&schema)
+            .expect("the discharge record schema compiles");
+        let valid = serde_json::to_value(&answered).expect("the record is JSON");
+        assert_eq!(valid["discharger"], serde_json::json!("tlc"));
+        assert_eq!(valid["verdict"], serde_json::json!("answered"));
+        assert!(
+            validator.validate(&valid).is_ok(),
+            "the control record must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 5] = [
+            ("an answer kept as a discharge", |record| {
+                record["verdict"] = serde_json::json!("discharged");
+            }),
+            ("a status that is no verdict", |record| {
+                record["result"]["status"] = serde_json::json!(150);
+            }),
+            ("a result without what TLC printed", |record| {
+                record["result"]
+                    .as_object_mut()
+                    .expect("an object")
+                    .remove("output");
+            }),
+            ("a result with a member it does not have", |record| {
+                record["result"]["note"] = serde_json::json!("x");
+            }),
+            ("a prover's discharge kept as an answer", |record| {
+                record["discharger"] = serde_json::json!("tlaps");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed);
+            assert!(
+                validator.validate(&changed).is_err(),
+                "{case} must be refused"
+            );
+        }
+        let dir = WorkDir::new("test-discharge-tlc").expect("a working directory");
+        let store = Store::at(dir.path());
+        store.put(&answered).expect("kept");
+        assert_eq!(store.get(&key, Discharger::Tlc), Some(answered));
+        assert_eq!(store.get(&key, Discharger::Tlaps), None);
     }
 
     /// Turns red if a record kept is not read back as it was, or a record of

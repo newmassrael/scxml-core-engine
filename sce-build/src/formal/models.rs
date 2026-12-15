@@ -72,7 +72,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::apalache;
@@ -81,6 +81,7 @@ use super::houdini;
 use super::imports::{self, Imported};
 use super::inductive::{self, Inductive};
 use super::iteration::Reader;
+use super::run_store::{self, RunStore};
 use super::shards;
 use super::symbolic;
 use super::theorems::{self, Theorem};
@@ -740,8 +741,9 @@ fn unsaid(line: &str) -> String {
     format!("a state that does not say whether its predicate holds: {shown}")
 }
 
-/// What a graph TLC wrote says of the predicates its states carry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a graph TLC wrote says of the predicates its states carry, as the
+/// store of runs keeps it (`super::run_store`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Labelled {
     /// The states it holds, each written once.
     pub states: u64,
@@ -2025,16 +2027,19 @@ pub(crate) fn possible_over(
     config_text: &str,
     resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
-    let decided = decided_over(
-        tools,
-        sources,
-        carried,
-        beside,
-        config_text,
-        resources,
+    let read = labelled_over(
+        None,
+        &Carrying {
+            tools,
+            sources,
+            carried,
+            beside,
+            config_text,
+            resources,
+        },
         &[(HOLDS.to_string(), Over::Possible)],
     )?;
-    Ok(decided.map(|each| each[0]))
+    Ok(read.map(|read| read.held[0]))
 }
 
 /// What a run over the graph of every reachable state decides of a
@@ -2055,17 +2060,30 @@ pub enum Over {
     PossibleFrom(usize),
 }
 
-/// Decide each of the predicates the module `carried` of
-/// [`carrying_module_each`] carries, in their order, as `over` asks of each,
-/// over the one graph TLC writes of it, as [`possible_over`] decides one:
+/// One run of TLC over a module that carries predicates, for the graph that
+/// decides them ([`labelled_over`]): the pinned tools, the modules of
+/// `sources`, the module that carries them by its name and its text, the
+/// files written beside it, over a module of `sources` of the same name, the
+/// configuration and what the run is given.
+#[derive(Clone, Copy)]
+pub(crate) struct Carrying<'a> {
+    pub(crate) tools: tlc::Tools<'a>,
+    pub(crate) sources: &'a Path,
+    pub(crate) carried: (&'a str, &'a str),
+    pub(crate) beside: &'a [(String, String)],
+    pub(crate) config_text: &'a str,
+    pub(crate) resources: tlc::Resources,
+}
+
+/// Decide each of the predicates the module `run` carries
+/// ([`carrying_module_each`]), in their order, as `over` asks of each, over
+/// the one graph TLC writes of it, as [`possible_over`] decides one:
 /// `Ok(Ok(each))`, or `Ok(Err(why))` where TLC wrote no graph that can be
-/// read.
+/// read. The run is read from `stored`, the store of runs, where it is given
+/// and holds it ([`labelled_over`]).
 pub(crate) fn decided_over_graph(
-    tools: tlc::Tools<'_>,
-    sources: &Path,
-    carried: (&str, &str),
-    config_text: &str,
-    resources: tlc::Resources,
+    stored: Option<&RunStore>,
+    run: &Carrying<'_>,
     over: &[Over],
 ) -> Result<Result<Vec<bool>, String>, FormalError> {
     let asked: Vec<(String, Over)> = over
@@ -2073,84 +2091,74 @@ pub(crate) fn decided_over_graph(
         .enumerate()
         .map(|(at, over)| (holds_variable(at + 1), *over))
         .collect();
-    decided_over(tools, sources, carried, &[], config_text, resources, &asked)
-}
-
-/// Decide what each of `asked` asks of the predicate its variable carries in
-/// the module `carried`, over the whole graph TLC writes of it
-/// ([`labelled_over`]).
-fn decided_over(
-    tools: tlc::Tools<'_>,
-    sources: &Path,
-    carried: (&str, &str),
-    beside: &[(String, String)],
-    config_text: &str,
-    resources: tlc::Resources,
-    asked: &[(String, Over)],
-) -> Result<Result<Vec<bool>, String>, FormalError> {
-    let read = labelled_over(
-        tools,
-        sources,
-        carried,
-        beside,
-        config_text,
-        resources,
-        asked,
-    )?;
+    let read = labelled_over(stored, run, &asked)?;
     Ok(read.map(|read| read.held))
 }
 
-/// What the whole graph TLC writes of the module `carried` says of the
+/// What the whole graph TLC writes of the module `run` carries says of the
 /// predicate each of `asked` names the variable of, as it asks: the
 /// labelled graph, each state labelled by those variables, written by the
 /// judge's writer ([`tlc::Graph::Labelled`]) and read a record at a time
 /// ([`labelled`]) out of the pipe TLC writes it into, while TLC writes it
 /// ([`tlc::run_reading`]): the states it holds, each once, and what each
-/// predicate is found; or why no graph was read.
+/// predicate is found; or why no graph was read. The run and what was read
+/// of it are read from `stored`, the store of runs, where it is given and
+/// holds them, and kept there where the graph was read whole
+/// ([`super::run_store`]): the key holds what each predicate is asked.
 pub(crate) fn labelled_over(
-    tools: tlc::Tools<'_>,
-    sources: &Path,
-    (carried, text): (&str, &str),
-    beside: &[(String, String)],
-    config_text: &str,
-    resources: tlc::Resources,
+    stored: Option<&RunStore>,
+    run: &Carrying<'_>,
     asked: &[(String, Over)],
 ) -> Result<Result<Labelled, String>, FormalError> {
+    let (carried, text) = run.carried;
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
-    extra.extend_from_slice(beside);
+    extra.extend_from_slice(run.beside);
     let labels: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
     let over: Vec<Over> = asked.iter().map(|(_, over)| *over).collect();
-    let (answer, read) = tlc::run_reading(
-        &tlc::Run {
-            tools,
-            sources,
-            module: carried,
-            config_name: &format!("{carried}.cfg"),
-            config_text,
-            extra: &extra,
-            resources,
-            graph: tlc::Graph::Labelled(labels),
-        },
-        |graph| labelled(graph, &over),
+    let tlc_run = tlc::Run {
+        tools: run.tools,
+        sources: run.sources,
+        module: carried,
+        config_name: &format!("{carried}.cfg"),
+        config_text: run.config_text,
+        extra: &extra,
+        resources: run.resources,
+        graph: tlc::Graph::Labelled(labels),
+    };
+    let (answer, read) = run_store::recalled(
+        stored,
+        &tlc_run,
+        &format!("labelled {over:?}"),
+        || tlc::run_reading(&tlc_run, |graph| labelled(graph, &over)),
+        |answer, read| unread(answer, read).is_none(),
     )?;
+    Ok(match unread(&answer, &read) {
+        Some(why) => Err(why),
+        None => read,
+    })
+}
+
+/// Why what was read of the graph a run wrote, `answer` its answer, is not
+/// the graph whole; none where it is.
+fn unread(answer: &tlc::Answer, read: &Result<Labelled, String>) -> Option<String> {
     // What was read is of a graph TLC wrote whole only where its search ended
     // with no violation; else the graph ends where TLC stopped.
     if answer.status != tlc::HOLDS {
-        return Ok(Err(unwritten(&answer)));
+        return Some(unwritten(answer));
     }
     let read = match read {
         Ok(read) => read,
-        Err(why) => return Ok(Err(why)),
+        Err(why) => return Some(why.clone()),
     };
     let count = answer.distinct_states();
     if count != Some(read.states) {
         let found = count.map_or("no".to_string(), |n| n.to_string());
-        return Ok(Err(format!(
+        return Some(format!(
             "TLC found {found} states and wrote {}",
             read.states
-        )));
+        ));
     }
-    Ok(Ok(read))
+    None
 }
 
 /// Why a run asked for its graph wrote none to read: TLC's status, and

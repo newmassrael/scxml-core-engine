@@ -61,6 +61,11 @@
             "the_imports_fixture_refines_the_service_it_imports",
             # A unit named with --unit is judged alone (docs/adr/0226).
             "a_unit_named_is_the_only_unit_judged",
+            # A judgement of properties asked again with --stored reads
+            # each run whose key did not move, of a machine and of the
+            # members of a deployment (docs/adr/0230).
+            "a_judgement_asked_again_reads_each_run_whose_key_did_not_move",
+            "a_deployment_judges_again_the_member_that_moved_alone",
         ],
         "sce-build/src/formal/verdicts.rs": [
             "the_graph_of_the_states_decides_each_check_as_tlc_does",
