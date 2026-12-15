@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "8eda9f2",
+  "embed_version": "e3f9319",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 859,
+  "symbol_count": 874,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -5090,14 +5090,145 @@
         "CborDuplicateKey",
         "CborUnknownVariant",
         "CborUnionEntries",
-        "FixedValueMismatch"
+        "FixedValueMismatch",
+        "ChainEntryRefused"
       ]
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "enum",
+      "name": "SCE::Forge::Refusal",
+      "values": [
+        "UnknownMandatory",
+        "Reserved",
+        "Repeated",
+        "MalformedBody",
+        "UnreadBody"
+      ]
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::admission_document",
+      "signature": "const AdmissionSet & SCE::Forge::admission_document() noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::chain_admit",
+      "signature": "std::optional<CodecError> SCE::Forge::chain_admit(Admission &, const ChainRules &, std::uint64_t, const std::uint8_t *, std::size_t, std::size_t, std::uint64_t &) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::chain_identity",
+      "signature": "std::uint64_t SCE::Forge::chain_identity(const ChainRules &, std::uint64_t) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::chain_knows",
+      "signature": "bool SCE::Forge::chain_knows(const ChainRules &, std::uint64_t) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::chain_site_eq",
+      "signature": "bool SCE::Forge::chain_site_eq(ChainSite, ChainSite) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "function",
+      "name": "SCE::Forge::cursor_admit",
+      "signature": "std::optional<CodecError> SCE::Forge::cursor_admit(const SceCursor &, const ChainRules &, std::uint64_t, std::size_t, std::size_t, std::uint64_t &) noexcept"
     },
     {
       "header": "sce/forge/codec.h",
       "kind": "function",
       "name": "SCE::Forge::length_within_bound",
       "signature": "bool SCE::Forge::length_within_bound(std::size_t, std::uint64_t) noexcept"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field BodyRead body",
+        "field bool refuse_repeat",
+        "field std::uint64_t id"
+      ],
+      "name": "SCE::Forge::KnownIdentity"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field BodyRead read",
+        "field ChainSite site",
+        "field const char * codec",
+        "field std::uint64_t id"
+      ],
+      "name": "SCE::Forge::SetBody"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field ChainSite site",
+        "field Refusal why",
+        "field bool mandatory",
+        "field std::optional<CodecError> body_error",
+        "field std::size_t entry",
+        "field std::uint64_t identity"
+      ],
+      "name": "SCE::Forge::RefusedEntry"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field ChainSite site",
+        "field const KnownIdentity * known",
+        "field std::size_t body_at",
+        "field std::size_t known_len",
+        "field std::uint64_t id_mask",
+        "field std::uint64_t mandatory_mask",
+        "field std::uint64_t reserved_bits",
+        "field std::uint64_t reserved_mask",
+        "field unsigned int id_shift"
+      ],
+      "name": "SCE::Forge::ChainRules"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field RefusedEntry refused",
+        "field bool refused_any",
+        "field const AdmissionSet * set",
+        "method void (const AdmissionSet *) noexcept Admission"
+      ],
+      "name": "SCE::Forge::Admission"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field bool refuse_reserved",
+        "field bool refuse_unknown_mandatory",
+        "field bool refuse_unread_body",
+        "field const SetBody * bodies",
+        "field std::size_t bodies_len"
+      ],
+      "name": "SCE::Forge::AdmissionSet"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "struct",
+      "members": [
+        "field const char * codec",
+        "field const char * field"
+      ],
+      "name": "SCE::Forge::ChainSite"
     },
     {
       "header": "sce/forge/codec.h",
@@ -5116,6 +5247,12 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Forge::PreferMember"
+    },
+    {
+      "header": "sce/forge/codec.h",
+      "kind": "typedef",
+      "name": "SCE::Forge::BodyRead",
+      "type": "std::optional<CodecError> (*)(SceCursor &)"
     },
     {
       "header": "sce/forge/content_line.h",

@@ -173,6 +173,12 @@ enum class CodecError : std::uint8_t {
     /// element of a field fixed whole. Mirrors the typed
     /// `CodecError::FixedValueMismatch` of Rust.
     FixedValueMismatch = 27,
+    /// Decode-side (docs/adr/0229): a participant's read refused an entry of a
+    /// chain that states which entries it admits; the read names the entry in the
+    /// `RefusedEntry` its caller handed it. Mirrors
+    /// `SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` of C and the typed
+    /// `CodecError::ChainEntryRefused` of Rust.
+    ChainEntryRefused = 28,
 };
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value
@@ -260,12 +266,49 @@ private:
     return static_cast<std::uint64_t>(len) <= bound;
 }
 
+struct Admission;
+
 /// Read-only cursor over a borrowed input buffer. Decode bodies use
 /// `peek_slice` to bounds-check + read fixed-offset bytes positionally,
 /// then `advance` after the construction succeeds.
+///
+/// A cursor carries the admission of a participant's read (docs/adr/0229),
+/// `nullptr` for an observer's, which a codec's `decode_admitting` sets for
+/// the one read; a cursor over a part of the frame a decode reads is made by
+/// `part` and carries the same.
 class SceCursor {
 public:
     constexpr SceCursor(const std::uint8_t *data, std::size_t len) noexcept : data_(data), len_(len), pos_(0) {}
+
+    /// A cursor over the `len` bytes at `data`, a part of this cursor's frame
+    /// a decode reads by itself (an embedded body, an entry's own bytes), that
+    /// carries this cursor's admission.
+    [[nodiscard]] constexpr SceCursor part(const std::uint8_t *data, std::size_t len) const noexcept {
+        SceCursor inner(data, len);
+        inner.admission_ = admission_;
+        return inner;
+    }
+
+    /// The bytes of the frame the cursor reads, from its start.
+    [[nodiscard]] constexpr const std::uint8_t *data() const noexcept {
+        return data_;
+    }
+
+    /// How many bytes of the frame the cursor has read.
+    [[nodiscard]] constexpr std::size_t position() const noexcept {
+        return pos_;
+    }
+
+    /// The admission of a participant's read, `nullptr` for an observer's.
+    [[nodiscard]] constexpr Admission *admission() const noexcept {
+        return admission_;
+    }
+
+    /// Make the read of this cursor a participant's judged by `admission`, or
+    /// an observer's where it is `nullptr`.
+    constexpr void set_admission(Admission *admission) noexcept {
+        admission_ = admission;
+    }
 
     [[nodiscard]] constexpr std::size_t remaining() const noexcept {
         return len_ - pos_;
@@ -420,7 +463,245 @@ private:
     const std::uint8_t *data_;
     std::size_t len_;
     std::size_t pos_;
+    Admission *admission_ = nullptr;
 };
+
+// ── Admission of a chain's entries (docs/adr/0229) ──────────────
+//
+// A chain that states which entries it admits (docs/adr/0173 decision 5,
+// docs/adr/0199) is judged by a participant's read, entry by entry as the read
+// reaches it, by the admission set the read names; an observer's read judges
+// nothing. The read is a participant's where its cursor holds an admission
+// (`SceCursor::admission`). Each chain's rules are a constant of its codec
+// (`ChainRules`), each set a constant of the codec whose document names it
+// (`AdmissionSet`), and one function judges every entry (`chain_admit`), as
+// the C runtime's `sce_forge_chain_admit` and the Rust runtime's
+// `ChainAdmit::admit` do.
+
+/// The most identities a chain knows: one bit of a read's `seen` each.
+inline constexpr std::size_t kKnownIdentities = 64;
+
+/// Why an entry is refused (docs/adr/0199, D5). Mirrors `sce_forge_refusal_t`
+/// of C.
+enum class Refusal : std::uint8_t {
+    /// An identity the chain does not know, marked mandatory, where the set
+    /// refuses such an entry.
+    UnknownMandatory = 1,
+    /// The value the chain reserves of its carrier, where the set refuses it (D2).
+    Reserved = 2,
+    /// A second entry of a known identity whose repeat the chain refuses.
+    Repeated = 3,
+    /// A known identity's body its codec refuses (D4); the codec's kind is the
+    /// refused entry's `body_error`.
+    MalformedBody = 4,
+    /// The bytes a known identity's body leaves unread, where the set refuses
+    /// them.
+    UnreadBody = 5,
+};
+
+/// The read of a known identity's body from a cursor over the bytes of its
+/// entry after the identifier carrier (D4): the kind its codec refused the body
+/// with, `std::nullopt` where it read it, the cursor left where it stopped.
+using BodyRead = std::optional<CodecError> (*)(SceCursor &cursor);
+
+/// The chain of a codec, by the codec's name and the chain's field (D6).
+struct ChainSite {
+    const char *codec;
+    const char *field;
+};
+
+/// Whether two sites name one chain.
+[[nodiscard]] inline bool chain_site_eq(ChainSite a, ChainSite b) noexcept {
+    return std::strcmp(a.codec, b.codec) == 0 && std::strcmp(a.field, b.field) == 0;
+}
+
+/// One identity a chain knows, whole, its mark among its bits (docs/adr/0199,
+/// amendment of 2026-12-10): whether a second entry of it refuses the frame,
+/// and the read of its body where a codec of the document reads it.
+struct KnownIdentity {
+    std::uint64_t id;
+    bool refuse_repeat;
+    BodyRead body;
+};
+
+/// The rules of one chain: the identities it knows, ascending, in a table that
+/// ends with an entry whose `id` is `UINT64_MAX` past its `known_len`, so a
+/// table whose every identity a build leaves out (D3) is no empty array; the
+/// range of the carrier an identity is read off, the bit that marks an entry
+/// mandatory, the reserved value where the chain reserves one (`reserved_mask`
+/// zero where it does not), and the byte a body starts at.
+struct ChainRules {
+    ChainSite site;
+    const KnownIdentity *known;
+    std::size_t known_len;
+    unsigned id_shift;
+    std::uint64_t id_mask;
+    std::uint64_t mandatory_mask;
+    std::uint64_t reserved_mask;
+    std::uint64_t reserved_bits;
+    std::size_t body_at;
+};
+
+/// A known identity whose body an admission set reads by a codec of its own
+/// (docs/adr/0199, amendment of 2026-12-10).
+struct SetBody {
+    ChainSite site;
+    std::uint64_t id;
+    const char *codec;
+    BodyRead read;
+};
+
+/// A set of rules a read judges the chains it reads by (D1).
+struct AdmissionSet {
+    bool refuse_unknown_mandatory;
+    bool refuse_reserved;
+    bool refuse_unread_body;
+    const SetBody *bodies;
+    std::size_t bodies_len;
+};
+
+/// The rules every document states where it names no set: an unknown
+/// mandatory entry refused, the reserved value read, a body's unread bytes
+/// read past.
+[[nodiscard]] inline const AdmissionSet &admission_document() noexcept {
+    static constexpr AdmissionSet document{true, false, false, nullptr, 0};
+    return document;
+}
+
+/// The entry an admission refused: its chain, its place among the chain's
+/// entries, counted from zero, its identity, whole, whether it was marked
+/// mandatory, why, and the kind its body's codec refused with where that is
+/// why.
+struct RefusedEntry {
+    ChainSite site{nullptr, nullptr};
+    std::size_t entry = 0;
+    std::uint64_t identity = 0;
+    bool mandatory = false;
+    Refusal why = Refusal::UnknownMandatory;
+    std::optional<CodecError> body_error;
+};
+
+/// A participant's read: the set it judges by, the document's rules where it
+/// is handed none, and the entry it refused once it refused one.
+struct Admission {
+    explicit Admission(const AdmissionSet *judged_by) noexcept
+        : set(judged_by != nullptr ? judged_by : &admission_document()) {}
+
+    const AdmissionSet *set;
+    bool refused_any = false;
+    RefusedEntry refused;
+};
+
+/// The identity, whole, of the entry whose identifier carrier is `carrier`.
+[[nodiscard]] inline std::uint64_t chain_identity(const ChainRules &rules, std::uint64_t carrier) noexcept {
+    return (rules.id_shift >= 64u ? 0u : (carrier >> rules.id_shift)) & rules.id_mask;
+}
+
+/// Whether this build of the chain knows the identity `id` (D3).
+[[nodiscard]] inline bool chain_knows(const ChainRules &rules, std::uint64_t id) noexcept {
+    for (std::size_t k = 0; k < rules.known_len; ++k) {
+        if (rules.known[k].id == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Judge the entry of the chain `rules` states whose identifier carrier is
+/// `carrier`, which occupies the `len` bytes at `entry` and is the chain's
+/// entry `place`, counted from zero, by the set of `admission`, `seen` holding
+/// the known identities the chain has read before it, which this notes. The
+/// order is fixed (docs/adr/0199, D5): the reserved value, where the set refuses
+/// it, whatever the entry's mark; then the identity, whole, a known one by its
+/// repeat and then its body, read by the codec the set names for it, else the
+/// document's, an unknown one by its mark where the set refuses such an entry. A
+/// body's codec that refuses for the capacity a deployment gives its value
+/// (docs/adr/0077 §7) refuses no entry. Answers `std::nullopt`, or
+/// `CodecError::ChainEntryRefused` with the entry recorded in
+/// `admission.refused`.
+[[nodiscard]] inline std::optional<CodecError> chain_admit(Admission &admission, const ChainRules &rules,
+                                                           std::uint64_t carrier, const std::uint8_t *entry,
+                                                           std::size_t len, std::size_t place,
+                                                           std::uint64_t &seen) noexcept {
+    const AdmissionSet &set = *admission.set;
+    const std::uint64_t id = chain_identity(rules, carrier);
+    Refusal why = Refusal::UnknownMandatory;
+    std::optional<CodecError> body_error;
+    bool refused = false;
+    std::size_t at = rules.known_len;
+    for (std::size_t k = 0; k < rules.known_len; ++k) {
+        if (rules.known[k].id == id) {
+            at = k;
+            break;
+        }
+    }
+    if (set.refuse_reserved && rules.reserved_mask != 0u && (carrier & rules.reserved_mask) == rules.reserved_bits) {
+        why = Refusal::Reserved;
+        refused = true;
+    } else if (at == rules.known_len) {
+        if ((carrier & rules.mandatory_mask) != 0u && set.refuse_unknown_mandatory) {
+            why = Refusal::UnknownMandatory;
+            refused = true;
+        }
+    } else {
+        const std::uint64_t bit = std::uint64_t{1} << at;
+        const bool again = (seen & bit) != 0u;
+        seen |= bit;
+        if (again && rules.known[at].refuse_repeat) {
+            why = Refusal::Repeated;
+            refused = true;
+        } else {
+            BodyRead read = rules.known[at].body;
+            for (std::size_t b = 0; b < set.bodies_len; ++b) {
+                if (set.bodies[b].id == id && chain_site_eq(set.bodies[b].site, rules.site)) {
+                    read = set.bodies[b].read;
+                    break;
+                }
+            }
+            if (read != nullptr) {
+                const std::size_t from = rules.body_at < len ? rules.body_at : len;
+                SceCursor body(entry + from, len - from);
+                const std::optional<CodecError> error = read(body);
+                if (error.has_value() && *error != CodecError::CapacityExceeded) {
+                    why = Refusal::MalformedBody;
+                    body_error = error;
+                    refused = true;
+                } else if (set.refuse_unread_body && body.remaining() != 0) {
+                    why = Refusal::UnreadBody;
+                    refused = true;
+                }
+            }
+        }
+    }
+    if (!refused) {
+        return std::nullopt;
+    }
+    admission.refused_any = true;
+    admission.refused.site = rules.site;
+    admission.refused.entry = place;
+    admission.refused.identity = id;
+    admission.refused.mandatory = (carrier & rules.mandatory_mask) != 0u;
+    admission.refused.why = why;
+    admission.refused.body_error = body_error;
+    return CodecError::ChainEntryRefused;
+}
+
+/// Judge the entry of the chain `rules` states that the read of `cursor` has
+/// just read, from the byte `from` of the cursor's frame to where it stands,
+/// whose identifier carrier is `carrier` and which is the chain's entry
+/// `place` (`chain_admit`), where the read is a participant's. An observer's
+/// read, whose cursor holds no admission, judges nothing and answers
+/// `std::nullopt`. Each chain that states which entries it admits calls it
+/// after each entry its walk reads (docs/adr/0229).
+[[nodiscard]] inline std::optional<CodecError> cursor_admit(const SceCursor &cursor, const ChainRules &rules,
+                                                            std::uint64_t carrier, std::size_t from, std::size_t place,
+                                                            std::uint64_t &seen) noexcept {
+    if (cursor.admission() == nullptr) {
+        return std::nullopt;
+    }
+    return chain_admit(*cursor.admission(), rules, carrier, cursor.data() + from, cursor.position() - from, place,
+                       seen);
+}
 
 // ── Reading an element of a source ───────────────────────────────
 
