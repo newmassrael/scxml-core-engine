@@ -105,6 +105,9 @@ public enum CodecError: Error, Equatable, Sendable {
     /// A content-line value its entry cannot hold: a control character, invalid UTF-8, an integer or
     /// `bool` out of its type, a parameter of more values than one, a `"` in a parameter value.
     case lineBadValue
+    /// A participant's read refused an entry of a chain that states which entries it admits
+    /// (docs/adr/0229): the entry, and why, is the admission's `refused` (`Admission.swift`).
+    case chainEntryRefused
 }
 
 /// The byte order of one field on the wire.
@@ -117,12 +120,31 @@ public enum SceByteOrder: Sendable {
 /// and only then advances, so a failed decode has consumed nothing.
 public struct SceCursor: Sendable {
     private let buffer: [UInt8]
-    private var position: Int
+    /// The byte of the input the cursor stands at, counted from its first.
+    public private(set) var position: Int
+    /// The admission of a participant's read (docs/adr/0229), `nil` for an observer's: every chain
+    /// that states which entries it admits the read reaches judges its entries by it.
+    public var admission: Admission?
 
-    /// Wraps `buffer` with the cursor at its first byte.
+    /// Wraps `buffer` with the cursor at its first byte, for an observer's read.
     public init(_ buffer: [UInt8]) {
         self.buffer = buffer
         self.position = 0
+        self.admission = nil
+    }
+
+    /// A cursor over `bytes`, a part of the frame this cursor reads that a decode reads through a
+    /// cursor of its own (a body bounded by a length), which holds this cursor's admission: one read
+    /// judges every chain it reaches by the one set its reader named.
+    public func part(_ bytes: [UInt8]) -> SceCursor {
+        var part = SceCursor(bytes)
+        part.admission = admission
+        return part
+    }
+
+    /// The bytes from the byte `from` of the input to where the cursor stands.
+    func since(_ from: Int) -> [UInt8] {
+        Array(buffer[from..<position])
     }
 
     /// The number of bytes from the cursor to the end of the input.

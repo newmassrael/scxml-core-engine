@@ -124,3 +124,61 @@
         #expect(rejectCursor.remaining == {{ r.encoded | length }}, "{{ f.name }} reject {{ loop.index0 }}: the refused decode moved the cursor")
     }
 {% endfor %}
+
+{# Verdicts of a participant's read (docs/adr/0173 decision 5, docs/adr/0229): each frame the page
+   states an `admission` of is read by `decodeAdmitting`, by the document's own rules (`nil`) and by
+   each set the document names, and the read either refuses the entry the page names, with
+   `chainEntryRefused` and that entry as `refusedEntry`, or reads the frame, its value showing the
+   entries the page names and keeping the entry each kept identity's member names. Independent of
+   `oracle_eligible`, as the sources are. #}
+{% for a in f.admissions %}
+{% set admission_index = loop.index0 %}
+    do {
+        let frame: [UInt8] = [{{ a.encoded | join(", ") }}]
+{% for v in a.verdicts %}
+        do {
+            var cursor = SceCursor(frame)
+            var refused: RefusedEntry? = nil
+            var thrown: CodecError? = nil
+            var decoded: {{ f.name | to_pascal_case }}? = nil
+            do throws(CodecError) {
+                decoded = try {{ f.name | to_pascal_case }}.decodeAdmitting(&cursor, admissionSet: {{ v.symbol }}, refusedEntry: &refused)
+            } catch {
+                thrown = error
+            }
+{% if v.refused %}
+            #expect(
+                decoded == nil && thrown == .chainEntryRefused
+                    && refused?.site == ChainSite("{{ v.refused.codec }}", "{{ v.refused.chain }}")
+                    && refused?.entry == {{ v.refused.entry }} && refused?.identity == {{ v.refused.identity }}
+                    && refused?.mandatory == {{ "true" if v.refused.mandatory else "false" }} && refused?.why == {{ v.refused.why_symbol }},
+                "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read did not refuse entry {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }} (\(String(describing: thrown)), \(String(describing: refused))): {{ a.note }}")
+{% else %}
+            #expect(
+                thrown == nil && refused == nil && decoded != nil,
+                "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read refused (\(String(describing: thrown)), \(String(describing: refused))): {{ a.note }}")
+{% if v.chains %}
+            if let value = decoded {
+{% for c in v.chains %}
+                do {
+                    let entries = value.{{ c.entries }}()
+                    let shown = entries.indices.filter { {{ c.shows }}(entries[$0]) }
+                    #expect(shown == [{{ c.shown | join(", ") }}], "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read shows other entries of {{ c.chain }}: {{ a.note }}")
+{% for k in c.kept %}
+{% if k.place is none %}
+                    #expect(value.{{ k.symbol }}() == nil, "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps an entry of {{ c.chain }}: {{ a.note }}")
+{% else %}
+                    #expect(
+                        value.{{ k.symbol }}().flatMap { kept in entries.lastIndex(where: { $0 == kept }) } == {{ k.place }},
+                        "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: {{ a.note }}")
+{% endif %}
+{% endfor %}
+                }
+{% endfor %}
+            }
+{% endif %}
+{% endif %}
+        }
+{% endfor %}
+    }
+{% endfor %}

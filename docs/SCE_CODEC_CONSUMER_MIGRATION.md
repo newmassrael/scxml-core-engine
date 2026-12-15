@@ -8029,3 +8029,22 @@ writes or reads moves, and `decode` reads every frame it read.
   judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with the value's
   `chainEntries<Chain>()` and `Codec.chainShows<Chain>(entry)`, and the entry each kept identity names with
   `kept<Keep>()`.
+
+## A Swift read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every Swift file of a codec whose chain states which entries it admits,
+which the Swift backend refused before, is now generated; every other Swift file gains no member. No byte a codec writes
+or reads moves, and `decode` reads every frame it read.
+
+- **`SceCursor` gains `admission`**, the admission of a participant's read, `nil` from its initializer, and
+  `position`, now readable. A cursor over a part of a frame a decode reads is made by `cursor.part(bytes)`, which
+  carries the parent's; a decode that made one with the initializer now reads an observer's part of a participant's
+  read.
+- **`CodecError.chainEntryRefused`** is a new case: a participant's read refused an entry of a chain. A `switch` over
+  the cases that names every one, with no `default`, adds it.
+- **A participant's read** is the static `decodeAdmitting(&cursor, ..., admissionSet:, refusedEntry:)` of the codec's
+  struct: `admissionSet` is `Codec.admission<Set>` or `nil` for the document's own rules, and `refusedEntry` is the
+  entry the read refused (its chain's site, its place, its identity, whole, its mark and why), `nil` where it refused
+  none. A reader that judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with
+  the value's `chainEntries<Chain>()` and `Codec.chainShows<Chain>(_:)`, and the entry each kept identity names with
+  `kept<Keep>()`.

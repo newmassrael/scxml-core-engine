@@ -37,6 +37,7 @@ mod c11_test_template;
 mod cpp_admission;
 mod go_admission;
 mod kotlin_admission;
+mod swift_admission;
 pub(crate) use cpp_admission::{
     entries_fn as cpp_chain_entries_fn, kept_fn as cpp_kept_fn, set_fn as cpp_admission_set_fn,
     shows_fn as cpp_chain_shows_fn,
@@ -48,6 +49,10 @@ pub(crate) use go_admission::{
 pub(crate) use kotlin_admission::{
     entries_fn as kotlin_chain_entries_fn, kept_fn as kotlin_kept_fn,
     set_val as kotlin_admission_set_val, shows_fn as kotlin_chain_shows_fn,
+};
+pub(crate) use swift_admission::{
+    entries_fn as swift_chain_entries_fn, kept_fn as swift_kept_fn,
+    set_member as swift_admission_set_member, shows_fn as swift_chain_shows_fn,
 };
 mod cpp_source;
 mod cpp_test_tables;
@@ -34212,7 +34217,7 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
 /// admits (docs/adr/0173 decision 5) and the admission sets its document names
 /// (docs/adr/0199): a read its reader hands a set judges each entry by it. The
 /// Rust printer prints it, as the chain's scan table judges it; the C11, the
-/// C++, the Go and the Kotlin printer as the read's cursor carries the
+/// C++, the Go, the Kotlin and the Swift printer as the read's cursor carries the
 /// admission and the chain's walk judges each entry it reads by the runtime's
 /// one judge (docs/adr/0229). Every other backend refuses a codec that states
 /// one by name until it prints it.
@@ -34224,6 +34229,7 @@ pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
             | crate::generator::Language::Cpp
             | crate::generator::Language::Go
             | crate::generator::Language::Kotlin
+            | crate::generator::Language::Swift
     )
 }
 

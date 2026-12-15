@@ -13976,6 +13976,19 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   A codec whose such chain a group of its memberships holds keeps the
   template's encode. A body bounded by a length is read through
   `cursor.part`, which carries the same admission.
+- **Accepted** on the Swift backend (ADR 0229), but for a chain placed by
+  identity, as on C11: the cursor carries the admission and the walk judges
+  each entry by the runtime's `cursorAdmit`. The codec's struct holds the
+  static `decodeAdmitting(&cursor, ..., admissionSet:, refusedEntry:)`, which
+  throws `CodecError.chainEntryRefused` where the set refused an entry and
+  hands back that entry. It holds one static `admission<Set>` per set, and
+  `chainRules<Chain>` and `chainShows<Chain>(_:)` per chain; the value
+  answers `chainEntries<Chain>()` and one `kept<Keep>()` per kept identity.
+  An identity known under a feature is known unless the build sets the
+  feature's `SCE_FEATURE_<NAME>_OFF` condition (ADR 0072). A codec whose such
+  chain a group of its memberships holds keeps the template's encode. A body
+  bounded by a length is read through `reader.part`, which carries the same
+  admission.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
   first chain placed by identity, else the `keep`, `feature` or `body` of

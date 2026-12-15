@@ -276,6 +276,23 @@ fn group_unlowered(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Option<S
         // collections, each a list within its bound and, where its entries say inputs it hands
         // them, held to its law (R8): a `Lawful` reads as its list, so the pair holds it as any.
         for id in group.fields() {
+            // The value answers the entries of a chain that states which entries it admits
+            // (docs/adr/0229) off the element that holds them; a group's arm holds a chain of its
+            // memberships in a type of the kinds it says, a bare entry's place apart from the
+            // others (R6a), so the template, whose value holds the chain's entries as the frame
+            // does, prints it.
+            if matches!(
+                &field_named(plan, id).bit_size,
+                BitSize::TlvChain {
+                    admission: Some(_),
+                    ..
+                }
+            ) {
+                return Some(format!(
+                    "field '{id}': a chain that states which entries it admits, held by the gate \
+                     group `{label}`"
+                ));
+            }
             let what = match plan.value(field_named(plan, id)) {
                 Value::Scalar(t) if is_number(t) => None,
                 Value::Scalar(t) => Some(format!("a `{}` value", t.as_attr())),

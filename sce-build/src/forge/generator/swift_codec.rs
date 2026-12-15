@@ -449,7 +449,7 @@ const VARIANT_FIELD: &str = crate::scxml_identifier::VARIANT_MEMBER;
 /// the condition (`-D SCE_FEATURE_<NAME>_OFF`, or `.define` in a package's `swiftSettings`), as a
 /// feature that is on by default is. In a build that sets it the arm's case is not declared, and a
 /// decode refuses the arm's tag with `variantArmNotBuilt` and does not read the frame as another arm.
-fn feature_off_condition(feature: &str) -> String {
+pub(super) fn feature_off_condition(feature: &str) -> String {
     format!("{}_OFF", c_feature_macro(feature))
 }
 
@@ -1592,6 +1592,10 @@ pub(super) fn render(
                 let items = format!("{}_items", f.id);
                 let (swift_type, default, made, bounded) =
                     list_parts(f, &element, &items, present.is_some());
+                // docs/adr/0229: a chain that states which entries it admits notes where each
+                // entry starts and, once the entry is read, hands it to the runtime's one judge,
+                // which judges nothing where the read is an observer's.
+                let admit = super::admission_plan::chain_admit(m, f, imports, Language::Swift);
                 return serde_json::json!({
                     "id": f.id,
                     "swift_type": swift_type,
@@ -1609,6 +1613,12 @@ pub(super) fn render(
                         "decode_args": decode_args,
                         "encode_args": encode_args,
                         "decls": binds.decls(Language::Swift, &at(0)),
+                        "admit_decls": admit.as_ref().map(|a| a.decls(&at(0))).unwrap_or_default(),
+                        "mark": admit.as_ref().map(|a| a.mark_line()),
+                        "judge": admit
+                            .as_ref()
+                            .map(|a| a.judge_lines("entry", &at(4)))
+                            .unwrap_or_default(),
                         "updates": binds.update_lines(f, "entry", Language::Swift, &at(4)),
                         "has_decode": has_decode,
                         "made": made,
@@ -1947,5 +1957,33 @@ pub(super) fn render(
     let printed =
         prints.then(|| source::context(&l, &plan, &carriers, &element_types, &arm_types, imports));
     ctx.insert("printed".into(), printed.into());
+    // docs/adr/0229: what a codec whose chains state which entries they admit holds for them after
+    // its encode: the rules, sets and body reads its decode judges by, its participant's read and
+    // whether it shows an entry, static members of the struct, and the entries its value keeps,
+    // methods of the value. The participant's read takes the parameters the decode takes.
+    let caller_tag = m.variant.as_ref().is_some_and(|v| v.tag_field.is_none());
+    let tag = |param: &str| {
+        if caller_tag {
+            param.to_string()
+        } else {
+            String::new()
+        }
+    };
+    let params: String = m
+        .flag_inputs
+        .iter()
+        .map(|input| format!(", {}: UInt8", input.name))
+        .chain(std::iter::once(tag(", tag: UInt8")))
+        .collect();
+    let args: String = m
+        .flag_inputs
+        .iter()
+        .map(|input| format!(", {0}: {0}", input.name))
+        .chain(std::iter::once(tag(", tag: tag")))
+        .collect();
+    ctx.insert(
+        "swift_admission".into(),
+        swift_admission::items(m, imports, &params, &args).into(),
+    );
     l.render(env, "codec", ctx)
 }

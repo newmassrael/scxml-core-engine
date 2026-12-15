@@ -2294,9 +2294,9 @@ fn an_embedded_codec_bounded_by_a_length_is_read_from_those_bytes_alone() {
         .expect("a length-bounded embedded codec is written");
     assert!(
         code.contains(
-            "let ts_inner_length = Int(clamping: ext_size)\n        var ts_inner = SceCursor(Array(try reader.peekSlice(ts_inner_length)))\n        let ts = try CodecZenohTimestamp.decode(&ts_inner)\n        try reader.advance(ts_inner_length)"
+            "let ts_inner_length = Int(clamping: ext_size)\n        var ts_inner = reader.part(Array(try reader.peekSlice(ts_inner_length)))\n        let ts = try CodecZenohTimestamp.decode(&ts_inner)\n        try reader.advance(ts_inner_length)"
         ),
-        "it is decoded from a cursor over the bytes the length gives, and the frame's own cursor moves past them: {code}"
+        "it is decoded from a part of the cursor over the bytes the length gives, which carries the read's admission (docs/adr/0229), and the frame's own cursor moves past them: {code}"
     );
 }
 

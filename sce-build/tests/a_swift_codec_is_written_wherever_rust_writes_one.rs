@@ -36,17 +36,16 @@ const CODEC_ROOTS: &[&str] = &[
 /// in order: the CBOR map of every constructor of the language, which
 /// Rust, the reference, prints and Swift does not yet (docs/adr/0101, Landing order steps 4a and
 /// 4g), the maps of one record a record signed by name is held to (docs/adr/0109, D9), whose
-/// record entry Swift does not print yet either; a chain that states which entries it admits,
-/// accepted on Rust alone and refused by name on every other backend (docs/adr/0173,
-/// docs/SCE_ACCEPTED_SUBSET.md section 2.24); a field aligned to a DMA burst, which only an
+/// record entry Swift does not print yet either; a chain whose parts place its entries by
+/// identity, which Rust alone prints (docs/adr/0199, D7; docs/adr/0229, D5), while every other
+/// chain that states which entries it admits Swift prints too (docs/adr/0229); a field aligned to
+/// a DMA burst, which only an
 /// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); and a variant whose
 /// tag leaves flags out, the dispatch at an arm that imports one and the chain that imports one,
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
-/// docs/adr/0185, D8). A chain's known entry kept in a field of the view (docs/adr/0180, D6) and
-/// a chain whose parts place its entries by identity (docs/adr/0199, D7) are refused by name with
-/// the chain's admission; of Rust's own conformance fixtures, two hold what Rust alone prints and
+/// docs/adr/0185, D8). Of Rust's own conformance fixtures, two hold what Rust alone prints and
 /// every other backend refuses by name: a gated arm whose fields name a build feature
 /// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
 /// 2026-12-15), which Swift does not print yet. One codec of the resources
@@ -77,26 +76,6 @@ const REFUSED: &[(&str, &str)] = &[
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_payload_note.scxml",
         "CBOR entry 'note' holds `record:Note`, a type of the language whose record the printer \
          does not lower in a CBOR codec yet",
-    ),
-    (
-        "../tests/forge/resources/codec_admission_push.scxml",
-        "the <sce:known id='0x02' keep='shm'> of the <sce:tlv-chain id='extensions'>, which keeps \
-         an entry of the chain in a field of the view, has no Swift lowering yet",
-    ),
-    (
-        "../tests/forge/resources/codec_admission_query.scxml",
-        "the <sce:known id='0x4' keep='shm'> of the <sce:tlv-chain id='exts'>, which keeps an \
-         entry of the chain in a field of the view, has no Swift lowering yet",
-    ),
-    (
-        "../tests/forge/resources/codec_admission_request.scxml",
-        "the <sce:known id='0x24' keep='target'> of the <sce:tlv-chain id='extensions'>, which \
-         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
-    ),
-    (
-        "../tests/forge/resources/codec_chain_admit.scxml",
-        "the <sce:known id='0x1' keep='ext_one'> of the <sce:tlv-chain id='extensions'>, which \
-         keeps an entry of the chain in a field of the view, has no Swift lowering yet",
     ),
     (
         "../tests/forge/resources/codec_chain_placed.scxml",

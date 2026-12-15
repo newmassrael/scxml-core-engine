@@ -182,6 +182,7 @@ impl ChainAdmit {
             }
             Language::Go => format!("var _seen uint64\n{indent}_place := 0\n{indent}"),
             Language::Kotlin => format!("val _walk = com.sce.forge.runtime.ChainWalk()\n{indent}"),
+            Language::Swift => format!("var _walk = ChainWalk()\n{indent}"),
             other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
         }
     }
@@ -193,6 +194,8 @@ impl ChainAdmit {
             Language::Cpp => "const std::size_t _from = cursor.position();".to_string(),
             Language::Go => "_from := cursor.Position()".to_string(),
             Language::Kotlin => "val _from = cursor.position()".to_string(),
+            // A Swift decode reads its frame through a copy of its cursor.
+            Language::Swift => "let _from = reader.position".to_string(),
             other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
         }
     }
@@ -209,6 +212,7 @@ impl ChainAdmit {
                 format!("uint64({entry}.{carrier}{call})")
             }
             Language::Kotlin => format!("{entry}.{carrier}.toULong()"),
+            Language::Swift => format!("chainIdentifier({entry}.{carrier})"),
             other => unreachable!("{other:?} judges no chain in its walk ({})", self.rules),
         }
     }
@@ -250,6 +254,11 @@ impl ChainAdmit {
                 "com.sce.forge.runtime.cursorAdmit(cursor, {rules}, {carrier}, _from, _walk)\
                  ?.let {{ _refusal -> return Decoded.Refused(_refusal) }}"
             )],
+            // Swift's walk notes its place and the identities it has read in
+            // the runtime's `ChainWalk`, and the judge throws the refusal.
+            Language::Swift => vec![format!(
+                "try cursorAdmit(reader, Self.{rules}, {carrier}, from: _from, &_walk)"
+            )],
             other => unreachable!("{other:?} judges no chain in its walk ({rules})"),
         }
     }
@@ -271,7 +280,8 @@ pub(crate) fn chain_admit(
         Language::Cpp => super::cpp_admission::rules_fn(&f.id),
         Language::Go => super::go_admission::rules_fn(&f.id),
         Language::Kotlin => super::kotlin_admission::rules_val(&f.id),
-        Language::Rust | Language::Python | Language::Swift => return None,
+        Language::Swift => super::swift_admission::rules_member(&f.id),
+        Language::Rust | Language::Python => return None,
     };
     Some(ChainAdmit {
         lang,

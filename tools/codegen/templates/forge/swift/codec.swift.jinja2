@@ -493,7 +493,7 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {% endfor %}
 {{ pad }}        }
 {% elif f.chain and f.chain.accessor %}
-{{ pad }}        {{ f.chain.decls }}var {{ f.chain.items }}: [{{ f.chain.element }}] = []
+{{ pad }}        {{ f.chain.decls }}{{ f.chain.admit_decls }}var {{ f.chain.items }}: [{{ f.chain.element }}] = []
 {{ pad }}        var {{ f.chain.more }} = false
 {# A chain the protocol states no depth of is walked until its own end (docs/adr/0077 §7): every
    pass reads an entry, so the walk moves on, and a frame that ends first is refused by the read. #}
@@ -502,7 +502,13 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {% else %}
 {{ pad }}        for _ in 0..<{{ f.chain.max_depth }} {
 {% endif %}
+{% if f.chain.mark %}
+{{ pad }}            {{ f.chain.mark }}
+{% endif %}
 {{ pad }}            let entry = try {{ f.chain.element }}.decode(&reader{{ f.chain.decode_args }})
+{% for line in f.chain.judge %}
+{{ pad }}            {{ line }}
+{% endfor %}
 {{ pad }}            {{ f.chain.more }} = entry.{{ f.chain.accessor }}
 {{ pad }}            {{ f.chain.items }}.append(entry)
 {% for update in f.chain.updates %}
@@ -520,14 +526,20 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {% endif %}
 {{ pad }}        {{ bind }}{{ f.id }} = {{ f.chain.made }}
 {% elif f.chain %}
-{{ pad }}        {{ f.chain.decls }}var {{ f.chain.items }}: [{{ f.chain.element }}] = []
+{{ pad }}        {{ f.chain.decls }}{{ f.chain.admit_decls }}var {{ f.chain.items }}: [{{ f.chain.element }}] = []
 {% if f.chain.max_depth is none %}
 {{ pad }}        while reader.remaining > 0 {
 {% else %}
 {{ pad }}        for _ in 0..<{{ f.chain.max_depth }} {
 {{ pad }}            if reader.remaining == 0 { break }
 {% endif %}
+{% if f.chain.mark %}
+{{ pad }}            {{ f.chain.mark }}
+{% endif %}
 {{ pad }}            let entry = try {{ f.chain.element }}.decode(&reader{{ f.chain.decode_args }})
+{% for line in f.chain.judge %}
+{{ pad }}            {{ line }}
+{% endfor %}
 {{ pad }}            {{ f.chain.items }}.append(entry)
 {% for update in f.chain.updates %}
 {{ pad }}            {{ update }}
@@ -541,7 +553,7 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {{ pad }}        {{ bind }}{{ f.id }} = {{ f.chain.made }}
 {% elif f.embed and f.embed.length %}
 {{ pad }}        let {{ f.embed.inner }}_length = {{ f.embed.length }}
-{{ pad }}        var {{ f.embed.inner }} = SceCursor(Array(try reader.peekSlice({{ f.embed.inner }}_length)))
+{{ pad }}        var {{ f.embed.inner }} = reader.part(Array(try reader.peekSlice({{ f.embed.inner }}_length)))
 {{ pad }}        {{ bind }}{{ f.id }} = try {{ f.embed.element }}.decode(&{{ f.embed.inner }}{{ f.embed.decode_args }})
 {{ pad }}        try reader.advance({{ f.embed.inner }}_length)
 {% elif f.embed %}
@@ -772,4 +784,7 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
         try sink.writeBytes(frame)
     }
 {% endif %}
+{% if swift_admission %}
+
+{{ swift_admission }}{% endif %}
 }

@@ -4846,6 +4846,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
         c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn,
         go_admission_set_fn, go_chain_entries_fn, go_chain_shows_fn, go_kept_fn,
         kotlin_admission_set_val, kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn,
+        swift_admission_set_member, swift_chain_entries_fn, swift_chain_shows_fn, swift_kept_fn,
     };
     match language {
         Language::C11 => Some(AdmissionSpelling {
@@ -4919,7 +4920,36 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             },
             kept: |_, keep| kotlin_kept_fn(keep),
         }),
-        Language::Rust | Language::Python | Language::Swift => None,
+        // The Swift fragment names the codec by its struct; a set and whether
+        // the read shows an entry are static members of it, the entries and a
+        // kept entry methods of the value.
+        Language::Swift => Some(AdmissionSpelling {
+            document: "nil",
+            set: |codec, set| {
+                format!(
+                    "{}.{}",
+                    crate::filters::to_pascal_case(codec.to_string()),
+                    swift_admission_set_member(set)
+                )
+            },
+            refusal: |why| {
+                format!(
+                    "Refusal.{}",
+                    crate::filters::to_camel_case(why.replace('-', "_"))
+                )
+            },
+            entry_type: None,
+            entries: |_, chain| swift_chain_entries_fn(chain),
+            shows: |codec, chain| {
+                format!(
+                    "{}.{}",
+                    crate::filters::to_pascal_case(codec.to_string()),
+                    swift_chain_shows_fn(chain)
+                )
+            },
+            kept: |_, keep| swift_kept_fn(keep),
+        }),
+        Language::Rust | Language::Python => None,
     }
 }
 
@@ -7169,6 +7199,70 @@ mod tests {
             by("audit")["refused"]["why_symbol"],
             "com.sce.forge.runtime.Refusal.UnreadBody"
         );
+        assert_eq!(
+            by("document")["chains"],
+            serde_json::json!([{
+                "chain": "extensions",
+                "entries": "chainEntriesExtensions",
+                "shows": "CodecAdmissionPush.chainShowsExtensions",
+                "shown": [0, 1],
+                "kept": [
+                    { "keep": "shm", "symbol": "keptShm", "place": null },
+                    { "keep": "timestamp", "symbol": "keptTimestamp", "place": 0 },
+                ],
+            }])
+        );
+    }
+
+    /// docs/adr/0229: the verdicts reach the Swift harness spelled with the
+    /// static members the codec's struct gives the set and whether the read
+    /// shows an entry, the methods of the value for the chain's entries and its
+    /// kept entries, and the refusal by the runtime's `Refusal`.
+    ///
+    /// Turns red where the Swift row of `admission_spelling` spells a set, a
+    /// member or a refusal otherwise than `swift_admission.rs` and
+    /// `Admission.swift` name it.
+    #[test]
+    fn the_verdicts_of_a_participants_read_reach_the_swift_harness_by_its_struct() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("the reference reads"),
+        )
+        .expect("the reference parses");
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "codec_admission_push")
+            .expect("the catalog holds codec_admission_push");
+        let mut value = serde_json::to_value(fixture).expect("a fixture serializes");
+        let folded = fold_admission_cases(
+            &mut value,
+            &reference,
+            fixture,
+            Language::Swift,
+            &reference_path,
+        )
+        .expect("every verdict of the push message folds");
+        assert!(folded, "the push message states verdicts");
+        let verdicts = value["admissions"][0]["verdicts"]
+            .as_array()
+            .expect("the verdicts are a list");
+        let by = |set: &str| {
+            verdicts
+                .iter()
+                .find(|v| v["set"] == set)
+                .unwrap_or_else(|| panic!("no verdict by {set}"))
+        };
+        assert_eq!(by("document")["symbol"], "nil");
+        assert_eq!(
+            by("lenient")["symbol"],
+            "CodecAdmissionPush.admissionLenient"
+        );
+        assert_eq!(by("audit")["refused"]["why_symbol"], "Refusal.unreadBody");
         assert_eq!(
             by("document")["chains"],
             serde_json::json!([{

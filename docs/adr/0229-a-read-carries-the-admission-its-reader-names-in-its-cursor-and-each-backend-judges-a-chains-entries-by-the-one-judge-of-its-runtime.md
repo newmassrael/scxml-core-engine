@@ -51,17 +51,18 @@ as the decode always did.
   `<codec>_decode_admitting(cursor, out, set, refused)` on C11, the static `decode_admitting(cursor, ...,
   admission_set, refused_entry)` of the codec's struct on C++, `Decode<Codec>Admitting(cursor, ..., admissionSet,
   refusedEntry)` of the codec's package on Go, `decodeAdmitting(cursor, ..., admissionSet)` of the codec's companion
-  on Kotlin, which answers the refused entry beside the decode's answer: it hands the cursor the admission of `set`
+  on Kotlin, which answers the refused entry beside the decode's answer, the static `decodeAdmitting(&cursor, ...,
+  admissionSet:, refusedEntry:)` of the codec's struct on Swift: it hands the cursor the admission of `set`
   (the document's own rules where `set` is none), decodes, and puts back the admission the cursor held.
 - A decode that reads a part of the frame through a cursor of its own (a body bounded by a length) makes that cursor
   from its parent's (`sce_forge_cursor_part` on C11, `SceCursor::part` on C++, `SceCursor.Part` on Go,
-  `SceCursor.part` on Kotlin), which inherits the admission. A
+  `SceCursor.part` on Kotlin and Swift), which inherits the admission. A
   body embedded in place is read by the parent's cursor. So one read judges every chain it reads, the chains of the
   bodies it holds among them, by the one set its reader named, in the order the frame holds them, and its first
   refusal is the frame's (ADR 0128).
 - The read refuses with a status of its own (`SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` on C11,
   `CodecError::ChainEntryRefused` on C++, `codec.ErrChainEntryRefused` on Go, `CodecError.ChainEntryRefused` on
-  Kotlin), and the refused entry
+  Kotlin, `CodecError.chainEntryRefused` on Swift), and the refused entry
   is its chain's site (the codec's name and the chain's), its place among the chain's entries, its identity, whole,
   its mark and why (ADR 0199, D5), and the status the body's codec answered where that is why.
 
@@ -73,11 +74,12 @@ before.
 
 Each runtime has one function that judges an entry (`sce_forge_chain_admit` of `sce/c/forge/codec.h`,
 `::SCE::Forge::chain_admit` of `sce/forge/codec.h`, `codec.ChainAdmit` of the Go runtime's `codec/admission.go`,
-`chainAdmit` of the Kotlin runtime's `Admission.kt`, as `ChainAdmit` is the Rust runtime's). The walk of each chain
+`chainAdmit` of the Kotlin runtime's `Admission.kt` and of the Swift runtime's `Admission.swift`, as `ChainAdmit` is
+the Rust runtime's). The walk of each chain
 that states its admission calls it after each entry it reads, with the chain's rules, the entry's carrier, the bytes
 the entry occupies, its place and the known identities the chain has read (`sce_forge_cursor_admit`,
 `::SCE::Forge::cursor_admit`, `codec.CursorAdmit`, `cursorAdmit`, which passes where the cursor holds no admission);
-the Kotlin walk holds its place and the identities it has read in a `ChainWalk`.
+the Kotlin and the Swift walk hold their place and the identities they have read in a `ChainWalk`.
 
 - The rules of a chain are a constant of its codec: its known identities, whole and ascending, each whether a second
   entry of it refuses the frame and the read of its body where a codec of the document reads it; the range of the
@@ -86,8 +88,9 @@ the Kotlin walk holds its place and the identities it has read in a `ChainWalk`.
 - An identity known under a feature (ADR 0199, D3) is a row of the table compiled under that feature's macro (C11 and
   C++ share the preprocessor, the macro and the code that prints the guard, `admission_plan.rs`), so in a
   build without it the identity is unknown; the table ends with a row of no identity, so a table whose every row a
-  build leaves out is still an array. Go and Kotlin keep every arm a feature decides in every build (ADR 0072), and so
-  know every identity a feature decides.
+  build leaves out is still an array. Swift gates the row as it gates an arm (ADR 0072, amendment of 2026-11-16): the
+  rules append it after `#if !SCE_FEATURE_<NAME>_OFF`, so a build that sets the condition does not know it. Go and
+  Kotlin keep every arm a feature decides in every build (ADR 0072), and so know every identity a feature decides.
 - A set is a constant of the codec whose document names it, and a body it reads by a codec of its own is named by its
   chain's site and the identity, whole.
 - The judge reads in the order D5 of ADR 0199 fixes. A body is read from the entry's bytes after its carrier; a body
@@ -101,11 +104,12 @@ participant does not know among them. What a participant's read shows and keeps 
 
 - an entry is shown where this build of the chain knows its identity (`<codec>_<chain>_shows` on C11, the static
   `chain_shows_<chain>(entry)` on C++, `ChainShows<Chain>(entry)` on Go, `chainShows<Chain>(entry)` of the
-  companion on Kotlin);
+  companion on Kotlin, the static `chainShows<Chain>(_:)` on Swift);
 - the entry a kept identity's member names (ADR 0180, D6) is the last entry of that identity the chain holds, none
   where it holds none or where this build does not know the identity (`<codec>_kept_<keep>` on C11, `kept_<keep>()`
   on C++, each over the entries `chain_entries_<chain>()` answers, the method `Kept<Keep>()` on Go, over the entries
-  `ChainEntries<Chain>()` answers, `kept<Keep>()` on Kotlin, over the entries `chainEntries<Chain>()` answers).
+  `ChainEntries<Chain>()` answers, `kept<Keep>()` on Kotlin and Swift, over the entries `chainEntries<Chain>()`
+  answers).
 
 A value read by a read that refused is no value a participant keeps.
 
@@ -159,6 +163,14 @@ the same sentence (`codec_construct_refusal`), so no lane runs a case its backen
   memberships holds, in the classes of the kinds each arm says (ADR 0065), keeps the template's encode, whose value
   holds the chain's entries as the frame does. `SceCursor` gains `admission` and `part`; `CodecError` gains
   `ChainEntryRefused`.
+- A Swift node reads as a participant through the static `decodeAdmitting` of the codec's struct, which throws as the
+  decode does and writes the refused entry through `refusedEntry`, an `inout` that is written whether the decode threw
+  or not. The admission is a final class every copy of the read's cursor shares, its refused entry behind a `Mutex`,
+  so the entry a decode refused through the copy it reads by survives the copy it discards when it throws. The rules
+  and the sets are static members of the struct; the value answers its chain's entries and kept entries by methods,
+  the entry codec's own values both where the value is printed from its plan and where it is not. A codec printed from
+  its plan whose such chain a group of its memberships holds keeps the template, as on Kotlin. `SceCursor` gains
+  `admission`, `part` and a readable `position`; `CodecError` gains `chainEntryRefused`.
 
 ## Alternatives considered
 
