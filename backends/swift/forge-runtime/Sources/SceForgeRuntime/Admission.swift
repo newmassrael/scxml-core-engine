@@ -214,14 +214,16 @@ public func chainAdmit(
             var cursor = SceCursor(Array(entry[min(rules.bodyAt, entry.count)...]))
             do throws(CodecError) {
                 try read(&cursor)
-                if set.refuseUnreadBody && cursor.remaining != 0 {
-                    why = .unreadBody
-                }
             } catch {
                 if error != .capacityExceeded {
                     why = .malformedBody
                     bodyError = error
                 }
+            }
+            // A body refused for the capacity a deployment gives its value is
+            // judged by what it left unread, as one read whole is.
+            if why == nil && set.refuseUnreadBody && cursor.remaining != 0 {
+                why = .unreadBody
             }
         }
     } else if (carrier & rules.mandatoryMask) != 0 && set.refuseUnknownMandatory {
