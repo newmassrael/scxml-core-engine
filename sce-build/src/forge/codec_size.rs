@@ -71,6 +71,12 @@ pub struct SizedCodec {
     /// is absent did not resolve (no such file, another kind, or a cycle of
     /// imports): a codec that needs it has no bound.
     pub imports: BTreeMap<String, SizedImport>,
+    /// The document's `<sce:import>`s as it declares them, each with what it
+    /// binds of the codec it names (its flag binds and its variant dispatch):
+    /// what a read of the codec hands each codec it holds, which the crossing
+    /// read of a variant's arm reads (`crate::forge::cross_plan`, docs/adr/0072,
+    /// amendment of 2026-12-15). Empty where a test builds the codec by hand.
+    pub declared: Vec<crate::forge::model::ForgeImport>,
     /// The enums and records the document's aliases name, read as the one type
     /// grammar's size calculus reads them (docs/adr/0086, section 2): what a
     /// CBOR entry's list of records is sized by. A record no import resolves is
@@ -841,6 +847,7 @@ mod tests {
                 .into_iter()
                 .map(|(alias, import)| (alias.to_string(), import))
                 .collect(),
+            declared: Vec::new(),
             scope: crate::forge::value_type::TypeScope::default(),
         }
     }

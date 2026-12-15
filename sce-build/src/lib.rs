@@ -9699,6 +9699,7 @@ fn sized_codec_held(
     SizedCodec {
         model,
         imports: resolved,
+        declared: imports.to_vec(),
         // The records a CBOR list holds, each in the scope of its own document.
         scope: forge::import_source::type_scope(imports, base_dir),
     }

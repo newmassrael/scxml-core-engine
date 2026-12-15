@@ -1910,6 +1910,7 @@ mod tests {
                     )
                 })
                 .collect(),
+            declared: Vec::new(),
             scope: TypeScope::default(),
         }
     }

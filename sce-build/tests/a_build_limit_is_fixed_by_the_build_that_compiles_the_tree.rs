@@ -234,6 +234,7 @@ fn the_frame_of_a_bound_the_build_fixes_is_stated_by_the_build() {
     let sized = codec_size::SizedCodec {
         model: m.clone(),
         imports: Default::default(),
+        declared: Vec::new(),
         scope: Default::default(),
     };
     match codec_size::largest_encoded_bytes(&sized) {

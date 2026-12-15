@@ -40,6 +40,7 @@ pub mod cost_term;
 pub mod coverage;
 pub mod cross_doc_registry;
 pub mod cross_kind_check;
+pub mod cross_plan;
 pub mod cycle_check;
 pub mod cycle_expand;
 pub mod data_independence;
