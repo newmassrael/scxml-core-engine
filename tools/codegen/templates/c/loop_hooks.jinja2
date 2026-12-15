@@ -426,11 +426,11 @@ SCE_SM_FN static void engine_internal_refused(void *machine) {
     {{ csym_prefix }}{{ model.name }}_t *const sm = ({{ csym_prefix }}{{ model.name }}_t *)machine;
     record_truncated_macrostep(sm, sm->policy.last_transition_source_state);
 }
-{% if link_coupling and link_coupling.framed %}
+{% if holds_slots %}
 
-/* docs/adr/0111, D4: the macrostep of the external event the loop took is
-   complete, or the event was discarded where it was taken, so the slot of the
-   receive pool the event held is released here, before the inbox is drained
+/* docs/adr/0111, D4 and D7: the macrostep of the external event the loop took
+   is complete, or the event was discarded where it was taken, so each slot a
+   pool lent that the event held is released here, before the inbox is drained
    and another event taken. A macrostep stopped at its ceiling ends here too:
    what it left queued is the next one's, and reads nothing of this event. */
 SCE_SM_FN static void engine_macrostep_complete(void *machine) {

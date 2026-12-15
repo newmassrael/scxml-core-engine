@@ -205,6 +205,14 @@
 {{ k.frames.include }}
 {% endfor %}
 {% endif %}
+{% if event_payload_lent_tags or (link_coupling and link_coupling.lent_on) %}
+
+/* docs/adr/0111, D7: the view of bytes that lie in a slot a pool lent, which
+   holds the slot by a hold of its own: what an event whose schema holds a byte
+   string lent on holds it as, and what an argument that lends one on hands the
+   host. */
+#include "sce/lent_bytes.h"
+{% endif %}
 {% set coupled_includes = (link_coupling.kinds | map(attribute='include') | list) if link_coupling else [] %}
 {% for s in link_sends if s.include not in coupled_includes %}
 {% if loop.first %}
@@ -1938,18 +1946,6 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
 {% endfor %}
     } link_listening;
 {% endif %}
-{% if framed_links %}
-    /* docs/adr/0111, D4: the pool the instances of each link receive into,
-       which the host registered (`_register_link_frames_<link>`), NULL until
-       it has. A post reads it from any context, and an input a run left in the
-       inbox is released by the run that follows it, so it stands in the part a
-       restart keeps. */
-    struct {
-{% for k in framed_links %}
-        {{ k.frames.pool }}_over_t *{{ k.name }};
-{% endfor %}
-    } link_frames;
-{% endif %}
 {% if host_door %}
     /* docs/adr/0111, D3: the door of the host handles, which a host reaches from
        any context, so it stands in the part a restart keeps. It is built once,
@@ -1964,6 +1960,32 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
 {% endfor %}
 {% endif %}
 #endif
+{% if framed_links %}
+    /* docs/adr/0111, D4: the pool the instances of each link receive into,
+       which the host registered (`_register_link_frames_<link>`), NULL until
+       it has. A post reads it from any context, and an input a run left in the
+       inbox is released by the run that follows it, so it stands in the part a
+       restart keeps, behind the inbox. The drive of a link whose row's byte
+       string is lent on reads it too, to make the view it lends of the slot
+       its frame is in (D7), so it stands in a build with no inbox as well. */
+    struct {
+{% for k in framed_links %}
+        {{ k.frames.pool }}_over_t *{{ k.name }};
+{% endfor %}
+    } link_frames;
+{% endif %}
+{% if link_coupling and link_coupling.lent_on %}
+    /* docs/adr/0111, D7: the view of each byte string an argument lends on,
+       made where the argument is evaluated of the record of the event the
+       machine processes, and read by the host until the call it was lent for
+       returns. A view takes no hold: the event, or its delivery, holds the
+       slot. */
+    struct {
+{% for on in link_coupling.lent_on %}
+        sce_lent_bytes_t {{ on.member }};
+{% endfor %}
+    } lent_on;
+{% endif %}
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
     /* §scxml-6.4: the embedded child machines, one per `<invoke>` slot (one
        per candidate of a hybrid invoke that declares them), each live while its
@@ -3215,10 +3237,42 @@ void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }}{{ model.
    a value that does not fit the record its event carries: a text past its
    bound or holding a NUL, a byte string past its bound, a list past its bound.
    Call it from the pump's `inject`, with the handle the instance was opened
-   under. */
+   under.{% if k.lends_on %}
+
+   docs/adr/0111, D7: an argument lends a byte string of a row of this link on
+   ({% for row in k.rows if row.lent_on %}{% if not loop.first %}, {% endif %}`{{ row.name }}`{% endfor %}), as a view of the slot of the pool the
+   host registered (`_register_link_frames_{{ k.name }}`) that `frame` names,
+   the slot the frame was decoded into, as the link's pump over that pool hands
+   it (`{{ k.frames.inject }}`). The delivery holds the slot for this call, so the
+   view takes no hold: a host that keeps the slot past the call it was lent
+   for takes a hold of its own (`sce_lent_bytes_hold`). Returns false too, and
+   processes nothing, for such a row where no pool is registered, where
+   `frame` names no slot that pool has lent, or where a byte string of the
+   value does not lie in that slot. Any other row of the link does not read
+   `frame`.{% endif %} */
 bool {{ csym_prefix }}{{ model.name }}_receive_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
+{% if k.lends_on %}
+                                  sce_slot_index_t frame,
+{% endif %}
                                   const {{ k.received }} *received, const {{ k.framer }} *header);
 
+{% if k.frames %}
+/* docs/adr/0111, D4: register `frames`, the pool the instances of the link
+   `{{ k.alias }}` receive into (`{{ k.frames.pool }}_over_t`, the pool the
+   link is pumped over), once, before the first post or drive of the link:
+   each event `_post_{{ k.name }}` posts of a row that holds its frame's slot
+   takes a hold of that slot in it, and the machine releases the hold in it;
+   the drive of a row whose byte string is lent on lends the host a view of
+   the slot in it (D7). The pool stands until the machine is destroyed
+   (`_destroy`), which releases what the machine still holds; a start or a
+   restore constructs the machine and reads nothing of the storage it is made
+   in, so a host that makes a machine where one stood destroys that one first,
+   and registers the pool again after. A pool the context that pumps and the
+   one that drives the machine both move is `shared` (`<sce:sharing>`). */
+void {{ csym_prefix }}{{ model.name }}_register_link_frames_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+        {{ k.frames.pool }}_over_t *frames);
+
+{% endif %}
 {% if k.refusal %}
 /* docs/adr/0111, D2: a frame, or a value of one, an instance of the link
    `{{ k.alias }}` received and refused, handed on by the instance's pump
@@ -3419,19 +3473,6 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
 sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
         sce_slot_index_t frame, const {{ k.received }} *received, const {{ k.framer }} *header);
 
-/* docs/adr/0111, D4: register `frames`, the pool the instances of the link
-   `{{ k.alias }}` receive into (`{{ k.frames.pool }}_over_t`, the pool the
-   link is pumped over), once, before the first post of the link: each event
-   `_post_{{ k.name }}` posts of a row that holds its frame's slot takes a hold
-   of that slot in it, and the machine releases the hold in it. The pool
-   stands until the machine is destroyed (`_destroy`), which releases what the
-   machine still holds; a start or a restore constructs the machine and reads
-   nothing of the storage it is made in, so a host that makes a machine where
-   one stood destroys that one first, and registers the pool again after. A
-   pool the context that pumps and the one that drives the machine both move
-   is `shared` (`<sce:sharing>`). */
-void {{ csym_prefix }}{{ model.name }}_register_link_frames_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
-        {{ k.frames.pool }}_over_t *frames);
 {% else %}
 sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
         const {{ k.received }} *received, const {{ k.framer }} *header);

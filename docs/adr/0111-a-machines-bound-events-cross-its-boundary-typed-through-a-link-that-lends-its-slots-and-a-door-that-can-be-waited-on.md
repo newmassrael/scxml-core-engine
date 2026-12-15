@@ -3183,7 +3183,10 @@ never reused and a released slot is never read. This amendment adds a decision.
   no slot. A run trace says no data of such an event. ADR 0065's totality is not asked: no codec reads or writes
   the schema. Two views are equal when their bytes are, which no statement asks, since none reads them.
 - **The lanes.** Rust and C11, the two lanes that couple a link, generate it; every other lane refuses a schema
-  that declares a lent field, and an argument that lends, by name, as it refuses the import of a link.
+  that declares a lent field, and an argument that lends, by name, as it refuses the import of a link. C11 refuses,
+  by the field's name, a schema that holds a text beside a lent field: a C11 machine holds a text of an event's data
+  as a pointer to its host's storage, which the typed raise of any other event copies into the event's JSON and the
+  machine reads back where it takes the event, and an event that holds a lent field writes no JSON.
 - **The bounds (ADR 0169).** A lent field queues no event and raises none; the argument that lends it is the host
   action it stands in, at that action's cost; a hold and a release are each one step of the book. The state an
   event takes in a queue is the handle's.
@@ -3209,5 +3212,5 @@ never reused and a released slot is never read. This amendment adds a decision.
   the wire to the second machine's duty, each slot back with the pool when the last holder releases it, a
   discarded event releasing, and a stale index refused. (c) C11: `sce/lent_bytes.h`, `<pool>_over_lender`, and the
   same documents held to the same. (d) The model.
-- **What remains**: a lent text; a machine that reads a lent byte string; a lent field in a list or a record; a slot
-  lent across a process, which no pool spans.
+- **What remains**: a lent text; a text beside a lent field on C11; a machine that reads a lent byte string; a lent
+  field in a list or a record; a slot lent across a process, which no pool spans.

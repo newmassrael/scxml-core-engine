@@ -14660,6 +14660,23 @@ place of the bytes. A host action lends it by an argument that says `lent`.
   rx-pool whose sharing is `shared`; its drive, `receive_<alias>`, is
   handed the pool and the frame's slot as its post is, and answers whether
   it processed the event.
+- **C11**: the field is held as `sce_lent_bytes_t` (`sce/lent_bytes.h`), the
+  view that holds the slot through the operations of its pool
+  (`<pool>_over_lender()`), and the parameter is `const sce_lent_bytes_t *`,
+  whose bytes `sce_lent_bytes_data` reads and whose slot a host keeps by
+  `sce_lent_bytes_hold` and lets go by `sce_lent_bytes_release`. A host makes
+  the event with `<machine>_raise_<event>_typed`, which answers false and
+  queues nothing for a view longer than the field's bound or one whose slot
+  the pool no longer holds lent at its generation; `<machine>_inbox_post`
+  answers so too. No delivery's text is lifted into such an event, no JSON of
+  it is written, a saved state leaves a queued one out, and a run trace says
+  no data of it. A schema that holds a text beside a lent field is refused:
+  the machine holds a text of an event's data as a pointer to its host's
+  storage. A row's byte string is lent on where the row's entry holds its
+  frame's slot; the link's drive, `<machine>_receive_<alias>`, is then
+  handed the index of the frame's slot after the instance, and processes
+  nothing for bytes that do not lie in that slot of the pool the host
+  registered.
 - **Refused by name** on every other backend: `generate/unsupported-feature`.
 - **Validation**: `sce:lent` other than `true` or `false`, or `lent` on an
   `<sce:arg>` other than those, `validation/invalid-attribute`; the mark on a

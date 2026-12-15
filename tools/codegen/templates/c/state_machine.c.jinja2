@@ -3019,33 +3019,54 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_frame_release({{ csym_pr
 #endif
 }
 
-/* The event `evt` ends where it is handed on, kept by no holder: the slot it
+{% endif %}
+{% if holds_slots %}
+
+/* The event `evt` ends where it is handed on, kept by no holder: each slot it
    holds, where it holds one, is released. */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_event_frame_end({{ csym_prefix }}{{ model.name }}_t *sm,
         const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt) {
+{% if link_coupling and link_coupling.framed %}
     if (evt->framed) {
         {{ csym_prefix }}{{ model.name }}_frame_release(sm, evt->payload.tag, evt->frame);
     }
+{% else %}
+    (void)sm;
+{% endif %}
+{% if event_payload_lent_tags %}
+    /* docs/adr/0111, D7: the hold the event took of each slot a byte string
+       lent on of it lies in. */
+    {{ csym_prefix }}{{ model.name }}_data_lent_release(&evt->payload);
+{% endif %}
 }
 
-/* The holder `held` lets go of its event: the slot the event holds, where it
+/* The holder `held` lets go of its event: each slot the event holds, where it
    holds one, is released, and the holder holds none. */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_held_frame_end({{ csym_prefix }}{{ model.name }}_t *sm,
         {{ csym_prefix }}{{ model.name }}_queued_event_t *held) {
+{% if link_coupling and link_coupling.framed %}
     if (held->framed) {
         held->framed = false;
         {{ csym_prefix }}{{ model.name }}_frame_release(sm, held->payload.tag, held->frame);
     }
+{% else %}
+    (void)sm;
+{% endif %}
+{% if event_payload_lent_tags %}
+    /* docs/adr/0111, D7: the hold the entry has of each slot a byte string lent
+       on of its event lies in. */
+    {{ csym_prefix }}{{ model.name }}_payload_lent_end(&held->payload);
+{% endif %}
 }
 
-/* docs/adr/0111, D4: the macrostep of the external event the machine took is
-   complete, or the event was discarded where it was taken. The slot the event
-   holds, where it holds one, is released, and the record the machine's
-   readers read the event through is unbound first, as the end of a lend's
-   window unbinds it (docs/adr/0124, D5): no reader is left a view of a slot
-   the pool has taken back. */
+/* docs/adr/0111, D4 and D7: the macrostep of the external event the machine
+   took is complete, or the event was discarded where it was taken. Each slot
+   the event holds, where it holds one, is released, and the record the
+   machine's readers read the event through is unbound first, as the end of a
+   lend's window unbinds it (docs/adr/0124, D5): no reader is left a view of a
+   slot the pool has taken back. */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_current_frame_end({{ csym_prefix }}{{ model.name }}_t *sm) {
-    if (!sm->current_external.framed) {
+    if ({% if link_coupling and link_coupling.framed %}!sm->current_external.framed{% endif %}{% if (link_coupling and link_coupling.framed) and event_payload_lent_tags %} && {% endif %}{% if event_payload_lent_tags %}!{{ csym_prefix }}{{ model.name }}_payload_lent(&sm->current_external.payload){% endif %}) {
         return;
     }
     if (sm->pending_payload.tag == sm->current_external.payload.tag) {
@@ -3054,6 +3075,31 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_current_frame_end({{ csy
     }
     {{ csym_prefix }}{{ model.name }}_held_frame_end(sm, &sm->current_external);
 }
+{% if link_coupling and link_coupling.lent_on %}
+{% for on in link_coupling.lent_on %}
+
+/* docs/adr/0111, D7: the byte string `{{ on.id }}` of the record of
+   `{{ on.event }}` the machine processes now, lent on to its host as a view of
+   the slot of the pool the link `{{ on.alias }}` receives into that the frame
+   lies in (`sce/lent_bytes.h`): the slot the event's entry holds where the
+   event was posted, and the one the delivery holds for its call where the
+   event was driven (`_receive_{{ on.link }}`). No hold is taken: the view is
+   lent for the call of the host, and a host that keeps the slot past it takes
+   a hold of its own. The view is of no slot where the event names no frame the
+   registered pool holds lent, which the post and the drive refuse before the
+   event is processed. */
+SCE_SM_FN static const sce_lent_bytes_t *{{ on.function }}({{ csym_prefix }}{{ model.name }}_t *sm) {
+    sce_lent_bytes_t *const view = &sm->lent_on.{{ on.member }};
+    const {{ on.payload }} *const row = sm->event_data.as.{{ on.row }};
+    *view = sce_lent_bytes_none();
+    if (row != NULL && sm->link_frames.{{ on.link }} != NULL) {
+        (void)sce_lent_bytes_view({{ on.pool }}_over_lender(), sm->link_frames.{{ on.link }},
+                                  sm->current_external.frame, row->{{ on.id }}.data, row->{{ on.id }}.len, view);
+    }
+    return view;
+}
+{% endfor %}
+{% endif %}
 {% endif %}
 {% if keeps_bytes %}
 
@@ -3289,14 +3335,15 @@ SCE_SM_FN static void event_queue_push({{ csym_prefix }}{{ model.name }}_t *sm,
                              {{ csym_prefix }}{{ model.name }}_event_queue_t *q,
                              const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *evt) {
     if (q->count >= (uint16_t){{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH) {
-{% if link_coupling and link_coupling.framed %}
-        /* docs/adr/0111, D4: an event the queue has no room for ends here. */
+{% if holds_slots %}
+        /* docs/adr/0111, D4 and D7: an event the queue has no room for ends
+           here, with each slot it holds. */
         {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);
 {% endif %}
         return;
     }
     if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {
-{% if link_coupling and link_coupling.framed %}
+{% if holds_slots %}
         {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);
 {% endif %}
         refuse_event_data(sm, &evt->event);
@@ -3319,8 +3366,8 @@ SCE_SM_FN static void event_queue_drop({{ csym_prefix }}{{ model.name }}_t *sm,
                                        {{ csym_prefix }}{{ model.name }}_event_queue_t *q) {
 {% if model.needs_script_engine %}
     event_text_free(sm, &q->buf[q->head].data, &q->buf[q->head].data_size);
-{% elif link_coupling and link_coupling.framed %}
-    /* docs/adr/0111, D4: the slot of a receive pool the entry holds. */
+{% elif holds_slots %}
+    /* docs/adr/0111, D4 and D7: each slot a pool lent the entry holds. */
     {{ csym_prefix }}{{ model.name }}_held_frame_end(sm, &q->buf[q->head]);
 {% else %}
     (void)sm;
@@ -3343,13 +3390,20 @@ SCE_SM_FN static bool event_queue_pop({{ csym_prefix }}{{ model.name }}_t *sm,
     *out = q->buf[q->head];
     q->buf[q->head].data = NULL;
     q->buf[q->head].data_size = 0u;
-{% elif link_coupling and link_coupling.framed %}
-    /* docs/adr/0111, D4: the hold of a frame's slot moves with the entry, so
-       what `out` held before is released first, and the entry holds nothing
-       once it is moved. */
+{% elif holds_slots %}
+    /* docs/adr/0111, D4 and D7: the holds of the slots a pool lent move with
+       the entry, so what `out` held before is released first, and the entry
+       holds nothing once it is moved. */
     {{ csym_prefix }}{{ model.name }}_held_frame_end(sm, out);
     *out = q->buf[q->head];
+{% if link_coupling and link_coupling.framed %}
     q->buf[q->head].framed = false;
+{% endif %}
+{% if event_payload_lent_tags %}
+    if ({{ csym_prefix }}{{ model.name }}_payload_lent(&q->buf[q->head].payload)) {
+        q->buf[q->head].payload.tag = {{ model.name | upper }}_PAYLOAD_NONE;
+    }
+{% endif %}
 {% else %}
     (void)sm;
     *out = q->buf[q->head];
@@ -4996,9 +5050,80 @@ SCE_SM_FN static const char *trace_port_coupled_data({{ _sm }}_t *sm) {
 }
 #endif
 {% endif %}
+{% if link_coupling.framed %}
+{% set lends_on = link_coupling.lent_on | length > 0 %}
+{% if not lends_on %}
+
+/* What a post holds a row's byte strings to: the inbox's alone. */
+#if SCE_MAX_INBOX > 0
+{% endif %}
+
+/* docs/adr/0111, D4: whether the `len` bytes at `data` lie in the `room` bytes
+   at `start`, the frame of a slot a pool lent: a view an entry keeps past its
+   post is held to the slot the entry holds, and a view the drive lends on to
+   the slot the delivery holds (D7). A view of no byte reads nothing, and lies
+   anywhere. */
+SCE_SM_FN static bool {{ _sm }}_link_lies_in(const uint8_t *start, size_t room, const uint8_t *data, size_t len) {
+    const uintptr_t first = (uintptr_t)start;
+    const uintptr_t at = (uintptr_t)data;
+    if (len == 0u) {
+        return true;
+    }
+    return at >= first && (size_t)(at - first) <= room && len <= room - (size_t)(at - first);
+}
+{% for k in link_coupling.kinds if k.frames %}
+{% for row in k.rows if row.framed %}
+{% if lends_on and not row.lent_on %}
+
+/* Read by the post alone, which is the inbox's. */
+#if SCE_MAX_INBOX > 0
+{% endif %}
+
+/* docs/adr/0111, D4: whether each byte string of the value of
+   `{{ row.name }}` in `received` lies in the slot `frame` of the pool the
+   host registered for the link `{{ k.alias }}`, the frame the value was
+   decoded from: the entry of the event a post makes keeps the record's views
+   of them past the post, and holds that slot alone for them{% if row.lent_on %}, and the drive
+   lends the host a view of that slot of each byte string an argument lends on
+   (D7){% endif %}. False where no pool is registered, where `frame` names no
+   slot the pool has lent, which the pool counts as it counts every such index,
+   and for a byte string that lies elsewhere. */
+SCE_SM_FN static bool {{ _sm }}_link_row_framed_{{ row.member }}(const {{ _sm }}_t *sm, sce_slot_index_t frame,
+        const {{ k.received }} *received) {
+    {{ k.frames.pool }}_span_t slot;
+    if (sm->link_frames.{{ k.name }} == NULL) {
+        return false;
+    }
+    slot = {{ k.frames.pool }}_over_lent(sm->link_frames.{{ k.name }}, frame);
+    if (slot.ptr == NULL) {
+        return false;
+    }
+{{ row.within }}    return true;
+}
+{% if lends_on and not row.lent_on %}
+#endif
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% if not lends_on %}
+#endif
+{% endif %}
+{% for k in link_coupling.kinds if k.frames %}
+
+SCE_SM_FN void {{ _sm }}_register_link_frames_{{ k.name }}({{ _sm }}_t *sm, {{ k.frames.pool }}_over_t *frames) {
+    if (sm == NULL) {
+        return;
+    }
+    sm->link_frames.{{ k.name }} = frames;
+}
+{% endfor %}
+{% endif %}
 {% for k in link_coupling.kinds %}
 
 SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
+{% if k.lends_on %}
+                                  sce_slot_index_t frame,
+{% endif %}
                                   const {{ k.received }} *received, const {{ k.framer }} *header) {
     if (sm == NULL || received == NULL || header == NULL || sm->lend.tag != {{ model.name | upper }}_PAYLOAD_NONE) {
         return false;
@@ -5018,6 +5143,14 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
         if (!{{ row.fits }}(received, header)) {
             return false;
         }
+{% if row.lent_on %}
+        /* docs/adr/0111, D7: the machine lends a byte string of the record on
+           as a view of the slot `frame` names, which the delivery holds for
+           this call: each must lie in it. */
+        if (!{{ _sm }}_link_row_framed_{{ row.member }}(sm, frame, received)) {
+            return false;
+        }
+{% endif %}
         memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
         {{ row.make }}(&sm->received.{{ row.member }}, instance, {% if k.listened %}came_in_on, {% endif %}received, header);
 {% if row.lent %}
@@ -5025,7 +5158,7 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
             /* The record views bytes of `received`, the pump's again once this
                call returns: the event was processed with them lent, and the
                machine keeps no view of them past it. */
-            const bool _taken = {{ row.lend }}(sm, &sm->received.{{ row.member }});
+            const bool _taken = {{ row.lend }}(sm, &sm->received.{{ row.member }}{% if row.lent_on %}, frame{% endif %});
             memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
             return _taken;
         }
@@ -9084,6 +9217,27 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_inbox_post({{ csym_prefix }}{{ 
         return taken;
     }
 {% endif %}
+{% if event_payload_lent_tags %}
+    /* docs/adr/0111, D7: an event whose schema holds a byte string lent on takes
+       its own hold of each slot one lies in where the inbox takes the input,
+       each view held to its field's bound first, and releases them where the
+       inbox refuses the input, so a refused post holds nothing once it
+       returns. An input whose view is past its bound, or names no slot its
+       pool holds lent at its generation, is a post the inbox refuses. */
+    if (input->kind == {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT &&
+        {{ csym_prefix }}{{ model.name }}_payload_lent(&input->as.event.payload)) {
+        const {{ event_data_type }} lent = {{ csym_prefix }}{{ model.name }}_event_data_of(&input->as.event.payload);
+        if (!{{ csym_prefix }}{{ model.name }}_data_lent_take(&lent)) {
+            sce_inbox_count_refusal(&sm->inbox);
+            return false;
+        }
+        if (sce_inbox_post(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]), input)) {
+            return true;
+        }
+        {{ csym_prefix }}{{ model.name }}_data_lent_release(&lent);
+        return false;
+    }
+{% endif %}
     return sce_inbox_post(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]), input);
 }
 
@@ -9113,21 +9267,6 @@ SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {
 }
 {% if link_coupling %}
 {% set _sm = csym_prefix ~ model.name %}
-{% if link_coupling and link_coupling.framed %}
-
-/* docs/adr/0111, D4: whether the `len` bytes at `data` lie in the `room` bytes
-   at `start`, the frame of a slot a pool lent: a view an entry keeps past its
-   post is held to the slot the entry holds. A view of no byte reads nothing,
-   and lies anywhere. */
-SCE_SM_FN static bool {{ _sm }}_link_lies_in(const uint8_t *start, size_t room, const uint8_t *data, size_t len) {
-    const uintptr_t first = (uintptr_t)start;
-    const uintptr_t at = (uintptr_t)data;
-    if (len == 0u) {
-        return true;
-    }
-    return at >= first && (size_t)(at - first) <= room && len <= room - (size_t)(at - first);
-}
-{% endif %}
 {% for k in link_coupling.kinds %}
 {% if k.signal %}
 
@@ -9203,29 +9342,6 @@ SCE_SM_FN static void {{ _sm }}_link_row_keep_{{ row.member }}({{ row.payload }}
 {% endif %}
 {% endfor %}
 {% endif %}
-{% for row in k.rows if row.framed %}
-
-/* docs/adr/0111, D4: whether each byte string of the value of
-   `{{ row.name }}` in `received` lies in the slot `frame` of the pool the
-   host registered for the link `{{ k.alias }}`, the frame the value was
-   decoded from: the entry of the event keeps the record's views of them past
-   the post, and holds that slot alone for them. False where no pool is
-   registered, where `frame` names no slot the pool has lent, which the pool
-   counts as it counts every such index, and for a byte string that lies
-   elsewhere. */
-SCE_SM_FN static bool {{ _sm }}_link_row_framed_{{ row.member }}(const {{ _sm }}_t *sm, sce_slot_index_t frame,
-        const {{ k.received }} *received) {
-    {{ k.frames.pool }}_span_t slot;
-    if (sm->link_frames.{{ k.name }} == NULL) {
-        return false;
-    }
-    slot = {{ k.frames.pool }}_over_lent(sm->link_frames.{{ k.name }}, frame);
-    if (slot.ptr == NULL) {
-        return false;
-    }
-{{ row.within }}    return true;
-}
-{% endfor %}
 
 /* Write `context`, an event a row of the link `{{ k.alias }}` raised, into the
    inbox slot `slot` as the external event of the row, its record made where
@@ -9422,15 +9538,6 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
                : SCE_LINK_POST_FULL;
 {% endif %}
 }
-{% if k.frames %}
-
-SCE_SM_FN void {{ _sm }}_register_link_frames_{{ k.name }}({{ _sm }}_t *sm, {{ k.frames.pool }}_over_t *frames) {
-    if (sm == NULL) {
-        return;
-    }
-    sm->link_frames.{{ k.name }} = frames;
-}
-{% endif %}
 {% if k.refusal %}
 
 /* docs/adr/0111, D2: what `_post_refused_{{ k.name }}` hands its writer: the
@@ -9721,8 +9828,8 @@ SCE_SM_FN static void release_owned_event_texts({{ csym_prefix }}{{ model.name }
     release_scratch(sm);
 }
 
-{% elif link_coupling and link_coupling.framed %}
-/* docs/adr/0111, D4: release each slot of a receive pool an event of the
+{% elif holds_slots %}
+/* docs/adr/0111, D4 and D7: release each slot a pool lent that an event of the
    machine still holds: in the external queue, as its current external event,
    and in an input its inbox holds, which is taken to be released, with every
    input before it. A machine destroyed again holds none; nothing for no
@@ -9770,9 +9877,9 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_destroy({{ csym_prefix }}{{ mod
     {% if model.needs_script_engine %}
     release_owned_event_texts(sm);
 {{ se.lua_destroy_engine() }}
-    {% elif link_coupling and link_coupling.framed %}
-    /* docs/adr/0111, D4: the slots of a receive pool the machine still holds,
-       in the pool the host registered, which outlives this call. */
+    {% elif holds_slots %}
+    /* docs/adr/0111, D4 and D7: the slots a pool lent that the machine still
+       holds, in the pools that lent them, which outlive this call. */
     {{ csym_prefix }}{{ model.name }}_held_frames_end(sm);
     {% else %}
     (void)sm;

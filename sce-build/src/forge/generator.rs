@@ -8273,6 +8273,12 @@ fn rust_record_field_type(l: &LangCtx, f: &EntryField) -> String {
 /// by a hold of its own and dereferences to the bytes.
 pub(crate) const RUST_FRAME_BYTES: &str = "::sce_rust_runtime::portable::FrameBytes";
 
+/// The type a C11 machine holds a byte string lent on in (docs/adr/0111, D7),
+/// `sce/lent_bytes.h`: the view of the bytes that lie in a slot a pool lent,
+/// which holds the slot by a hold of its own and reads the bytes through the
+/// pool.
+pub(crate) const C11_LENT_BYTES_VIEW: &str = "sce_lent_bytes_t";
+
 /// The Rust type a present value of one field of a typed record is generated as
 /// ([`rust_record_field_type`]): the field's own type, or the type an optional
 /// field holds when it is present.
@@ -8487,6 +8493,11 @@ pub struct C11EventPayload {
     /// (`<name>_process_<event>_with`, docs/adr/0124, D2): the machine then
     /// holds the lend, its door and the end of its window.
     pub lends: bool,
+    /// The tags of the events whose schema holds a byte string lent on
+    /// (docs/adr/0111, D7): an entry of one holds a slot for each such byte
+    /// string, released where the entry ends, and a saved state leaves it out.
+    /// Empty for a machine none of whose events holds one.
+    pub lent_tags: Vec<String>,
 }
 
 /// The struct a C11 machine named `name` (its stem, without the suite prefix)
@@ -8824,6 +8835,11 @@ pub(crate) fn c11_record_field_decl(f: &EntryField) -> String {
 /// lowering in [`crate::forge::expr`]). RFC §bytesguard-3 B4. Every other field type
 /// is a self-contained scalar via [`LangCtx::type_name`].
 fn c11_payload_field_decl(l: &LangCtx, f: &EntryField) -> String {
+    // docs/adr/0111, D7: a byte string lent on is held as the view of the slot a
+    // pool lent it in, which holds the slot, a few words whatever its bound.
+    if f.lent {
+        return format!("    {C11_LENT_BYTES_VIEW} {};\n", f.id);
+    }
     // An optional field (docs/adr/0055) is the struct `sce/c/forge/optional.h`
     // declares over its present value's type, which a text holds in the buffer of
     // its bound, so a record taken whole from the payload holds the same type.
@@ -9329,6 +9345,11 @@ struct C11Lend<'a> {
     /// writes its text from the record where the step that takes it is opened
     /// (docs/adr/0086, section 8, item 8), so the lend queues none for it.
     coupled: bool,
+    /// An argument lends a byte string of the record on (docs/adr/0111, D7):
+    /// the lend is handed the index of the slot the frame is in, which the
+    /// event carries, so the view the machine lends the host is of that slot.
+    /// The delivery holds the slot for the call, so the event holds nothing.
+    lends_on: bool,
 }
 
 impl C11Lend<'_> {
@@ -9348,6 +9369,7 @@ impl C11Lend<'_> {
             wire_fn,
             wire_read,
             coupled,
+            lends_on,
         } = *self;
         // The JSON of the lent data, for a machine whose own readers keep a copy
         // of it, and for the run trace, which says the data of an event as its
@@ -9372,15 +9394,26 @@ evt.data = sm->scratch.seam;\n        \
 {sm}_raise_external(sm, &evt);\n#endif\n"
             )
         };
+        let (frame_param, frame_carried) = if lends_on {
+            (
+                ", sce_slot_index_t frame",
+                "    /* docs/adr/0111, D7: the slot the frame is in, which the view the\n       \
+machine lends on is of; the delivery holds it for this call. */\n    \
+evt.frame = frame;\n",
+            )
+        } else {
+            ("", "")
+        };
         format!(
-            "{head}({sm}_t *sm, const {struct_name} *payload) {{\n    \
+            "{head}({sm}_t *sm, const {struct_name} *payload{frame_param}) {{\n    \
 if (payload == NULL || sm->lend.tag != {name_upper}_PAYLOAD_NONE) {{\n        \
 return false;\n    }}\n    \
 if (!sm->is_running) {{\n        \
 note_unseen_event(sm, {event_const});\n        \
 return false;\n    }}\n    \
 {sm}_event_with_meta_t evt = {{0}};\n    \
-evt.event = {event_const};\n    \
+evt.event = {event_const};\n\
+{frame_carried}    \
 /* Queued as the event a call lends its data to: the pop loop hands it the\n       \
 lend in place of a payload of its own. */\n    \
 evt.payload.tag = {name_upper}_PAYLOAD_LENT;\n\
@@ -9420,6 +9453,7 @@ pub fn build_c11_event_payload(
         lift_decl: String::new(),
         data_type: String::new(),
         lends: false,
+        lent_tags: Vec::new(),
     };
     let name = &model.name;
     let union_type = format!("{name}_payload_t");
@@ -9515,6 +9549,14 @@ pub fn build_c11_event_payload(
     let mut lift_readers = String::new();
     let mut lift_arms = String::new();
     let raises_error = model.events.iter().any(|e| e == "error.execution");
+    // docs/adr/0111, D7: the events whose schema holds a byte string lent on,
+    // which a host makes of views that hold their slots, and the arms of the
+    // functions that take, release and tell the holds an entry of one has.
+    let lent_fields = crate::forge::lent::lent_fields(model);
+    let rows_lent_on = crate::forge::lent::rows_lent_on(model);
+    let mut lent_tags: Vec<String> = Vec::new();
+    let mut lent_take_arms = String::new();
+    let mut lent_release_arms = String::new();
     // One spelling of the walks for every composed payload of the machine, so a
     // type or a reader two payloads share is declared once.
     let composed = crate::forge::composed_lowering::C11Composed::new(
@@ -9540,7 +9582,14 @@ pub fn build_c11_event_payload(
         // such an event holds the handle of its instance, a record, so its
         // schema holds a composition.
         let raised_by_a_link = model.link_raised_by(event).is_some();
-        let lifts = crate::forge::link_coupling::door_lifts(model, event, wire_read);
+        // docs/adr/0111, D7: the schema of an event that holds a byte string
+        // lent on, which has no form as text: nothing lifts its record out of
+        // a delivery's text, and no JSON of it is written.
+        let lent = entry_schemas
+            .get(event)
+            .filter(|_| lent_fields.contains_key(event));
+        let lifts =
+            lent.is_none() && crate::forge::link_coupling::door_lifts(model, event, wire_read);
         // A payload whose schema holds a composition (docs/adr/0086) is spelled
         // by the walks over its type ([`c11_composed_payload`]), the types its
         // members are held in declared before its struct and the functions
@@ -9567,6 +9616,12 @@ pub fn build_c11_event_payload(
                 let mut field_reads = String::new();
                 for f in &schema.fields {
                     let id = &f.id;
+                    // docs/adr/0111, D7: a byte string lent on is the view a host
+                    // hands the machine, which no delivery's text holds.
+                    if f.lent {
+                        field_lines.push_str(&c11_payload_field_decl(&l, f));
+                        continue;
+                    }
                     // An optional field (docs/adr/0055) is `null` absent and a value
                     // present, and a delivery that lacks it is refused: its own read.
                     if let EntryType::Optional { elem } = &f.sce_type {
@@ -9714,22 +9769,34 @@ sm->pending_payload.tag = {tag_const};\n        return {sm_upper}_DOOR_ADMITTED;
             // event a link's coupling raises out of text, so the event has no
             // reader, and a delivery under its name that carries no record is
             // refused where it is taken, in the sentence both lanes that couple a
-            // link say.
-            let refused = crate::forge::c11_reasons::LIFT_NO_RECORD
-                .writes(
-                    &[event, crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK],
-                    &[],
-                    &[],
-                    "_message",
-                    "SCE_SCRATCH_CAP(message)",
+            // link say. docs/adr/0111, D7: nor of an event whose schema holds a
+            // byte string lent on, which its host alone makes, of views that hold
+            // their slots, in the sentence both lanes that lend one on say.
+            let (why, said) = if lent.is_some() {
+                (
+                    crate::forge::lent::NO_TEXT_OF_A_LENT_SLOT,
+                    format!(
+                        "docs/adr/0111, D7: `{event}` holds a slot lent on, and its host\n           \
+hands the machine views that hold it."
+                    ),
                 )
+            } else {
+                (
+                    crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK,
+                    format!(
+                        "docs/adr/0086, section 8, item 8: `{event}` is its link's to raise, and the\n           \
+coupling hands the machine its record."
+                    ),
+                )
+            };
+            let refused = crate::forge::c11_reasons::LIFT_NO_RECORD
+                .writes(&[event, why], &[], &[], "_message", "SCE_SCRATCH_CAP(message)")
                 .expect(
                     "a door emits its reasons, each a row of the table, before the slot is computed",
                 );
             lift_arms.push_str(&format!(
                 "    case {event_const}:\n        \
-/* docs/adr/0086, section 8, item 8: `{event}` is its link's to raise, and the\n           \
-coupling hands the machine its record. A delivery under the name that\n           \
+/* {said} A delivery under the name that\n           \
 carries none is not read. */\n        \
 {refused}\n        break;\n"
             ));
@@ -9763,6 +9830,85 @@ dst->as.{member} = *src->as.{member};\n        }}\n        break;\n"
         // kin), and has no inject seam: nothing calls a writer of the
         // machine's own for it, so none is written (docs/adr/0111, D1).
         if model.is_link_table_event(event) && !raised_by_a_link {
+            continue;
+        }
+        // docs/adr/0111, D7: an event whose schema holds a byte string lent on
+        // is made by its host alone, of views that hold their slots: no JSON is
+        // written of it, and its one door is the typed raise, which takes the
+        // event's own hold of each slot before it queues the event. A queue or
+        // an inbox that keeps no entry of it releases those holds, and the
+        // machine releases them where the entry ends.
+        if let Some(schema) = lent {
+            let views: Vec<(&str, u32)> = schema
+                .fields
+                .iter()
+                .filter(|f| f.lent)
+                .map(|f| (f.id.as_str(), lift_bytes_bound(f)))
+                .collect();
+            let held = |id: &str| format!("&data->as.{member}->{id}");
+            let mut take = format!(
+                "    case {tag_const}:\n        if (data->as.{member} == NULL) {{\n            \
+return false;\n        }}\n"
+            );
+            for (id, bound) in &views {
+                take.push_str(&format!(
+                    "        if (sce_lent_bytes_len({}) > {bound}u) {{\n            return false;\n        }}\n",
+                    held(id)
+                ));
+            }
+            for (at, (id, _)) in views.iter().enumerate() {
+                let undone: String = views[..at]
+                    .iter()
+                    .map(|(taken, _)| {
+                        format!(
+                            "            (void)sce_lent_bytes_release({});\n",
+                            held(taken)
+                        )
+                    })
+                    .collect();
+                take.push_str(&format!(
+                    "        if (!sce_lent_bytes_hold({})) {{\n{undone}            return false;\n        }}\n",
+                    held(id)
+                ));
+            }
+            take.push_str("        return true;\n");
+            lent_take_arms.push_str(&take);
+            let released: String = views
+                .iter()
+                .map(|(id, _)| format!("            (void)sce_lent_bytes_release({});\n", held(id)))
+                .collect();
+            lent_release_arms.push_str(&format!(
+                "    case {tag_const}:\n        if (data->as.{member} != NULL) {{\n{released}        }}\n        \
+break;\n"
+            ));
+            lent_tags.push(tag_const.clone());
+            let fields: Vec<String> = views.iter().map(|(id, _)| format!("`{id}`")).collect();
+            entry_decls.push_str(&format!(
+                "/* docs/adr/0111, D7: `{event}`, made by the host of `payload`, whose {}\n   \
+{} a view of bytes that lie in a slot a pool lent (`sce/lent_bytes.h`), not\n   \
+the bytes. The event takes a hold of its own of each slot before it is\n   \
+queued, which the machine releases when the macrostep of the event is\n   \
+complete, or where the event ends without one; the host's own hold is its\n   \
+own to release. No byte is copied. Returns false, with nothing queued and\n   \
+nothing held, for a NULL `payload`, for a view of more bytes than its field's\n   \
+bound, and for a view whose slot the pool no longer holds lent at its\n   \
+generation, which the pool counts as an ownership violation. True hands\n   \
+the event to the bounded external queue, which releases the holds of an\n   \
+event it has no room for. */\n\
+bool {fn_name}({sm}_t *sm, const {struct_name} *payload);\n\n",
+                fields.join(", "),
+                if views.len() == 1 { "is" } else { "are each" }
+            ));
+            entry_defs.push_str(&format!(
+                "SCE_SM_FN bool {fn_name}({sm}_t *sm, const {struct_name} *payload) {{\n    \
+{sm}_event_with_meta_t evt = {{0}};\n    \
+if (payload == NULL) {{\n        return false;\n    }}\n    \
+evt.event = {event_const};\n    \
+evt.payload.tag = {tag_const};\n    \
+evt.payload.as.{member} = payload;\n    \
+if (!{sm}_data_lent_take(&evt.payload)) {{\n        return false;\n    }}\n    \
+{sm}_raise_external(sm, &evt);\n    return true;\n}}\n\n"
+            ));
             continue;
         }
         let wire_fn = c11_payload_wire_fn(&sm, event);
@@ -9813,6 +9959,13 @@ SCE_SM_FN static{uncalled} bool {wire_fn}(const {struct_name} *payload, char *ou
             wire_fn: &wire_fn,
             wire_read,
             coupled: raised_by_a_link,
+            // docs/adr/0111, D7: the drive hands a row whose byte string an
+            // argument lends on the index of its frame's slot, as the
+            // coupling's `lends_on` says of its link.
+            lends_on: model.is_link_row(event)
+                && rows_lent_on
+                    .get(event)
+                    .is_some_and(|fields| !fields.is_empty()),
         };
         // A row of a link the machine imports has no inject seam either: the
         // link's pump raises it, and the machine's coupling makes its record of
@@ -9966,6 +10119,25 @@ return {sm_upper}_DOOR_IN_PLACE;\n"
     } else {
         format!("    (void)_message;\n    return {sm_upper}_DOOR_REFUSED;\n")
     };
+    // docs/adr/0111, D7: the holds an entry of an event whose schema holds a
+    // byte string lent on has of the slots its views lie in.
+    let lent_decls = if lent_tags.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n/* docs/adr/0111, D7: whether `payload` is of an event whose schema holds a byte\n   \
+string lent on, each of which holds the slot it lies in. */\n\
+static bool {sm}_payload_lent(const {union_type} *payload);\n\n\
+/* docs/adr/0111, D7: the hold an event whose data `data` views takes of each slot a\n   \
+byte string lent on of it lies in, where a host hands the machine the event. */\n\
+static bool {sm}_data_lent_take(const {data_type} *data);\n\n\
+/* docs/adr/0111, D7: the release of each of those holds, where the event ends\n   \
+kept by no holder. */\n\
+static void {sm}_data_lent_release(const {data_type} *data);\n\n\
+/* docs/adr/0111, D7: the end of the event whose payload `payload` holds. */\n\
+static void {sm}_payload_lent_end({union_type} *payload);\n"
+        )
+    };
     let lend_decls = if lends {
         format!(
             "\n/* docs/adr/0124, D2: the door the data a host lent meets where its event is\n   \
@@ -9993,7 +10165,7 @@ static {data_type} {sm}_event_data_of(const {union_type} *payload);\n\n\
 /* docs/adr/0175, D11: copy into `dst`, a payload the machine holds, the one `src`\n   \
 is a view of: its tag, and the struct it names. A view that names none is\n   \
 held as its tag alone. */\n\
-static void {sm}_payload_keep({union_type} *dst, const {data_type} *src);\n{lend_decls}"
+static void {sm}_payload_keep({union_type} *dst, const {data_type} *src);\n{lend_decls}{lent_decls}"
     );
     // docs/adr/0124, D2: the door of the data a host lent, which a reader of a
     // schema of entries holds to the bounds the lift holds a delivery to, in the
@@ -10041,6 +10213,47 @@ _queued->payload.tag = {name_upper}_PAYLOAD_NONE;\n        }}\n    }}\n}}\n"
     } else {
         String::new()
     };
+    // docs/adr/0111, D7: the holds of the slots the byte strings lent on of an
+    // event lie in: taken where a host hands the machine the event, each held
+    // to its field's bound first, and released where the event ends, kept by
+    // no holder, or where the holder that keeps it lets it go.
+    let lent_defs = if lent_tags.is_empty() {
+        String::new()
+    } else {
+        let lent_cases: String = lent_tags
+            .iter()
+            .map(|tag| format!("    case {tag}:\n"))
+            .collect();
+        format!(
+            "\n/* docs/adr/0111, D7: whether `payload` is of an event whose schema holds a byte\n   \
+string lent on. */\n\
+static bool {sm}_payload_lent(const {union_type} *payload) {{\n    \
+switch (payload->tag) {{\n{lent_cases}        return true;\n    default:\n        \
+return false;\n    }}\n}}\n\n\
+/* docs/adr/0111, D7: hold each byte string lent on of the event whose data `data`\n   \
+views to the bound of its field, and take the event's own hold of the slot it\n   \
+lies in, where a host hands the machine the event. False, and nothing held,\n   \
+for a view past its bound, for one whose slot the pool no longer holds lent\n   \
+at its generation, and for data that names no struct; true, holding nothing,\n   \
+for the data of any other event. */\n\
+static bool {sm}_data_lent_take(const {data_type} *data) {{\n    \
+switch (data->tag) {{\n{lent_take_arms}    default:\n        return true;\n    }}\n}}\n\n\
+/* docs/adr/0111, D7: release the hold the event whose data `data` views has of\n   \
+each slot a byte string lent on of it lies in: the slot returns to its pool at\n   \
+the release that leaves no hold. Nothing for the data of any other event. */\n\
+static void {sm}_data_lent_release(const {data_type} *data) {{\n    \
+switch (data->tag) {{\n{lent_release_arms}    default:\n        break;\n    }}\n}}\n\n\
+/* docs/adr/0111, D7: the event whose payload `payload` holds ends: the hold of\n   \
+each slot a byte string lent on of it lies in is released, and the holder\n   \
+holds none, so a holder ended twice releases nothing the second time. Nothing\n   \
+for the payload of any other event. */\n\
+static void {sm}_payload_lent_end({union_type} *payload) {{\n    \
+if (!{sm}_payload_lent(payload)) {{\n        return;\n    }}\n    \
+const {data_type} data = {sm}_event_data_of(payload);\n    \
+{sm}_data_lent_release(&data);\n    \
+payload->tag = {name_upper}_PAYLOAD_NONE;\n}}\n"
+        )
+    };
     // docs/adr/0175, D11: an event handed on carries a view of its payload, so
     // the mark of the event a call lent its data to rides in the view's tag and
     // is kept as it is, naming no struct.
@@ -10081,7 +10294,7 @@ data.tag = {name_upper}_PAYLOAD_NONE;\n        break;\n    }}\n    \
 return data;\n}}\n\n\
 static void {sm}_payload_keep({union_type} *dst, const {data_type} *src) {{\n    \
 dst->tag = src->tag;\n    \
-switch (src->tag) {{\n{keep_arms}    default:\n        break;\n    }}\n}}\n{lend_defs}"
+switch (src->tag) {{\n{keep_arms}    default:\n        break;\n    }}\n}}\n{lend_defs}{lent_defs}"
     );
     C11EventPayload {
         defs,
@@ -10095,6 +10308,7 @@ switch (src->tag) {{\n{keep_arms}    default:\n        break;\n    }}\n}}\n{lend
         lift_decl,
         data_type,
         lends,
+        lent_tags,
     }
 }
 
@@ -10405,6 +10619,10 @@ pub fn c11_data_slot(
     // (`trace_port_event_data`, c/microstep.jinja2).
     let said = crate::formal::document_model::events_with_data(model);
     let said = |event: &str| model.events.contains(event) && said.iter().any(|held| held == event);
+    // docs/adr/0111, D7: an event whose schema holds a byte string lent on is
+    // handed the machine as views that hold their slots, and no text of it is
+    // written: its entry holds the views, and nothing in the slot.
+    let lent_events = crate::forge::lent::lent_fields(model);
     let mut inputs = Vec::new();
     for (alias, schema) in &model.imported_records {
         // A schema that declares no field (`sce:payload="none"` or an open
@@ -10443,6 +10661,8 @@ pub fn c11_data_slot(
             // (`validation/link-opened-untaken`), so it is the open's input
             // before it is a transition's.
             (C11DataArrival::LinkAccepted, C11DataWritten::Always)
+        } else if taken && lent_events.contains_key(&schema.event_name) {
+            (C11DataArrival::Transition, C11DataWritten::Never)
         } else if taken {
             (C11DataArrival::Transition, C11DataWritten::Always)
         } else if host_results.contains(alias.as_str()) {

@@ -625,8 +625,8 @@ fn a_row_s_byte_string_is_lent_on_only_where_its_event_holds_the_frame_s_slot() 
     }
 }
 
-/// Rust holds a view of a lent slot, and every other lane but C11 refuses a
-/// document that is lent one, by name, naming the lane that holds one. Red if a
+/// Rust and C11 hold a view of a lent slot, and every other lane refuses a
+/// document that is lent one, by name, naming the lanes that hold one. Red if a
 /// lane takes the document and copies the bytes it was asked not to.
 #[test]
 fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
@@ -639,7 +639,7 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
         Some(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
             detail.contains("is lent a slot of a pool")
                 && detail.contains("'link_events_gate'")
-                && detail.contains("`--lang rust`"),
+                && detail.contains("`--lang rust` or `--lang c11`"),
             "{detail}"
         ),
         other => panic!("go refuses the lent slot by name, not {other:?}"),
@@ -649,5 +649,173 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
         .copied()
         .filter(|&language| serves_lent(language))
         .collect();
-    assert_eq!(serving, [Language::Rust]);
+    assert_eq!(serving, [Language::Rust, Language::C11]);
+}
+
+/// The statechart `m`, as the C11 lane writes it from the tree of every
+/// lane's templates, its header and its source one after the other, or its
+/// refusal.
+fn c11_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let stem = m.name.clone();
+    let output = sce_build::generator::generate_c11(
+        &m,
+        &repository().join("tools/codegen/templates"),
+        &stem,
+        None,
+    )?;
+    Ok(output
+        .files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// The text of `c11` from the line that holds `head` to the first line after
+/// it that closes a function's body.
+fn c11_function<'c>(c11: &'c str, head: &str) -> &'c str {
+    let start = c11
+        .find(head)
+        .unwrap_or_else(|| panic!("the C11 machine writes {head}:\n{c11}"));
+    let rest = &c11[start..];
+    let end = rest.find("\n}\n").map_or(rest.len(), |at| at + 3);
+    &rest[..end]
+}
+
+/// The C11 machine holds a lent field as the view that holds its slot
+/// (`sce/lent_bytes.h`), and hands it on to its host as that view: the
+/// parameter is `const sce_lent_bytes_t *`, the address of the field the event
+/// holds. A host makes the event of a view by the typed raise, which holds the
+/// view to its field's bound and takes the event's own hold of the slot before
+/// it queues the event; no delivery's text is lifted into one, no JSON of it is
+/// written, and a saved state leaves a queued one out. Red if the record holds
+/// the bytes, if the raise queues the event before it holds the slot, or if the
+/// call hands the host the bytes in place of the view.
+#[test]
+fn c11_holds_a_lent_field_as_the_view_that_holds_its_slot() {
+    let c11 = c11_of(committed("link_events_gate.scxml"))
+        .unwrap_or_else(|refused| panic!("the C11 machine is written: {refused:?}"));
+    for written in [
+        "#include \"sce/lent_bytes.h\"",
+        "    sce_lent_bytes_t body;\n",
+        "bool link_events_gate_raise_gate_request_typed(link_events_gate_t *sm, \
+         const link_events_gate_gate_request_payload_t *payload);",
+        "if (sce_lent_bytes_len(&data->as.gate_request->body) > 4096u) {",
+        "if (!sce_lent_bytes_hold(&data->as.gate_request->body)) {",
+        "(void)sce_lent_bytes_release(&data->as.gate_request->body);",
+        sce_build::forge::lent::NO_TEXT_OF_A_LENT_SLOT,
+        "const sce_lent_bytes_t *body",
+        "link_events_gate_saved_holds_lent_slot(queued)",
+    ] {
+        assert!(
+            c11.contains(written),
+            "the C11 machine writes {written}:\n{c11}"
+        );
+    }
+    let raise = c11_function(
+        &c11,
+        "SCE_SM_FN bool link_events_gate_raise_gate_request_typed(",
+    );
+    let held = raise
+        .find("link_events_gate_data_lent_take(&evt.payload)")
+        .unwrap_or_else(|| panic!("the raise takes the event's hold:\n{raise}"));
+    let queued = raise
+        .find("link_events_gate_raise_external(sm, &evt)")
+        .unwrap_or_else(|| panic!("the raise queues the event:\n{raise}"));
+    assert!(
+        held < queued,
+        "the event holds its slot before it is queued:\n{raise}"
+    );
+    assert!(
+        !raise.contains("scratch.seam"),
+        "no JSON of an event that holds a lent slot is written:\n{raise}"
+    );
+    let call = line_holding(&c11, "sm->actions.deliver(");
+    assert!(
+        call.contains("&(*sm->event_data.as.gate_request).body"),
+        "the call hands the host the address of the view: {call}"
+    );
+    // The event's holds end with each holder: the queue's entry, the current
+    // event, and an inbox that refuses the post.
+    for released in [
+        "link_events_gate_payload_lent_end(&held->payload);",
+        "link_events_gate_data_lent_release(&evt->payload);",
+        "link_events_gate_data_lent_release(&lent);",
+    ] {
+        assert!(
+            c11.contains(released),
+            "the C11 machine releases a hold where its holder ends, {released}:\n{c11}"
+        );
+    }
+}
+
+/// A row's byte string an argument lends on is handed to the C11 host as a view
+/// of the slot of the receive pool its frame is in, made by the coupling of the
+/// record the machine processes. The drive is handed the index of the frame's
+/// slot, as the post is, and holds the row's bytes to that slot before the
+/// event is processed. Red if the drive takes no index, if it processes a row
+/// whose bytes lie outside the slot, or if the host is lent the frame's bytes in
+/// place of the view of their slot.
+#[test]
+fn c11_lends_a_row_s_byte_string_on_from_the_slot_of_its_frame() {
+    let c11 = c11_of(committed("link_events_lender.scxml"))
+        .unwrap_or_else(|refused| panic!("the C11 machine is written: {refused:?}"));
+    for written in [
+        "#include \"sce/lent_bytes.h\"",
+        "        sce_lent_bytes_t carried_data_user_data;\n",
+        "SCE_SM_FN static const sce_lent_bytes_t *link_events_lender_lent_on_carried_data_user_data(\
+         link_events_lender_t *sm) {",
+        "(void)sce_lent_bytes_view(link_events_rx_pool_over_lender(), sm->link_frames.carried,",
+        "const sce_lent_bytes_t *body",
+    ] {
+        assert!(
+            c11.contains(written),
+            "the C11 machine writes {written}:\n{c11}"
+        );
+    }
+    let receive = c11_function(&c11, "SCE_SM_FN bool link_events_lender_receive_carried(");
+    assert!(
+        receive.contains("sce_slot_index_t frame,"),
+        "the drive is handed the index of the frame's slot:\n{receive}"
+    );
+    let framed = receive
+        .find("link_events_lender_link_row_framed_carried_data(sm, frame, received)")
+        .unwrap_or_else(|| panic!("the drive holds the row to its slot:\n{receive}"));
+    let made = receive
+        .find("link_events_lender_row_make_carried_data(")
+        .unwrap_or_else(|| panic!("the drive makes the row's record:\n{receive}"));
+    assert!(
+        framed < made,
+        "the row is held to its slot before it is processed:\n{receive}"
+    );
+    let call = line_holding(&c11, "sm->actions.forward(");
+    assert!(
+        call.contains("link_events_lender_lent_on_carried_data_user_data(sm)"),
+        "the call hands the host the view of the frame's slot: {call}"
+    );
+}
+
+/// A C11 machine holds a text of an event's data as a pointer to its host's
+/// storage, which the typed raise of an event that holds a lent slot writes no
+/// copy of, so a schema that holds a text beside a lent field is refused on the
+/// C11 lane by the text's name. Red if the lane queues a pointer its host may
+/// change once the raise returns.
+#[test]
+fn c11_refuses_a_text_beside_a_lent_field_by_name() {
+    let text = gate(&on("gate.request", &lending("_event.data.body")));
+    let schema = schema(&format!(
+        r#"<data id="note" sce:type="string[16]" sce:direction="in"/>
+    {LENT_BODY}"#
+    ));
+    let m = read_with(&text, Some(&schema))
+        .unwrap_or_else(|e| panic!("the gate over a text beside its slot parses: {e:?}"));
+    match c11_of(m).map_err(|refused| *refused) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+            detail.contains("whose field 'note' is a text") && detail.contains("docs/adr/0111, D7"),
+            "{detail}"
+        ),
+        other => panic!("the text beside the slot is refused by name, not {other:?}"),
+    }
 }

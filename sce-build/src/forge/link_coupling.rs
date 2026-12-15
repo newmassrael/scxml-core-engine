@@ -1516,6 +1516,51 @@ pub struct C11CouplingRow {
     /// string that lies elsewhere a `return false;`; empty for a row whose
     /// entry holds no slot.
     pub within: String,
+    /// The byte strings of the record an argument lends on (docs/adr/0111,
+    /// D7), in the order the record declares them, each lent to the host as a
+    /// view of the slot its frame is in ([`C11LentOn`]): the drive is then
+    /// handed the frame's index, as the post is, and holds the bytes to the
+    /// slot first. Empty for a row none of whose byte strings is lent on.
+    pub lent_on: Vec<String>,
+}
+
+/// A byte string of a row's record an argument lends on in a C11 machine
+/// (docs/adr/0111, D7), as the machine makes the view it hands the host: of the
+/// slot of the receive pool the event's frame is in, which the event's entry
+/// holds where the event was posted, and the delivery holds for its call where
+/// the event was driven.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11LentOn {
+    /// The row's event, as the link's document names it.
+    pub event: String,
+    /// The alias the document imports the link under.
+    pub alias: String,
+    /// The name of the link's member among the pools the host registered.
+    pub link: String,
+    /// The prefix of the pool's functions ([`C11CouplingFrames::pool`]).
+    pub pool: String,
+    /// The struct the machine holds the event's data in.
+    pub payload: String,
+    /// The member of the machine's event data the event's record is read
+    /// through.
+    pub row: String,
+    /// The field of the record that holds the byte string.
+    pub id: String,
+    /// The member of the machine's views lent on that holds this one.
+    pub member: String,
+    /// The machine's function that makes the view and answers it
+    /// ([`c11_lent_on_fn`]).
+    pub function: String,
+}
+
+/// The function of the C11 machine `sm` that makes the view of the byte string
+/// `id` of the record of `event` an argument lends on (docs/adr/0111, D7): the
+/// coupling defines it, and the lowering of the argument calls it.
+pub(crate) fn c11_lent_on_fn(sm: &str, event: &str, id: &str) -> String {
+    format!(
+        "{sm}_lent_on_{}_{id}",
+        crate::forge::generator::c11_event_token(event).to_lowercase()
+    )
 }
 
 /// A byte string a C11 machine is lent ([`c11_lent_bytes`]): the field of the
@@ -1773,6 +1818,10 @@ pub struct C11CouplingKind {
     /// dialed, which the drive reads of the machine's table and a post of the
     /// listening word of the instance's entry (sce/link_latch.h).
     pub listened: bool,
+    /// Whether an argument lends a byte string of a row of it on
+    /// (docs/adr/0111, D7): the call under the drive is then handed the index
+    /// of the frame's slot, as the post is.
+    pub lends_on: bool,
 }
 
 /// The receive pool of a link whose posted events hold their frame's slot in a
@@ -1862,6 +1911,10 @@ pub struct C11Coupling {
     /// The rows whose entry holds its frame's slot, in the order of the links
     /// and their rows; none of them is among `kept`.
     pub framed: Vec<C11CouplingFramed>,
+    /// The byte strings an argument lends on, in the order of the links, their
+    /// rows and the fields of each record (docs/adr/0111, D7); each of a row
+    /// among `framed`.
+    pub lent_on: Vec<C11LentOn>,
 }
 
 /// What a C11 coupling makes a value of the machine's with: the statements
@@ -1939,6 +1992,7 @@ pub fn c11_coupling(
     };
     let mut kinds = Vec::new();
     let mut texts = false;
+    let rows_lent_on = crate::forge::lent::rows_lent_on(model);
     for kind in &model.link_kinds {
         if kind.rows.is_empty() {
             continue;
@@ -1968,6 +2022,27 @@ pub fn c11_coupling(
                 .records
                 .get(&alias)
                 .ok_or_else(|| unmade(format!("the event {event} carries no record {alias}")))?;
+            // docs/adr/0111, D7: a byte string an argument lends on is a view of
+            // the frame's slot, which only an event that holds the slot holds.
+            let lent_on: Vec<String> = rows_lent_on
+                .get(event)
+                .map(|fields| {
+                    record
+                        .fields
+                        .iter()
+                        .filter(|(id, _)| fields.contains(id))
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !lent_on.is_empty() && !framed {
+                return Err(unmade(format!(
+                    "an argument lends on a byte string of the record {alias}, which holds no \
+                     view of its frame's slot: a row's byte string is lent on where its link is \
+                     pumped over an rx-pool, it hands the row's value on as the value that \
+                     borrows, and the machine's own readers read typed data (docs/adr/0111, D7)"
+                )));
+            }
             let constant = crate::forge::generator::c11_link_event_constant(event);
             let value_member = crate::forge::generator::c11_link_value_member(&constant);
             let member = crate::forge::generator::c11_event_token(event).to_lowercase();
@@ -2036,6 +2111,7 @@ pub fn c11_coupling(
                 member,
                 framed,
                 within,
+                lent_on,
             });
         }
         let refusal = match &kind.refused {
@@ -2047,6 +2123,7 @@ pub fn c11_coupling(
             }
             None => None,
         };
+        let lends_on = rows.iter().any(|row| !row.lent_on.is_empty());
         let frames = kind
             .frames_pool
             .as_deref()
@@ -2075,6 +2152,7 @@ pub fn c11_coupling(
                 .map(|event| maker.signal(kind, event, static_enums))
                 .transpose()
                 .map_err(unmade)?,
+            lends_on,
             frames,
             listened,
         });
@@ -2143,6 +2221,27 @@ pub fn c11_coupling(
             })
         })
         .collect();
+    let sm_name = sm.as_str();
+    let lent_on = kinds
+        .iter()
+        .flat_map(|kind| {
+            kind.frames.iter().flat_map(move |frames| {
+                kind.rows.iter().flat_map(move |row| {
+                    row.lent_on.iter().map(move |id| C11LentOn {
+                        event: row.name.clone(),
+                        alias: kind.alias.clone(),
+                        link: kind.name.clone(),
+                        pool: frames.pool.clone(),
+                        payload: row.payload.clone(),
+                        row: row.member.clone(),
+                        id: id.clone(),
+                        member: format!("{}_{id}", row.member),
+                        function: c11_lent_on_fn(sm_name, &row.name, id),
+                    })
+                })
+            })
+        })
+        .collect();
     Ok((!kinds.is_empty()).then_some(C11Coupling {
         kinds,
         texts,
@@ -2150,6 +2249,7 @@ pub fn c11_coupling(
         traced,
         kept,
         framed,
+        lent_on,
     }))
 }
 

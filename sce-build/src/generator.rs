@@ -2469,7 +2469,7 @@ fn reject_host_handles_in_unsupported_lang(
 /// whose templates write the member that holds one, the argument that lends it
 /// and the drive that hands a lent-on link's frame to its coupling. A lane joins
 /// in the change that lands those and the fixtures that drive them.
-const LENT_LANES: &[Language] = &[Language::Rust];
+const LENT_LANES: &[Language] = &[Language::Rust, Language::C11];
 
 /// Whether `language`'s machine is lent a slot and lends it on ([`LENT_LANES`]).
 pub fn serves_lent(language: Language) -> bool {
@@ -2507,6 +2507,44 @@ fn reject_lent_in_unsupported_lang(
         ),
         model.source_location.clone(),
     ))
+}
+
+/// Refuse, on the C11 lane, an event whose schema holds a byte string lent on
+/// beside a text (docs/adr/0111, D7). A C11 machine holds a text of an event's
+/// data as a pointer to its host's storage, which the typed raise of any other
+/// event copies into the event's JSON and the machine reads back where it takes
+/// the event; an event that holds a slot lent on has no JSON, so its queued
+/// entry would point at storage its host is free to change once the raise
+/// returns. Refused by the field's name.
+fn reject_lent_beside_a_text_in_c11(model: &SCXMLModel) -> Result<(), GenerateError> {
+    use crate::forge::model::{EntryType, SceType};
+    let schemas = model.entry_event_schemas();
+    for event in crate::forge::lent::lent_fields(model).into_keys() {
+        let Some(schema) = schemas.get(&event) else {
+            continue;
+        };
+        if let Some(text) = schema.fields.iter().find(|f| {
+            matches!(
+                f.sce_type,
+                EntryType::Scalar(SceType::String)
+                    | EntryType::Optional {
+                        elem: SceType::String
+                    }
+            )
+        }) {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "'{}' is lent a slot by the event {event}, whose field '{}' is a text: a C11 \
+                     machine holds a text of an event's data as a pointer to its host's storage, \
+                     which an event that holds a slot lent on writes no copy of (docs/adr/0111, \
+                     D7). Declare the field as bytes, or as a text of a schema of its own event.",
+                    model.name, text.id
+                ),
+                model.source_location.clone(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `language`'s machine keeps the tables of the instances of the links
@@ -6606,6 +6644,7 @@ fn render_c11(
     reject_host_handles_in_unsupported_lang(model, Language::C11)?;
     reject_links_in_unsupported_lang(model, Language::C11)?;
     reject_lent_in_unsupported_lang(model, Language::C11)?;
+    reject_lent_beside_a_text_in_c11(model)?;
     reject_principal_in_unsupported_lang(model, Language::C11)?;
     reject_unscripted_finalize(model, Language::C11)?;
     // Neither host refusal here: the C11 backend carries
@@ -6772,6 +6811,14 @@ fn render_c11(
     // invocation's completion is checked by it, or a link's handle event is
     // claimed by it (docs/adr/0111, D1).
     let event_tokens = !model.host_invoker_types.is_empty() || links.is_some();
+    // docs/adr/0111, D4 and D7: an entry of an event holds slots a pool lent,
+    // which the machine releases where the entry ends: the slot of a posted
+    // row's frame, or the slot of each byte string lent on of an event a host
+    // made of views that hold their slots.
+    let holds_slots = link_coupling
+        .as_ref()
+        .is_some_and(|coupling| !coupling.framed.is_empty())
+        || !payload.lent_tags.is_empty();
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
     if model.datamodel != crate::model::Datamodel::SceStatic {
@@ -6959,6 +7006,10 @@ fn render_c11(
         event_payload_active => payload.active,
         event_data_type => &payload.data_type,
         event_lends => payload.lends,
+        // docs/adr/0111, D7: the tags of the events whose schema holds a byte
+        // string lent on, and whether an entry holds any slot a pool lent.
+        event_payload_lent_tags => &payload.lent_tags,
+        holds_slots => holds_slots,
         event_payload_entry_defs => &payload.entry_defs,
         event_payload_lift_decl => &payload.lift_decl,
         event_payload_lift_def => &payload.lift_def,
@@ -7047,6 +7098,7 @@ fn render_c11(
         event_payload_active => payload.active,
         event_data_type => &payload.data_type,
         event_lends => payload.lends,
+        event_payload_lent_tags => &payload.lent_tags,
         event_payload_entry_decls => &payload.entry_decls,
         event_payload_lift_storage => &payload.lift_storage,
         host_door => minijinja::Value::from_serialize(&host_door),

@@ -1895,8 +1895,11 @@ fn params_for(lang: Language, param: &HostParam) -> Vec<String> {
                 "{ident}: &{}",
                 crate::forge::generator::RUST_FRAME_BYTES
             )],
-            Language::C11
-            | Language::Cpp
+            Language::C11 => vec![crate::forge::generator::c_declaration(
+                &format!("const {} *", crate::forge::generator::C11_LENT_BYTES_VIEW),
+                &ident,
+            )],
+            Language::Cpp
             | Language::Kotlin
             | Language::Go
             | Language::Python
@@ -2162,6 +2165,7 @@ fn render_with_options(
         sigs: BTreeMap::new(),
         payload_events: BTreeSet::new(),
         held_enums: model.held_enums(),
+        lent_fields: crate::forge::lent::lent_fields(model),
     };
     let mut any = !child_hosts.is_empty() || !inputs.is_empty();
     // docs/adr/0170, the amendment of order step 6, item 9: a machine that
@@ -2371,9 +2375,23 @@ fn c11_trace_calls(
         params.extend(sig.iter().flat_map(|p| params_for(lang, p)));
         let mut args = vec![format!("{C11_THUNK_MACHINE}->trace_host.user_data")];
         let mut told = String::new();
-        for HostParam { name: n, ty: t, .. } in sig {
+        for HostParam {
+            name: n,
+            ty: t,
+            lent,
+        } in sig
+        {
             let id = param_ident(lang, n);
             args.push(id.clone());
+            // docs/adr/0111, D7: a byte string lent on is handed on as the view,
+            // and told as the bytes it names, read through its pool.
+            if *lent {
+                told.push_str(&format!(
+                    "    {}\n",
+                    c11_told_lent(&filters::escape_c(n.clone()), &id)
+                ));
+                continue;
+            }
             if matches!(t, EntryType::Scalar(SceType::Bytes)) {
                 args.push(format!("{id}_len"));
             }
@@ -2439,6 +2457,18 @@ fn c11_told_argument(key: &str, id: &str, ty: &EntryType) -> String {
             c11_told_value(key, &format!("{id}.value"), elem)
         ),
     }
+}
+
+/// [`c11_told_argument`] of a byte string lent on (docs/adr/0111, D7), the view
+/// `id` points to: told as the bytes it names, which the step reads through the
+/// view's pool while the call it was lent for runs, and as no byte where the
+/// view names none.
+fn c11_told_lent(key: &str, id: &str) -> String {
+    format!(
+        "{{ const uint8_t *const {id}_data = sce_lent_bytes_data({id}); \
+         sce_trace_argument_bytes(&{C11_THUNK_MACHINE}->trace, \"{key}\", {id}_data, \
+         {id}_data != NULL ? sce_lent_bytes_len({id}) : 0u); }}"
+    )
 }
 
 /// [`c11_told_argument`] of a value that is there, `expr` of the scalar type
@@ -3214,9 +3244,41 @@ struct CallRendering<'r> {
     /// `sce-static` argument reads a field of the payload where its target
     /// reads one by a read of its own.
     held_enums: BTreeMap<String, crate::forge::model::EnumModel>,
+    /// The lent fields of each event's data ([`crate::forge::lent::lent_fields`]):
+    /// a C11 argument lends one on as the view the event holds, and any other
+    /// byte string it lends, of a row of a link, as the view the coupling makes
+    /// of the slot the row's frame is in (docs/adr/0111, D7).
+    lent_fields: BTreeMap<String, Vec<String>>,
 }
 
 impl CallRendering<'_> {
+    /// The argument that lends the byte string `field` of the data of `event`
+    /// on (docs/adr/0111, D7), as the host's parameter takes it: the view that
+    /// holds its slot. A Rust machine's data holds the view for either field. A
+    /// C11 machine's data holds it for a lent field, whose address is lent; a
+    /// row's byte string is a view of the frame's bytes there, and the view of
+    /// the slot they lie in is made by the coupling's function for it.
+    fn lent_argument(&self, event: &str, field: &str) -> String {
+        let lent_field = self
+            .lent_fields
+            .get(event)
+            .is_some_and(|fields| fields.iter().any(|lent| lent == field));
+        match self.lang {
+            Language::C11 if lent_field => {
+                format!("&{}.{field}", payload_accessor(self.lang, event))
+            }
+            Language::C11 => format!(
+                "{}(sm)",
+                crate::forge::link_coupling::c11_lent_on_fn(
+                    &format!("{}{}", self.symbol_prefix, self.machine_name),
+                    event,
+                    field
+                )
+            ),
+            _ => format!("{}.{field}", payload_accessor(self.lang, event)),
+        }
+    }
+
     /// Lower one `<sce:action>` to its call site (stored on
     /// `action.native_action_rendered`) and fold its signature into
     /// [`Self::sigs`].
@@ -3293,7 +3355,7 @@ impl CallRendering<'_> {
                         );
                     };
                     reads_payload = true;
-                    call_args.push(format!("{}.{field}", payload_accessor(lang, binding.event)));
+                    call_args.push(self.lent_argument(binding.event, field));
                     params.push(HostParam::lent(pname));
                     continue;
                 }

@@ -1638,6 +1638,22 @@ SCE_SM_FN static bool {{ _t }}_saved_holds_link_record(const {{ _t }}_queued_eve
 }
 
 {% endif %}
+{% if event_payload_lent_tags %}
+/* docs/adr/0111, D7: whether the entry `queued` holds the record of an event whose schema holds a byte
+   string lent on, a view that holds a slot a pool lent. A save leaves such an entry out: the view has no
+   form as text, and a restore lends no slot. */
+SCE_SM_FN static bool {{ _t }}_saved_holds_lent_slot(const {{ _t }}_queued_event_t *queued) {
+    switch (queued->payload.tag) {
+{% for tag in event_payload_lent_tags %}
+    case {{ tag }}:
+{% endfor %}
+        return true;
+    default:
+        return false;
+    }
+}
+
+{% endif %}
 /* The members of this session, in the order every backend writes them: the shape and the id, the
    configuration and where the machine stands, every variable, what each history recorded, the
    delayed sends still waiting as the wall-clock moment each comes due, the children, the host-run
@@ -1952,6 +1968,11 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             at = (uint16_t)((at + 1u) % (uint16_t){{ _t | upper }}_EVENT_QUEUE_DEPTH);
 {% if link_coupling %}
             if ({{ _t }}_saved_holds_link_record(queued)) {
+                continue;
+            }
+{% endif %}
+{% if event_payload_lent_tags %}
+            if ({{ _t }}_saved_holds_lent_slot(queued)) {
                 continue;
             }
 {% endif %}

@@ -5166,6 +5166,58 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D7: a slot lent on. link_events_lender imports the link
+    # link_events_carried of the set above and hands the user data of a row to
+    # its duty as the view of the slot of link_events_rx_pool the frame lies
+    # in (sce/lent_bytes.h); the host makes of it the request of
+    # link_events_gate, whose schema link_events_gate_request says the body is
+    # lent, and the gate hands it on to its own duty. Each holder of the slot
+    # takes a hold of its own in the pool's book and releases it where its
+    # event ends, posted and under the drive alike. The documents are shared
+    # with the Rust arm (sce-build/tests/a_slot_is_lent_on.rs and
+    # backends/rust/forge-conformance/tests/forge_link_events.rs).
+    sce_generate_static_integration_c_test(link_events_lender "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_lender.scxml"
+        STAGE_ALSO link_events_carried.scxml link_events_carried_head.scxml link_events_carried_can.scxml
+                   link_events_carried_data.scxml link_events_rx_pool.scxml
+    )
+    sce_generate_static_integration_c_test(link_events_gate "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_gate.scxml"
+        STAGE_ALSO link_events_gate_request.scxml
+    )
+    add_executable(sce_c_integration_a_slot_lent_on_reaches_a_second_machine
+        integration/test_a_slot_lent_on_reaches_a_second_machine.c
+        ${INTEGRATION_C_TEST_link_events_lender_SOURCES}
+        ${INTEGRATION_C_TEST_link_events_gate_SOURCES}
+        ${_CARRIED_LINKS_SOURCES}
+        ${_CARRIED_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_slot_lent_on_reaches_a_second_machine EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_slot_lent_on_reaches_a_second_machine PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_CARRIED_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_slot_lent_on_reaches_a_second_machine PRIVATE
+        SCE_MAX_INBOX=8
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_slot_lent_on_reaches_a_second_machine PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_slot_lent_on_reaches_a_second_machine
+        COMMAND sce_c_integration_a_slot_lent_on_reaches_a_second_machine
+    )
+    set_tests_properties(c11_integration_a_slot_lent_on_reaches_a_second_machine PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, amendment of 2026-12-09, "the stack one event takes,
     # measured": the stack a machine takes to process one event, each row of
     # the link it imports under the drive and posted, measured by painting the
