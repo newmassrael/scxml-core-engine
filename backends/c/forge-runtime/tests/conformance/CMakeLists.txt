@@ -280,6 +280,15 @@ target_include_directories(vle_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "
 target_compile_options(vle_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME vle_runtime_c COMMAND vle_runtime_test_c)
 
+# The crossing read's interpreter on its own (sce/c/forge/cross.h, docs/adr/0072,
+# amendment of 2026-12-15), under the same -Werror bar: the programs and frames
+# the Rust runtime's own tests of `sce_forge_runtime::cross` read, each to the
+# same verdict and the same bytes.
+add_executable(cross_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/cross_runtime_test.c")
+target_include_directories(cross_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
+target_compile_options(cross_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME cross_runtime_c COMMAND cross_runtime_test_c)
+
 # The cursor's and the writer's QUIC variable-length integers on their own
 # (sce/c/forge/codec.h, RFC 9000 section 16, docs/adr/0198), under the same
 # -Werror bar, with the vectors of RFC 9000 Appendix A.1.
@@ -1346,3 +1355,52 @@ target_include_directories(buffer_pool_test_c PRIVATE
 target_compile_options(buffer_pool_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(buffer_pool_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME buffer_pool_c COMMAND buffer_pool_test_c)
+
+# An arm a build without its feature crosses (docs/adr/0072, amendment of
+# 2026-12-15): the request of the Rust conformance crate's fixtures, whose
+# query arm and catch-all name the feature `crossed-arm` with
+# `unbuilt="cross"`, generated once with the zbuf capacity this run's deploy
+# gives, and its harness compiled twice: as it is, the arm read, and with
+# SCE_FEATURE_CROSSED_ARM defined to 0, the arm crossed by its framing and the
+# query's header not included at all.
+# Each document the request holds is generated on its own, from the directory
+# it is in: the put and the query beside the request, the query's extension
+# entries among the shared resources.
+set(CROSSED_ARM_C_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/crossed_arm_generated")
+file(MAKE_DIRECTORY "${CROSSED_ARM_C_GENERATED_DIR}")
+set(CROSSED_ARM_C_FIXTURE_DIR "${REPO_ROOT}/backends/rust/forge-conformance/fixtures")
+set(CROSSED_ARM_C_DOCUMENTS
+    "${CROSSED_ARM_C_FIXTURE_DIR}/codec_crossed_put.scxml"
+    "${CROSSED_ARM_C_FIXTURE_DIR}/codec_crossed_query.scxml"
+    "${CROSSED_ARM_C_FIXTURE_DIR}/codec_crossed_request.scxml"
+    "${RESOURCE_DIR}/codec_zenoh_ext_entry.scxml"
+    "${RESOURCE_DIR}/codec_zenoh_ext_unit.scxml"
+    "${RESOURCE_DIR}/codec_zenoh_ext_zint.scxml"
+    "${RESOURCE_DIR}/codec_zenoh_ext_zbuf.scxml")
+set(CROSSED_ARM_C_HEADERS "")
+foreach(_document IN LISTS CROSSED_ARM_C_DOCUMENTS)
+    get_filename_component(_stem "${_document}" NAME_WE)
+    sce_codegen_generation(_CROSSED_ARM
+        DOCUMENT "${_document}"
+        OUTPUT_DIR "${CROSSED_ARM_C_GENERATED_DIR}"
+        LANGUAGE c11
+        DEPLOY "${CONFORMANCE_DEPLOY}"
+        CLAIM SCE_CROSSED_ARM_C_DECLARED_OUTPUTS
+        COMMENT "Generating C11 crossed-arm codec ${_stem}")
+    list(APPEND CROSSED_ARM_C_HEADERS ${_CROSSED_ARM_HEADERS})
+endforeach()
+add_custom_target(generate_crossed_arm_headers_c)
+target_sources(generate_crossed_arm_headers_c PRIVATE ${CROSSED_ARM_C_HEADERS})
+foreach(_build on off)
+    add_executable(crossed_arm_${_build}_test_c "${CMAKE_CURRENT_SOURCE_DIR}/crossed_arm_test.c")
+    add_dependencies(crossed_arm_${_build}_test_c generate_crossed_arm_headers_c)
+    target_include_directories(crossed_arm_${_build}_test_c PRIVATE
+        "${CROSSED_ARM_C_GENERATED_DIR}"
+        "${RUNTIME_INCLUDE_DIR}"
+        "${CORE_RUNTIME_INCLUDE_DIR}")
+    target_compile_options(crossed_arm_${_build}_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    if(_build STREQUAL "off")
+        target_compile_definitions(crossed_arm_${_build}_test_c PRIVATE SCE_FEATURE_CROSSED_ARM=0)
+    endif()
+    add_test(NAME crossed_arm_${_build}_c COMMAND crossed_arm_${_build}_test_c)
+endforeach()

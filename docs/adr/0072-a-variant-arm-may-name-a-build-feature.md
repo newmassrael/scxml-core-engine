@@ -221,7 +221,20 @@ bits) is refused by name.
   an arm is printed, not read by a table (ADR 0180): the table has no row for a crossing. A
   dispatch (ADR 0202) gains `crossed(arm)`, which every visitor answers, since a crossed frame
   is a value of every build and not a refusal.
-- C, C++ and Swift leave a gated arm out (section 3) and do not print the crossing yet. Each
+- C: the `#else` case of a crossed arm's tag, in the decode and in the dispatch, reads the frame
+  by `sce_forge_cross_into` (`backends/c/forge-runtime/include/sce/c/forge/cross.h`) through
+  the unit's `{codec}_cross_read`, which holds the program as a `static const uint64_t` array
+  and is compiled only where some crossed arm's macro is 0, and makes the kind
+  `{CODEC}_BODY_KIND_CROSSED`, under no guard, holding `{codec}_crossed_t`: the tag, the
+  length and `bytes[{CODEC}_CROSSED_MAX]`, N of section C. C has no unbounded byte string, so a
+  crossed body with no largest frame is refused by name unless the build bounds it
+  (`codec_capacities`, ADR 0077 §7). The include of a codec only gated arms hold is inside their
+  macros, and so is the catch-all's kind where it names a feature. The value's check refuses a
+  crossed arm past N as `SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE` before the first byte, and the
+  encode writes its bytes. A dispatch's visitor gains `crossed`, set in every build. Only a codec
+  printed from its plan (ADR 0081 step 4) prints the crossing; one the template prints is refused
+  by name.
+- C++ and Swift leave a gated arm out (section 3) and do not print the crossing yet. Each
   refuses a codec that crosses an arm by name, as Swift refused a gated arm by name until its
   turn (amendment of 2026-11-16); see below.
 - Go, Kotlin and Python read every arm in every build (section 3), so `unbuilt` changes nothing
@@ -232,8 +245,8 @@ Which lanes cross and which refuse, until when:
 | Lane | A codec that crosses an arm | Until |
 |---|---|---|
 | Rust | printed: the crossing build reads past the arm | landed with this amendment |
-| C | refused by name | its round lands its runtime's interpreter, its printer and its harness |
-| C++ | refused by name | the same, for C++ |
+| C | printed: the crossing build reads past the arm | landed (`a_c_build_crosses_an_arm_it_leaves_out`; ctest `cross_runtime_c`, `crossed_arm_on_c`, `crossed_arm_off_c`) |
+| C++ | refused by name | its round lands its runtime's interpreter, its printer and its harness |
 | Swift | refused by name | the same, for Swift |
 | Go, Kotlin, Python | printed: every arm read in every build | nothing to cross |
 

@@ -239,14 +239,16 @@ fn the_overlay_may_make_a_crossed_arm_the_default() {
 /// printer prints it, and the lanes that read every arm in every build have
 /// nothing to cross (docs/adr/0072, amendment of 2026-12-15, section E).
 ///
-/// Turns red where `prints_crossed_arm` answers true for C11, C++ or Swift
-/// before that lane prints the crossing, or false for Rust, Kotlin or Python.
+/// The C11 printer prints it too, held by `a_c_build_crosses_an_arm_it_leaves_out`.
+///
+/// Turns red where `prints_crossed_arm` answers true for C++ or Swift before
+/// that lane prints the crossing, or false for Rust, Kotlin or Python.
 #[test]
 fn a_lane_that_prints_no_crossing_refuses_the_codec_by_name() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../backends/rust/forge-conformance/fixtures/codec_crossed_request.scxml");
     let options = ForgeCompileOptions::default();
-    for language in [Language::C11, Language::Cpp, Language::Swift] {
+    for language in [Language::Cpp, Language::Swift] {
         let refusal = match compile_forge_file(&path, language, &[], &options) {
             Ok(_) => panic!("{language:?} prints no crossing and must refuse the codec"),
             Err(e) => format!("{e:?}"),

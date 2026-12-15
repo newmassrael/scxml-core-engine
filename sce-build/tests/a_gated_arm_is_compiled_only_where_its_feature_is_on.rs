@@ -635,15 +635,19 @@ fn every_c_item_of_a_gated_arm_is_inside_its_macro() {
             || t.starts_with("codec_zenoh_msg_del_source_ref_t ")
             || t == "case 1:"
             || t == "case 2:"
+            || t == "#include \"codec_zenoh_msg_put.h\""
+            || t == "#include \"codec_zenoh_msg_del.h\""
     };
-    // The kind constant, the union member and the decode's case of each of the
-    // two arms, and the encode's case. An encode printed from the codec's plan
+    // The include of each arm's codec, which no other part of the request
+    // holds (docs/adr/0072, amendment of 2026-12-15, section G), the kind
+    // constant, the union member and the decode's case of each of the two
+    // arms, and the encode's case. An encode printed from the codec's plan
     // (docs/adr/0081 step 4) names each arm in the member of the arm a source
     // presents, in the case of the value's reader of it, of the encode and of
     // the value's check; the template's encode names it in its case alone. The
     // default initializer names the query arm.
     let printed = code.contains("codec_zenoh_request_encode_source(const ");
-    let items = if printed { 7 } else { 4 };
+    let items = if printed { 8 } else { 5 };
     let guards: Vec<usize> = lines
         .iter()
         .enumerate()

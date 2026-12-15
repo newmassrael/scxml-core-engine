@@ -245,11 +245,18 @@ PY
 
 mutation_case "the C decode does not refuse a left-out arm's tag" <<'PY'
 edit("tools/codegen/templates/forge/c/codec.h.jinja2",
-     r'''#else
-        case {{ arm.value_literal }}:
+     r'''{% else %}
             return SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT;
-#endif''',
-     r'''#endif''')
+{% endif %}
+#endif
+{% endif %}
+{% endfor %}''',
+     r'''{% else %}
+            break;
+{% endif %}
+#endif
+{% endif %}
+{% endfor %}''')
 PY
 
 mutation_case "the C++ decode does not refuse a left-out arm's tag" <<'PY'

@@ -88,6 +88,26 @@ pub(super) fn arm_member(arm: Option<&str>) -> String {
     }
 }
 
+/// The member of the variant's union, and of the union of
+/// `{snake}_body_ref_t`, that holds an arm a build without its feature crossed
+/// (docs/adr/0072, amendment of 2026-12-15): the tag the frame named and the
+/// bytes of the body. Present in every build, as the arm is crossed in some.
+pub(super) const CROSSED_MEMBER: &str = "crossed";
+
+/// The constant of `{codec}_body_kind_t` that names an arm a build crossed,
+/// in the union's member [`CROSSED_MEMBER`]: spelled as an arm of that name
+/// is, which the generator refuses a variant to have.
+pub(super) fn crossed_kind(codec: &str) -> String {
+    arm_kind(codec, Some(CROSSED_MEMBER))
+}
+
+/// The macro of the most bytes the value of the codec `codec` holds of an arm
+/// a build crossed, which its array holds, at least one, as C declares no
+/// array of none.
+pub(super) fn crossed_max(codec: &str) -> String {
+    format!("{}_CROSSED_MAX", to_upper_snake(codec))
+}
+
 /// The type of the kinds of the arms of the variant of the codec `snake`.
 pub(super) fn kind_type(snake: &str) -> String {
     format!("{snake}_body_kind_t")
@@ -111,6 +131,9 @@ fn feature_guarded(feature: Option<&str>, text: &str) -> String {
 /// the same name.
 struct Arms {
     arms: Vec<ArmName>,
+    /// The kind of an arm a build crossed ([`crossed_kind`]), where a build
+    /// crosses an arm of the variant.
+    crossed: Option<String>,
 }
 
 /// One arm of [`Arms`].
@@ -151,6 +174,11 @@ impl Arms {
                     }
                 })
                 .collect(),
+            crossed: plan
+                .arms
+                .iter()
+                .any(|arm| arm.crosses)
+                .then(|| crossed_kind(&plan.model.name)),
         }
     }
 
@@ -165,6 +193,18 @@ impl Arms {
     /// arm and then `break`, and a `default` that does nothing: `kind` is the
     /// kind switched on.
     fn switch(&self, kind: &str, arms: &[usize], body: impl Fn(&ArmName) -> String) -> String {
+        self.switch_crossed(kind, arms, body, None)
+    }
+
+    /// [`Arms::switch`], and, where a build crosses an arm of the variant and
+    /// `crossed` is given, the `case` of an arm crossed, running `crossed`.
+    fn switch_crossed(
+        &self,
+        kind: &str,
+        arms: &[usize],
+        body: impl Fn(&ArmName) -> String,
+        crossed: Option<&str>,
+    ) -> String {
         let mut cases = String::new();
         for &i in arms {
             let arm = &self.arms[i];
@@ -175,6 +215,11 @@ impl Arms {
                     arm.kind,
                     body(arm)
                 ),
+            ));
+        }
+        if let (Some(at), Some(crossed)) = (&self.crossed, crossed) {
+            cases.push_str(&format!(
+                "        case {at}:\n{crossed}            break;\n"
             ));
         }
         format!("    switch ({kind}) {{\n{cases}        default:\n            break;\n    }}\n")
@@ -1786,14 +1831,24 @@ fn before_encode(
     // The arm the struct holds, its body a source of the arm's codec by the
     // table that presents a value of it, pointed at the body the union holds.
     if variant {
-        let cases = arms.switch(&format!("self->{BODY}.kind"), &arms.all(), |arm| {
-            let (table, ctx) = arm_source("ref", arm);
-            format!(
-                "            {table} = {}_value_source();\n            \
-                 {ctx} = &self->{BODY}.arm.{};\n",
-                arm.prefix, arm.member
-            )
-        });
+        let crossed = format!(
+            "            ref.arm.{CROSSED_MEMBER}.tag = self->{BODY}.arm.{CROSSED_MEMBER}.tag;\n            \
+             ref.arm.{CROSSED_MEMBER}.data = self->{BODY}.arm.{CROSSED_MEMBER}.bytes;\n            \
+             ref.arm.{CROSSED_MEMBER}.len = self->{BODY}.arm.{CROSSED_MEMBER}.len;\n"
+        );
+        let cases = arms.switch_crossed(
+            &format!("self->{BODY}.kind"),
+            &arms.all(),
+            |arm| {
+                let (table, ctx) = arm_source("ref", arm);
+                format!(
+                    "            {table} = {}_value_source();\n            \
+                     {ctx} = &self->{BODY}.arm.{};\n",
+                    arm.prefix, arm.member
+                )
+            },
+            Some(&crossed),
+        );
         out.push_str(&format!(
             "/* The arm of the variant of the {value} at `ctx`: its kind, the tag the\n \
              * catch-all holds, and its body as a source of the arm's codec. */\n\
@@ -1850,6 +1905,14 @@ fn declare_body_ref(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arms
         members.push_str(&arms.guarded(
             i,
             &format!("        {}_source_ref_t {};\n", arm.prefix, arm.member),
+        ));
+    }
+    // An arm a build crossed is presented as the tag its frame named and the
+    // bytes of its body, lent (docs/adr/0072, amendment of 2026-12-15).
+    if arms.crossed.is_some() {
+        members.push_str(&format!(
+            "        struct {{\n            {tag} tag;\n            const uint8_t *data;\n            \
+             size_t len;\n        }} {CROSSED_MEMBER};\n"
         ));
     }
     format!(
@@ -2148,13 +2211,21 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                 if !tag_read {
                     tag_read = true;
                     let held = element_local(l, BODY);
-                    let cases =
-                        arms.switch(&format!("{held}.kind"), &arms.all(), |arm| match arm.tag {
+                    // An arm a build crossed holds the tag its frame named.
+                    let crossed = format!(
+                        "            _t_body = (uint64_t){held}.arm.{CROSSED_MEMBER}.tag;\n"
+                    );
+                    let cases = arms.switch_crossed(
+                        &format!("{held}.kind"),
+                        &arms.all(),
+                        |arm| match arm.tag {
                             Some(tag) => format!("            _t_body = 0x{tag:X}ull;\n"),
                             None => {
                                 format!("            _t_body = (uint64_t){held}.default_tag;\n")
                             }
-                        });
+                        },
+                        Some(&crossed),
+                    );
                     out.push_str(&format!("    uint64_t _t_body = 0;\n{cases}"));
                 }
                 match element {
@@ -2604,14 +2675,25 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             // of its body, handed what its import binds.
             Write::Variant => {
                 let held = element_local(l, BODY);
-                out.push_str(&arms.switch(&format!("{held}.kind"), &arms.all(), |arm| {
-                    let (table, ctx) = arm_source(&held, arm);
-                    format!(
-                        "            SCE_FORGE_TRY_WRITE({}_encode_source({table}, {ctx}, w{}));\n",
-                        arm.prefix,
-                        handed(&arm.alias)
-                    )
-                }));
+                // An arm a build crossed is written as the bytes it was read
+                // as (docs/adr/0072, amendment of 2026-12-15).
+                let crossed = format!(
+                    "            SCE_FORGE_TRY_WRITE(sce_forge_writer_write_bytes(w, \
+                     {held}.arm.{CROSSED_MEMBER}.data, {held}.arm.{CROSSED_MEMBER}.len));\n"
+                );
+                out.push_str(&arms.switch_crossed(
+                    &format!("{held}.kind"),
+                    &arms.all(),
+                    |arm| {
+                        let (table, ctx) = arm_source(&held, arm);
+                        format!(
+                            "            SCE_FORGE_TRY_WRITE({}_encode_source({table}, {ctx}, w{}));\n",
+                            arm.prefix,
+                            handed(&arm.alias)
+                        )
+                    },
+                    Some(&crossed),
+                ));
             }
         }
     }
@@ -3052,7 +3134,11 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
             &prefix,
             &held,
             &term.arms,
-            term.catch_all,
+            Others {
+                catch_all: term.catch_all,
+                catch_all_feature: term.catch_all_feature.as_deref(),
+                crosses: term.crosses,
+            },
             term.mask,
             local,
             "        ",
@@ -3077,7 +3163,7 @@ fn body_arm_tag(
     prefix: &str,
     held: &str,
     arms: &[TagArm],
-    catch_all: bool,
+    others: Others<'_>,
     mask: u64,
     local: &str,
     indent: &str,
@@ -3095,11 +3181,22 @@ fn body_arm_tag(
             ),
         ));
     }
-    if catch_all {
+    if others.catch_all {
+        let feature = others.catch_all_feature.map(c_feature_macro);
+        cases.push_str(&feature_guarded(
+            feature.as_deref(),
+            &format!(
+                "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.default_tag & \
+                 0x{mask:X}ull;\n{indent}        break;\n",
+                arm_kind(prefix, None)
+            ),
+        ));
+    }
+    if others.crosses {
         cases.push_str(&format!(
-            "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.default_tag & \
+            "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.arm.{CROSSED_MEMBER}.tag & \
              0x{mask:X}ull;\n{indent}        break;\n",
-            arm_kind(prefix, None)
+            crossed_kind(prefix)
         ));
     }
     format!(
@@ -3108,6 +3205,31 @@ fn body_arm_tag(
          {cases}{indent}    default:\n{indent}        break;\n\
          {indent}}}\n"
     )
+}
+
+/// The arms of a body's variant besides the ones its document names a tag of,
+/// as [`body_arm_tag`] reads the tag the body holds.
+#[derive(Clone, Copy)]
+struct Others<'a> {
+    /// Whether the variant has a catch-all, which holds the tag no arm names.
+    catch_all: bool,
+    /// The build feature the catch-all is compiled under (docs/adr/0072).
+    catch_all_feature: Option<&'a str>,
+    /// Whether a build crosses an arm of the variant (docs/adr/0072, amendment
+    /// of 2026-12-15), which holds the tag its frame named.
+    crosses: bool,
+}
+
+impl Others<'_> {
+    /// A variant whose catch-all, where `catch_all`, every build reads, and
+    /// whose arms no build crosses.
+    fn catch_all(catch_all: bool) -> Self {
+        Others {
+            catch_all,
+            catch_all_feature: None,
+            crosses: false,
+        }
+    }
 }
 
 /// Where nothing that fills the flag of `tag` is always there, the test that
@@ -3178,7 +3300,7 @@ fn arm_dispatch_tag(
             &arm.prefix,
             &format!("{held}.arm.{}", arm.member),
             &dispatch.arms,
-            dispatch.catch_all,
+            Others::catch_all(dispatch.catch_all),
             mask,
             local,
             "                ",
@@ -3219,7 +3341,7 @@ fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arm
         &arm.prefix,
         "body",
         &dispatch.arms,
-        dispatch.catch_all,
+        Others::catch_all(dispatch.catch_all),
         mask,
         "_said",
         "    ",
@@ -3854,8 +3976,16 @@ fn check_value(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
     if plan.model.variant.is_some() {
         let arms = Arms::of(plan);
         let pair = held_default(plan).is_some();
-        out.push_str(
-            &arms.switch(&format!("self->{BODY}.kind"), &arms.all(), |arm| {
+        // An arm a build crossed holds no more bytes than a crossing reads.
+        let crossed = format!(
+            "            if (self->{BODY}.arm.{CROSSED_MEMBER}.len > {}) {{\n                \
+             return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;\n            }}\n",
+            crossed_max(&plan.model.name)
+        );
+        out.push_str(&arms.switch_crossed(
+            &format!("self->{BODY}.kind"),
+            &arms.all(),
+            |arm| {
                 let mut check = format!(
                     "            SCE_FORGE_TRY_WRITE({}_check_value(&self->{BODY}.arm.{}));\n",
                     arm.prefix, arm.member
@@ -3874,8 +4004,9 @@ fn check_value(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                     ));
                 }
                 check
-            }),
-        );
+            },
+            Some(&crossed),
+        ));
     }
     if out.is_empty() {
         out.push_str("    (void)self;\n");
@@ -3935,7 +4066,15 @@ mod tests {
                 feature: Some("big-bodies".to_string()),
             },
         ];
-        let read = body_arm_tag("by_enc", "held", &arms, true, 0x3, "_p", "    ");
+        let read = body_arm_tag(
+            "by_enc",
+            "held",
+            &arms,
+            Others::catch_all(true),
+            0x3,
+            "_p",
+            "    ",
+        );
         assert_eq!(
             read,
             "    const by_enc_body_ref_t _v = held.table->body(held.ctx);\n\
@@ -3950,6 +4089,45 @@ mod tests {
              #endif\n\
              \x20       case BY_ENC_BODY_KIND_DEFAULT:\n\
              \x20           _p |= (uint64_t)_v.default_tag & 0x3ull;\n\
+             \x20           break;\n\
+             \x20       default:\n\
+             \x20           break;\n\
+             \x20   }\n"
+        );
+    }
+
+    /// A parent reads the tag of a body whose build crossed its arm off the
+    /// crossed member, and the catch-all only where its feature is on.
+    ///
+    /// Turns red where `body_arm_tag` drops the `others.crosses` case or
+    /// writes the catch-all's case outside the guard of its feature.
+    #[test]
+    fn a_bodys_crossed_arm_ors_in_the_tag_its_frame_named() {
+        let arms = [TagArm {
+            codec: "put".to_string(),
+            tag: 1,
+            feature: None,
+        }];
+        let others = Others {
+            catch_all: true,
+            catch_all_feature: Some("crossed-arm"),
+            crosses: true,
+        };
+        let read = body_arm_tag("by_mid", "held", &arms, others, 0x1F, "_p", "    ");
+        assert_eq!(
+            read,
+            "    const by_mid_body_ref_t _v = held.table->body(held.ctx);\n\
+             \x20   switch (_v.kind) {\n\
+             \x20       case BY_MID_BODY_KIND_PUT:\n\
+             \x20           _p |= 0x1ull;\n\
+             \x20           break;\n\
+             #if SCE_FEATURE_CROSSED_ARM\n\
+             \x20       case BY_MID_BODY_KIND_DEFAULT:\n\
+             \x20           _p |= (uint64_t)_v.default_tag & 0x1Full;\n\
+             \x20           break;\n\
+             #endif\n\
+             \x20       case BY_MID_BODY_KIND_CROSSED:\n\
+             \x20           _p |= (uint64_t)_v.arm.crossed.tag & 0x1Full;\n\
              \x20           break;\n\
              \x20       default:\n\
              \x20           break;\n\

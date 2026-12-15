@@ -431,17 +431,11 @@ fn rust_crossed_lent(tag_native: &str, crossing: &crossing::Crossing, life: &str
     format!("{RUNTIME_CROSS}::Crossed<{tag_native}, {RUNTIME_CODEC}::Bytes<'{life}, {bound}>>")
 }
 
-/// The Rust context of the crossing of the variant `v` of `m` (docs/adr/0072,
-/// amendment of 2026-12-15): the constant its program is, the alternative that
-/// holds a crossed arm and its type in each form, and, where the value made by
-/// default starts at an arm the build crosses, the least frame it holds there.
-fn rust_crossing_ctx(
-    m: &CodecModel,
-    v: &CodecVariant,
-    crossing: &crossing::Crossing,
-    tag_native: &str,
-    tag_suffix: &str,
-) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
+/// The refusal of a variant of `m` whose arm or field has the name of what
+/// holds an arm a build crossed (docs/adr/0072, amendment of 2026-12-15): the
+/// Rust alternative `Crossed` and its storage, and the C kind and union
+/// member of the same name.
+fn crossed_name_taken(m: &CodecModel, v: &CodecVariant) -> Result<(), ForgeError> {
     if v.arms
         .iter()
         .chain(v.default_arm.iter())
@@ -459,6 +453,106 @@ fn rust_crossing_ctx(
         )
         .into());
     }
+    Ok(())
+}
+
+/// The bytes of a least frame as C's initializer of an array.
+fn c_byte_list(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("0x{b:02X}u"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The C11 context of the crossing of the variant `v` of `m` (docs/adr/0072,
+/// amendment of 2026-12-15): the kind, the union member and the type that hold
+/// an arm a build crossed, in every build; the array's capacity; the program,
+/// held by the function that crosses an arm, and the condition under which a
+/// build crosses one; and, where the value made by default starts at an arm the
+/// build crosses, the least frame it holds there. Refused where no number of
+/// the build bounds the bytes, which C holds in an array.
+fn c11_crossing_ctx(
+    m: &CodecModel,
+    v: &CodecVariant,
+    crossing: &crossing::Crossing,
+    tag_native: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
+    crossed_name_taken(m, v)?;
+    let Some(capacity) = rust_crossed_capacity(crossing) else {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "codec '{}': a C11 value holds the bytes of an arm a build crosses in an array \
+                 (docs/adr/0072, amendment of 2026-12-15), and no number of the build bounds \
+                 them; give the arm's body a bound",
+                m.name
+            ),
+            m.source_location.clone(),
+        )
+        .into());
+    };
+    let snake = c11_codec_prefix(&m.name);
+    // The build crosses an arm where the macro of one it crosses is 0.
+    let macros: std::collections::BTreeSet<String> = v
+        .crossed_arms()
+        .filter_map(|arm| arm.feature.as_deref())
+        .map(c_feature_macro)
+        .collect();
+    let off = macros
+        .iter()
+        .map(|mac| format!("!{mac}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let mut obj = serde_json::Map::new();
+    obj.insert("kind".into(), c11_source::crossed_kind(&m.name).into());
+    obj.insert("member".into(), c11_source::CROSSED_MEMBER.into());
+    obj.insert("type".into(), format!("{snake}_crossed_t").into());
+    obj.insert("tag_type".into(), tag_native.into());
+    obj.insert("capacity".into(), capacity.into());
+    obj.insert("max".into(), c11_source::crossed_max(&m.name).into());
+    obj.insert("read".into(), format!("{snake}_cross_read").into());
+    obj.insert("off".into(), off.into());
+    obj.insert(
+        "words".into(),
+        crossing
+            .program
+            .words
+            .iter()
+            .map(|w| format!("0x{w:X}ull"))
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into(),
+    );
+    obj.insert("count".into(), crossing.program.words.len().into());
+    if let Some((arm, tag_value)) = crossing::starting_arm(v).filter(|(arm, _)| arm.crosses) {
+        let least = crossing.least(m, arm, tag_value)?;
+        obj.insert("least".into(), c_byte_list(&least).into());
+        obj.insert("least_len".into(), least.len().into());
+        obj.insert("least_tag".into(), format!("0x{tag_value:X}u").into());
+        obj.insert(
+            "least_macro".into(),
+            arm.feature
+                .as_deref()
+                .map(c_feature_macro)
+                .unwrap_or_default()
+                .into(),
+        );
+    }
+    Ok(obj)
+}
+
+/// The Rust context of the crossing of the variant `v` of `m` (docs/adr/0072,
+/// amendment of 2026-12-15): the constant its program is, the alternative that
+/// holds a crossed arm and its type in each form, and, where the value made by
+/// default starts at an arm the build crosses, the least frame it holds there.
+fn rust_crossing_ctx(
+    m: &CodecModel,
+    v: &CodecVariant,
+    crossing: &crossing::Crossing,
+    tag_native: &str,
+    tag_suffix: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
+    crossed_name_taken(m, v)?;
     let bound = rust_crossed_capacity(crossing)
         .map_or_else(|| "{ usize::MAX }".to_string(), |n| n.to_string());
     let tag = rust_storage_tag(&m.name, RUST_CROSSED_FIELD);
@@ -532,16 +626,16 @@ fn rust_crossing_ctx(
     Ok(obj)
 }
 
-/// The `#[cfg]` of a Rust import a codec uses only in arms compiled under
-/// build features, or as the body of identities its chains know only under
-/// build features (docs/adr/0199, D3), keyed by the import's alias: the import
-/// is compiled where one of those arms or identities is (docs/adr/0072). An
-/// import any build uses — a field's, an arm's or the catch-all's without a
-/// feature — has no entry.
-fn rust_import_feature_cfgs(
+/// The build features under which a codec uses an import it uses only in arms
+/// compiled under build features, or as the body of identities its chains know
+/// only under build features (docs/adr/0199, D3), keyed by the import's alias:
+/// the import is compiled where one of those arms or identities is
+/// (docs/adr/0072). An import any build uses — a field's, an arm's or the
+/// catch-all's without a feature — has no entry.
+fn import_features(
     m: &CodecModel,
     imports: &[ImportContext],
-) -> std::collections::BTreeMap<String, String> {
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
     let mut out = std::collections::BTreeMap::new();
     let every_build = crate::forge::import_use::codec_names_in_every_build(m);
     let arms = m.variant.iter().flat_map(|v| {
@@ -569,29 +663,61 @@ fn rust_import_feature_cfgs(
         if every_build.contains(&imp.alias) {
             continue;
         }
-        let features: std::collections::BTreeSet<&str> = gated
+        let features: std::collections::BTreeSet<String> = gated
             .iter()
             .filter(|(alias, _)| *alias == imp.alias)
-            .filter_map(|(_, feature)| *feature)
+            .filter_map(|(_, feature)| feature.map(str::to_string))
             .collect();
-        let Some(first) = features.first() else {
-            continue;
-        };
-        let cfg = if features.len() == 1 {
-            rust_feature_cfg(first)
-        } else {
-            format!(
-                "#[cfg(any({}))]",
-                features
-                    .iter()
-                    .map(|f| format!("feature = \"{f}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        out.insert(imp.alias.clone(), cfg);
+        if !features.is_empty() {
+            out.insert(imp.alias.clone(), features);
+        }
     }
     out
+}
+
+/// The `#[cfg]` of each Rust import a codec uses only under build features
+/// ([`import_features`]), keyed by the import's alias.
+fn rust_import_feature_cfgs(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> std::collections::BTreeMap<String, String> {
+    import_features(m, imports)
+        .into_iter()
+        .map(|(alias, features)| {
+            let cfg = match features.iter().collect::<Vec<_>>().as_slice() {
+                [only] => rust_feature_cfg(only),
+                all => format!(
+                    "#[cfg(any({}))]",
+                    all.iter()
+                        .map(|f| format!("feature = \"{f}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            };
+            (alias, cfg)
+        })
+        .collect()
+}
+
+/// The `#if` condition of the include of each C or C++ import a codec uses
+/// only under build features ([`import_features`]), keyed by the import's
+/// alias: one of their macros is non-zero. A build without those features does
+/// not compile the import's header, as a Rust build does not compile its module.
+fn c_import_feature_guards(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> std::collections::BTreeMap<String, String> {
+    import_features(m, imports)
+        .into_iter()
+        .map(|(alias, features)| {
+            let guard = features
+                .iter()
+                .map(|f| c_feature_macro(f.as_str()))
+                .collect::<Vec<_>>()
+                .join(" || ");
+            (alias, guard)
+        })
+        .collect()
 }
 
 /// The C preprocessor macro an arm compiled under the build feature `feature`
@@ -21112,11 +21238,20 @@ fn render_codec(
         );
         // docs/adr/0072, amendment of 2026-12-15: the alternative that holds an
         // arm a build without its feature crosses, in every build.
-        if let (crate::generator::Language::Rust, Some(crossing)) = (lang, &crossing) {
-            variant_obj.insert(
-                "crossing".into(),
-                rust_crossing_ctx(m, v, crossing, &tag_native, arm_value_suffix)?.into(),
-            );
+        match (lang, &crossing) {
+            (crate::generator::Language::Rust, Some(crossing)) => {
+                variant_obj.insert(
+                    "crossing".into(),
+                    rust_crossing_ctx(m, v, crossing, &tag_native, arm_value_suffix)?.into(),
+                );
+            }
+            (crate::generator::Language::C11, Some(crossing)) => {
+                variant_obj.insert(
+                    "c_crossing".into(),
+                    c11_crossing_ctx(m, v, crossing, &tag_native)?.into(),
+                );
+            }
+            _ => {}
         }
         // RFC §synth-5-B multi-bit-flag dispatch: `tag_match_expr` / `tag_store_expr` factor the
         // dispatch and default-arm-tag-storage expressions out of the
@@ -21581,6 +21716,7 @@ fn render_codec(
             feature_macros.extend(
                 v.arms
                     .iter()
+                    .chain(v.default_arm.iter())
                     .filter_map(|arm| arm.feature.as_deref())
                     .map(c_feature_macro),
             );
@@ -21599,6 +21735,18 @@ fn render_codec(
         ctx.insert(
             "c_feature_macros".into(),
             serde_json::Value::Array(feature_macros.into_iter().map(Into::into).collect()),
+        );
+        // The include of an import only arms under build features use, inside
+        // the guard of their macros, so a build without them compiles none of
+        // its header.
+        ctx.insert(
+            "c_import_guard".into(),
+            serde_json::Value::Object(
+                c_import_feature_guards(m, imports)
+                    .into_iter()
+                    .map(|(alias, guard)| (alias, guard.into()))
+                    .collect(),
+            ),
         );
     }
 
@@ -34395,14 +34543,35 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// read every arm in every build, so a crossing changes nothing there. The
 /// C11, the C++ and the Swift printer leave an arm out of a build without its
 /// feature and print no crossing yet, so a codec that crosses one is refused
-/// by name rather than refused frame by frame.
+/// by name rather than refused frame by frame. The C11 printer prints it
+/// ([`crossed_arm_unprinted`]).
 pub(crate) fn prints_crossed_arm(lang: crate::generator::Language) -> bool {
     !matches!(
         lang,
-        crate::generator::Language::C11
-            | crate::generator::Language::Cpp
-            | crate::generator::Language::Swift
+        crate::generator::Language::Cpp | crate::generator::Language::Swift
     )
+}
+
+/// [`codec_construct_refusal`] of a variant of `m` whose arm a build crosses,
+/// on a backend that prints the crossing only in the encode it prints from a
+/// codec's plan: the C11 printer, whose value presents a crossed arm to the
+/// encode over any source (docs/adr/0081). A codec that keeps the template's
+/// encode is refused by name, the first form the printer does not lower named.
+fn crossed_arm_unprinted(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if !matches!(lang, crate::generator::Language::C11) || !m.variant.as_ref()?.crosses_any() {
+        return None;
+    }
+    let form = c11_codec_unlowered(m, imports).into_iter().next()?;
+    Some(format!(
+        "codec '{}': a build crosses an arm of its variant (docs/adr/0072, amendment of \
+         2026-12-15), which C11 prints only in the encode it prints from a codec's plan, and \
+         the plan holds {form}, which that encode does not lower",
+        m.name
+    ))
 }
 
 /// [`codec_construct_refusal`] of a variant of `m` whose arm a build without
@@ -34576,6 +34745,7 @@ pub(crate) fn codec_construct_refusal(
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
+        .or_else(|| crossed_arm_unprinted(lang, m, imports))
         .or_else(|| own_build_limit_refusal(lang, m))
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
 }

@@ -134,10 +134,8 @@
 {% elif c11_source %}
 #include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 {% endif %}
-{% if all_imports %}
-{% for imp in all_imports %}
-{{ imp.include_stmt }}
-{% endfor %}
+{% if has_variant and variant.c_crossing %}
+#include "sce/c/forge/cross.h"  /* the crossing of an arm a build leaves out, docs/adr/0072 */
 {% endif %}
 {% if c_feature_macros %}
 
@@ -145,11 +143,25 @@
  * macro is non-zero, and the macro is 1 unless the build defines it first:
  * the arm is present by default, and a build that defines the macro to 0
  * leaves it out, its decode refusing the arm's tag with
- * SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT. */
+ * SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT, or, where the document says the
+ * build crosses the arm, reading past its body by its framing. */
 {% for feature_macro in c_feature_macros %}
 #ifndef {{ feature_macro }}
 #define {{ feature_macro }} 1
 #endif
+{% endfor %}
+{% endif %}
+{% if all_imports %}
+{# An import only arms under build features use is included where one of
+   their macros is non-zero, so a build without them compiles none of it. #}
+{% for imp in all_imports %}
+{% if c_import_guard and imp.alias in c_import_guard %}
+#if {{ c_import_guard[imp.alias] }}
+{{ imp.include_stmt }}
+#endif
+{% else %}
+{{ imp.include_stmt }}
+{% endif %}
 {% endfor %}
 {% endif %}
 
@@ -186,10 +198,32 @@ typedef enum {
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
     {{ variant.default_arm.c_kind_constant }},
+{% if variant.default_arm.c_feature_macro %}
+#endif
+{% endif %}
+{% endif %}
+{% if variant.c_crossing %}
+    {{ variant.c_crossing.kind }},  /* an arm a build crossed, in every build */
 {% endif %}
 } {{ variant.c_kind_typedef }};
 
+{% if variant.c_crossing %}
+/* docs/adr/0072, amendment of 2026-12-15: an arm a build without its feature
+ * crossed, read past by its framing: the tag the frame named and the bytes of
+ * its body as the frame holds them, the peeked byte among them where the
+ * variant peeks its tag. The encode writes the bytes as they are. */
+#define {{ variant.c_crossing.max }} {{ variant.c_crossing.capacity }}u
+typedef struct {
+    {{ variant.c_crossing.tag_type }} tag;
+    size_t len;
+    uint8_t bytes[{{ variant.c_crossing.max }} > 0u ? {{ variant.c_crossing.max }} : 1u];
+} {{ variant.c_crossing.type }};
+
+{% endif %}
 typedef struct {
     {{ variant.c_kind_typedef }} kind;
     {{ variant.tag_native_type }} default_tag;  /* valid only when kind == ..._DEFAULT */
@@ -204,7 +238,16 @@ typedef struct {
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
         {{ variant.default_arm.body_type }} {{ variant.default_arm.c_union_field }};
+{% if variant.default_arm.c_feature_macro %}
+#endif
+{% endif %}
+{% endif %}
+{% if variant.c_crossing %}
+        {{ variant.c_crossing.type }} {{ variant.c_crossing.member }};
 {% endif %}
     } arm;
 } {{ variant.c_body_typedef }};
@@ -290,7 +333,8 @@ typedef struct {
 {% set ns = namespace(default_arm=none) %}
 {% for arm in variant.arms %}{% if arm.is_default %}{% set ns.default_arm = arm %}{% endif %}{% endfor %}
 {% endif %}
-{% if has_flag_default or (has_variant and ns.default_arm) %}
+{% set crossed_start = has_variant and variant.c_crossing and variant.c_crossing.least_len is defined %}
+{% if has_flag_default or (has_variant and ns.default_arm) or crossed_start %}
 /* RFC variant-default-uniformity (C11): designated-initializer
  * macro carrying the codec's wire-MID-baked defaults. C has no Default
  * trait — round-trip safety (`{{ c_struct_typedef }} x = {{ c_default_init_macro }};
@@ -300,6 +344,9 @@ typedef struct {
  * land in the catch-all arm or a mismatched union slot. Unspecified
  * fields zero-initialize per C11 §6.7.9 ¶21, so the macro names only
  * the wire-MID-bearing members. */
+{% if crossed_start %}
+#if {{ variant.c_crossing.least_macro }}
+{% endif %}
 #define {{ c_default_init_macro }} { \
 {% for field in fields %}
 {% if field.c_flag_default_literal is defined %}
@@ -313,6 +360,42 @@ typedef struct {
     }, \
 {% endif %}
 }
+{% if crossed_start %}
+#else
+/* docs/adr/0072, amendment of 2026-12-15: a build that crosses the arm a value
+ * starts at holds the least frame of the arm's body. */
+#define {{ c_default_init_macro }} { \
+{% for field in fields %}
+{% if field.c_flag_default_literal is defined %}
+    .{{ field.id }} = {{ field.c_flag_default_literal }}, \
+{% endif %}
+{% endfor %}
+    .body = { \
+        .kind = {{ variant.c_crossing.kind }}, \
+        .arm = { .{{ variant.c_crossing.member }} = { .tag = {{ variant.c_crossing.least_tag }}, .len = {{ variant.c_crossing.least_len }}u{% if variant.c_crossing.least_len %}, .bytes = { {{ variant.c_crossing.least }} }{% endif %} } } \
+    }, \
+}
+#endif
+{% endif %}
+
+{% endif %}
+{% if has_variant and variant.c_crossing %}
+#if {{ variant.c_crossing.off }}
+/* docs/adr/0072, amendment of 2026-12-15: read past the body of an arm this
+ * build crosses into `out`, by the routine at `at` of the program that
+ * crosses this codec's arms, with `tag` the tag its frame named. A body
+ * past {{ variant.c_crossing.max }} bytes is refused as a length out of range; on
+ * any refusal `cursor` and `out` are as they were. */
+static inline sce_forge_codec_status_t {{ variant.c_crossing.read }}(sce_forge_cursor_t *cursor, size_t at, {{ variant.c_crossing.tag_type }} tag, {{ variant.c_crossing.type }} *out) {
+    static const uint64_t program[{{ variant.c_crossing.count }}] = { {{ variant.c_crossing.words }} };
+    size_t len = 0u;
+    const sce_forge_codec_status_t st = sce_forge_cross_into(cursor, program, {{ variant.c_crossing.count }}u, at, out->bytes, {{ variant.c_crossing.max }}, &len);
+    if (st != SCE_FORGE_CODEC_OK) return st;
+    out->tag = tag;
+    out->len = len;
+    return SCE_FORGE_CODEC_OK;
+}
+#endif
 
 {% endif %}
 {# docs/adr/0229: the rules of each chain that states which entries it admits,
@@ -427,17 +510,41 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {% if arm.c_feature_macro %}
 #else
         case {{ arm.value_literal }}:
+{% if arm.crosses %}
+            /* docs/adr/0072, amendment of 2026-12-15: read past by its framing. */
+            out->body.kind = {{ variant.c_crossing.kind }};
+            _arm_st = {{ variant.c_crossing.read }}(cursor, {{ arm.cross_routine }}u, {{ arm.value_literal }}, &out->body.arm.{{ variant.c_crossing.member }});
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            break;
+{% else %}
             return SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT;
+{% endif %}
 #endif
 {% endif %}
 {% endfor %}
         default:
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
             out->body.kind = {{ variant.default_arm.c_kind_constant }};
             out->body.default_tag = {{ variant.tag_store_expr }};
             _arm_st = {{ variant.default_arm.body_decoder }}(cursor, &out->body.arm.{{ variant.default_arm.c_union_field }}{{ variant.default_arm.body_decode_args_after_cursor }});
             if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
             break;
+{% if variant.default_arm.c_feature_macro %}
+#else
+{% if variant.default_arm.crosses %}
+            /* docs/adr/0072, amendment of 2026-12-15: read past by its framing. */
+            out->body.kind = {{ variant.c_crossing.kind }};
+            _arm_st = {{ variant.c_crossing.read }}(cursor, {{ variant.default_arm.cross_routine }}u, {{ variant.tag_store_expr }}, &out->body.arm.{{ variant.c_crossing.member }});
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            break;
+{% else %}
+            return SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT;
+{% endif %}
+#endif
+{% endif %}
 {% else %}
             /* codec/variant-arm-unreachable rejected this case at parse time. */
             return SCE_FORGE_CODEC_NEED_MORE_BYTES;
@@ -524,7 +631,7 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
    (docs/adr/0072). #}
 {% if has_variant and variant.dispatch %}
 {% set cdispatch = namespace(gated=false) %}
-{% for arm in variant.arms %}{% if arm.c_feature_macro %}{% set cdispatch.gated = true %}{% endif %}{% endfor %}
+{% for arm in variant.arms %}{% if arm.c_feature_macro and not arm.crosses %}{% set cdispatch.gated = true %}{% endif %}{% endfor %}
 /* What {{ c_struct_snake }}_dispatch hands the arm a frame's tag names to
  * (docs/adr/0202): one function per arm, handed the context the dispatch is
  * given and the body its decode read whole, whose status is the dispatch's.
@@ -532,7 +639,9 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
  * the body of the catch-all.{% endif %}{% if cdispatch.gated %} `unbuilt` is handed the first byte of a
  * frame whose tag names an arm this build leaves out (docs/adr/0072), nothing
  * of it read; where it is NULL such a frame is refused with
- * SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT, as the decode refuses it.{% endif %} */
+ * SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT, as the decode refuses it.{% endif %}{% if variant.c_crossing %} `crossed` is handed
+ * the tag and the bytes of a frame whose arm this build crosses (docs/adr/0072,
+ * amendment of 2026-12-15), read past by its framing.{% endif %} */
 typedef struct {
 {% for arm in variant.arms %}
 {% if arm.c_feature_macro %}
@@ -544,10 +653,19 @@ typedef struct {
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
     sce_forge_codec_status_t (*other)(void *ctx, {{ variant.tag_native_type }} tag, const {{ variant.default_arm.body_type }} *body);
+{% if variant.default_arm.c_feature_macro %}
+#endif
+{% endif %}
 {% endif %}
 {% if cdispatch.gated %}
     sce_forge_codec_status_t (*unbuilt)(void *ctx, uint8_t head);
+{% endif %}
+{% if variant.c_crossing %}
+    sce_forge_codec_status_t (*crossed)(void *ctx, const {{ variant.c_crossing.type }} *arm);
 {% endif %}
 } {{ c_struct_snake }}_visitor_t;
 
@@ -573,18 +691,38 @@ static inline sce_forge_codec_status_t {{ c_struct_snake }}_dispatch(sce_forge_c
         }
 {% if arm.c_feature_macro %}
 #else
+{% if arm.crosses %}
+        case {{ arm.value_literal }}: {
+            {{ variant.c_crossing.type }} _c;
+            const sce_forge_codec_status_t _c_st = {{ variant.c_crossing.read }}(cursor, {{ arm.cross_routine }}u, {{ arm.value_literal }}, &_c);
+            if (_c_st != SCE_FORGE_CODEC_OK) return _c_st;
+            return visitor->crossed(ctx, &_c);
+        }
+{% else %}
         case {{ arm.value_literal }}:
             if (visitor->unbuilt == NULL) return SCE_FORGE_CODEC_VARIANT_ARM_NOT_BUILT;
             return visitor->unbuilt(ctx, _peek);
+{% endif %}
 #endif
 {% endif %}
 {% endfor %}
         default: {
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
             {{ variant.default_arm.body_type }} _arm;
             const sce_forge_codec_status_t _arm_st = {{ variant.default_arm.body_decoder }}(cursor, &_arm);
             if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
             return visitor->other(ctx, {{ variant.tag_store_expr }}, &_arm);
+{% if variant.default_arm.c_feature_macro %}
+#else
+            {{ variant.c_crossing.type }} _c;
+            const sce_forge_codec_status_t _c_st = {{ variant.c_crossing.read }}(cursor, {{ variant.default_arm.cross_routine }}u, {{ variant.tag_store_expr }}, &_c);
+            if (_c_st != SCE_FORGE_CODEC_OK) return _c_st;
+            return visitor->crossed(ctx, &_c);
+#endif
+{% endif %}
 {% else %}
             /* codec/variant-arm-unreachable proves every tag names an arm, so
              * no frame reaches here. */
@@ -728,9 +866,15 @@ static inline sce_forge_codec_status_t {{ c_encode_func }}(const {{ c_struct_typ
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
         case {{ variant.default_arm.c_kind_constant }}:
             SCE_FORGE_TRY_WRITE({{ variant.default_arm.body_encoder }}(&self->body.arm.{{ variant.default_arm.c_union_field }}, w{{ variant.default_arm.body_encode_args_with_leading_comma }}));
             break;
+{% if variant.default_arm.c_feature_macro %}
+#endif
+{% endif %}
 {% endif %}
     }
     return SCE_FORGE_CODEC_OK;
@@ -885,8 +1029,18 @@ static inline uint8_t {{ c_struct_snake }}_tag(const {{ c_struct_typedef }} *sel
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.c_feature_macro %}
+#if {{ variant.default_arm.c_feature_macro }}
+{% endif %}
         case {{ variant.default_arm.c_kind_constant }}:
             return self->body.default_tag;
+{% if variant.default_arm.c_feature_macro %}
+#endif
+{% endif %}
+{% endif %}
+{% if variant.c_crossing %}
+        case {{ variant.c_crossing.kind }}:
+            return self->body.arm.{{ variant.c_crossing.member }}.tag;
 {% endif %}
     }
     return 0;
