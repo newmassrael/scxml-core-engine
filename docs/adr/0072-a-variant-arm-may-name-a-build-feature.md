@@ -244,8 +244,8 @@ Which lanes cross and which refuse, until when:
 
 | Lane | A codec that crosses an arm | Until |
 |---|---|---|
-| Rust | printed: the crossing build reads past the arm | landed with this amendment |
-| C | printed: the crossing build reads past the arm | landed (`a_c_build_crosses_an_arm_it_leaves_out`; ctest `cross_runtime_c`, `crossed_arm_on_c`, `crossed_arm_off_c`) |
+| Rust | printed: the crossing build reads past the arm, by printed routines or by the interpreter (section H) | landed (`forge_crossed_arm`, `forge_crossed_arm_by_table`, `a_crossing_is_printed_where_it_is_the_smaller`) |
+| C | printed: the crossing build reads past the arm, by the interpreter; its printed lowering (section H) is owed | landed (`a_c_build_crosses_an_arm_it_leaves_out`; ctest `cross_runtime_c`, `crossed_arm_on_c`, `crossed_arm_off_c`) |
 | C++ | refused by name | its round lands its runtime's interpreter, its printer and its harness |
 | Swift | refused by name | the same, for Swift |
 | Go, Kotlin, Python | printed: every arm read in every build | nothing to cross |
@@ -295,3 +295,88 @@ in both builds.
   printed into the crossing unit would.
 - A `unbuilt` crossing on Go, Kotlin and Python: they compile every arm, so there is nothing to
   cross.
+
+## Amendment, 2026-12-15 (second): the program is printed, or read by the interpreter, as the build chooses
+
+- Status: Accepted (2026-12-15), on the consumer's measurement of the crossing above and its
+  request to lower the program to printed code as well as to the interpreter's table, as
+  docs/adr/0180 lowers a codec to printed code or to a table of its layout from one plan.
+- What the measurement found: one crossed unit (a request whose query arm is crossed) on the
+  consumer's no_std image held 7,006 bytes of the crossing, the interpreter (`cross::run`, 6,027
+  bytes) and the program's words (792 bytes), against 3,000 bytes of the query's read left out.
+  Crossing one arm cost more than the code it removed, so the table lowering alone defeats the
+  purpose of section G for a build that crosses few arms.
+
+### H. Two lowerings of one program
+
+The plan of section B is unchanged: `cross_plan::program` prints the words, and nothing else
+states how a frame is crossed. The words are now lowered two ways:
+
+- **table**: the words are a constant of the unit and the runtime's one interpreter reads them
+  (`cross::read`, as section B says);
+- **printed**: `sce-build/src/forge/cross_print.rs` prints a function per routine
+  (`cross_<codec>`), reading the words as `cross::run` reads them. It is the interpreter
+  specialized to one program: every operand the interpreter reads off the words while it runs
+  (an operation, a gate's slot and mask, an offset, a width, a shift, which routine a call names,
+  a variant's values) is read by the printer instead and printed as a constant; what depends on
+  the frame (the slots) is a local. Each instruction is printed as the call of the step the
+  interpreter makes for it, the same function of `sce_forge_runtime::cross` (`take`, `pick`,
+  `fixed`, `skip`, `list`, `chain`, `unnamed`, and the reader's `read_vle_u64`,
+  `read_quic_varint_u64`, `take_rest` and `peek_u8`), so the two lowerings consume the same
+  bytes and refuse alike by construction, not by two codes kept equal. A gate is a test of
+  constant masks; a slot is a local only where a step reads what it keeps, a value no step reads
+  is read past, and a gate on a slot no step sets is decided where it is printed. A routine whose
+  entries a chain reads answers the slots the chain reads off them (its end flag, its identifier).
+
+The decode, the view, the dispatch and the records of the unit read a crossed frame by
+`cross::hold(reader, tag, cross_<codec>)` (`Records::hold_crossed` for a record) in place of
+`cross::read(reader, &PROGRAM, at, tag)`: the arm's routine reads past the body, and `hold`
+answers its bytes as `read` does, refused as `LengthOutOfRange` past the bound of section C.
+`Crossed`, the least frame of section D and the accessors are the same in both lowerings, so a
+consumer's code does not change with the lowering.
+
+Which lowering a unit is printed in is the build's choice, `ForgeCompileOptions::cross_lowering`
+(`generate --cross-lowering smaller|printed|table`), by default the smaller by the size model of
+docs/adr/0203 (`cross_print::CrossingSize`):
+
+- printed: a function per routine (`body`), and per instruction a read (`field_read`), a call
+  with its loop (`held`) or the arms it dispatches to (`arm_dispatch` each), with the test of
+  its gate (`gate`);
+- table: eight bytes a word, and the interpreter, which an image that holds one crossing table
+  links whole (`cross_print::INTERPRETER`, the 6,027 bytes the consumer measured);
+- the call of the crossing at each site is one call in either lowering and is counted in neither.
+
+The unit says both figures beside what it prints. The request of the conformance crate counts 360
+bytes printed and 6,427 as a table, and is printed.
+
+The invariants of section B hold of both lowerings: for every frame the full read accepts, each
+consumes the same bytes, and each refuses only the refusals section B lists. The conformance
+crate holds them to one text of cases (`backends/rust/forge-conformance/tests/crossed_arm/cases.rs`)
+read over the request printed (`forge_crossed_arm`) and over the request as a table
+(`forge_crossed_arm_by_table`), each in the build with the feature and in the build without it;
+the runtime's `a_printed_routine_holds_what_the_interpreter_holds` holds a routine printed as
+`cross_print` prints it to the interpreter's answer, frame by frame.
+
+A lane that crosses an arm (C, C++, Swift) brings both lowerings: its runtime's interpreter, and
+an emitter of `cross_print`'s decoded routines that calls its runtime's steps.
+
+### Considered and refused (section H)
+
+- A second structure the planner writes beside the words, with an encoder to words and a printer
+  of code: the words are already the plan's one statement of the crossing, and a second structure
+  would be a second grammar of it, which two printers would have to keep equal. The printer reads
+  the words as the interpreter does.
+- Printing each instruction's work inline rather than as the interpreter's step: the steps are
+  where a refusal is decided (a length past the frame, a sum below zero, an entry that takes no
+  byte), and two codes of each would be two places to keep equal. A step is a few instructions,
+  inlined where the compiler finds it smaller.
+- The table lowering only, as section B chose: the consumer's measurement above.
+- The printed lowering only: a build that crosses many codecs links one function per routine of
+  each unit, which a table read by one interpreter can undercut; the size model chooses, and the
+  build may choose otherwise.
+
+The refusal of section B's "one crosser function printed per codec in each unit" stands where its
+reason does, a routine printed in each unit that reaches it: a routine that several units of a
+set reach is to be printed once, in the set's module of shared bodies (docs/adr/0225, D6), named
+by the digest of its text as the module's other items are. A unit compiled alone, as the
+conformance crate compiles the request, prints its routines in its own text.
