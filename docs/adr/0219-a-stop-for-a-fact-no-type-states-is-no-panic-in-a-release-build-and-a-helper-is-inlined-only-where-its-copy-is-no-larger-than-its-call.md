@@ -16,6 +16,10 @@
 - Amended (2026-12-13, on the same consumer's census of its writes): a generated codec's printed write its set
   writes from two sites or more, and larger than its call, is out of line; one written from one site, or no larger
   than its call, is left to the compiler (the section "Amendment, 2026-12-13").
+- Amended (2026-12-15, by docs/adr/0231 D3): the stop is a `const fn`, so a constant that meets it is a compile
+  error. A release build that links the standard library panics where it aborted, since no abort is a `const fn` on
+  stable Rust; a build with neither debug assertions nor the standard library halts in place, `loop {}`, as it did,
+  without the spin hint, which is no `const fn` (D2 as amended).
 - Scope: `backends/rust/forge-runtime/src/stop.rs` (new: the one stop), `algorithm.rs` (`proven`), `bounded.rs`
   (`CountedEntries`, the write of a walked run), `law.rs`, `codec.rs` (`Measured::write_into`, the slot a list
   gives up); the hint the Rust templates of an algorithm, a transform and a condition print
@@ -83,6 +87,10 @@ Rejected:
 overflow check of a proven `+` asserts its proof in that build. Where they are off it reaches no panic. With `std`
 it aborts the process. Without `std` it halts in place, `loop { core::hint::spin_loop() }`, from one cold function
 that takes no argument.
+
+Amended 2026-12-15 (docs/adr/0231, D3): the stop is a `const fn`. With `std` and debug assertions off it panics,
+which a `panic = "abort"` profile ends as an abort, since `std::process::abort` is no `const fn`. Without `std` it
+halts in `loop {}`, the spin hint being no `const fn`; the bare-metal image still reaches no panic from the runtime.
 
 Stable `core` has no trap to stop with (`core::intrinsics::abort` is unstable), so spinning is the portable stop
 with no library, as `SCE_UNREACHED` falls back to on a compiler with no trap (docs/adr/0110, D1). A watchdog sees a
