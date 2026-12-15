@@ -347,10 +347,31 @@ pub enum Repeat {
 /// scan notes which of them it has read in.
 pub const KNOWN_IDENTITIES: usize = 64;
 
+/// The identities an admission holds a bit each where every identity its chain
+/// reads lies below this (docs/adr/0229, amendment of 2026-12-15): the bits of
+/// two words.
+const DENSE_IDENTITIES: u64 = 128;
+
+/// The place of the mandatory mark of an admission whose entries bear none:
+/// past every bit an identity has.
+const NO_MARK: u8 = u8::MAX;
+
+/// The bits of a carrier the range of `width` bits from its bit `shift` is,
+/// where they lie; none where `width` is zero or the range lies past the
+/// carrier's 64 bits.
+const fn range_in_place(shift: u8, width: u8) -> u64 {
+    if width == 0 {
+        0
+    } else {
+        Span::range(shift, width).in_place()
+    }
+}
+
 /// A known identity whose entry the view that reads the chain keeps
 /// (docs/adr/0180, D6): the identity, the offset of the view's field that
 /// keeps it, a `Maybe` of the entry's view, its flag first, and the offset of
-/// that `Maybe`'s value from its flag.
+/// that `Maybe`'s value from its flag. A view its table reads names them in its
+/// chain's row, beside the admission whose identities they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptEntry {
     /// The identity, one the chain knows.
@@ -363,32 +384,66 @@ pub struct KeptEntry {
 
 /// What a chain admits of the entries it reads, as its document states it
 /// (docs/adr/0173 decision 5): the identities it knows, each with what a
-/// second entry of it does, in ascending order; the bits of the entry's
-/// identifier carrier that are its identity, whole, the flag that marks it
-/// mandatory among them (docs/adr/0199, amendment of 2026-12-10); that flag;
-/// and the known identities whose entry the view that reads the chain keeps in
-/// a field of its own, each with the place of that field. Made by [`ChainAdmit::new`] only, which checks it, and
-/// [`ChainAdmit::keeping`].
+/// second entry of it does; the bits of the entry's identifier carrier that
+/// are its identity, whole, the flag that marks it mandatory among them
+/// (docs/adr/0199, amendment of 2026-12-10); the value of the carrier it
+/// reserves and the byte a known identity's body starts at (docs/adr/0199, D2
+/// and D4); and the reads of the bodies a codec of its document reads.
+///
+/// Its constant is numbers wherever the chain allows it, so an image holds it
+/// as read-only data that no relocation writes and no start-up copies
+/// (docs/adr/0229, amendment of 2026-12-15): where every identity the chain
+/// reads lies below 128, the admission holds the identities it knows a bit
+/// each and whether each refuses its repeat a bit each by its rank among them,
+/// and it points at its rules only where a codec of its document reads a known
+/// identity's body. A chain whose identities lie past that holds them listed.
+/// Made by [`ChainAdmit::new`], which chooses the form from the identities it
+/// is handed and checks them, and [`ChainAdmit::ruled`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainAdmit {
-    /// The identities the chain knows, ascending, with their repeat rule.
-    known: &'static [(u64, Repeat)],
-    /// The range of the carrier an entry's identity is, its mandatory flag
-    /// among its bits: an identity is known only where every bit of it is
-    /// the one the chain states, as a reader that matches an extension's
-    /// whole identity reads it.
-    id: Span,
-    /// The bit of the carrier that marks an entry mandatory, where it lies in
-    /// the carrier, so that it is tested by a mask and no shift.
-    mandatory: u64,
-    /// The known identities a view's table keeps the entry of, each with
-    /// its place in the view (docs/adr/0180, D6).
-    kept: &'static [KeptEntry],
-    /// The rules the chain adds to what it knows: its reserved value and the
-    /// codecs its known identities' bodies are read by (docs/adr/0199, D2 and
-    /// D4); `None` for a chain that states neither, so an admission of none
-    /// is one word larger and reads nothing more.
+    /// The identities the chain knows, and what a second entry of each does.
+    known: Known,
+    /// The reserved value, where it lies in the carrier; zero where the chain
+    /// reserves none.
+    reserved_bits: u64,
+    /// The rules whose reads of known identities' bodies the admission reads
+    /// by (docs/adr/0199, D4), `None` where its document reads no body by a
+    /// codec, so that such an admission points at nothing.
     rules: Option<&'static ChainRules>,
+    /// The lowest bit of the carrier an entry's identity is read from.
+    id_shift: u8,
+    /// The bit of an entry's identity, read down, that marks it mandatory:
+    /// one of its bits, so that an entry that bears another mark than a known
+    /// identity is one the chain does not know; [`NO_MARK`] where no bit does.
+    mark: u8,
+    /// The lowest bit of the range of the carrier the reserved value is held
+    /// in.
+    reserved_shift: u8,
+    /// The width of that range, zero where the chain reserves no value.
+    reserved_width: u8,
+    /// Where an entry's body starts within the bytes it occupies.
+    body_at: u8,
+}
+
+/// The identities a chain's admission knows ([`ChainAdmit`]), in the form its
+/// constant holds them (docs/adr/0229, amendment of 2026-12-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Known {
+    /// Every identity the chain reads lies below [`DENSE_IDENTITIES`]: the bits of the
+    /// carrier an identity is, read down, all within the low seven; the
+    /// identities the chain knows, a bit each; and those whose second entry
+    /// refuses the frame, a bit each by their rank among the known ones.
+    Dense {
+        mask: u8,
+        known: [u64; 2],
+        refused: u64,
+    },
+    /// Otherwise: the bits of the carrier an identity is, read down, and the
+    /// identities the chain knows, ascending, each with its repeat rule.
+    Listed {
+        mask: u64,
+        known: &'static [(u64, Repeat)],
+    },
 }
 
 /// The read of a known identity's body by the codec its document names
@@ -424,16 +479,19 @@ impl core::fmt::Debug for KnownBody {
 /// [`ChainRules::new`], [`ChainRules::reserving`] and [`ChainRules::reading`]
 /// in the constant that holds it, and joined to its admission by
 /// [`ChainAdmit::ruled`], which checks it against the identities the chain
-/// knows.
+/// knows and holds its numbers itself, pointing at it only where it reads a
+/// body by a codec (docs/adr/0229, amendment of 2026-12-15).
 #[derive(Debug, Clone, Copy)]
 pub struct ChainRules {
-    /// The bits of the carrier the reserved value is held in, where they lie;
-    /// zero where the chain reserves none.
-    reserved_mask: u64,
+    /// The lowest bit of the range of the carrier the reserved value is held
+    /// in.
+    reserved_shift: u8,
+    /// The width of that range; zero where the chain reserves none.
+    reserved_width: u8,
     /// The reserved value, where it lies in the carrier.
     reserved_bits: u64,
     /// Where an entry's body starts within the bytes it occupies.
-    body_at: usize,
+    body_at: u8,
     /// The known identities whose body is read, each with its read.
     bodies: &'static [KnownBody],
 }
@@ -443,7 +501,8 @@ impl PartialEq for ChainRules {
     /// table of bodies: a body's read is a function, compared by the table
     /// that holds it and not by its address, which a build may merge or split.
     fn eq(&self, other: &Self) -> bool {
-        self.reserved_mask == other.reserved_mask
+        self.reserved_shift == other.reserved_shift
+            && self.reserved_width == other.reserved_width
             && self.reserved_bits == other.reserved_bits
             && self.body_at == other.body_at
             && core::ptr::eq(self.bodies, other.bodies)
@@ -462,7 +521,8 @@ impl ChainRules {
     /// The rules of a chain that reserves no value and reads no body.
     pub const fn new() -> Self {
         Self {
-            reserved_mask: 0,
+            reserved_shift: 0,
+            reserved_width: 0,
             reserved_bits: 0,
             body_at: 0,
             bodies: &[],
@@ -471,23 +531,28 @@ impl ChainRules {
 
     /// These rules, the value `value` of the range `flag` of the entry's
     /// identifier carrier reserved (docs/adr/0199, D2). Made in the constant
-    /// that holds it, so a value past its range does not compile.
+    /// that holds it, so a value past its range, or a range that is no run of
+    /// bits, does not compile.
     pub const fn reserving(self, flag: Span, value: u64) -> Self {
         assert!(
-            flag.mask != 0,
+            flag.mask != 0 && flag.mask & flag.mask.wrapping_add(1) == 0,
             "a reserved value is held in a range of the carrier"
         );
         assert!(
             value & !flag.mask == 0,
             "a reserved value lies within the range it is held in"
         );
+        // A range past the carrier's 64 bits is none of them, as a carrier's
+        // range is read (`Span::in_place`).
+        let lies = flag.shift < 64;
         Self {
-            reserved_mask: flag.in_place(),
-            reserved_bits: if flag.shift >= 64 {
-                0
+            reserved_shift: flag.shift,
+            reserved_width: if lies {
+                flag.mask.count_ones() as u8
             } else {
-                value << flag.shift
+                0
             },
+            reserved_bits: if lies { value << flag.shift } else { 0 },
             ..self
         }
     }
@@ -497,8 +562,13 @@ impl ChainRules {
     /// (docs/adr/0199, D4). `bodies` may be empty where only a set reads a
     /// body of the chain ([`AdmissionSet::bodies`]), which reads it from
     /// `body_at` too. Made in the constant that holds it, so an identity named
-    /// twice does not compile.
+    /// twice, or a body that starts past an entry's first 255 bytes, does not
+    /// compile.
     pub const fn reading(self, body_at: usize, bodies: &'static [KnownBody]) -> Self {
+        assert!(
+            body_at <= u8::MAX as usize,
+            "an entry's body starts within the first 255 bytes it occupies"
+        );
         let mut k = 0;
         while k < bodies.len() {
             let mut before = 0;
@@ -512,17 +582,251 @@ impl ChainRules {
             k += 1;
         }
         Self {
-            body_at,
+            body_at: body_at as u8,
             bodies,
             ..self
         }
+    }
+}
+
+impl ChainAdmit {
+    /// The admission that knows `known` (ascending, distinct, at most
+    /// [`KNOWN_IDENTITIES`], each within the bits `id` reads), reads an entry's
+    /// identity as the range `id` of its carrier and its mark as the one bit
+    /// `mandatory`, which lies within `id`: an identity is whole, its mark one
+    /// of its bits, so an entry that bears another mark than a known identity
+    /// is an entry of an identity the chain does not know (docs/adr/0199,
+    /// amendment of 2026-12-10). Made in the `static` that holds it, so an
+    /// admission that breaks one of these does not compile.
+    ///
+    /// Where every identity `id` reads lies below 128, the admission holds the
+    /// identities of `known` a bit each and does not point at `known`; otherwise
+    /// it holds `known` listed (docs/adr/0229, amendment of 2026-12-15). Either
+    /// judges every entry alike.
+    pub const fn new(known: &'static [(u64, Repeat)], id: Span, mandatory: Span) -> Self {
+        assert!(
+            known.len() <= KNOWN_IDENTITIES,
+            "a chain knows at most KNOWN_IDENTITIES identities"
+        );
+        assert!(
+            mandatory.mask == 1,
+            "the flag that marks an entry mandatory is one bit of the carrier"
+        );
+        assert!(
+            mandatory.in_place() & !id.in_place() == 0,
+            "an entry's identity holds the flag that marks it mandatory"
+        );
+        let dense = id.mask < DENSE_IDENTITIES;
+        let mut bits = [0u64; 2];
+        let mut refused = 0u64;
+        let mut at = 0;
+        while at < known.len() {
+            let identity = known[at].0;
+            assert!(
+                identity & !id.mask == 0,
+                "a chain's known identities lie within the bits its identity is read from"
+            );
+            assert!(
+                at == 0 || known[at - 1].0 < identity,
+                "a chain's known identities are ascending and distinct"
+            );
+            if matches!(known[at].1, Repeat::Refuse) {
+                refused |= 1u64 << at;
+            }
+            if dense {
+                bits[(identity >> 6) as usize] |= 1u64 << (identity & 63);
+            }
+            at += 1;
+        }
+        let known = if dense {
+            Known::Dense {
+                mask: id.mask as u8,
+                known: bits,
+                refused,
+            }
+        } else {
+            Known::Listed {
+                mask: id.mask,
+                known,
+            }
+        };
+        // The mark lies within the identity, so it is a bit of it read down.
+        let mark = if mandatory.in_place() == 0 {
+            NO_MARK
+        } else {
+            mandatory.shift - id.shift
+        };
+        Self {
+            known,
+            reserved_bits: 0,
+            rules: None,
+            id_shift: id.shift,
+            mark,
+            reserved_shift: 0,
+            reserved_width: 0,
+            body_at: 0,
+        }
+    }
+
+    /// This admission, judged by `rules` besides the identities it knows
+    /// (docs/adr/0199, D2 and D4): each identity whose body `rules` reads is
+    /// one it knows, and where the reserved value lies within the bits of an
+    /// identity, no known identity holds it. Made in the constant that holds
+    /// it, so a rule that breaks one of these does not compile. The admission
+    /// holds the reserved value and the byte a body starts at itself, and
+    /// points at `rules` only where they read a body by a codec
+    /// (docs/adr/0229, amendment of 2026-12-15).
+    pub const fn ruled(self, rules: &'static ChainRules) -> Self {
+        let mut b = 0;
+        while b < rules.bodies.len() {
+            assert!(
+                self.knows(rules.bodies[b].id),
+                "a chain reads the body of an identity it knows"
+            );
+            b += 1;
+        }
+        let reserved = range_in_place(rules.reserved_shift, rules.reserved_width);
+        let identity = self.id().in_place();
+        if reserved != 0 && reserved & !identity == 0 {
+            match self.known {
+                Known::Dense { known, .. } => {
+                    let mut id = 0;
+                    while id < DENSE_IDENTITIES {
+                        if (known[(id >> 6) as usize] >> (id & 63)) & 1 != 0 {
+                            assert!(
+                                !self.holds(id, reserved, rules.reserved_bits),
+                                "no identity a chain knows holds its reserved value"
+                            );
+                        }
+                        id += 1;
+                    }
+                }
+                Known::Listed { known, .. } => {
+                    let mut at = 0;
+                    while at < known.len() {
+                        assert!(
+                            !self.holds(known[at].0, reserved, rules.reserved_bits),
+                            "no identity a chain knows holds its reserved value"
+                        );
+                        at += 1;
+                    }
+                }
+            }
+        }
+        Self {
+            reserved_bits: rules.reserved_bits,
+            rules: if rules.bodies.is_empty() {
+                None
+            } else {
+                Some(rules)
+            },
+            reserved_shift: rules.reserved_shift,
+            reserved_width: rules.reserved_width,
+            body_at: rules.body_at,
+            ..self
+        }
+    }
+
+    /// The range of the carrier an entry's identity is.
+    const fn id(&self) -> Span {
+        Span {
+            shift: self.id_shift,
+            mask: match self.known {
+                Known::Dense { mask, .. } => mask as u64,
+                Known::Listed { mask, .. } => mask,
+            },
+        }
+    }
+
+    /// Whether an entry of the identity `id` holds the value `bits` of the
+    /// range `range` of its carrier, each where it lies.
+    const fn holds(&self, id: u64, range: u64, bits: u64) -> bool {
+        let at = if self.id_shift >= 64 {
+            0
+        } else {
+            id << self.id_shift
+        };
+        at & range == bits
+    }
+
+    /// The identity of the entry whose identifier carrier is `carrier`: the
+    /// bits of it that are its identity, whole, the flag that marks it
+    /// mandatory among them (docs/adr/0199, amendment of 2026-12-10). A
+    /// printed view's scan keeps the entry of a known identity by it, as a
+    /// table's read does (docs/adr/0180, D6).
+    #[inline]
+    pub fn identity(&self, carrier: u64) -> u64 {
+        self.id().of(carrier)
+    }
+
+    /// Whether this build of the admission knows the identity `id`: an
+    /// identity the document knows only under a build feature is known only in
+    /// a build with it (docs/adr/0199, D3), and a printed view's scan keeps an
+    /// entry of such an identity where this says the build knows it.
+    pub const fn knows(&self, id: u64) -> bool {
+        match self.known {
+            Known::Dense { known, .. } => {
+                id < DENSE_IDENTITIES && (known[(id >> 6) as usize] >> (id & 63)) & 1 != 0
+            }
+            Known::Listed { known, .. } => {
+                let mut at = 0;
+                while at < known.len() {
+                    if known[at].0 == id {
+                        return true;
+                    }
+                    at += 1;
+                }
+                false
+            }
+        }
+    }
+
+    /// The rank of the known identity `id` among the identities the chain
+    /// knows, below [`KNOWN_IDENTITIES`], and whether a second entry of it
+    /// refuses the frame; `None` where the chain does not know it.
+    ///
+    /// An admission that holds its identities a bit each answers by the bit
+    /// and counts the bits below it; one that holds them listed searches them
+    /// in order: a chain knows at most [`KNOWN_IDENTITIES`], and one pass over
+    /// them is the least code a search of them can be, where a binary search
+    /// over pairs of 64-bit keys is a loop of three-way comparisons of two
+    /// words each on a 32-bit core.
+    #[inline]
+    fn find(&self, id: u64) -> Option<(u32, bool)> {
+        match self.known {
+            Known::Dense { known, refused, .. } => {
+                let word = usize::try_from(id >> 6).ok()?;
+                let bits = *known.get(word)?;
+                let bit = id & 63;
+                if (bits >> bit) & 1 == 0 {
+                    return None;
+                }
+                let before = if word == 0 { 0 } else { known[0].count_ones() };
+                let rank = before + (bits & ((1u64 << bit) - 1)).count_ones();
+                Some((rank, (refused >> rank) & 1 != 0))
+            }
+            Known::Listed { known, .. } => known
+                .iter()
+                .zip(0u32..)
+                .find(|((stated, _), _)| *stated == id)
+                .map(|(&(_, repeat), rank)| (rank, repeat == Repeat::Refuse)),
+        }
+    }
+
+    /// Whether the identity `id` bears the mark of an entry marked
+    /// mandatory.
+    #[inline]
+    fn marked(&self, id: u64) -> bool {
+        id.checked_shr(u32::from(self.mark)).unwrap_or(0) & 1 != 0
     }
 
     /// Whether the entry whose identifier carrier is `carrier` holds the
     /// reserved value.
     #[inline]
     fn reserved(&self, carrier: u64) -> bool {
-        self.reserved_mask != 0 && carrier & self.reserved_mask == self.reserved_bits
+        self.reserved_width != 0
+            && carrier & range_in_place(self.reserved_shift, self.reserved_width)
+                == self.reserved_bits
     }
 
     /// Read the body of the entry of the known identity `id` of the chain at
@@ -538,14 +842,19 @@ impl ChainRules {
         id: u64,
         bytes: &[u8],
     ) -> Result<(), Refusal> {
+        let bodies: &[KnownBody] = match self.rules {
+            Some(rules) => rules.bodies,
+            None => &[],
+        };
         let read = match set.body_of(site, id) {
             Some(read) => read,
-            None => match self.bodies.iter().find(|body| body.id == id) {
+            None => match bodies.iter().find(|body| body.id == id) {
                 Some(body) => body.read,
                 None => return Ok(()),
             },
         };
-        let mut reader = SceReader::new(bytes.get(self.body_at..).unwrap_or(&[]));
+        let from = usize::from(self.body_at);
+        let mut reader = SceReader::new(bytes.get(from..).unwrap_or(&[]));
         read(&mut reader);
         if let Err(refused) = reader.verdict() {
             return Err(Refusal::MalformedBody(refused));
@@ -555,157 +864,12 @@ impl ChainRules {
         }
         Ok(())
     }
-}
-
-impl ChainAdmit {
-    /// The admission that knows `known` (ascending, distinct, at most
-    /// [`KNOWN_IDENTITIES`], each within the bits `id` reads), reads an entry's
-    /// identity as the range `id` of its carrier and its mark as the range
-    /// `mandatory`, which lies within `id`: an identity is whole, its mark
-    /// one of its bits, so an entry that bears another mark than a known
-    /// identity is an entry of an identity the chain does not know
-    /// (docs/adr/0199, amendment of 2026-12-10). Made in the `static` that
-    /// holds it, so an admission that breaks one of these does not compile.
-    pub const fn new(known: &'static [(u64, Repeat)], id: Span, mandatory: Span) -> Self {
-        assert!(
-            known.len() <= KNOWN_IDENTITIES,
-            "a chain knows at most KNOWN_IDENTITIES identities"
-        );
-        assert!(
-            mandatory.in_place() & !id.in_place() == 0,
-            "an entry's identity holds the flag that marks it mandatory"
-        );
-        let mut at = 0;
-        while at < known.len() {
-            assert!(
-                known[at].0 & !id.mask == 0,
-                "a chain's known identities lie within the bits its identity is read from"
-            );
-            assert!(
-                at == 0 || known[at - 1].0 < known[at].0,
-                "a chain's known identities are ascending and distinct"
-            );
-            at += 1;
-        }
-        Self {
-            known,
-            id,
-            mandatory: mandatory.in_place(),
-            kept: &[],
-            rules: None,
-        }
-    }
-
-    /// This admission, judged by `rules` besides the identities it knows
-    /// (docs/adr/0199, D2 and D4): each identity whose body `rules` reads is
-    /// one it knows, and where the reserved value lies within the bits of an
-    /// identity, no known identity holds it. Made in the constant that holds
-    /// it, so a rule that breaks one of these does not compile.
-    pub const fn ruled(self, rules: &'static ChainRules) -> Self {
-        let mut b = 0;
-        while b < rules.bodies.len() {
-            let mut known = false;
-            let mut at = 0;
-            while at < self.known.len() {
-                if self.known[at].0 == rules.bodies[b].id {
-                    known = true;
-                }
-                at += 1;
-            }
-            assert!(known, "a chain reads the body of an identity it knows");
-            b += 1;
-        }
-        let identity = self.id.in_place();
-        if rules.reserved_mask != 0 && rules.reserved_mask & !identity == 0 {
-            let mut at = 0;
-            while at < self.known.len() {
-                let bits = if self.id.shift >= 64 {
-                    0
-                } else {
-                    self.known[at].0 << self.id.shift
-                };
-                assert!(
-                    bits & rules.reserved_mask != rules.reserved_bits,
-                    "no identity a chain knows holds its reserved value"
-                );
-                at += 1;
-            }
-        }
-        Self {
-            rules: Some(rules),
-            ..self
-        }
-    }
-
-    /// This admission, the view that reads the chain by its table keeping the
-    /// entry of each identity `kept` names in the field at its place
-    /// (docs/adr/0180, D6): each a known identity, named once. The read writes
-    /// each entry of such an identity it reads whole into its field as it reads
-    /// it, so the field holds the last of them, the only one where its repeat
-    /// is refused, and none where the chain holds none. Made in the constant
-    /// that holds it, so a keep of an identity the chain does not know does not
-    /// compile.
-    pub const fn keeping(self, kept: &'static [KeptEntry]) -> Self {
-        let mut k = 0;
-        while k < kept.len() {
-            let mut known = false;
-            let mut at = 0;
-            while at < self.known.len() {
-                if self.known[at].0 == kept[k].id {
-                    known = true;
-                }
-                at += 1;
-            }
-            assert!(known, "a chain keeps the entry of an identity it knows");
-            let mut before = 0;
-            while before < k {
-                assert!(
-                    kept[before].id != kept[k].id,
-                    "a chain keeps the entry of each identity in one field"
-                );
-                before += 1;
-            }
-            k += 1;
-        }
-        Self { kept, ..self }
-    }
-
-    /// The identity of the entry whose identifier carrier is `carrier`: the
-    /// bits of it that are its identity, whole, the flag that marks it
-    /// mandatory among them (docs/adr/0199, amendment of 2026-12-10). A
-    /// printed view's scan keeps the entry of a known identity by it, as a
-    /// table's read does (docs/adr/0180, D6).
-    #[inline]
-    pub fn identity(&self, carrier: u64) -> u64 {
-        self.id.of(carrier)
-    }
-
-    /// Whether this build of the admission knows the identity `id`: an
-    /// identity the document knows only under a build feature is known only in
-    /// a build with it (docs/adr/0199, D3), and a printed view's scan keeps an
-    /// entry of such an identity where this says the build knows it.
-    #[inline]
-    pub fn knows(&self, id: u64) -> bool {
-        self.known.iter().any(|&(known, _)| known == id)
-    }
-
-    /// The identities whose entry the view keeps, each with its place.
-    pub(crate) const fn kept(&self) -> &'static [KeptEntry] {
-        self.kept
-    }
-
-    /// Where the view keeps the entry whose identifier carrier is `carrier`,
-    /// if it keeps it.
-    pub(crate) fn kept_of(&self, carrier: u64) -> Option<&'static KeptEntry> {
-        let id = self.id.of(carrier);
-        self.kept.iter().find(|kept| kept.id == id)
-    }
 
     /// Judge the entry of the chain at `site` whose identifier carrier is
     /// `carrier` and which occupies `bytes` by `set`, `seen` holding the known
-    /// identities the chain has read before it, which this notes: `Ok(true)`
-    /// where it is shown, `Ok(false)` where it is read past, and why where it
-    /// is refused.
+    /// identities the chain has read before it, a bit each by its rank, which
+    /// this notes: `Ok(true)` where it is shown, `Ok(false)` where it is read
+    /// past, and why where it is refused.
     ///
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
     /// refuses it, whatever the entry's mandatory flag says; then the identity,
@@ -714,11 +878,6 @@ impl ChainAdmit {
     /// whole, its mandatory flag among its bits, so an entry that bears another
     /// mark than a known identity's is an unknown one: its repeat is not
     /// noted and its body not read.
-    ///
-    /// The known identities are searched in order: a chain knows at most
-    /// [`KNOWN_IDENTITIES`], and one pass over them is the least code a search
-    /// of them can be, where a binary search over pairs of 64-bit keys is a
-    /// loop of three-way comparisons of two words each on a 32-bit core.
     fn judge(
         &self,
         set: &AdmissionSet,
@@ -727,30 +886,22 @@ impl ChainAdmit {
         bytes: &[u8],
         seen: &mut u64,
     ) -> Result<bool, Refusal> {
-        if set.refuse_reserved && self.rules.is_some_and(|rules| rules.reserved(carrier)) {
+        if set.refuse_reserved && self.reserved(carrier) {
             return Err(Refusal::Reserved);
         }
-        let id = self.id.of(carrier);
-        let found = self
-            .known
-            .iter()
-            .enumerate()
-            .find(|(_, known)| known.0 == id);
-        match found {
-            Some((at, &(_, repeat))) => {
-                // `at` is below KNOWN_IDENTITIES, the width of `seen`.
-                let bit = 1u64 << at;
+        let id = self.identity(carrier);
+        match self.find(id) {
+            Some((rank, refuses)) => {
+                // `rank` is below KNOWN_IDENTITIES, the width of `seen`.
+                let bit = 1u64 << rank;
                 let again = *seen & bit != 0;
                 *seen |= bit;
-                if again && repeat == Repeat::Refuse {
+                if again && refuses {
                     return Err(Refusal::Repeated);
                 }
-                match self.rules {
-                    Some(rules) => rules.read_body(set, site, id, bytes).map(|()| true),
-                    None => Ok(true),
-                }
+                self.read_body(set, site, id, bytes).map(|()| true)
             }
-            None if carrier & self.mandatory != 0 && set.refuse_unknown_mandatory => {
+            None if self.marked(id) && set.refuse_unknown_mandatory => {
                 Err(Refusal::UnknownMandatory)
             }
             None => Ok(false),
@@ -781,9 +932,10 @@ impl ChainAdmit {
         }
         self.judge(set, site, carrier, bytes, seen).map_err(|why| {
             reader.fail(CodecError::ChainEntryRefused);
+            let identity = self.identity(carrier);
             RefusedEntry {
-                identity: self.id.of(carrier),
-                mandatory: carrier & self.mandatory != 0,
+                identity,
+                mandatory: self.marked(identity),
                 why,
             }
         })
@@ -2136,35 +2288,185 @@ mod tests {
     }
 
     /// The identity of an entry is the bits of its carrier the admission
-    /// reads, whole, its mandatory mark among them, and an admission keeps the
-    /// entry of an identity where a view names a field for it (docs/adr/0180,
-    /// D6).
+    /// reads, whole, its mandatory mark among them (docs/adr/0199, amendment
+    /// of 2026-12-10).
     #[test]
-    fn an_admission_reads_an_entrys_identity_and_where_a_view_keeps_it() {
-        static KEPT: [KeptEntry; 1] = [KeptEntry {
-            id: 2,
-            at: 8,
-            value_at: 1,
-        }];
-        let keeping = ADMIT.keeping(&KEPT);
+    fn an_admission_reads_an_entrys_identity_whole() {
         // The head 0b0_1000: identity 2; the head 0b1_1000: the number 2
         // marked mandatory, the identity 6, which the chain does not know.
-        assert_eq!(keeping.identity(0x08), 2);
-        assert_eq!(keeping.identity(0x18), 6);
-        assert_eq!(keeping.kept_of(0x08), Some(&KEPT[0]));
-        assert_eq!(keeping.kept_of(0x18), None);
-        assert_eq!(keeping.kept_of(0x04), None);
-        assert_eq!(ADMIT.kept_of(0x08), None);
+        assert_eq!(ADMIT.identity(0x08), 2);
+        assert_eq!(ADMIT.identity(0x18), 6);
+        assert!(ADMIT.knows(2) && !ADMIT.knows(6));
     }
 
+    /// The identities of a chain whose every identity lies below 128, and of
+    /// one whose identities lie past it: 0, 1, 6, 63, 64, 65, 100 and 127, the
+    /// last five bearing bit 6, the mark of the admissions below, and 1, 0x7f,
+    /// 0x80, 0xc1 and 0xff. Each is stated keeping the last of every repeat,
+    /// refusing every repeat, and refusing the repeat of every other identity.
+    const LOW: [u64; 8] = [0x00, 0x01, 0x06, 0x3f, 0x40, 0x41, 0x64, 0x7f];
+    const HIGH: [u64; 5] = [0x01, 0x7f, 0x80, 0xc1, 0xff];
+
+    /// `ids`, each stated with the repeat rule `rule` answers of its place.
+    const fn stated<const N: usize>(ids: [u64; N], rule: u8) -> [(u64, Repeat); N] {
+        let mut known = [(0, Repeat::Last); N];
+        let mut at = 0;
+        while at < N {
+            let refuse = match rule {
+                0 => false,
+                1 => true,
+                _ => at % 2 == 1,
+            };
+            known[at] = (ids[at], if refuse { Repeat::Refuse } else { Repeat::Last });
+            at += 1;
+        }
+        known
+    }
+
+    static LOW_LAST: [(u64, Repeat); 8] = stated(LOW, 0);
+    static LOW_REFUSED: [(u64, Repeat); 8] = stated(LOW, 1);
+    static LOW_ALTERNATE: [(u64, Repeat); 8] = stated(LOW, 2);
+    static HIGH_LAST: [(u64, Repeat); 5] = stated(HIGH, 0);
+    static HIGH_REFUSED: [(u64, Repeat); 5] = stated(HIGH, 1);
+    static HIGH_ALTERNATE: [(u64, Repeat); 5] = stated(HIGH, 2);
+
+    /// Rules that reserve bit 7 of the carrier, the value 1, and read a body
+    /// only by a set, from the byte after the carrier.
+    const RESERVING_BIT_7: &ChainRules = &ChainRules::new()
+        .reserving(Span::range(7, 1), 1)
+        .reading(1, &[]);
+
+    /// An admission of identities below 128 ruled by [`RESERVING_BIT_7`]:
+    /// every part of it numbers.
+    static DENSE_RULED: ChainAdmit =
+        ChainAdmit::new(&LOW_LAST, Span::range(0, 7), Span::range(6, 1)).ruled(RESERVING_BIT_7);
+
+    /// docs/adr/0229, amendment of 2026-12-15: an admission whose every
+    /// identity lies below 128 holds them a bit each, and with its reserved
+    /// value and the byte its bodies start at is numbers alone, which an image
+    /// holds as read-only data no relocation writes; it points at its rules
+    /// only where a codec of its document reads a body, and an admission whose
+    /// identities lie past 128 holds them listed. Its constant is at most
+    /// seven words.
+    ///
+    /// Turns red where `ChainAdmit::new` keeps the list it is handed of an
+    /// admission whose identities lie below 128, or `ChainAdmit::ruled` keeps
+    /// rules that read no body by a codec, or where the admission grows back
+    /// to the eight words a list, a table of kept entries and its rules took.
     #[test]
-    #[should_panic(expected = "a chain keeps the entry of an identity it knows")]
-    fn an_admission_that_keeps_an_identity_it_does_not_know_is_refused() {
-        let _ = ADMIT.keeping(&[KeptEntry {
-            id: 3,
-            at: 0,
-            value_at: 1,
-        }]);
+    fn an_admission_of_identities_below_128_points_at_nothing() {
+        const DENSE: ChainAdmit = ChainAdmit::new(
+            &[(0x21, Repeat::Last)],
+            Span::range(0, 7),
+            Span::range(4, 1),
+        );
+        assert!(matches!(DENSE.known, Known::Dense { .. }) && DENSE.rules.is_none());
+        assert!(matches!(DENSE_RULED.known, Known::Dense { .. }) && DENSE_RULED.rules.is_none());
+        assert!(matches!(RULED.known, Known::Dense { .. }) && RULED.rules.is_some());
+        let wide = ChainAdmit::new(&HIGH_LAST, Span::range(0, 8), Span::range(6, 1));
+        assert!(matches!(wide.known, Known::Listed { .. }));
+        assert!(core::mem::size_of::<ChainAdmit>() <= 7 * core::mem::size_of::<u64>());
+    }
+
+    /// What an admission of the identities `known`, read as the range `id` of
+    /// the carrier, marked by its bit `mark` and reserving the bits `reserved`
+    /// set, where it reserves any, says of the entry whose carrier is
+    /// `carrier` by `set`, `seen` holding the places among `known` of the
+    /// identities read before it: the stated rules read off the list itself,
+    /// which every form of an admission is held to.
+    fn stated_verdict(
+        (known, id, mark, reserved): (&[(u64, Repeat)], Span, u32, u64),
+        set: &AdmissionSet,
+        carrier: u64,
+        seen: &mut u64,
+    ) -> Result<bool, Refusal> {
+        if set.refuse_reserved && reserved != 0 && carrier & reserved == reserved {
+            return Err(Refusal::Reserved);
+        }
+        let identity = (carrier >> id.shift) & id.mask;
+        match known.iter().position(|&(stated, _)| stated == identity) {
+            Some(at) => {
+                let bit = 1u64 << at;
+                let again = *seen & bit != 0;
+                *seen |= bit;
+                if again && known[at].1 == Repeat::Refuse {
+                    Err(Refusal::Repeated)
+                } else {
+                    Ok(true)
+                }
+            }
+            None if (carrier >> mark) & 1 == 1 && set.refuse_unknown_mandatory => {
+                Err(Refusal::UnknownMandatory)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// A stated list of known identities, the range of the carrier an identity
+    /// is read from, and whether the admission of them holds them as bits.
+    type Stated = (&'static [(u64, Repeat)], Span, bool);
+
+    /// docs/adr/0229, amendment of 2026-12-15: an admission judges every
+    /// entry as its stated list says, whichever form it holds the list in:
+    /// each carrier from 0 to 255, so each identity of a seven and of an eight
+    /// bit identity, read after each other such carrier, so that each repeat
+    /// rule is met, by the set that refuses every rule and by the document's.
+    /// An admission of identities below 128 read as seven bits holds them a bit
+    /// each, the same identities read as eight bits are listed, and so are
+    /// identities past 128; the first reserves bit 7, the value 1, which no
+    /// identity it reads holds.
+    ///
+    /// Turns red where `ChainAdmit::find` ranks a known identity otherwise than
+    /// by its place in the stated list, misreads its repeat rule, or answers a
+    /// bit of an identity outside the two words.
+    #[test]
+    fn an_admission_judges_alike_whether_it_holds_its_identities_as_bits_or_listed() {
+        let seven = Span::range(0, 7);
+        let eight = Span::range(0, 8);
+        let cases: [Stated; 9] = [
+            (&LOW_LAST, seven, true),
+            (&LOW_REFUSED, seven, true),
+            (&LOW_ALTERNATE, seven, true),
+            (&LOW_LAST, eight, false),
+            (&LOW_REFUSED, eight, false),
+            (&LOW_ALTERNATE, eight, false),
+            (&HIGH_LAST, eight, false),
+            (&HIGH_REFUSED, eight, false),
+            (&HIGH_ALTERNATE, eight, false),
+        ];
+        for (known, id, dense) in cases {
+            let mut admit = ChainAdmit::new(known, id, Span::range(6, 1));
+            let mut reserved = 0;
+            if dense {
+                admit = admit.ruled(RESERVING_BIT_7);
+                reserved = 0x80;
+            }
+            assert_eq!(
+                matches!(admit.known, Known::Dense { .. }),
+                dense,
+                "{known:?}"
+            );
+            for set in [&STRICT, &AdmissionSet::DOCUMENT] {
+                for first in 0..=255u64 {
+                    for second in 0..=255u64 {
+                        let (mut held, mut expected) = (0u64, 0u64);
+                        for carrier in [first, second] {
+                            assert_eq!(
+                                admit.judge(set, SITE, carrier, &[], &mut held),
+                                stated_verdict(
+                                    (known, id, 6, reserved),
+                                    set,
+                                    carrier,
+                                    &mut expected
+                                ),
+                                "{known:?} as {id:?}: {first:#x} then {second:#x}"
+                            );
+                            assert_eq!(held, expected);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The table of a view that keeps identity 1 in its first slot and 2 in

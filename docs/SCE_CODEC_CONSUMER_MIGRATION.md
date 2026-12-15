@@ -8067,3 +8067,17 @@ or reads moves, and `decode` reads every frame it read.
   `ChainEntryRefused` it raises. A reader that judged a chain by hand after `decode` calls it instead, and reads the
   entries it is shown with the value's `chain_entries_<chain>()` and the module's `chain_shows_<chain>(entry)`, and
   the entry each kept identity names with `kept_<keep>()`.
+
+## A Rust chain's admission is numbers where its identities allow (ADR 0229, D8)
+
+Landing: the commit that adds this section. No byte a codec reads or writes moves, and no verdict of a chain's
+admission. A generated Rust codec whose view its table reads names `kept` in its chain's row when it is
+regenerated; every other generated codec prints what it printed.
+
+- **`table::Form::Chain` gains `kept: &'static [KeptEntry]`**, the places a view its table reads keeps the
+  entries of known identities in, which `ChainAdmit::keeping` held before; `ChainAdmit::keeping` is gone. A
+  consumer that builds a row by hand moves the places from its admission to the row, `&[]` where it keeps none.
+- **`ChainAdmit::new` takes the mandatory flag as one bit** (`Span::range(bit, 1)`), as a generated codec states
+  it, and **`ChainRules::reserving` a range of contiguous bits**; **`ChainRules::reading` refuses a body that
+  starts past the 255th byte of its entry**. Each is refused where the constant is made.
+- **`ChainAdmit::knows` is a `const fn`.**

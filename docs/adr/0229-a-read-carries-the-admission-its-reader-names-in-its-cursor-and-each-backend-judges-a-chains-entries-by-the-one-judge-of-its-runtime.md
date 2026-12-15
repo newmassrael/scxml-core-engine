@@ -6,6 +6,8 @@
   (ADR 0173 decision 5, ADR 0199) is printed only by the Rust backend, so a node built on C, C++, Go, Kotlin, Swift or
   Python judges every extension chain by hand, and a Query whose chain carries the flag of a shared memory marker and
   states its admission is refused on every backend.
+- Amended: 2026-12-15 (D8: an admission's constant is numbers where its identities allow, and a view's kept places
+  are its table's row's), at a downstream MCU consumer's request.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -143,6 +145,40 @@ it, its refusal sweeps and the acceptance document's section 2.24 changed with i
 Kotlin, Swift and Python. A backend that has not joined refuses the codec by name, and the conformance schedule reads
 the same sentence (`codec_construct_refusal`), so no lane runs a case its backend refuses.
 
+### D8. An admission's constant is numbers where its identities allow
+
+Amendment of 2026-12-15, at a downstream MCU consumer's request, measured on its position-independent `no_std`
+image. Each Rust `ChainAdmit` was 64 bytes holding three references (its list of known identities, the places a
+table keeps entries in, its rules) and each `ChainRules` one (its bodies). A constant that holds a reference is placed
+in `.data.rel.ro`, which such an image copies into RAM and relocates at start-up: 2,024 bytes of it for the
+consumer's admissions and rules, besides 16 bytes of read-only data per known identity, every identity of that
+consumer lying below 0x80 and every repeat rule `Last`.
+
+- `ChainAdmit` holds what it judges by as numbers. Where every identity its chain reads lies below 128 (the
+  identity's mask below 0x80), it holds the identities it knows as the bits of two words and those whose second entry
+  refuses the frame as the bits of one word, by their rank among the known ones; the rank is the bit a scan notes the
+  identity by (`Seen`), as its place in the list was. Where an identity may lie past 127 it holds the list, as
+  before. `ChainAdmit::new` chooses the form from the identities the constant states, the shared plan's
+  (`AdmissionSpans`), where the constant is made: it is a `const fn`, evaluated when the generated crate is built,
+  so the rule that picks the form is stated once, beside the judge that reads both forms, no printer states it again,
+  and a constant written by hand takes the same form. The dense form keeps no reference to the list, which is then
+  in no image.
+- The reserved range and value, the mark's bit and the byte a body starts at are fields of the admission.
+  `ChainAdmit::ruled` copies them out of the `ChainRules` it is handed and keeps a reference to the rules only
+  where the document reads a known identity's body by a codec, the one part of them that is a table of functions.
+- The places a view its table reads keeps entries in (ADR 0180, D6) are a fact of the view, not of what its chain
+  admits: `table::Form::Chain` names them (`kept`) beside the admission, and `CodecTable::new` refuses a place
+  of an identity the admission does not know, an identity kept twice, and a place of a chain that states no
+  admission. `ChainAdmit::keeping` is gone.
+
+An admission whose identities lie below 128 and whose document reads no body by a codec is then numbers alone, at
+most seven words (56 bytes on a 64-bit target), held as read-only data no relocation writes. No verdict moves:
+`chain::tests` holds both forms to the stated list for every carrier from 0 to 255, each read after every other,
+under each repeat rule, and the corpus of verdicts (D6) is unchanged. An admission no rules were handed now asks the
+set for a body it names of the chain, where it asked none; no generated set names one, since a set that reads a body
+of a chain rules the chain (ADR 0199, amendment of 2026-12-10).
+
+
 ## Consequences
 
 - A C11 node reads a frame as a participant through `<codec>_decode_admitting` and as an observer through
@@ -185,6 +221,18 @@ the same sentence (`codec_construct_refusal`), so no lane runs a case its backen
   kept entries by methods. Every Python codec is printed from its plan, so a chain a gate group of its memberships
   holds is read off the arm the value holds, as its encode reads it. `SceCursor` gains `admission`, `part` and
   `since`; `sce_forge_runtime.codec` gains `ChainEntryRefused` and the runtime the module `admission`.
+
+- A Rust admission whose identities lie below 128 and whose document reads no body by a codec, and every rules
+  constant, is read-only data with no relocation (D8). One whose document reads a body by a codec keeps one reference,
+  so it stays in `.data.rel.ro` on a position-independent image, as do the scan tables that point at an admission.
+  A consumer that builds a `table::Form::Chain` by hand names `kept`.
+- The C11 and C++ lanes owe D8: a C11 `sce_forge_chain_rules_t` holds its site's two strings and its table of
+  known identities by pointer, and so do the C++ rules, so a position-independent C or C++ image places every
+  chain's rules in `.data.rel.ro` too. Their dense form is printed by the generator from the same plan, the bits of
+  the known identities and of their repeat rules as literals, since a C11 compiler evaluates no function to build an
+  array; a C++ printer may compute them in a `constexpr` constructor as Rust does. The Go, Kotlin, Swift and Python
+  runtimes hold their rules as values of a managed heap or of the module, where a reference costs no start-up
+  relocation, and owe nothing for this.
 
 ## Alternatives considered
 

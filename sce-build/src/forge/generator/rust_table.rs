@@ -126,13 +126,15 @@ enum RowRead {
     },
     /// A chain of the entries of the table `entry`, `held` as the profile
     /// states it, scanned by the constant `scan` the template prints from
-    /// `rule` and judged by the constant `admit` where the read judges what
-    /// it admits.
+    /// `rule`, judged by the constant `admit` where the read judges what it
+    /// admits, and keeping the entries of known identities at the places the
+    /// constant `kept` names where the view keeps any (docs/adr/0180, D6).
     Chain {
         entry: String,
         held: String,
         scan: String,
         admit: Option<String>,
+        kept: Option<String>,
         rule: serde_json::Value,
     },
 }
@@ -456,16 +458,20 @@ fn lower_with(
                 held,
                 scan,
                 admit,
+                kept,
                 rule,
             } => {
                 chains.push(rule.clone());
                 // The site the chain's entries are shown to a hook at is the
-                // row's, no part of its rule (docs/adr/0225).
+                // row's, no part of its rule (docs/adr/0225), and so are the
+                // places its view keeps entries in, no part of what it admits
+                // (docs/adr/0229, amendment of 2026-12-15).
                 format!(
-                    "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, site: &{site}, admit: {}, entry: {entry}, held: {held} }}",
+                    "{RUNTIME_TABLE}::Form::Chain {{ scan: {scan}, site: &{site}, admit: {}, kept: {}, entry: {entry}, held: {held} }}",
                     admit
                         .as_ref()
                         .map_or_else(|| "None".to_string(), |admit| format!("Some({admit})")),
+                    kept.as_deref().unwrap_or("&[]"),
                     site = rule["site"].as_str().unwrap_or_default(),
                 )
             }
@@ -1090,11 +1096,12 @@ fn read_of(
             }
             // The view keeps the entry of each known identity the document
             // names a field for (docs/adr/0180, D6), at the place of that
-            // field, which its admission names; the owned type keeps none.
+            // field, which its chain's row names; the owned type keeps none.
             let kept = match stated {
                 TypeStated::View(_) => rust_view::kept_fields(f, imports),
                 TypeStated::Owned | TypeStated::Parts(_) => Vec::new(),
             };
+            let kept_name = format!("LAYOUT_{}_KEPT", filters::to_upper_snake_case(f.id.clone()));
             if let (true, false, Some(admitted)) =
                 (scan.admits(), kept.is_empty(), rule.get_mut("admit"))
             {
@@ -1116,15 +1123,16 @@ fn read_of(
                     })
                     .collect();
                 admitted["kept"] = serde_json::Value::Array(fields);
-                admitted["kept_name"] =
-                    format!("LAYOUT_{}_KEPT", filters::to_upper_snake_case(f.id.clone())).into();
+                admitted["kept_name"] = kept_name.clone().into();
             }
+            let kept = (scan.admits() && !kept.is_empty()).then(|| format!("Self::{kept_name}"));
             Ok((
                 RowRead::Chain {
                     entry,
                     held,
                     scan: format!("Self::{name}"),
                     admit,
+                    kept,
                     rule,
                 },
                 None,
@@ -2059,7 +2067,7 @@ mod tests {
         assert!(!owned.rows[0].contains(".deriving("), "{}", owned.rows[0]);
         assert!(
             owned.rows[1].contains(&format!(
-                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: &CODEC_LAID_EXTENSIONS_SITE, admit: None, entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
+                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: &CODEC_LAID_EXTENSIONS_SITE, admit: None, kept: &[], entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
             )),
             "{}",
             owned.rows[1]
@@ -2082,7 +2090,7 @@ mod tests {
         assert_eq!(view.rows[0], owned.rows[0]);
         assert!(
             view.rows[1].contains(&format!(
-                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), entry: <super::entry::EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
+                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), kept: &[], entry: <super::entry::EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
             )),
             "{}",
             view.rows[1]

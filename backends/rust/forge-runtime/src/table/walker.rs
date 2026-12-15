@@ -51,7 +51,7 @@ use super::rows::{
 };
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
 use crate::bounded::write_walked;
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, RuleScan};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, RuleScan};
 use crate::codec::{
     put_quic_varint, put_vle, widen_usize, ByteSink, CodecError, SinkRefused, QUIC_VARINT_MAX,
 };
@@ -466,11 +466,8 @@ pub(crate) unsafe fn decode<'f>(
         // A view keeps the entry of each identity its chain names in a field
         // of its own (docs/adr/0180, D6), which holds none until the chain's
         // read keeps one: an absent chain keeps none.
-        if let Form::Chain {
-            admit: Some(admit), ..
-        } = row.form
-        {
-            for entry in admit.kept() {
+        if let Form::Chain { kept: places, .. } = row.form {
+            for entry in places {
                 // SAFETY: `CodecTable::new` holds each kept place inside the
                 // value, a `Maybe` whose flag is first.
                 unsafe { offset(out, entry.at).cast::<bool>().as_ptr().write(false) };
@@ -663,6 +660,7 @@ unsafe fn decode_row<'f>(
             scan,
             site,
             admit,
+            kept,
             entry,
             held,
         } => {
@@ -675,6 +673,7 @@ unsafe fn decode_row<'f>(
                 scan,
                 site,
                 admit,
+                kept,
                 entry,
             };
             // SAFETY: the caller's contract: the place is a list of `entry`'s
@@ -692,12 +691,14 @@ unsafe fn decode_row<'f>(
 }
 
 /// A chain a table reads: its rule, the site its entries are shown to a hook
-/// at, what it admits where its document states it, and its entry's table.
+/// at, what it admits where its document states it, the places its view keeps
+/// the entries of known identities in, and its entry's table.
 #[derive(Clone, Copy)]
 struct Link {
     scan: &'static ChainScanTable,
     site: &'static ChainSite,
     admit: Option<&'static ChainAdmit>,
+    kept: &'static [KeptEntry],
     entry: &'static CodecTable,
 }
 
@@ -922,7 +923,10 @@ unsafe fn chain_entry<'f>(
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
         show_entry(reader, &mut Shown(hook), *link.site, &entry, at);
     }
-    let kept = link.admit.and_then(|admit| admit.kept_of(carrier));
+    let kept = link.admit.and_then(|admit| {
+        let id = admit.identity(carrier);
+        link.kept.iter().find(|kept| kept.id == id)
+    });
     if let (Some(kept), false) = (kept, reader.failed()) {
         // SAFETY: `CodecTable::new` holds the kept place inside the value, a
         // `Maybe` of the entry's type whose value lies `value_at` past its
@@ -2084,6 +2088,7 @@ unsafe fn emit_row(
             scan,
             site,
             admit,
+            kept,
             entry,
             held,
         } => {
@@ -2096,6 +2101,7 @@ unsafe fn emit_row(
                 scan,
                 site,
                 admit,
+                kept,
                 entry,
             };
             // SAFETY: the caller's contract: an initialised list of the
