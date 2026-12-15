@@ -7,10 +7,12 @@
 //! under: a build without the feature has no such arm, and its decode refuses
 //! the arm's tag. A gated arm therefore needs no catch-all.
 //!
-//! The attribute is refused where every build must hold the arm: on the
-//! `default="true"` arm, which the parser alone can see, and through the
-//! deploy overlay; on the catch-all `<sce:default>`, and with a name outside
-//! Cargo's kebab case, both of which the grammar refuses first where it runs.
+//! The attribute is refused where every build must hold the arm, unless a build
+//! without it crosses the arm (the amendment of 2026-12-15, tested in
+//! `a_build_may_cross_an_arm_it_leaves_out`): on the `default="true"` arm and
+//! on the catch-all `<sce:default>`, which the parser alone can see, and
+//! through the deploy overlay. A name outside Cargo's kebab case is refused by
+//! the grammar first where it runs.
 //!
 //! The grammar runs inside every parse of a build with the `xsd` feature (the
 //! default), and the browser build (`sce-build-wasm`, `default-features =
@@ -90,26 +92,17 @@ fn a_feature_reaches_its_arm_and_an_arm_without_one_serializes_as_before() {
 }
 
 /// The catch-all stands for every tag the document does not name, so it is
-/// held by every build.
+/// held by every build: one without its feature crosses it, and none refuses
+/// it.
 const CATCH_ALL_WITH_A_FEATURE: &str = r#"      <sce:arm value="0x00" type="codec_peek_arm_a" default="true"/>
       <sce:arm value="0x01" type="codec_peek_arm_b"/>
       <sce:default type="codec_peek_arm_a" feature="peek-default"/>"#;
 
-/// Where the grammar runs, it declares no `feature` on `<sce:default>`.
-#[cfg(feature = "xsd")]
+/// The grammar declares `feature` on `<sce:default>` for a catch-all a build
+/// crosses, so in every build the parser refuses one that does not cross, in
+/// its own words.
 #[test]
-fn the_grammar_refuses_a_feature_on_the_catch_all() {
-    let err = refusal(&peek_variant(CATCH_ALL_WITH_A_FEATURE));
-    assert_eq!(
-        err.diagnostic_payload().code.as_str(),
-        "xml/schema-validation"
-    );
-}
-
-/// Where it does not, the parser refuses it in its own words.
-#[cfg(not(feature = "xsd"))]
-#[test]
-fn the_parser_refuses_a_feature_on_the_catch_all() {
+fn the_parser_refuses_a_feature_on_a_catch_all_that_does_not_cross() {
     let err = refusal(&peek_variant(CATCH_ALL_WITH_A_FEATURE));
     assert_eq!(
         err.diagnostic_payload().code.as_str(),

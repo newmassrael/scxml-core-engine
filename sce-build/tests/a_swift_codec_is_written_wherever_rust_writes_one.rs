@@ -47,7 +47,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// docs/adr/0185, D8). Of Rust's own conformance fixtures, four hold what Rust alone prints and
 /// every other backend refuses by name: a chain's known entry kept in a field of the view
 /// (docs/adr/0180, D6), a chain whose parts place its entries by identity (docs/adr/0199, D7),
-/// and a gated arm whose fields name a build feature (docs/adr/0201). One codec of the resources
+/// and a gated arm whose fields name a build feature (docs/adr/0201); one more holds an arm a
+/// build without its feature crosses (docs/adr/0072, amendment of 2026-12-15), which Swift does
+/// not print yet. One codec of the resources
 /// bounds a text by a limit the build that compiles the tree fixes, a constant Rust alone reads
 /// (docs/adr/0222).
 const REFUSED: &[(&str, &str)] = &[
@@ -65,6 +67,11 @@ const REFUSED: &[(&str, &str)] = &[
         "../backends/rust/forge-conformance/fixtures/codec_chain_placed.scxml",
         "the <sce:tlv-chain id='extensions' place=\\\"by-identity\\\">, which places the chain's \
          entries in the codec's parts by identity, has no Swift lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_crossed_request.scxml",
+        "the arm of 'codec_crossed_query' is crossed by a build without its feature \
+         (unbuilt=\\\"cross\\\"), which has no Swift lowering yet",
     ),
     (
         "../backends/rust/forge-conformance/fixtures/codec_feature_gated_zbuf.scxml",

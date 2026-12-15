@@ -4177,15 +4177,20 @@ fn parse_codec_variant(
                     line: k.number,
                     why: "an arm needs `<n> -> <alias>`".to_string(),
                 })?;
-                // `<kw> <n> [feature <name>]` before the arrow.
+                // `<kw> <n> [feature <name> [crosses]]` before the arrow
+                // (docs/adr/0072 and its amendment of 2026-12-15).
                 let head: Vec<&str> = head.split_whitespace().collect();
-                let (value, feature) = match head.as_slice() {
-                    [_, value] => (*value, None),
-                    [_, value, "feature", name] => (*value, Some(undo(name, k.number)?)),
+                let (value, feature, crosses) = match head.as_slice() {
+                    [_, value] => (*value, None, false),
+                    [_, value, "feature", name] => (*value, Some(undo(name, k.number)?), false),
+                    [_, value, "feature", name, "crosses"] => {
+                        (*value, Some(undo(name, k.number)?), true)
+                    }
                     _ => {
                         return Err(ParseError {
                             line: k.number,
-                            why: "an arm needs `<n> [feature <name>] -> <alias>`".to_string(),
+                            why: "an arm needs `<n> [feature <name> [crosses]] -> <alias>`"
+                                .to_string(),
                         })
                     }
                 };
@@ -4210,6 +4215,7 @@ fn parse_codec_variant(
                     body_alias: undo(alias, k.number)?,
                     is_default,
                     feature,
+                    crosses,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 };

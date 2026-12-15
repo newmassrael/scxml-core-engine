@@ -5,6 +5,7 @@
 {%- import '_macros/forge_rust_flag_accessors.jinja2' as flags %}
 {%- import '_macros/forge_rust_storage.jinja2' as storage %}
 {%- import '_macros/forge_rust_table.jinja2' as layout_table %}
+{%- import '_macros/forge_rust_crossing.jinja2' as crossing %}
 {#- A codec that dispatches to a body or holds a bounded list / embedded body
     reads into its destination (`read_into` is the body, `read` wraps it); any
     other shape is built as a value (`read` is the body, `read_into` stores
@@ -258,6 +259,9 @@ pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
     {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+    {{ variant.default_arm.rust_cfg }}
+{% endif %}
 {% if variant.default_pair %}
     {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
@@ -447,6 +451,9 @@ pub enum {{ struct_name }}VariantIn{{ variant_owned_generics_impl }} {
     {{ arm.variant_name }}({{ arm.owned_body_type }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+    {{ variant.default_arm.rust_cfg }}
+{% endif %}
 {% if variant.default_pair %}
     {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
@@ -455,6 +462,9 @@ pub enum {{ struct_name }}VariantIn{{ variant_owned_generics_impl }} {
         body: {{ variant.default_arm.owned_body_type }},
     }{% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
+{% endif %}
+{% if variant.crossing %}
+{{ crossing.alternative(variant.crossing, variant.crossing.owned_type) }}
 {% endif %}
 }
 
@@ -468,6 +478,9 @@ pub type {{ struct_name }}OwnedVariant{% if variant_owned_generics_args %}<S{% i
 
 {% set in_ns = namespace(default_arm=none) %}
 {% for arm in variant.arms %}{% if arm.is_default %}{% set in_ns.default_arm = arm %}{% endif %}{% endfor %}
+{% if variant.crossing and variant.crossing.least %}
+{{ crossing.defaults("impl" ~ variant_owned_generics_impl ~ " Default for " ~ struct_name ~ "VariantIn" ~ variant_owned_generics_args, variant, in_ns.default_arm, "stored_body", variant.crossing.least_owned) }}
+{% else %}
 impl{{ variant_owned_generics_impl }} Default for {{ struct_name }}VariantIn{{ variant_owned_generics_args }} {
     fn default() -> Self {
 {% if in_ns.default_arm %}
@@ -493,6 +506,11 @@ impl{{ variant_owned_generics_impl }} Default for {{ struct_name }}VariantIn{{ v
 {% endif %}
     }
 }
+{% endif %}
+{% if variant.crossing %}
+
+{{ crossing.constants(variant.crossing) }}
+{% endif %}
 {% endif %}
 {% else %}
 #[allow(dead_code)]
@@ -995,6 +1013,9 @@ pub enum {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
     {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}){% if variant_laid_out %} = {{ loop.index0 }}{% endif %},
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+    {{ variant.default_arm.rust_cfg }}
+{% endif %}
 {% if variant.default_pair %}
     {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>){% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% else %}
@@ -1004,10 +1025,16 @@ pub enum {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
     }{% if variant_laid_out %} = {{ variant.arms | length }}{% endif %},
 {% endif %}
 {% endif %}
+{% if variant.crossing %}
+{{ crossing.alternative(variant.crossing, variant.crossing.view_type) }}
+{% endif %}
 }
 
 {% set view_ns = namespace(default_arm=none) %}
 {% for arm in variant.arms %}{% if arm.is_default %}{% set view_ns.default_arm = arm %}{% endif %}{% endfor %}
+{% if variant.crossing and variant.crossing.least %}
+{{ crossing.defaults("impl" ~ view_variant_lifetime ~ " Default for " ~ struct_name ~ "ViewVariant" ~ view_variant_lifetime, variant, view_ns.default_arm, "view_body_type", variant.crossing.least_view) }}
+{% else %}
 impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
     fn default() -> Self {
 {% if view_ns.default_arm %}
@@ -1024,6 +1051,7 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% endif %}
     }
 }
+{% endif %}
 
 {% endif %}
 {# How each list of the view reads its entries: a marker type the list names by type
@@ -1472,6 +1500,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
    allows an `if let` that one feature world makes irrefutable. #}
 {% set gated_ib = namespace(gated=false) %}
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ib.gated = true %}{% endif %}{% endfor %}
+{% if variant.default_arm and variant.default_arm.rust_cfg %}{% set gated_ib.gated = true %}{% endif %}
         match &self.body {
 {% for arm in variant.arms %}
 {% if arm.rust_cfg %}
@@ -1488,6 +1517,9 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
             }
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             {{ struct_name }}ViewVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {
                 _out.body = {{ variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                     tag: *tag,
@@ -1499,6 +1531,13 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
                 if let {{ variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _o, .. {{ variant.dclose }} = &mut _out.body {
                     body.into_builder(_o)?;
                 }
+            }
+{% endif %}
+{% if variant.crossing %}
+{# docs/adr/0072, amendment of 2026-12-15: the lent value holds the crossed
+   arm's bytes as the view does, lent from the same frame. #}
+            {{ struct_name }}ViewVariant::{{ variant.crossing.alternative }}(_c) => {
+                _out.body = {{ variant_enum }}::{{ variant.crossing.alternative }}(*_c);
             }
 {% endif %}
         }
@@ -1631,6 +1670,12 @@ pub enum {{ struct_name }}Record<'r, 'f> {
 {% endif %}
     {{ arm.variant_name }}({{ runtime_codec }}::Record<'r, 'f, {{ struct_name }}{{ arm.variant_name }}Record>),
 {% endfor %}
+{% if variant.crossing %}
+    /// A record of an arm a build without its feature crossed, read past by
+    /// its framing when it was handed out (docs/adr/0072, amendment of
+    /// 2026-12-15): its tag and its bytes.
+    {{ variant.crossing.alternative }}({{ variant.crossing.view_type | replace("'a", "'f") }}),
+{% endif %}
 }
 
 // A record is a handle and its arm, whatever the arms' views hold, so handing
@@ -1679,10 +1724,14 @@ impl<'f> {{ struct_name }}Records<'f> {
             {{ arm.value_literal }} => Some({{ struct_name }}Record::{{ arm.variant_name }}(self.0.record())),
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
+{% if arm.crosses %}
+            {{ arm.value_literal }} => self.0.cross::<_, {{ variant.crossing.bound }}>(&{{ variant.crossing.program }}, {{ arm.cross_routine }}, {{ arm.value_literal }}).map({{ struct_name }}Record::{{ variant.crossing.alternative }}),
+{% else %}
             {{ arm.value_literal }} => {
                 self.0.fail(CodecError::VariantArmNotBuilt);
                 None
             }
+{% endif %}
 {% endif %}
 {% endfor %}
             _ => None,
@@ -1725,7 +1774,18 @@ pub trait {{ struct_name }}Visitor<'f, H = ()> {
 
     /// The frame's tag, `tag`, is one no arm names: the view of the catch-all,
     /// read whole.
+{% if variant.default_arm.rust_cfg %}
+    {{ variant.default_arm.rust_cfg }}
+{% endif %}
     fn other(&mut self, tag: {{ variant.unknown_tag.type_name }}, view: {{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime | replace("'a", "'f") }}, hook: &mut H) -> Self::Out;
+{% endif %}
+{% if variant.crossing %}
+
+    /// The frame's tag names an arm this build crosses (docs/adr/0072,
+    /// amendment of 2026-12-15): the tag and the bytes of the arm's body, read
+    /// past by its framing. Declared in every build, as the alternative that
+    /// holds such an arm is.
+    fn crossed(&mut self, arm: {{ variant.crossing.view_type | replace("'a", "'f") }}) -> Self::Out;
 {% endif %}
 {% if dispatch_ns.gated %}
 
@@ -1757,7 +1817,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// its refusal, no method is handed it, and the cursor stays where the
     /// frame starts.
     pub fn dispatch_with<'f, H: {{ struct_name }}Hook<'f>, V: {{ struct_name }}Visitor<'f, H>>(cursor: &mut SceCursor<'f>, hook: &mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
-{% if dispatch_ns.every_gated and not variant.default_arm %}
+{% if dispatch_ns.every_gated and (not variant.default_arm or variant.default_arm.rust_cfg) %}
         // A build that leaves out every arm reads no view and shows `hook`
         // nothing.
         let _ = &hook;
@@ -1774,10 +1834,25 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
             }
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
+{% if arm.crosses %}
+            {{ arm.value_literal }} => {
+                let arm = cursor.read_frame(|reader| {{ crossing.read(variant.crossing, arm, arm.value_literal, "reader") }})?;
+                Ok(visitor.crossed(arm))
+            }
+{% else %}
             {{ arm.value_literal }} => visitor.unbuilt(_peek),
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.crosses %}
+            {{ variant.default_arm.rust_cfg_off }}
+            other => {
+                let arm = cursor.read_frame(|reader| {{ crossing.read(variant.crossing, variant.default_arm, "other", "reader") }})?;
+                Ok(visitor.crossed(arm))
+            }
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             other => {
                 let view = cursor.read_frame(|reader| {{ variant.default_arm.view_body_type }}::read_with(reader, hook))?;
                 Ok(visitor.other({{ variant.unknown_tag.type_name }}(other), view, hook))
@@ -1850,7 +1925,13 @@ impl {{ struct_name }}Variant {
             Self::{{ arm.variant_name }}(_b) => {{ struct_name }}OwnedVariant::{{ arm.variant_name }}({{ arm.owned_body_into }}),
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, {{ variant.default_arm.owned_body_into }} {{ variant.dclose }},
+{% endif %}
+{% if variant.crossing %}
+            Self::{{ variant.crossing.alternative }}(_c) => {{ struct_name }}OwnedVariant::{{ variant.crossing.alternative }}(_c.store::<S, {{ variant.crossing.tag }}>()?),
 {% endif %}
         })
     }
@@ -1887,6 +1968,7 @@ impl{{ variant_owned_generics_impl }} {{ struct_name }}OwnedVariant{{ variant_ow
     pub fn {{ variant_as_borrowed_into_fn }}{% if variant_lifetime %}<'o>(&'o self{% else %}(&self{% endif %}, _out: &mut {% if variant_lifetime %}{{ struct_name }}VariantIn<{{ runtime_codec }}::Lent<'o, S>>{% else %}{{ struct_name }}Variant{% endif %}){{ variant_as_borrowed_into_ret }} {
 {% set gated_ab = namespace(gated=false) %}
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ab.gated = true %}{% endif %}{% endfor %}
+{% if variant.default_arm and variant.default_arm.rust_cfg %}{% set gated_ab.gated = true %}{% endif %}
         match self {
 {% for arm in variant.arms %}
 {% if arm.rust_cfg %}
@@ -1903,6 +1985,9 @@ impl{{ variant_owned_generics_impl }} {{ struct_name }}OwnedVariant{{ variant_ow
             }
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {
                 *_out = {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag: *tag, body: Default::default() {{ variant.dclose }};
 {% if gated_ab.gated %}
@@ -1911,6 +1996,11 @@ impl{{ variant_owned_generics_impl }} {{ struct_name }}OwnedVariant{{ variant_ow
                 if let {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _o, .. {{ variant.dclose }} = _out {
                     {{ variant.default_arm.as_borrowed_into_stmt }}
                 }
+            }
+{% endif %}
+{% if variant.crossing %}
+            {{ struct_name }}OwnedVariant::{{ variant.crossing.alternative }}(_c) => {
+                *_out = {{ struct_name }}VariantIn::{{ variant.crossing.alternative }}(_c.lend());
             }
 {% endif %}
         }
@@ -2030,7 +2120,16 @@ impl<'a, D> {{ struct_name }}VariantIn<{{ runtime_codec }}::Lent<'a, D>> where D
             Self::{{ arm.variant_name }}(_b) => {{ struct_name }}OwnedVariant::{{ arm.variant_name }}({{ arm.owned_body_into_origin }}),
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.rust_cfg %}
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, {{ variant.default_arm.owned_body_into_origin }} {{ variant.dclose }},
+{% endif %}
+{% if variant.crossing %}
+            Self::{{ variant.crossing.alternative }}(_c) => {{ struct_name }}OwnedVariant::{{ variant.crossing.alternative }}(::sce_forge_runtime::cross::Crossed::read(
+                _c.tag(),
+                {{ runtime_codec }}::Bounded::from_built(<S as {{ runtime_codec }}::OriginBytes<{{ variant.crossing.tag }}>>::bytes_from({{ origin_param }}, _c.bytes()))?,
+            )),
 {% endif %}
         })
     }

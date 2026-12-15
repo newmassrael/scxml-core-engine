@@ -31,8 +31,8 @@ use std::fmt;
 use crate::forge::bit_layout::BitSpan;
 use crate::forge::codec_size::{SizedCodec, SizedImport};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CountRef, Endian, FlagDef, ForgeImport, PresentIfPredicate,
-    PresentIfScope, TlvEntryFlagBind, TlvTerminateStrategy, VariantArm,
+    BitSize, CodecEncoding, CodecField, CodecVariant, CountRef, Endian, FlagDef, ForgeImport,
+    PresentIfPredicate, PresentIfScope, TlvEntryFlagBind, TlvTerminateStrategy, VariantArm,
 };
 
 /// The slots a routine reads into, its inputs first: the runtime's `SLOTS`.
@@ -656,7 +656,7 @@ impl Printer {
                                             .and_then(|x| x.flags.iter().find(|d| &d.name == name))
                                             .map_or(acc, |d| acc | (mask(d.width) << d.bit))
                                     });
-                                    (slot, 0, u64::MAX & !except)
+                                    (slot, 0, !except)
                                 }
                             }),
                             None => None,
@@ -794,6 +794,25 @@ impl Printer {
     }
 }
 
+/// The most bytes a body of an arm of `variant` that a build crosses holds in a
+/// frame the build accepts: the largest received frame of each crossed arm's
+/// codec among `codec`'s imports
+/// ([`crate::forge::codec_size::Measure::RECEIVED`]); `None` where one has no
+/// bound or does not resolve.
+pub fn largest_crossed(codec: &SizedCodec, variant: &CodecVariant) -> Option<u64> {
+    variant.crossed_arms().try_fold(0u64, |most, arm| {
+        let SizedImport::Codec(body) = codec.imports.get(&arm.body_alias)? else {
+            return None;
+        };
+        crate::forge::codec_size::largest_frame_bytes(
+            body,
+            crate::forge::codec_size::Measure::RECEIVED,
+        )
+        .ok()
+        .map(|bytes| most.max(bytes))
+    })
+}
+
 /// The frame of the least value of `body`, the codec of an arm a build crosses
 /// and its variant's default arm: what that build's `Default` of the variant holds
 /// as the arm's bytes, the bytes its encode writes (docs/adr/0072, amendment of
@@ -804,11 +823,34 @@ impl Printer {
 /// least the frame admits, each list and chain whose frame ends it is empty, a
 /// chain that ends by a flag holds one least entry whose flag is clear, and each
 /// variant holds the arm its own default holds. Where the parent's variant peeks,
-/// `peek` is the flag of the body's header the parent reads its tag from, and the
-/// tag, which the frame holds there.
-pub fn least_frame(body: &SizedCodec, peek: Option<(&str, u64)>) -> Result<Vec<u8>, Uncrossable> {
-    let overrides: Vec<(&str, u64)> = peek.into_iter().collect();
+/// `tag` names the number of the body's header the parent reads its tag from
+/// ([`peeked_name`]), and the tag, which the frame holds there.
+pub fn least_frame(body: &SizedCodec, tag: Option<(&str, u64)>) -> Result<Vec<u8>, Uncrossable> {
+    let overrides: Vec<(String, u64)> = tag
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
     least(body, &[], &overrides).map(|(bytes, _)| bytes)
+}
+
+/// The name of the number of `body`'s first field that holds the bits `width`
+/// from `bit` of its first byte, which a parent that peeks the byte reads its
+/// tag from: `carrier.flag` where a flag of the field holds them, the field
+/// where it is that one byte, and `None` where neither does.
+pub fn peeked_name(body: &SizedCodec, bit: u32, width: u32) -> Option<String> {
+    let first = body.model.fields.first()?;
+    if first.byte_offset != 0 || first.present_if.is_some() {
+        return None;
+    }
+    if let Some(flag) = first
+        .flags
+        .iter()
+        .find(|d| d.bit == bit && d.width == width)
+    {
+        return Some(format!("{}.{}", first.id, flag.name));
+    }
+    (bit == 0 && width == 8 && matches!(first.bit_size, BitSize::Fixed { bits: 8 }))
+        .then(|| first.id.clone())
 }
 
 /// The number each field of a least frame holds.
@@ -819,7 +861,7 @@ type Values = BTreeMap<String, u64>;
 fn least(
     node: &SizedCodec,
     inputs: &[u64],
-    overrides: &[(&str, u64)],
+    overrides: &[(String, u64)],
 ) -> Result<(Vec<u8>, Values), Uncrossable> {
     let model = &node.model;
     if model.encoding != CodecEncoding::Positional {
@@ -835,13 +877,8 @@ fn least(
         });
         values.insert(f.id.clone(), f.fixed.unwrap_or(0) | flags);
     }
-    for (flag, value) in overrides {
-        set_named(
-            node,
-            &mut values,
-            &format!("{}.{flag}", carrier_id(node, flag)?),
-            *value,
-        )?;
+    for (name, value) in overrides {
+        set_named(node, &mut values, name, *value)?;
     }
     let layout = Layout::of(node, None)?;
     let input = |name: &str| -> u64 {
@@ -936,7 +973,11 @@ fn least(
                 let alias = f.tlv_chain_body_alias.as_deref().unwrap_or_default();
                 let entry = codec_of(node, alias)?;
                 let entry_inputs = least_inputs(node, alias, entry, &values, &input)?;
-                let (bytes, entry_values) = least(entry, &entry_inputs, &[(flag_name, 0)])?;
+                let (bytes, entry_values) = least(
+                    entry,
+                    &entry_inputs,
+                    &[(format!("{}.{flag_name}", carrier_id(entry, flag_name)?), 0)],
+                )?;
                 if let Some(id) = entry_id {
                     let value = match &id.carrier {
                         Some(carrier) => {
@@ -1026,9 +1067,22 @@ fn least(
     if let (Some(v), Some((arm, tag))) = (&model.variant, arm) {
         let body = codec_of(node, &arm.body_alias)?;
         let body_inputs = least_inputs(node, &arm.body_alias, body, &values, &input)?;
-        let overrides: Vec<(&str, u64)> = match (&v.peek_byte, &v.tag_flag) {
-            (Some(_), Some(flag)) => vec![(flag.as_str(), tag)],
-            _ => Vec::new(),
+        let overrides: Vec<(String, u64)> = match &v.peek_byte {
+            Some(peek) => {
+                let (bit, width) = v
+                    .tag_flag
+                    .as_deref()
+                    .and_then(|name| peek.flags.iter().find(|d| d.name == name))
+                    .map_or((0, 8), |d| (d.bit, d.width));
+                let name = peeked_name(body, bit, width).ok_or_else(|| {
+                    refused(
+                        body,
+                        "no number of its first byte holds the tag its parent peeks",
+                    )
+                })?;
+                vec![(name, tag)]
+            }
+            None => Vec::new(),
         };
         let (bytes, _) = least(body, &body_inputs, &overrides)?;
         out.extend(bytes);
@@ -1410,10 +1464,19 @@ mod tests {
     #[test]
     fn the_least_frame_of_a_query_is_its_header_and_its_constant_tag() {
         let query = query();
-        assert_eq!(least_frame(&query, Some(("mid", 0x03))), Ok(vec![0x03]));
+        assert_eq!(
+            least_frame(&query, Some(("header.mid", 0x03))),
+            Ok(vec![0x03])
+        );
         // The parent's tag lands in the flag it peeks, whatever the body's
         // constant says.
-        assert_eq!(least_frame(&query, Some(("mid", 0x05))), Ok(vec![0x05]));
+        assert_eq!(
+            least_frame(&query, Some(("header.mid", 0x05))),
+            Ok(vec![0x05])
+        );
+        // The flag a parent peeks is found by its bits.
+        assert_eq!(peeked_name(&query, 0, 5).as_deref(), Some("header.mid"));
+        assert_eq!(peeked_name(&query, 0, 4), None);
     }
 
     #[test]

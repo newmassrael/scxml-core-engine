@@ -100,3 +100,168 @@ in every build, as Go, Kotlin and Python are; it gates the arm, as C and C++ do.
   enabled. The generated file is compiled into the consumer's own target, so a target that declares
   no trait would leave every gated arm out, which reverses the default; and a trait needs tools
   version 6.1, past the 6.0 the Swift packages declare.
+
+## Amendment, 2026-12-15: a build without the feature may cross the arm
+
+- Status: Accepted (2026-12-15), on the consumer's request and the owner's rule to choose the
+  long-term, textbook structure whatever it costs.
+- Evidence: the consumer reads requests in batches and forwards those it does not serve. A node
+  built without Query still receives `[Request{Query}, Request{Put}]`. Section 2 refuses the
+  Query frame; the record's end is then unknown, so the batch stops and the Put after it is lost
+  (ADR 0128: the first refusal is the frame's verdict).
+
+### A. The surface
+
+`unbuilt="refuse|cross"` on `<sce:arm>` and on `<sce:default>` says what a build without the
+arm's feature does with the arm's tag. `refuse` is the default and is section 2. `cross` reads
+past the arm's body by its framing alone and hands over the tag and the body's bytes.
+
+- `unbuilt` needs `feature` on the same element (`validation/attribute-rule-violated`), and its
+  value is one of the two (`validation/invalid-attribute`).
+- `<sce:default>` may now name a feature, with `unbuilt="cross"` only: a build without it
+  crosses every tag no arm names. With no `unbuilt`, the catch-all still has no tag of its own to
+  refuse, and the refusal of section 1 stands (`codec/variant-feature-on-required-arm`).
+- The `default="true"` arm, or the one an overlay makes the default, may name a feature with
+  `unbuilt="cross"` only; section D says what its `Default` is. With refusal it is still refused
+  by section 1.
+- No new diagnostic code (ADR 0199, D9). The rules that need the imported documents are the
+  generator's (`generate/unsupported`, as section 1's lifetime rule is):
+  - the crossed body is a frame of its own: the arm's codec takes no input from the parent (no
+    flag input, no caller tag through `<sce:variant-dispatch>`), and the parent derives nothing
+    from the arm but its tag (no input the arm says, no group flag, no dispatch bits), because a
+    body held as bytes says none of them;
+  - the body and every codec its crossing reaches are positional: a CBOR, content-line or grammar
+    codec finds its end by its own grammar, which is the code the build leaves out.
+
+### B. The crossing read
+
+A lane-neutral crossing plan (`sce-build/src/forge/cross_plan.rs`) is printed from the same codec
+model the full read is generated from, so there is no second grammar. It is a program of 64-bit
+words, one routine for each codec the crossing reaches, and each runtime reads every program by
+one interpreter (`sce_forge_runtime::cross` in Rust), which a lane that prints the crossing ports
+word for word. The unit of the crossing document holds
+its program as a constant, because the body's own unit is the one the build leaves out; every
+crossed arm of the unit shares it, and a build links the interpreter once however many codecs it
+crosses. A routine keeps a value in one of sixteen slots of its own where the end of the frame
+depends on it and skips every other value by its size:
+
+- kept: a carrier whose flag a gate, a tag or a chain's end reads; a tag field and a peeked byte;
+  a length or a count; the field a chain identifies its entries by; an input a codec hands an
+  embedded one;
+- skipped: every other value, by its width, its ZInt or QUIC varint encoding, its length or the
+  rest of its frame;
+- not judged: bounds, fixed values, enum membership, UTF-8, admission sets, chain hooks, laws and
+  depths. A reader that builds the arm judges them.
+
+The crossing read refuses only what keeps it from finding the end: a frame shorter than what it
+says (`NeedMoreBytes`), a ZInt past its width (`VleWidthOverflow`), a length no integer of the
+target holds (`LengthOutOfRange`), a tag no arm of a variant inside the body names where it has
+no catch-all (`UndeclaredEnumValue`), and a list or a chain whose entry takes no byte where the
+frame decides its end (`TooManyElements`). Where the body's bytes are more than the value holds
+(section C), the crossing is refused as `LengthOutOfRange` too.
+
+The statement the tests hold it to: for every frame the full read accepts, the crossing read
+accepts it and consumes the same bytes. The converse does not hold; content the full read refuses
+is crossed.
+
+The generator refuses a crossing (`generate/unsupported`, naming the body and why) whose body is
+no frame of its own: one that takes inputs from the codec that holds it, reads a body whose tag
+its caller gives with no `<sce:variant-dispatch>`, is not laid out by position, reads a number
+of more than eight bytes, or keeps more than sixteen numbers in one routine.
+
+### C. The crossed value
+
+- On a lane that gates (Rust, C, C++, Swift), a variant that crosses an arm gains one alternative,
+  `Crossed`, under no feature: every build has it, so the presence conditions stay monotone (ADR
+  0057 §1) and code written against a crossing build compiles in Cargo's union of features. The
+  decode makes it only where the arm's feature is off. The arm's own alternative stays under the
+  feature, as in section 3, and so does a catch-all that names one.
+- It holds the tag the frame named and the body's bytes as the frame holds them: the bytes the
+  arm's body read consumes, the peeked byte included where the variant peeks.
+- It is opaque. Only a decode and `Default` make one: Rust keeps its members private and answers
+  them by accessors (`tag()`, `body()`, `bytes()`); C++ and Swift likewise; C says so on the
+  type.
+- The encode writes the bytes verbatim in the arm's place. The tag the parent derives from the arm
+  is the one it holds, as the catch-all presents the tag it keeps. A crossed value adds no
+  refusal, so `sce:encode-may-fail` and the totality of the encode are the statements they were
+  (ADR 0065).
+- Round trip: the bytes are written as they were read, so a crossing build decodes the frame to the
+  same value, and a build with the feature decodes the same bytes to the arm.
+- Equality is by tag and bytes.
+- Storage: a view and `Lent` borrow the bytes from the frame. An owned profile copies them, at a
+  capacity of the largest frame of a crossed body a build that reads the arm accepts (its largest
+  received size, ADR 0077 §7); a body with no largest frame is held as a byte string of the codec
+  with no bound is. A variant that crosses an
+  arm therefore borrows in every build, which also removes section 1's lifetime question for a
+  crossed arm.
+
+### D. `Default`
+
+A value made by default holds the arm `Default` chose before (the marked arm, else the first arm,
+else the catch-all at tag 0). Where that arm is crossed and the build leaves it out, it is the
+crossed alternative of the arm's tag holding F, the least frame of the body: every gate the
+body's own flags hold closed, every length and count zero, every number zero but those the
+document fixes, and the tag the arm's own where the variant peeks it from the body's first byte.
+The generator computes F from the body's model (`cross_plan::least_frame`) and prints it as a
+constant of the unit, so the crossing build links nothing of the body to make it. It is the frame
+the crossing reads past, so `Default` round-trips in the crossing build; where the body's own
+`Default` is its least value the full build writes the same bytes, which the conformance fixture
+holds in each lane's two builds. A body whose least frame cannot hold the tag (no number of its first byte holds the peeked
+bits) is refused by name.
+
+### E. The lanes
+
+- Rust: the `#[cfg(not(feature))]` arm of every decode reads the frame by
+  `sce_forge_runtime::cross::read` and makes `Crossed(::sce_forge_runtime::cross::Crossed<T, B>)`,
+  with T the tag's type and B `Bytes<'a, N>` lent from the frame in a view or a `Lent` value, and
+  the profile's `Bounded<S::Bytes, N>` when owned, the profile holding the bytes at the storage
+  tag `{Codec}CrossedArmField`; N is the capacity of section C. Every form of the value
+  (`{Codec}VariantForm`, the parts, the view) has the alternative, and the record of a batch
+  (ADR 0130) a `Crossed` record read past when it is handed out. A codec whose variant crosses
+  an arm is printed, not read by a table (ADR 0180): the table has no row for a crossing. A
+  dispatch (ADR 0202) gains `crossed(arm)`, which every visitor answers, since a crossed frame
+  is a value of every build and not a refusal.
+- C, C++ and Swift leave a gated arm out (section 3) and do not print the crossing yet; see
+  below.
+- Go, Kotlin and Python read every arm in every build (section 3), so `unbuilt` changes nothing
+  there.
+
+A lane whose printer does not print the crossing yet refuses a codec that crosses an arm by name
+(`prints_crossed_arm` in `sce-build/src/forge/generator.rs`, `generate/unsupported` naming the
+arm), so no build of a lane refuses the frames frame by frame where the document said to cross
+them. Each lane's landing turns its answer to true with its printer and its tests.
+
+### F. Analyses and printers
+
+Every reader of a codec's arms reads `crosses` from the model (`VariantArm::crosses`): the AST, the
+pseudocode printer and its reader, the encode plan's arms, the totality and size analyses, and the
+crossing plan. The formal and test-suite printers read a document's every arm, which is the build
+with every feature on, so a crossed arm is printed as the arm it is there.
+
+### G. The size
+
+In a crossing build, the generated unit names nothing of the arm's codec outside the arm's
+feature: the import, the alternatives, the reads, the bounds and the hooks are all under it, and
+the program belongs to the unit. The conformance tests hold this by compiling the crossing build
+with the crossed codec's own unit, and every unit only it imports, left out: the Rust crate does
+not compile their modules (`backends/rust/forge-conformance/tests/forge_crossed_arm.rs`), and a
+lane that prints the crossing holds its harness to the same. Code that is not compiled is not linked. The
+main session measures `cargo bloat` or `nm --size-sort` on a binary that batch-reads requests,
+in both builds.
+
+### Considered and refused
+
+- One crossed alternative per arm: the tag is then the alternative, and a consumer that forwards
+  every crossed request matches each. One alternative with its tag forwards them all.
+- Giving the arm's own alternative another payload in a crossing build: the type of the payload then
+  depends on the features, which is not monotone.
+- Reading the body by the full read in a skipping mode: that links the body's code, which is what
+  the build leaves out.
+- One crosser function printed per codec in each unit: a build that crosses several codecs links
+  one copy each, and every lane prints its own; one program read by one interpreter per runtime
+  is printed once, by the plan.
+- A crossed `Default` with no body bytes, or one built by the body's encode at run time: the first
+  is another frame than a full build writes, and the second links the body, as a second encoder
+  printed into the crossing unit would.
+- A `unbuilt` crossing on Go, Kotlin and Python: they compile every arm, so there is nothing to
+  cross.

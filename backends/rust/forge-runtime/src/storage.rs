@@ -255,6 +255,27 @@ pub trait StoresBytes<'f, Tag>: HoldsBytes<Tag> {
     fn store_bytes(view: &'f [u8]) -> Result<Self::Bytes, CodecError>;
 }
 
+/// A profile that holds the bytes `Tag` made from bytes the program holds for
+/// its whole run: what a value made by default holds where it starts at an arm
+/// the build crosses, the least frame of the arm's body (docs/adr/0072,
+/// amendment of 2026-12-15). Every profile that stores the bytes of a frame of
+/// any lifetime is one.
+///
+/// A trait of its own rather than `StoresBytes<'static, Tag>`: a codec's
+/// profile bound names `StoresBytes` at the lifetime of the frame it projects
+/// from too, and a bound that names one trait at two lifetimes leaves the
+/// compiler two ways to prove either.
+pub trait HoldsStaticBytes<Tag>: HoldsBytes<Tag> {
+    /// `bytes`, as the field holds them.
+    fn store_static(bytes: &'static [u8]) -> Result<Self::Bytes, CodecError>;
+}
+
+impl<S: StoresBytes<'static, Tag>, Tag> HoldsStaticBytes<Tag> for S {
+    fn store_static(bytes: &'static [u8]) -> Result<Self::Bytes, CodecError> {
+        S::store_bytes(bytes)
+    }
+}
+
 /// How a profile holds the `string` field `Tag` when it reads a frame of the
 /// lifetime `'f`, as [`StoresBytes`] is for a `bytes` field.
 pub trait StoresStr<'f, Tag>: HoldsStr<Tag> {

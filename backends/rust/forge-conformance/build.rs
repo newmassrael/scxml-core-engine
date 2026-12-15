@@ -427,6 +427,23 @@ fn main() {
         &options,
     );
 
+    // Step 7b''': an arm a build without its feature crosses (docs/adr/0072,
+    // amendment of 2026-12-15): the query arm and the catch-all of a request
+    // whose put arm every build reads, the query's extensions the catalog's
+    // `codec_zenoh_ext_entry` (Step 2). This crate's `crossed-arm` feature
+    // decides whether the query is compiled, and `forge_crossed_arm.rs`
+    // reads the same frames in either build.
+    generate_stripped_fixtures(
+        &[
+            "codec_crossed_put",
+            "codec_crossed_query",
+            "codec_crossed_request",
+        ],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7b'': a gated arm compiled under a build feature (docs/adr/0201):
     // the sliced arm of a ZBuf body, whose slices are the catalog's
     // `codec_zenoh_value_slice` (Step 2). The same `gated-arm` feature decides

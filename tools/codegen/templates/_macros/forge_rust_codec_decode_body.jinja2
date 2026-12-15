@@ -85,6 +85,9 @@
 {%- endif %}
 {% endmacro %}
 {% set decode_variant_enum = struct_name ~ ('ViewVariant' if view_decode else ('VariantIn' if emit_owned else 'Variant')) %}
+{#- docs/adr/0072, amendment of 2026-12-15: an arm a build without its feature
+    crosses is read by `crossing_m.read`, from `cursor`. #}
+{%- import '_macros/forge_rust_crossing.jinja2' as crossing_m %}
 {#- The value a view is: a struct literal of its fields, each the local its
     statement read it into, a field that may be absent held as the runtime's
     `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by,
@@ -260,6 +263,7 @@
    a gated arm. #}
 {% set gated_ns = namespace(gated=false) %}
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}{% endfor %}
+{% if variant.default_arm and variant.default_arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}
 {% if view_decode and view_in_place %}
         // Dispatch on the tag field; each arm reads its body's view where
         // `_out.body` holds it (docs/adr/0227), by one call: where it holds
@@ -291,10 +295,19 @@
             }
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
+{% if arm.crosses %}
+            {{ arm.value_literal }} => _out.body = {{ decode_variant_enum }}::{{ variant.crossing.alternative }}({{ crossing_m.read(variant.crossing, arm, arm.value_literal, "cursor") }}),
+{% else %}
             {{ arm.value_literal }} => cursor.fail(CodecError::VariantArmNotBuilt),
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.crosses %}
+            {{ variant.default_arm.rust_cfg_off }}
+            other => _out.body = {{ decode_variant_enum }}::{{ variant.crossing.alternative }}({{ crossing_m.read(variant.crossing, variant.default_arm, "other", "cursor") }}),
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             other => {
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
@@ -342,13 +355,22 @@
             {{ arm.value_literal }} => {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with{{ site_suffix }}(cursor{{ arm.body_decode_args_after_cursor }}, _hook)),
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
+{% if arm.crosses %}
+            {{ arm.value_literal }} => {{ decode_variant_enum }}::{{ variant.crossing.alternative }}({{ crossing_m.read(variant.crossing, arm, arm.value_literal, "cursor") }}),
+{% else %}
             {{ arm.value_literal }} => {
                 cursor.fail(CodecError::VariantArmNotBuilt);
                 {{ decode_variant_enum }}::default()
             }
 {% endif %}
+{% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.crosses %}
+            {{ variant.default_arm.rust_cfg_off }}
+            other => {{ decode_variant_enum }}::{{ variant.crossing.alternative }}({{ crossing_m.read(variant.crossing, variant.default_arm, "other", "cursor") }}),
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
 {# docs/adr/0065 §6 R3: the arms above take every tag the document names, a
    build that leaves an arm out refusing its tag, and the tag was read from its
    bits, so what reaches here is a tag the default arm may hold. #}
@@ -400,10 +422,25 @@
             }
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
+{% if arm.crosses %}
+            {{ arm.value_literal }} => {
+                let _c = {{ crossing_m.read(variant.crossing, arm, arm.value_literal, "cursor") }};
+                _out.body = {{ decode_variant_enum }}::{{ variant.crossing.alternative }}(cursor.hold(_c.store::<S, {{ variant.crossing.tag }}>()));
+            }
+{% else %}
             {{ arm.value_literal }} => cursor.fail(CodecError::VariantArmNotBuilt),
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_arm.crosses %}
+            {{ variant.default_arm.rust_cfg_off }}
+            other => {
+                let _c = {{ crossing_m.read(variant.crossing, variant.default_arm, "other", "cursor") }};
+                _out.body = {{ decode_variant_enum }}::{{ variant.crossing.alternative }}(cursor.hold(_c.store::<S, {{ variant.crossing.tag }}>()));
+            }
+            {{ variant.default_arm.rust_cfg }}
+{% endif %}
             other => {
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]

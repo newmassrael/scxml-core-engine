@@ -2458,6 +2458,37 @@ The Rust generator also refuses a variant in which every arm whose body
 borrows from the frame names a feature: a build without the feature
 would declare a lifetime its variant enum does not use.
 
+##### Crossing an arm a build leaves out (docs/adr/0072, amendment of 2026-12-15)
+
+`unbuilt="refuse|cross"` on an arm or on `<sce:default>` says what a
+build without the arm's `feature` does with its frame, and needs
+`feature` (`validation/attribute-rule-violated`; a value other than
+the two is `validation/invalid-attribute`). `refuse`, the
+default, is the refusal above. `cross` reads past the body by its
+framing alone and hands over the tag and the body's bytes as one value,
+`Crossed`, which the encode writes back as it was read:
+
+```xml
+<sce:arm value="0x03" type="query" feature="request-query"
+         unbuilt="cross" default="true"/>
+<sce:default type="query" feature="request-query" unbuilt="cross"/>
+```
+
+- A crossed arm may be the `default="true"` arm and the catch-all may name
+  a feature, since every build holds a value for them: the crossed value,
+  whose `Default` holds the body's least frame. Under `refuse` both stay
+  refused as above.
+- The crossing read refuses only a frame whose end it cannot find
+  (`NeedMoreBytes`, `VleWidthOverflow`, `LengthOutOfRange`,
+  `UndeclaredEnumValue`, `TooManyElements`); content the full read
+  refuses is crossed. A body that is no frame of its own (one that takes
+  inputs from its holder, is not laid out by position, or keeps more
+  numbers than a routine holds) is refused by the generator by name.
+- A codec that crosses an arm is printed on Rust; C11, C++ and Swift
+  refuse it by name until their printer prints the crossing; Go, Kotlin
+  and Python read every arm in every build, so `unbuilt` changes nothing
+  there.
+
 #### §2.8.4 A machine's configuration: `config:` and `config_file:` (docs/adr/0109, D12)
 
 A machine entry gives the values its document declares the deployment supplies

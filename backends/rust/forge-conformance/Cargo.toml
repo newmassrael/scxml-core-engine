@@ -39,7 +39,13 @@ gated-arm = []
 # `tests/forge_chain_admission_sets.rs` holds each build to what it admits: the
 # default one, and `--no-default-features --features alloc`.
 gated-known = []
-default = ["gated-arm", "gated-known"]
+# The build feature the query arm and the catch-all of
+# `fixtures/codec_crossed_request.scxml` are compiled under, which a build
+# without it crosses (docs/adr/0072, amendment of 2026-12-15), on by default as
+# `gated-arm` is. `tests/forge_crossed_arm.rs` holds each build to what it
+# reads: the default one, and `--no-default-features --features alloc`.
+crossed-arm = []
+default = ["gated-arm", "gated-known", "crossed-arm"]
 # The Rust driver of the CBOR pin of docs/adr/0101 step 0
 # (`tests/forge_cbor_pin.rs`): build.rs generates the pinned codecs only for it,
 # and only `scripts/capture_cbor_pin.sh` asks for it.

@@ -85,10 +85,13 @@ impl From<Located<ForgeError>> for RustDeploymentError {
     }
 }
 
-/// A codec of the set, with the path of the document it was read from.
+/// A codec of the set, with the path of the document it was read from, and
+/// where its imports resolve from and what they are.
 struct Member {
     model: CodecModel,
     label: String,
+    base: PathBuf,
+    imports: Vec<ForgeImport>,
 }
 
 /// The codecs a set holds or imports, by name, and the paths of every document
@@ -150,6 +153,8 @@ fn codec_closure(
             members.entry(model.name.clone()).or_insert(Member {
                 model,
                 label: label.clone(),
+                base: base.clone(),
+                imports: imports.clone(),
             });
         }
         for import in imports.iter().filter(|i| i.kind == ForgeKind::Codec) {
@@ -233,7 +238,25 @@ pub(crate) fn context(
             .model
             .take_capacities(&deployment.capacities)
             .map_err(|e| Located::in_file(e, member.label.clone()))?;
-        let fields = crate::forge::generator::rust_storage_fields(&member.model);
+        let mut fields = crate::forge::generator::rust_storage_fields(&member.model);
+        // The bytes of an arm a build crosses (docs/adr/0072, amendment of
+        // 2026-12-15) are held at the largest body the node accepts, each codec
+        // under it sized at the deployment's capacities.
+        if let Some(variant) = member.model.variant.as_ref().filter(|v| v.crosses_any()) {
+            let sized = crate::sized_codec_held(
+                member.model.clone(),
+                &member.imports,
+                &member.base,
+                &mut std::collections::HashSet::new(),
+                Some(&deployment.capacities),
+            );
+            let capacity = crate::forge::cross_plan::largest_crossed(&sized, variant)
+                .and_then(|most| u32::try_from(most).ok());
+            fields.extend(crate::forge::generator::rust_crossed_storage_field(
+                &member.model,
+                capacity,
+            ));
+        }
         if fields.is_empty() {
             continue;
         }

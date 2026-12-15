@@ -30,11 +30,13 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
             }
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
-            {{ arm.value_literal }} => cursor.fail(CodecError::VariantArmNotBuilt),
-{% endif %}''',
+{% if arm.crosses %}''',
      r'''                    {{ arm.stored_body }}::read_into{{ site_suffix }}(cursor, _b{{ arm.body_decode_args_after_cursor }});
                 }
-            }''')
+            }
+{% if arm.rust_cfg_off and arm.crosses %}
+            {{ arm.rust_cfg_off }}
+{% if arm.crosses %}''')
 PY
 
 mutation_case "the refusal is compiled in the build with the feature instead" <<'PY'

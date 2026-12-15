@@ -10004,6 +10004,9 @@ fn validate_and_enrich_imports(
                     &sized,
                     forge::codec_size::Measure::RECEIVED,
                 ));
+                // docs/adr/0072, amendment of 2026-12-15: the resolved tree a
+                // parent that crosses the import reads its crossing from.
+                ctx.codec_sized = Some(std::sync::Arc::new(sized));
                 // Borrowed zero-copy codec round: capture whether the
                 // imported codec's generated Rust struct carries a `<'a>`
                 // lifetime (holds a `&'a [u8]` / `&'a str` view or embeds
@@ -10366,6 +10369,9 @@ fn validate_and_enrich_imports(
                     );
                     ctx.codec_variant_has_default_arm = Some(v.arms.iter().any(|a| a.is_default));
                     ctx.codec_variant_has_catch_all = v.default_arm.is_some();
+                    ctx.codec_variant_catch_all_feature =
+                        v.default_arm.as_ref().and_then(|arm| arm.feature.clone());
+                    ctx.codec_variant_crosses = v.crosses_any();
                     // Caller-tag dispatch shape: tag-less `<sce:variant>`
                     // signals the imported codec uses caller-tag dispatch.
                     // Parents importing this codec MUST supply a `tag: u8`

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0072, amendment of 2026-12-15): the arm of
+     codec_crossed_request.scxml a build without `crossed-arm` crosses, tag
+     0x03 in the low five bits of its header. C gates a byte, P a length and
+     its bytes, and Z a chain of the catalog's extension entries that ends at
+     the first entry whose own Z is clear, so the body is a frame of its own a
+     crossing reads past by its framing alone. Read by
+     tests/forge_crossed_arm.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_crossed_query">
+  <sce:import src="../../../../tests/forge/resources/codec_zenoh_ext_entry.scxml"
+              kind="codec" as="codec_zenoh_ext_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" value="0x03"/>
+      <sce:flag name="C"   bit="5"/>
+      <sce:flag name="P"   bit="6"/>
+      <sce:flag name="Z"   bit="7"/>
+    </sce:flags>
+    <sce:field id="consolidation" sce:type="uint8" sce:byte="1" sce:bit-size="8"
+               sce:present-if="header.C"/>
+    <sce:field id="parameters_len" sce:type="uint64" sce:byte="2" sce:bit-size="vle"
+               sce:present-if="header.P"/>
+    <sce:field id="parameters" sce:type="bytes" sce:byte="3" sce:bit-size="length-ref"
+               sce:length-field="parameters_len" sce:max-size="64"
+               sce:present-if="header.P"/>
+    <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="4"
+                   max-depth="4" sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

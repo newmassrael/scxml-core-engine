@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0072, amendment of 2026-12-15): the arm of
+     codec_crossed_request.scxml every build reads, tag 0x01 in the low five
+     bits of its header, then a length and that many bytes. Read by
+     tests/forge_crossed_arm.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_crossed_put">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" value="0x01"/>
+      <sce:flag name="X"   bit="5" width="3"/>
+    </sce:flags>
+    <sce:field id="payload_len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="16"/>
+  </datamodel>
+</scxml>

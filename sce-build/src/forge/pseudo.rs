@@ -323,8 +323,8 @@
 //!     variant [tag-field <f>] [tag-flag <f>] [peek-byte <id>]
 //!       peek-flag <name> bit <n> width <n> [value <v>]
 //!       tag-except <f>.<flag> (one per flag)
-//!       arm <n> [feature <name>] -> <alias> [default]
-//!       default-arm <n> -> <alias> [default]
+//!       arm <n> [feature <name> [crosses]] -> <alias> [default]
+//!       default-arm <n> [feature <name> crosses] -> <alias> [default]
 //!     test <hex> @line <n>
 //!       <name> = (bool|uint|int|bytes|string) <literal>
 //! ```
@@ -388,7 +388,7 @@ use crate::forge::model::{
     PresentIfPredicate, PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState,
     ProcedureTransition, QueueCardinality, QueueModel, QueueProgress, QueueSharing, QueueStorage,
     SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
-    TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
+    TlvTerminateStrategy, TransformModel, ValidatorModel, VariantArm, WorkerModel,
 };
 use crate::forge::model::{
     ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
@@ -5896,11 +5896,10 @@ fn render_codec_variant(v: &CodecVariant, out: &mut Out<'_>) {
             // checking the page against their own table looks for
             // `0x1a`. See `crate::source_literal`.
             // The build feature stands before the arrow, so the alias stays
-            // the last free-text value on the line (docs/adr/0072).
-            let feature = match &a.feature {
-                Some(f) => format!(" feature {}", text(f)),
-                None => String::new(),
-            };
+            // the last free-text value on the line (docs/adr/0072), and so
+            // does what a build without it does where it crosses the arm (the
+            // amendment of 2026-12-15).
+            let feature = arm_feature(a);
             let mut line = format!(
                 "arm {}{feature} -> {}",
                 text(&crate::source_literal::as_written(&a.value_text, a.value)),
@@ -5912,8 +5911,9 @@ fn render_codec_variant(v: &CodecVariant, out: &mut Out<'_>) {
             out.line(&line);
         }
         if let Some(a) = &v.default_arm {
+            let feature = arm_feature(a);
             let mut line = format!(
-                "default-arm {} -> {}",
+                "default-arm {}{feature} -> {}",
                 text(&crate::source_literal::as_written(&a.value_text, a.value)),
                 text(&a.body_alias)
             );
@@ -5923,6 +5923,18 @@ fn render_codec_variant(v: &CodecVariant, out: &mut Out<'_>) {
             out.line(&line);
         }
     });
+}
+
+/// The build feature an arm names and what a build without it does, as an arm's
+/// line prints them before its arrow: ` feature <name>`, then ` crosses` where a
+/// build without it crosses the arm (docs/adr/0072, amendment of 2026-12-15);
+/// nothing for an arm every build reads.
+fn arm_feature(a: &VariantArm) -> String {
+    match &a.feature {
+        Some(f) if a.crosses => format!(" feature {} crosses", text(f)),
+        Some(f) => format!(" feature {}", text(f)),
+        None => String::new(),
+    }
 }
 
 fn render_codec_test_vector(tv: &CodecTestVector, out: &mut Out<'_>) {

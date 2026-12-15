@@ -35,6 +35,17 @@
        Simple Types
        ═══════════════════════════════════════════════════════════════ -->
 
+  <!-- docs/adr/0072, amendment of 2026-12-15: what a build without an
+       arm's feature does with the arm's tag (`unbuilt` on <sce:arm> and
+       <sce:default>): refuse it, the default, or cross the arm by its
+       framing and hand over the tag and the body's bytes. -->
+  <xs:simpleType name="unbuiltType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="refuse"/>
+      <xs:enumeration value="cross"/>
+    </xs:restriction>
+  </xs:simpleType>
+
   <!-- SCE Forge Section 3.2: Document-level and inline kind values -->
   <xs:simpleType name="kindType">
     <xs:restriction base="xs:string">
@@ -2445,9 +2456,9 @@
            Cargo's kebab case. A backend that can leave one arm out of a
            build does so where the feature is off (a Cargo feature, or the
            C macro SCE_FEATURE_<NAME> set to 0), and its decode refuses the
-           arm's tag. <sce:default> declares no such attribute; the parser
-           refuses it on the default="true" arm, which no grammar rule here
-           can say. -->
+           arm's tag, or crosses the arm where `unbuilt` says so. The parser
+           refuses a feature on the default="true" arm that does not cross,
+           which no grammar rule here can say. -->
       <xs:attribute name="feature" use="optional">
         <xs:simpleType>
           <xs:restriction base="xs:NCName">
@@ -2455,6 +2466,12 @@
           </xs:restriction>
         </xs:simpleType>
       </xs:attribute>
+      <!-- docs/adr/0072, amendment of 2026-12-15: what a build without the
+           feature does with the arm's tag, `refuse` (the default) or
+           `cross`: read past the body by its framing and hand over the tag
+           and the body's bytes. The parser refuses it where no feature is
+           named. -->
+      <xs:attribute name="unbuilt" type="sce:unbuiltType" use="optional"/>
     </xs:complexType>
   </xs:element>
 
@@ -2514,6 +2531,18 @@
         <xs:element name="default" minOccurs="0">
           <xs:complexType>
             <xs:attribute name="type" type="xs:NCName" use="required"/>
+            <!-- docs/adr/0072, amendment of 2026-12-15: a build without the
+                 feature crosses every tag no arm names. The parser refuses a
+                 feature here that does not cross, which no grammar rule here
+                 can say: the catch-all has no tag of its own to refuse. -->
+            <xs:attribute name="feature" use="optional">
+              <xs:simpleType>
+                <xs:restriction base="xs:NCName">
+                  <xs:pattern value="[a-z][a-z0-9\-]*"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="unbuilt" type="sce:unbuiltType" use="optional"/>
           </xs:complexType>
         </xs:element>
       </xs:sequence>

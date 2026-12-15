@@ -456,6 +456,10 @@ pub struct Arm<'m> {
     pub tag: Option<u64>,
     /// The build feature the arm is compiled under (docs/adr/0072).
     pub feature: Option<&'m str>,
+    /// Whether a build without the feature crosses the arm (docs/adr/0072,
+    /// amendment of 2026-12-15): reads past its body by its framing and holds
+    /// the tag and the bytes, which the encode writes as they are.
+    pub crosses: bool,
     /// Whether a value made by default holds this arm: the arm marked
     /// `default="true"`, else the first arm the variant names, else the
     /// default arm. Exactly one arm of a variant is it.
@@ -499,6 +503,11 @@ pub struct TagTerm<'m> {
     /// Whether the body's variant has a default arm, which fills the bits with
     /// the tag it keeps, masked.
     pub catch_all: bool,
+    /// The build feature the default arm is compiled under (docs/adr/0072).
+    pub catch_all_feature: Option<String>,
+    /// Whether a build of the body crosses an arm (docs/adr/0072, amendment of
+    /// 2026-12-15), which fills the bits with the tag it holds, masked.
+    pub crosses: bool,
 }
 
 /// One arm of an embedded variant and the bits it fills.
@@ -1375,6 +1384,8 @@ fn parent_tag<'m>(
                 // A catch-all arm presents the tag it could not name, and that
                 // is what the carrier holds.
                 catch_all: import.codec_variant_has_catch_all,
+                catch_all_feature: import.codec_variant_catch_all_feature.clone(),
+                crosses: import.codec_variant_crosses,
                 codec: d.embed_alias,
             })
         })
@@ -1717,6 +1728,7 @@ fn arms(model: &CodecModel) -> Vec<Arm<'_>> {
             codec: &arm.body_alias,
             tag: Some(arm.value),
             feature: arm.feature.as_deref(),
+            crosses: arm.crosses,
             by_default: chosen == Some(at),
             inner: None,
         })
@@ -1725,7 +1737,8 @@ fn arms(model: &CodecModel) -> Vec<Arm<'_>> {
         arms.push(Arm {
             codec: &default.body_alias,
             tag: None,
-            feature: None,
+            feature: default.feature.as_deref(),
+            crosses: default.crosses,
             by_default: chosen.is_none(),
             inner: None,
         });

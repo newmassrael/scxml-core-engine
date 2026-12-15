@@ -31,6 +31,7 @@ mod c11_test_template;
 mod cpp_source;
 mod cpp_test_tables;
 mod cpp_test_template;
+mod crossing;
 mod go_source;
 mod go_test_tables;
 mod go_test_template;
@@ -331,12 +332,181 @@ pub(crate) fn rust_feature_cfg_off(feature: &str) -> String {
     format!("#[cfg(not(feature = \"{feature}\"))]")
 }
 
+/// The keys of the arm `arm`, an enumerated arm or the catch-all, that say the
+/// build feature it is compiled under (docs/adr/0072): the guard of each of its
+/// items on the backends that drop the arm from a build without it, and the
+/// guard of the decode arm that refuses or crosses its tag there. C and C++
+/// share the preprocessor's macro. The other backends keep the arm in every
+/// build, which is the feature on, the default meaning, and read neither key.
+/// Where that build crosses the arm (amendment of 2026-12-15), `crosses`, and
+/// `cross_routine`, where the routine of its body starts in `crossing`.
+fn insert_arm_feature(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    arm: &VariantArm,
+    lang: crate::generator::Language,
+    crossing: Option<&crossing::Crossing>,
+) {
+    let Some(feature) = &arm.feature else {
+        return;
+    };
+    match lang {
+        crate::generator::Language::Rust => {
+            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());
+            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());
+        }
+        crate::generator::Language::C11 | crate::generator::Language::Cpp => {
+            obj.insert("c_feature_macro".into(), c_feature_macro(feature).into());
+        }
+        crate::generator::Language::Kotlin
+        | crate::generator::Language::Go
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => return,
+    }
+    if let Some(routine) = crossing
+        .filter(|_| arm.crosses)
+        .and_then(|c| c.routine(&arm.body_alias))
+    {
+        obj.insert("crosses".into(), true.into());
+        obj.insert("cross_routine".into(), routine.into());
+    }
+}
+
+/// The name of the Rust alternative of a variant that holds an arm the build
+/// crossed (docs/adr/0072, amendment of 2026-12-15).
+const RUST_CROSSED: &str = "Crossed";
+
+/// The id the bytes of a crossed arm are held at by a storage profile, as a
+/// field of the codec is (docs/adr/0077 §7).
+const RUST_CROSSED_FIELD: &str = "crossed_arm";
+
+/// The most bytes the Rust value of the codec holds of an arm it crossed: the
+/// largest body a build that reads the arm accepts, as a capacity, or `None`
+/// where no number of the build bounds it, which only a profile that grows
+/// holds.
+fn rust_crossed_capacity(crossing: &crossing::Crossing) -> Option<u32> {
+    crossing
+        .largest
+        .as_ref()
+        .ok()
+        .and_then(|most| u32::try_from(*most).ok())
+}
+
+/// The type of the Rust alternative that holds an arm the build crossed, its
+/// tag of the type `tag_native` and its bytes lent for the lifetime `'life`:
+/// what a view, a value's form and the parts hold it as.
+fn rust_crossed_lent(tag_native: &str, crossing: &crossing::Crossing, life: &str) -> String {
+    let bound = rust_crossed_capacity(crossing)
+        .map_or_else(|| "{ usize::MAX }".to_string(), |n| n.to_string());
+    format!("{RUNTIME_CROSS}::Crossed<{tag_native}, {RUNTIME_CODEC}::Bytes<'{life}, {bound}>>")
+}
+
+/// The Rust context of the crossing of the variant `v` of `m` (docs/adr/0072,
+/// amendment of 2026-12-15): the constant its program is, the alternative that
+/// holds a crossed arm and its type in each form, and, where the value made by
+/// default starts at an arm the build crosses, the least frame it holds there.
+fn rust_crossing_ctx(
+    m: &CodecModel,
+    v: &CodecVariant,
+    crossing: &crossing::Crossing,
+    tag_native: &str,
+    tag_suffix: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
+    if v.arms
+        .iter()
+        .chain(v.default_arm.iter())
+        .any(|arm| variant_arm_name(Some(&arm.body_alias)) == RUST_CROSSED)
+        || m.fields.iter().any(|f| f.id == RUST_CROSSED_FIELD)
+    {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "codec '{}': the alternative `{RUST_CROSSED}` and the storage of `{RUST_CROSSED_FIELD}` \
+                 hold the arms a build crosses (docs/adr/0072, amendment of 2026-12-15), and an \
+                 arm or a field of the codec has that name; rename it",
+                m.name
+            ),
+            m.source_location.clone(),
+        )
+        .into());
+    }
+    let bound = rust_crossed_capacity(crossing)
+        .map_or_else(|| "{ usize::MAX }".to_string(), |n| n.to_string());
+    let tag = rust_storage_tag(&m.name, RUST_CROSSED_FIELD);
+    let program = format!(
+        "{}_CROSSING",
+        filters::to_snake_case(m.name.clone()).to_ascii_uppercase()
+    );
+    let mut obj = serde_json::Map::new();
+    obj.insert("alternative".into(), RUST_CROSSED.into());
+    obj.insert("program".into(), program.into());
+    obj.insert("words".into(), crossing.words_hex().into());
+    obj.insert("bound".into(), bound.clone().into());
+    obj.insert("tag".into(), tag.clone().into());
+    obj.insert(
+        "owned_type".into(),
+        format!(
+            "{RUNTIME_CROSS}::Crossed<{tag_native}, {RUNTIME_CODEC}::Bounded<<{STORAGE_PARAM} as {RUNTIME_CODEC}::HoldsBytes<{tag}>>::Bytes, {bound}>>"
+        )
+        .into(),
+    );
+    // The type of the alternative where the bytes are lent, at the lifetime
+    // `'a` of a view and of the parts, or `'s` of a value's form.
+    obj.insert(
+        "view_type".into(),
+        rust_crossed_lent(tag_native, crossing, "a").into(),
+    );
+    obj.insert(
+        "form_type".into(),
+        rust_crossed_lent(tag_native, crossing, "s").into(),
+    );
+    obj.insert(
+        "read".into(),
+        format!("{RUNTIME_CROSS}::read::<_, {bound}>").into(),
+    );
+    obj.insert(
+        "least_owned".into(),
+        format!("{RUNTIME_CROSS}::least::<{STORAGE_PARAM}, {tag}, _, {bound}>").into(),
+    );
+    obj.insert(
+        "least_view".into(),
+        format!("{RUNTIME_CROSS}::lent::<_, {bound}>").into(),
+    );
+    if let Some((arm, tag_value)) = crossing::starting_arm(v).filter(|(arm, _)| arm.crosses) {
+        let least = crossing.least(m, arm, tag_value)?;
+        obj.insert(
+            "least".into(),
+            format!(
+                "[{}]",
+                least
+                    .iter()
+                    .map(|b| format!("0x{b:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .into(),
+        );
+        obj.insert(
+            "least_tag".into(),
+            format!("{tag_value}{tag_suffix}").into(),
+        );
+        obj.insert("least_count".into(), least.len().into());
+        obj.insert(
+            "least_name".into(),
+            format!(
+                "{}_LEAST",
+                filters::to_snake_case(m.name.clone()).to_ascii_uppercase()
+            )
+            .into(),
+        );
+    }
+    Ok(obj)
+}
+
 /// The `#[cfg]` of a Rust import a codec uses only in arms compiled under
 /// build features, or as the body of identities its chains know only under
 /// build features (docs/adr/0199, D3), keyed by the import's alias: the import
 /// is compiled where one of those arms or identities is (docs/adr/0072). An
-/// import any build uses — a field's, the catch-all's, an arm without a
-/// feature's — has no entry.
+/// import any build uses — a field's, an arm's or the catch-all's without a
+/// feature — has no entry.
 fn rust_import_feature_cfgs(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -346,6 +516,7 @@ fn rust_import_feature_cfgs(
     let arms = m.variant.iter().flat_map(|v| {
         v.arms
             .iter()
+            .chain(v.default_arm.iter())
             .map(|arm| (arm.body_alias.as_str(), arm.feature.as_deref()))
     });
     let bodies = m.fields.iter().flat_map(|f| match &f.bit_size {
@@ -733,6 +904,16 @@ pub struct ImportContext {
     /// `None` exactly where `codec_largest_written_bytes` is.
     #[serde(skip)]
     pub codec_largest_received_bytes: Option<Result<u64, crate::forge::codec_size::Unbounded>>,
+
+    /// For codec imports: the imported codec with each of its own imports
+    /// resolved, the tree [`crate::forge::codec_size`] sizes it by and
+    /// [`crate::forge::cross_plan`] reads it by, so a parent that crosses
+    /// the import as an arm a build leaves out prints its crossing from the
+    /// one model the import's read is printed from (docs/adr/0072, amendment
+    /// of 2026-12-15). `None` for non-codec imports and for a codec import
+    /// whose document did not parse during enrichment.
+    #[serde(skip)]
+    pub codec_sized: Option<std::sync::Arc<crate::forge::codec_size::SizedCodec>>,
 
     /// For codec imports: the imported codec's FIRST `<sce:flags>`-
     /// bearing field at `byte_offset = 0` — captured as `(field_id,
@@ -1137,6 +1318,18 @@ pub struct ImportContext {
     /// one more the parent has to name.
     #[serde(skip)]
     pub codec_variant_has_catch_all: bool,
+
+    /// The build feature the imported codec's catch-all is compiled under,
+    /// where a build without it crosses the catch-all (docs/adr/0072,
+    /// amendment of 2026-12-15); `None` for one every build holds.
+    #[serde(skip)]
+    pub codec_variant_catch_all_feature: Option<String>,
+
+    /// Whether a build of the imported codec crosses an arm of its variant
+    /// (docs/adr/0072, amendment of 2026-12-15): every form of its value then
+    /// holds the crossed arm's alternative, which a parent names too.
+    #[serde(skip)]
+    pub codec_variant_crosses: bool,
 
     /// RFC caller-tag variant shape: `true` when the imported codec's
     /// `<sce:variant>` has no `tag=` attribute (caller-tag form).
@@ -2381,6 +2574,7 @@ fn resolve_single_import(
         go_init_expr,
         codec_largest_written_bytes: None,
         codec_largest_received_bytes: None,
+        codec_sized: None,
         codec_first_flags: None,
         codec_fields: Vec::new(),
         codec_variant: None,
@@ -2423,6 +2617,8 @@ fn resolve_single_import(
         codec_variant_arms_for_inversion: None,
         codec_variant_has_default_arm: None,
         codec_variant_has_catch_all: false,
+        codec_variant_catch_all_feature: None,
+        codec_variant_crosses: false,
         codec_variant_is_caller_tag: false,
         codec_tag_partition: None,
         construct_refused: None,
@@ -13162,12 +13358,19 @@ fn render_condition(
 /// heap-free tier is `Inline`, so no item names `m` at the default profile:
 /// a caller names the profile it stores at.
 pub(crate) fn codec_inline_holds(m: &CodecModel, imports: &[ImportContext]) -> bool {
-    m.inline_holds_with(|alias| {
-        imports
-            .iter()
-            .find(|i| i.alias == alias)
-            .is_some_and(|i| i.codec_inline_holds)
-    })
+    // docs/adr/0072, amendment of 2026-12-15: the bytes of an arm a build
+    // crosses are held inline to the largest body a build accepts.
+    let crossed_held = match crossing::crossing_of(m, imports) {
+        Ok(Some(crossing)) => rust_crossed_capacity(&crossing).is_some(),
+        Ok(None) | Err(_) => true,
+    };
+    crossed_held
+        && m.inline_holds_with(|alias| {
+            imports
+                .iter()
+                .find(|i| i.alias == alias)
+                .is_some_and(|i| i.codec_inline_holds)
+        })
 }
 
 /// The largest frame this node's encode of `m` writes, or why it has none
@@ -13660,11 +13863,14 @@ fn import_codec_borrowed(imports: &[ImportContext], alias: &str) -> bool {
 /// fixed-width, in which case the struct gets `<'a>` but the variant
 /// enum does not.
 fn codec_variant_body_borrowed(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    // docs/adr/0072, amendment of 2026-12-15: the alternative that holds an
+    // arm a build crosses holds its bytes at the profile in every build.
     m.variant.as_ref().is_some_and(|v| {
-        v.arms
-            .iter()
-            .chain(v.default_arm.iter())
-            .any(|arm| import_codec_borrowed(imports, &arm.body_alias))
+        v.crosses_any()
+            || v.arms
+                .iter()
+                .chain(v.default_arm.iter())
+                .any(|arm| import_codec_borrowed(imports, &arm.body_alias))
     })
 }
 
@@ -13689,12 +13895,14 @@ fn refuse_lifetime_held_only_by_feature_arms(
         return Ok(());
     };
     let held_only_by_feature_arms = |borrows: &dyn Fn(&str) -> bool| {
-        let every_build = v
-            .arms
-            .iter()
-            .filter(|arm| arm.feature.is_none())
-            .chain(v.default_arm.iter())
-            .any(|arm| borrows(&arm.body_alias));
+        // The alternative of an arm a build crosses borrows from the frame in
+        // every build (amendment of 2026-12-15).
+        let every_build = v.crosses_any()
+            || v.arms
+                .iter()
+                .chain(v.default_arm.iter())
+                .filter(|arm| arm.feature.is_none())
+                .any(|arm| borrows(&arm.body_alias));
         if every_build {
             return None;
         }
@@ -13837,11 +14045,14 @@ fn codec_self_view_reaches_chain(m: &CodecModel, imports: &[ImportContext]) -> b
 /// `{Codec}ViewVariant` needs a `<'a>` lifetime, which it does where the view
 /// of any arm's body (the default arm's among them) has one.
 fn codec_variant_view_borrowed(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    // docs/adr/0072, amendment of 2026-12-15: the alternative that holds an
+    // arm a build crosses lends its bytes from the frame in every build.
     m.variant.as_ref().is_some_and(|v| {
-        v.arms
-            .iter()
-            .chain(v.default_arm.iter())
-            .any(|arm| import_codec_view_borrowed(imports, &arm.body_alias))
+        v.crosses_any()
+            || v.arms
+                .iter()
+                .chain(v.default_arm.iter())
+                .any(|arm| import_codec_view_borrowed(imports, &arm.body_alias))
     })
 }
 
@@ -14119,6 +14330,10 @@ const STORAGE_PARAM: &str = "S";
 /// through — cursor, sink, storage policy and projectors alike.
 const RUNTIME_CODEC: &str = "::sce_forge_runtime::codec";
 
+/// The runtime module a Rust codec crosses an arm a build leaves out through
+/// (docs/adr/0072, amendment of 2026-12-15).
+const RUNTIME_CROSS: &str = "::sce_forge_runtime::cross";
+
 /// Module path of the field forms a body outside a build's hot closure reads
 /// and writes each field through (docs/adr/0173 decision 3).
 const RUNTIME_COLD: &str = "::sce_forge_runtime::cold";
@@ -14360,6 +14575,9 @@ pub(crate) fn insert_rust_storage(
             "{}::States{kind}<{tag}>",
             rust_table::RUNTIME_TABLE
         ));
+        if f["stores_static"].as_bool() == Some(true) {
+            bound.push(format!("{RUNTIME_CODEC}::HoldsStaticBytes<{tag}>"));
+        }
         if kind == "List" {
             lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));
         } else {
@@ -14495,6 +14713,24 @@ fn rust_refill(start: Option<&str>) -> String {
         Some(start) => format!("refill_from({start}, "),
         None => "refill(".to_string(),
     }
+}
+
+/// The storage field the bytes of the arms a build crosses are held at, of the
+/// codec `m` whose variant crosses one (docs/adr/0072, amendment of
+/// 2026-12-15), to `capacity`: a byte string as a field of the codec is,
+/// which the value made by default stores its least frame in, so a profile
+/// holds it made from bytes of the program's (`HoldsStaticBytes`). `None`
+/// for a codec that crosses no arm.
+pub(crate) fn rust_crossed_storage_field(
+    m: &CodecModel,
+    capacity: Option<u32>,
+) -> Option<serde_json::Value> {
+    if !m.variant.as_ref().is_some_and(CodecVariant::crosses_any) {
+        return None;
+    }
+    let mut field = rust_storage_field(&m.name, RUST_CROSSED_FIELD, "Bytes", capacity);
+    field["stores_static"] = true.into();
+    Some(field)
 }
 
 /// The fields of the codec `m` a storage profile answers for, as
@@ -20208,6 +20444,19 @@ fn render_codec(
                 .and_then(|plan| plan.arms.iter().find(|a| a.tag == Some(arm.value)))
                 .map_or_else(|| arm.body_alias.clone(), |a| a.held().to_string())
         };
+        // docs/adr/0072, amendment of 2026-12-15: the program that crosses
+        // each arm a build without its feature crosses, on the backends that
+        // drop such an arm from that build. The others keep every arm.
+        let crossing = if matches!(
+            lang,
+            crate::generator::Language::Rust
+                | crate::generator::Language::C11
+                | crate::generator::Language::Cpp
+        ) {
+            crossing::crossing_of(m, imports)?
+        } else {
+            None
+        };
         let arm_ctx: Vec<serde_json::Value> = v
             .arms
             .iter()
@@ -20366,28 +20615,7 @@ fn render_codec(
                 // one arm per variant carries this (parse-time guard
                 // `codec/variant-duplicate-default-arm`).
                 obj.insert("is_default".into(), arm.is_default.into());
-                // docs/adr/0072: the build feature the arm is compiled under,
-                // as the backends that drop the arm from a build without it
-                // guard each of its items, and the guard of the decode arm
-                // that refuses its tag there. C and C++ share the
-                // preprocessor's macro. The other backends keep the arm in
-                // every build, which is the feature on, the default meaning,
-                // and read neither key.
-                if let Some(feature) = &arm.feature {
-                    match lang {
-                        crate::generator::Language::Rust => {
-                            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());
-                            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());
-                        }
-                        crate::generator::Language::C11 | crate::generator::Language::Cpp => {
-                            obj.insert("c_feature_macro".into(), c_feature_macro(feature).into());
-                        }
-                        crate::generator::Language::Kotlin
-                        | crate::generator::Language::Go
-                        | crate::generator::Language::Python
-                        | crate::generator::Language::Swift => {}
-                    }
-                }
+                insert_arm_feature(&mut obj, arm, lang, crossing.as_ref());
                 // RFC variant-default-uniformity on Go: the Go
                 // template emits a `NewT()` constructor on the outer
                 // codec that calls into the declared default arm's own
@@ -20551,6 +20779,7 @@ fn render_codec(
                     "body_encode_args_with_leading_comma".into(),
                     body_encode_args_with_leading_comma.into(),
                 );
+                insert_arm_feature(&mut obj, d, lang, crossing.as_ref());
                 Ok::<_, ForgeError>(serde_json::Value::Object(obj))
             })
             .transpose()?;
@@ -20609,7 +20838,7 @@ fn render_codec(
             None => String::new(),
         };
         variant_obj.insert("tag_field".into(), tag_field_ctx.into());
-        variant_obj.insert("tag_native_type".into(), tag_native.into());
+        variant_obj.insert("tag_native_type".into(), tag_native.clone().into());
         // docs/adr/0065 §6 R3: a Rust default arm holds its tag as a type that
         // admits the tags it may hold and no other, which the template defines
         // beside the variant: the tags the arms name, written as `known`, each
@@ -20676,6 +20905,14 @@ fn render_codec(
             "dispatch".into(),
             arm_dispatch::reads_by_dispatch(m, imports).into(),
         );
+        // docs/adr/0072, amendment of 2026-12-15: the alternative that holds an
+        // arm a build without its feature crosses, in every build.
+        if let (crate::generator::Language::Rust, Some(crossing)) = (lang, &crossing) {
+            variant_obj.insert(
+                "crossing".into(),
+                rust_crossing_ctx(m, v, crossing, &tag_native, arm_value_suffix)?.into(),
+            );
+        }
         // RFC §synth-5-B multi-bit-flag dispatch: `tag_match_expr` / `tag_store_expr` factor the
         // dispatch and default-arm-tag-storage expressions out of the
         // 6 templates so the same template body emits both whole-field
@@ -21336,6 +21573,9 @@ fn render_codec(
             "body_read_attr".into(),
             body_read_attribute(table_route, body_read.every, body_read.entry.eager).into(),
         );
+        // docs/adr/0072, amendment of 2026-12-15: the crossing of the variant,
+        // whose alternative the source interface and the storage hold.
+        let rust_crossing = crossing::crossing_of(m, imports)?;
         // The refusals the table's write makes, which the interface records
         // as written where the table is the codec's encode (docs/adr/0065 §2).
         let table_refusals: &[(crate::forge::codec_totality::RefusalKind, String)] = match &layout {
@@ -21370,6 +21610,7 @@ fn render_codec(
                 // docs/adr/0219, amendment of 2026-12-13: the sites of the set
                 // that write the codec, which place its printed write.
                 write_sites: options.body_reads.write_sites(&m.name),
+                crossing: rust_crossing.as_ref(),
             })
             .map_err(|rust_source::Unsupported(why)| {
                 ForgeError::from(GenerateError::unsupported_at(
@@ -21767,13 +22008,14 @@ fn render_codec(
                 }),
             );
         }
-        insert_rust_storage(
-            &mut ctx,
-            &m.name,
-            rust_storage_fields(m),
-            &children,
-            laid_out,
-        );
+        let mut storage_fields = rust_storage_fields(m);
+        if let Some(crossing) = &rust_crossing {
+            storage_fields.extend(rust_crossed_storage_field(
+                m,
+                rust_crossed_capacity(crossing),
+            ));
+        }
+        insert_rust_storage(&mut ctx, &m.name, storage_fields, &children, laid_out);
         ctx.insert(
             "default_profile_holds".into(),
             codec_inline_holds(m, imports).into(),
@@ -33791,6 +34033,35 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_chain_admission(lang)
         && prints_feature_group_arm(lang)
         && prints_fixed_value(lang)
+        && prints_crossed_arm(lang)
+}
+
+/// Whether the backend of `lang` reads a codec whose variant a build without
+/// an arm's feature crosses (docs/adr/0072, amendment of 2026-12-15): the Rust
+/// printer prints the crossing, and the Go, the Kotlin and the Python printer
+/// read every arm in every build, so a crossing changes nothing there. The
+/// C11, the C++ and the Swift printer leave an arm out of a build without its
+/// feature and print no crossing yet, so a codec that crosses one is refused
+/// by name rather than refused frame by frame.
+pub(crate) fn prints_crossed_arm(lang: crate::generator::Language) -> bool {
+    !matches!(
+        lang,
+        crate::generator::Language::C11
+            | crate::generator::Language::Cpp
+            | crate::generator::Language::Swift
+    )
+}
+
+/// [`codec_construct_refusal`] of a variant of `m` whose arm a build without
+/// its feature crosses (docs/adr/0072, amendment of 2026-12-15): the first
+/// such arm, the catch-all last.
+fn own_crossed_arm_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    let arm = m.variant.as_ref()?.crossed_arms().next()?;
+    Some(format!(
+        "codec '{}': the arm of '{}' is crossed by a build without its feature \
+         (unbuilt=\"cross\"), which has no {lang:?} lowering yet",
+        m.name, arm.body_alias
+    ))
 }
 
 /// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
@@ -33935,6 +34206,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_fixed_value(lang))
                 .then(|| own_fixed_value_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_crossed_arm(lang))
+                .then(|| own_crossed_arm_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
@@ -64499,6 +64775,7 @@ mod tests {
             go_init_expr: String::new(),
             codec_largest_written_bytes: None,
             codec_largest_received_bytes: None,
+            codec_sized: None,
             codec_first_flags: None,
             codec_fields: Vec::new(),
             codec_variant: None,
@@ -64541,6 +64818,8 @@ mod tests {
             codec_variant_arms_for_inversion: None,
             codec_variant_has_default_arm: None,
             codec_variant_has_catch_all: false,
+            codec_variant_catch_all_feature: None,
+            codec_variant_crosses: false,
             codec_variant_is_caller_tag: false,
             codec_tag_partition: None,
             construct_refused: None,
@@ -65471,6 +65750,7 @@ mod tests {
                 go_init_expr: String::new(),
                 codec_largest_written_bytes: None,
                 codec_largest_received_bytes: None,
+                codec_sized: None,
                 codec_first_flags: None,
                 codec_fields: Vec::new(),
                 codec_variant: None,
@@ -65513,6 +65793,8 @@ mod tests {
                 codec_variant_arms_for_inversion: None,
                 codec_variant_has_default_arm: None,
                 codec_variant_has_catch_all: false,
+                codec_variant_catch_all_feature: None,
+                codec_variant_crosses: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
                 construct_refused: None,
@@ -65572,6 +65854,7 @@ mod tests {
                 go_init_expr: String::new(),
                 codec_largest_written_bytes: None,
                 codec_largest_received_bytes: None,
+                codec_sized: None,
                 codec_first_flags: None,
                 codec_fields: Vec::new(),
                 codec_variant: None,
@@ -65614,6 +65897,8 @@ mod tests {
                 codec_variant_arms_for_inversion: None,
                 codec_variant_has_default_arm: None,
                 codec_variant_has_catch_all: false,
+                codec_variant_catch_all_feature: None,
+                codec_variant_crosses: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
                 construct_refused: None,

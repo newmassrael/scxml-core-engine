@@ -1287,6 +1287,13 @@ fn variant_of(
             "its variant's tag is a byte its arm's body reads again, which no table states".into(),
         );
     }
+    if v.crosses_any() {
+        return no(
+            "a build crosses an arm of its variant (docs/adr/0072, amendment of 2026-12-15), \
+             whose bytes no table's row reads"
+                .into(),
+        );
+    }
     let tag = match &v.tag_field {
         None => TagFrom::Caller,
         Some(id) => {

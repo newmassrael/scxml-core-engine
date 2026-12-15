@@ -95,6 +95,10 @@ pub(super) struct Input<'a> {
     /// The sites of the set that write the codec (docs/adr/0219, amendment of
     /// 2026-12-13), which place the function its printed write is.
     pub(super) write_sites: u32,
+    /// The crossing of the codec's variant (docs/adr/0072, amendment of
+    /// 2026-12-15), whose alternative every form of the value holds an arm the
+    /// build crosses in; `None` where no build crosses an arm of it.
+    pub(super) crossing: Option<&'a crossing::Crossing>,
 }
 
 /// The attribute of the function that holds a codec's printed write, written
@@ -469,7 +473,11 @@ fn vacant_arm(
     {
         return Some(VacantArm { index, tag });
     }
-    let index = encode.arms.iter().position(|arm| arm.tag.is_none())?;
+    // A catch-all a build may leave out is not one either (docs/adr/0072).
+    let index = encode
+        .arms
+        .iter()
+        .position(|arm| arm.tag.is_none() && arm.feature.is_none())?;
     let body = import_vacant(imports, encode.arms[index].held())?;
     let unknown = codec_totality::unknown_tag(m)?;
     let except = crate::forge::codec_constraints::TagPartition::of(m)
@@ -2686,13 +2694,16 @@ pub(crate) fn parts_has_lifetime(m: &CodecModel, imports: &[ImportContext]) -> b
 /// carries a lifetime: an arm's parts, held in place, borrow from the caller.
 /// The arms are the codec's encode plan's, each by the codec it holds.
 fn body_borrows(m: &CodecModel, imports: &[ImportContext]) -> bool {
+    // An arm a build crosses is held as the bytes of the frame, lent
+    // (docs/adr/0072, amendment of 2026-12-15).
     m.variant.is_some()
         && m.encoding == CodecEncoding::Positional
-        && EncodePlan::of(m, imports).arms.iter().any(|arm| {
-            imports
-                .iter()
-                .any(|i| i.alias == arm.held() && i.codec_parts_lifetime)
-        })
+        && (m.variant.as_ref().is_some_and(CodecVariant::crosses_any)
+            || EncodePlan::of(m, imports).arms.iter().any(|arm| {
+                imports
+                    .iter()
+                    .any(|i| i.alias == arm.held() && i.codec_parts_lifetime)
+            }))
 }
 
 /// The type a codec's parts hold the chain `chain` of the codec whose types
@@ -3221,7 +3232,8 @@ impl<'a> Plan<'a> {
                         format!("{}{} => {said},", arm.cfg_prefix(), self.arm_pattern(arm))
                     })
                     .collect();
-                if said.len() < all_arms.len() {
+                // An arm a build crosses says no input.
+                if said.len() < all_arms.len() || self.input.crossing.is_some() {
                     said.push("_ => None,".to_string());
                 }
                 format!(
@@ -3531,6 +3543,25 @@ impl<'a> Plan<'a> {
             Some(pair) => format!("{enum_name}::Default({pair} {{ {fields} }})"),
             None => format!("{enum_name}::Default {{ {fields} }}"),
         }
+    }
+
+    /// The type of the alternative that holds an arm a build crosses
+    /// (docs/adr/0072, amendment of 2026-12-15), its bytes lent for the
+    /// lifetime `'life`; `None` where no build crosses an arm.
+    fn crossed_lent(&self, life: &str) -> Option<String> {
+        let crossing = self.input.crossing?;
+        let tag = self.l().type_name(&self.tag_type()).to_string();
+        Some(rust_crossed_lent(&tag, crossing, life))
+    }
+
+    /// The arm of a match on a value of the enum `enum_name` that binds `_c`
+    /// to the crossed arm it holds and makes `expr` of it, a line; nothing
+    /// where no build crosses an arm.
+    fn crossed_arm(&self, enum_name: &str, expr: &str) -> String {
+        if self.input.crossing.is_none() {
+            return String::new();
+        }
+        format!("            {enum_name}::{RUST_CROSSED}(_c) => {expr},\n")
     }
 
     /// `input_{i}`: each flag-input the value says, read off a source
@@ -5196,6 +5227,11 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        if let Some(ty) = self.crossed_lent("s") {
+            variants.push_str(&format!(
+                "    /// An arm this build crosses: its tag and the bytes of its body.\n    {RUST_CROSSED}({ty}),\n"
+            ));
+        }
         // The tag of each arm: the one table the encode writes from and a caller
         // reads a value's tag from. A type's arguments take no `#[cfg]`, so the
         // impl is written once for each build the arms tell apart, with the
@@ -5219,6 +5255,11 @@ impl<'a> Plan<'a> {
                         self.default_of("Self", "tag, ..")
                     )),
                 }
+            }
+            if self.input.crossing.is_some() {
+                tags.push_str(&format!(
+                    "            Self::{RUST_CROSSED}(_c) => _c.tag(),\n"
+                ));
             }
             let params: Vec<String> = held
                 .iter()
@@ -5585,6 +5626,12 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        if let Some(ty) = self.crossed_lent("a") {
+            arms.push_str(&format!(
+                "    /// An arm this build crosses: its tag and the bytes of its body.\n    {RUST_CROSSED}({ty}) = {},\n",
+                self.arms().len()
+            ));
+        }
         format!(
             "/// The arm of `{name}`'s variant that [`{parts}`] holds, its body in place.\n\
              // The arms hold bodies of different sizes in place, as the value's enum\n\
@@ -5701,6 +5748,10 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        arms.push_str(&self.crossed_arm(
+            &parts_body,
+            &format!("{enum_name}::{RUST_CROSSED}(_c.lend())"),
+        ));
         let body = self.per_world("    ", |ty| {
             format!(
                 "    fn body(&self) -> {ty} {{\n        match &self.body {{\n{arms}        }}\n    }}\n"
@@ -6081,6 +6132,12 @@ impl<'a> Plan<'a> {
                     arm.child.trait_path
                 ));
             }
+            arms.push_str(&self.crossed_arm(
+                &variant,
+                &format!(
+                    "then(&{parts} {{ {fields}body: {parts_body}::{RUST_CROSSED}(_c.lend()) }})"
+                ),
+            ));
             format!("match &self.body {{\n{arms}\x20       }}")
         };
         let lets: String = lets
@@ -6400,6 +6457,9 @@ impl<'a> Plan<'a> {
                     ));
                 }
             }
+            arms.push_str(
+                &self.crossed_arm(&variant, &format!("{enum_name}::{RUST_CROSSED}(_c.lend())")),
+            );
             self.per_world("    ", |ty| {
                 format!(
                     "    fn body(&self) -> {ty} {{\n        match &self.body {{\n{arms}        }}\n    }}\n"
@@ -7265,6 +7325,15 @@ impl<'a> Plan<'a> {
                 self.child_write(&arm.held, &arm.alias),
             ));
         }
+        // An arm the build crossed is written as the bytes it was read as
+        // (docs/adr/0072, amendment of 2026-12-15).
+        if self.input.crossing.is_some() {
+            lines.push(format!(
+                "    {}::{RUST_CROSSED}(_c) => {{ {} }}",
+                self.body_enum(),
+                self.byte_run_write("_c.body()").join(" ")
+            ));
+        }
         lines.push("}".to_string());
     }
 
@@ -7292,6 +7361,12 @@ impl<'a> Plan<'a> {
                 arm.child.type_name,
                 self.thread_args(&arm.alias, derived),
                 self.size_pass(&arm.held, &arm.alias),
+            ));
+        }
+        if self.input.crossing.is_some() {
+            lines.push(format!(
+                "    {}::{RUST_CROSSED}(_c) => _c.body().len(),",
+                self.body_enum()
             ));
         }
         lines.push("};".to_string());
@@ -7674,7 +7749,18 @@ impl<'a> Plan<'a> {
             // what the carrier holds.
             if term.catch_all {
                 arms.push(format!(
-                    "{enum_path}::Default {{ tag, .. }} => {ty}::from(tag.get()) & 0x{mask:X}"
+                    "{}{enum_path}::Default {{ tag, .. }} => {ty}::from(tag.get()) & 0x{mask:X}",
+                    term.catch_all_feature
+                        .as_deref()
+                        .map(|f| format!("{} ", rust_feature_cfg(f)))
+                        .unwrap_or_default(),
+                ));
+            }
+            // So does an arm a build of the body crosses (docs/adr/0072,
+            // amendment of 2026-12-15).
+            if term.crosses {
+                arms.push(format!(
+                    "{enum_path}::{RUST_CROSSED}(_c) => {ty}::from(_c.tag()) & 0x{mask:X}"
                 ));
             }
             let read = self.read_src(embed);
@@ -7854,7 +7940,8 @@ impl<'a> Plan<'a> {
                 )
             })
             .collect();
-        if cases.len() < arms.len() {
+        // An arm a build crosses holds no body to dispatch.
+        if cases.len() < arms.len() || self.input.crossing.is_some() {
             cases.push("_ => None".to_string());
         }
         Some(format!("match src.body() {{ {} }}", cases.join(", ")))
@@ -8086,6 +8173,8 @@ impl<'a> Plan<'a> {
                 present: None,
             });
         }
+        // An arm a build crosses says no input: its body takes none.
+        let gated = gated || self.input.crossing.is_some();
         let arms = self.arms();
         let arm_lines = |wrap: &dyn Fn(String) -> String| -> Vec<String> {
             said.iter()
@@ -8911,10 +9000,19 @@ impl<'a> Plan<'a> {
             (true, ReadSite::Entry | ReadSite::Hot) => {
                 vec![format!("w.write_bytes({value}.into_inner().as_bytes())?;")]
             }
-            (false, ReadSite::Cold) => {
-                vec![format!("{RUNTIME_COLD}::put_run(w, {value}.inner())?;")]
-            }
-            (false, ReadSite::Entry | ReadSite::Hot) => vec![format!("{value}.write_to(w)?;")],
+            (false, _) => self.byte_run_write(value),
+        }
+    }
+
+    /// The statements that write the byte string `value`, a run of slices,
+    /// as [`Self::bytes_write`] writes one, or, sizing, add its length.
+    fn byte_run_write(&self, value: &str) -> Vec<String> {
+        if self.sizing.get() {
+            return vec![format!("_n += {value}.len();")];
+        }
+        match self.input.site {
+            ReadSite::Cold => vec![format!("{RUNTIME_COLD}::put_run(w, {value}.inner())?;")],
+            ReadSite::Entry | ReadSite::Hot => vec![format!("{value}.write_to(w)?;")],
         }
     }
 

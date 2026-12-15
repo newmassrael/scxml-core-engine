@@ -1116,6 +1116,7 @@ fn a_codec_renders_every_field_it_can_carry() {
                 // A build feature, which is the whole-output case's to show:
                 // it stands before the arrow (docs/adr/0072).
                 feature: Some("one-wire".to_string()),
+                crosses: false,
                 line: None,
             }],
             default_arm: Some(VariantArm {
@@ -1125,7 +1126,11 @@ fn a_codec_renders_every_field_it_can_carry() {
                 value_text: String::new(),
                 body_alias: "zero".to_string(),
                 is_default: true,
-                feature: None,
+                // A catch-all a build without its feature crosses, which the
+                // whole output shows after the feature (docs/adr/0072,
+                // amendment of 2026-12-15).
+                feature: Some("zero-wire".to_string()),
+                crosses: true,
                 line: None,
             }),
             peek_byte: Some(PeekByteSpec {
@@ -1199,12 +1204,46 @@ terminate entry-flag more
   variant tag-field hdr tag-flag mid peek-byte pk
     peek-flag k bit 0 width 2
     arm 0x01 feature one-wire -> one
-    default-arm 0 -> zero default
+    default-arm 0 feature zero-wire crosses -> zero default
   test ab @line 7
     payload = bytes 0x01
 ";
 
     assert_eq!(render(&ForgeDocument::Codec(m)).unwrap(), expected);
+}
+
+/// An arm a build without its feature crosses reads back from its page with
+/// the feature and the crossing, and one it refuses with the feature alone
+/// (docs/adr/0072, amendment of 2026-12-15).
+#[test]
+fn a_crossed_arm_reads_back_with_its_feature_and_its_crossing() {
+    let page = "codec env endian big
+  variant tag-field pk tag-flag k peek-byte pk
+    peek-flag k bit 0 width 2
+    arm 0x01 feature one-wire -> one
+    arm 0x02 feature two-wire crosses -> two default
+    default-arm 0 feature rest-wire crosses -> one
+";
+    let doc = unpseudo::parse(page).expect("the page reads back");
+    assert_eq!(render(&doc).expect("a codec renders"), page);
+    let ForgeDocument::Codec(m) = doc else {
+        panic!("a codec page reads back as a codec");
+    };
+    let v = m.variant.expect("the variant reads back");
+    let read: Vec<(Option<&str>, bool)> = v
+        .arms
+        .iter()
+        .chain(v.default_arm.iter())
+        .map(|a| (a.feature.as_deref(), a.crosses))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Some("one-wire"), false),
+            (Some("two-wire"), true),
+            (Some("rest-wire"), true)
+        ]
+    );
 }
 
 /// The field a length-ref reads its length from is part of its size: a page

@@ -7939,3 +7939,20 @@ Landing: the commit that adds this section. No generated tree moves, and no byte
 - **`sce_forge_runtime::table::ErasedSink` is no longer public, and is no `SceSink`.** No generated code names it; a
   caller hands `table::write`, `write_total` and the other entry points its own sink, as before. A consumer that named
   the type drops the name and hands its sink to the entry point.
+
+## A build may cross an arm it leaves out (ADR 0072, amendment of 2026-12-15)
+
+Landing: the commits that add this section. No generated tree moves: a codec changes only where its document adds
+`unbuilt="cross"` to an arm.
+
+- **A variant that crosses an arm has one more alternative, `Crossed`, in every build**, in its value, its view, its
+  parts and the `Lent` and owned forms: a `match` over one of them adds an arm for it. It holds
+  `sce_forge_runtime::cross::Crossed<T, B>`, the tag (`tag()`) and the body's bytes as the frame holds them
+  (`body()`), and only a decode and `Default` make one. A build with the arm's feature never decodes it.
+- **A dispatch's visitor of such a codec answers `crossed(arm)`**, a required method, beside one per arm: a frame of
+  a crossed arm is a value of the build and not a refusal.
+- **A batch's records of such a codec hold a `Crossed` record**, read past when it is handed out.
+- **A storage profile of such a codec holds bytes at `{Codec}CrossedArmField`** of the capacity of the largest frame
+  of a crossed body; a crossed body with no largest frame is held as a byte string of the codec with no bound is.
+- **The codec is printed, not read by a table** (ADR 0180).
+- C11, C++ and Swift refuse such a codec by name (`generate/unsupported`) until their printers print the crossing.

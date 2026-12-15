@@ -4076,9 +4076,12 @@ pub struct VariantArm {
     /// goldens that predate the attribute byte-identical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_default: bool,
-    /// The build feature the arm is compiled under (`feature="<name>"`, docs/adr/0072), in Cargo's kebab case `[a-z][a-z0-9-]*`; a build that leaves the feature off has no such arm, and its decode refuses the arm's tag rather than read the frame as another arm. Never set on the catch-all or on the `default="true"` arm, which every build holds. `None` serializes as nothing, so a document that names no feature keeps its `--emit-ast` bytes.
+    /// The build feature the arm is compiled under (`feature="<name>"`, docs/adr/0072), in Cargo's kebab case `[a-z][a-z0-9-]*`; a build that leaves the feature off has no such arm, and its decode refuses the arm's tag rather than read the frame as another arm, or crosses it where [`Self::crosses`] says so. Set on the catch-all or on the `default="true"` arm only where it crosses: every build holds those, as the arm or as its crossing. `None` serializes as nothing, so a document that names no feature keeps its `--emit-ast` bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// Whether a build that leaves [`Self::feature`] off crosses the arm (`unbuilt="cross"`, docs/adr/0072, amendment of 2026-12-15): its decode reads past the body by its framing alone and hands over the tag and the body's bytes, where `false` (`unbuilt="refuse"`, the default) refuses the tag. Set only with a feature; the catch-all and the `default="true"` arm may name a feature only where they cross. `false` serializes as nothing, so a document that crosses no arm keeps its `--emit-ast` bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub crosses: bool,
     /// 1-based row of the `<sce:arm>` / `<sce:default>` element, so a
     /// refusal of the arm names the row that holds its `type=`. Skipped
     /// from serialization, as every `line` on this model is.
@@ -4187,6 +4190,23 @@ pub struct CodecVariant {
     /// skip_serializing_if).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peek_byte: Option<PeekByteSpec>,
+}
+
+impl CodecVariant {
+    /// The arms a build without their feature crosses (docs/adr/0072,
+    /// amendment of 2026-12-15), the catch-all last where it is one.
+    pub fn crossed_arms(&self) -> impl Iterator<Item = &VariantArm> {
+        self.arms
+            .iter()
+            .chain(self.default_arm.iter())
+            .filter(|arm| arm.crosses)
+    }
+
+    /// Whether a build may cross an arm of the variant, so that its value has
+    /// the alternative that holds a crossed arm in every build.
+    pub fn crosses_any(&self) -> bool {
+        self.crossed_arms().next().is_some()
+    }
 }
 
 /// Codec: byte-level encode/decode. Generates struct with decode/encode methods.
@@ -5230,12 +5250,15 @@ impl CodecModel {
         }) {
             return true;
         }
-        // Variant arm bodies (incl. the default arm).
+        // Variant arm bodies (incl. the default arm), and the bytes of an arm a
+        // build crosses, which a view and `Lent` borrow from the frame in every
+        // build (docs/adr/0072, amendment of 2026-12-15).
         if let Some(v) = &self.variant {
-            if v.arms
-                .iter()
-                .chain(v.default_arm.iter())
-                .any(|arm| body_borrowed(&arm.body_alias))
+            if v.crosses_any()
+                || v.arms
+                    .iter()
+                    .chain(v.default_arm.iter())
+                    .any(|arm| body_borrowed(&arm.body_alias))
             {
                 return true;
             }

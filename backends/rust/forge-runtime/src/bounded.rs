@@ -1342,6 +1342,20 @@ impl<'f, const MAX: usize, const MIN: usize> Bytes<'f, MAX, MIN> {
     }
 }
 
+impl<const MAX: usize, const MIN: usize> Bytes<'static, MAX, MIN> {
+    /// These bytes, which the program holds for its whole run, as the profile
+    /// `S` holds the field `Tag` (docs/adr/0072, amendment of 2026-12-15).
+    /// The bounds carry over.
+    pub fn store_static<S, Tag>(
+        self,
+    ) -> Result<Bounded<S::Bytes, MAX, MIN>, crate::codec::CodecError>
+    where
+        S: crate::storage::HoldsStaticBytes<Tag>,
+    {
+        S::store_static(self.0.as_slice()).map(Bounded)
+    }
+}
+
 impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
     /// This text of a frame as the profile `S` holds the field `Tag`, as the
     /// bytes' `store` does.

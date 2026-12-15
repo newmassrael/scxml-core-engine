@@ -100,8 +100,8 @@ PY
 
 mutation_case "the generator hands the cfg to no arm" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''                            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());''',
-     r'''                            let _ = feature;''')
+     r'''            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());''',
+     r'''            let _ = feature;''')
 PY
 
 mutation_case "the encode of the source interface drops the cfg of a gated arm" <<'PY'
@@ -228,17 +228,19 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
             }
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
-            {{ arm.value_literal }} => cursor.fail(CodecError::VariantArmNotBuilt),
-{% endif %}''',
+{% if arm.crosses %}''',
      r'''                    {{ arm.stored_body }}::read_into{{ site_suffix }}(cursor, _b{{ arm.body_decode_args_after_cursor }});
                 }
-            }''')
+            }
+{% if arm.rust_cfg_off and arm.crosses %}
+            {{ arm.rust_cfg_off }}
+{% if arm.crosses %}''')
 PY
 
 mutation_case "the generator hands the refusal's cfg to no arm" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''                            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());''',
-     r'''                            let _ = rust_feature_cfg_off;''')
+     r'''            obj.insert("rust_cfg_off".into(), rust_feature_cfg_off(feature).into());''',
+     r'''            let _ = rust_feature_cfg_off;''')
 PY
 
 mutation_case "the C decode does not refuse a left-out arm's tag" <<'PY'
@@ -277,12 +279,12 @@ PY
 
 mutation_case "the default arm may name a feature" <<'PY'
 edit("sce-build/src/forge/parser.rs",
-     r'''                if let (true, Some(feature)) = (is_default, &feature) {''',
-     r'''                if let (true, Some(feature)) = (is_default && value == u64::MAX, &feature) {''')
+     r'''                if let (true, Some(feature), false) = (is_default, &feature, crosses) {''',
+     r'''                if let (true, Some(feature), false) = (is_default && value == u64::MAX, &feature, crosses) {''')
 PY
 
 mutation_case "the overlay may make a gated arm the default" <<'PY'
 edit("sce-build/src/forge/variant_default_overlay.rs",
-     r'''        Some(idx) if variant.arms[idx].feature.is_some() => {''',
-     r'''        Some(idx) if variant.arms[idx].feature.is_some() && idx == usize::MAX => {''')
+     r'''        Some(idx) if variant.arms[idx].feature.is_some() && !variant.arms[idx].crosses => {''',
+     r'''        Some(idx) if variant.arms[idx].feature.is_some() && !variant.arms[idx].crosses && idx == usize::MAX => {''')
 PY

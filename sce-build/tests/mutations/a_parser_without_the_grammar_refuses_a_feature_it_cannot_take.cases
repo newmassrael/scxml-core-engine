@@ -23,9 +23,9 @@ mutation_oracles sce-build/tests/a_variant_arm_may_name_a_build_feature.rs
 
 mutation_case "the catch-all may name a feature" <<'PY'
 edit("sce-build/src/forge/parser.rs",
-     r'''                if let Some(feature) = child.attribute("feature") {
+     r'''                if let (Some(feature), false) = (&feature, crosses) {
                     return Err(located(''',
-     r'''                if let Some(feature) = child.attribute("feature").filter(|_| false) {
+     r'''                if let (Some(feature), false) = (&feature.clone().filter(|_| false), crosses) {
                     return Err(located(''')
 PY
 
@@ -43,6 +43,6 @@ PY
 
 mutation_case "the default arm may name a feature" <<'PY'
 edit("sce-build/src/forge/parser.rs",
-     r'''                if let (true, Some(feature)) = (is_default, &feature) {''',
-     r'''                if let (true, Some(feature)) = (is_default && value == u64::MAX, &feature) {''')
+     r'''                if let (true, Some(feature), false) = (is_default, &feature, crosses) {''',
+     r'''                if let (true, Some(feature), false) = (is_default && value == u64::MAX, &feature, crosses) {''')
 PY

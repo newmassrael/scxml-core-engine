@@ -1,0 +1,70 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- The crossing of a variant's arm a build without its feature leaves out
+    (docs/adr/0072, amendment of 2026-12-15), as each form of a Rust codec
+    prints it. The context is the variant's `crossing` (`rust_crossing_ctx`). #}
+
+{#- The program that crosses the codec's crossed arms, and the least frame the
+    value made by default holds where it starts at one: constants of the unit,
+    read only by a build that leaves such an arm out. #}
+{% macro constants(crossing) %}
+/// The program the runtime's one interpreter crosses each arm of this codec's
+/// variant by, in a build that leaves the arm out (docs/adr/0072, amendment of
+/// 2026-12-15).
+#[allow(dead_code)]
+static {{ crossing.program }}: [u64; {{ crossing.words | length }}] = [{{ crossing.words | join(", ") }}];
+{% if crossing.least %}
+
+/// The frame the value made by default holds where it starts at an arm the
+/// build crosses: the least frame of the arm's body.
+#[allow(dead_code)]
+static {{ crossing.least_name }}: [u8; {{ crossing.least_count }}] = {{ crossing.least }};
+{% endif %}
+{% endmacro %}
+
+{#- The alternative of the variant's enum that holds an arm the build crossed,
+    its type `ty` in the form being printed. #}
+{% macro alternative(crossing, ty) %}
+    /// An arm a build without its feature crossed: the tag the frame named and
+    /// the bytes of its body as the frame holds them (docs/adr/0072, amendment
+    /// of 2026-12-15). Written back as it was read.
+    {{ crossing.alternative }}({{ ty }}),
+{% endmacro %}
+
+{#- The two impls of `Default` of a variant whose value starts at an arm a
+    build crosses, `head` the impl's head: the arm's body made by default
+    where the build reads the arm, and, where it crosses it, the alternative of
+    the crossed arm that holds the least frame of its body, made by `least`.
+    `marked` is the arm the document marks as the default, `body_key` the key
+    of an arm's body type in the form. #}
+{% macro defaults(head, variant, marked, body_key, least) %}
+{% set first = marked if marked else (variant.arms[0] if variant.arms else none) %}
+{% set at = first if first else variant.default_arm %}
+{{ at.rust_cfg }}
+{{ head }} {
+    fn default() -> Self {
+{% if first %}
+        Self::{{ first.variant_name }}({{ first[body_key] }}::default())
+{% else %}
+        Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
+            tag: {{ variant.unknown_tag.type_name }}(0),
+            body: {{ variant.default_arm[body_key] }}::default(),
+        {{ variant.dclose }}
+{% endif %}
+    }
+}
+
+// docs/adr/0072, amendment of 2026-12-15: a build without the feature of the
+// arm the value starts at crosses the arm, and the value holds the least frame
+// of its body.
+{{ at.rust_cfg_off }}
+{{ head }} {
+    fn default() -> Self {
+        Self::{{ variant.crossing.alternative }}({{ least }}({{ variant.crossing.least_tag }}, &{{ variant.crossing.least_name }}))
+    }
+}
+{% endmacro %}
+
+{#- The crossing of the arm `arm`, of the tag `tag`, read from the reader
+    `reader`: its bytes, lent from the frame. #}
+{% macro read(crossing, arm, tag, reader) %}{{ crossing.read }}({{ reader }}, &{{ crossing.program }}, {{ arm.cross_routine }}, {{ tag }}){% endmacro %}

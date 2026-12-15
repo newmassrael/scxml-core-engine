@@ -98,9 +98,11 @@ pub fn apply_variant_default_overlay(
         .position(|a| a.value == overlay_arm_value);
     match matched_index {
         // docs/adr/0072: the default arm is held by every build, and an arm
-        // under a build feature is not, so the overlay cannot make it the
-        // default any more than the document's own `default="true"` can.
-        Some(idx) if variant.arms[idx].feature.is_some() => {
+        // under a build feature is not unless a build without it crosses it
+        // (the amendment of 2026-12-15), so the overlay cannot make a refused
+        // arm the default any more than the document's own `default="true"`
+        // can.
+        Some(idx) if variant.arms[idx].feature.is_some() && !variant.arms[idx].crosses => {
             let arm = &variant.arms[idx];
             Err(Located::new(
                 ValidationError::CodecVariantFeatureOnRequiredArm {

@@ -64,8 +64,11 @@
 //! its tag, its routine, its count of inputs and its inputs; the otherwise arm
 //! is its routine, count and inputs.
 
+use crate::bounded::{Bounded, Bytes};
 use crate::codec::CodecError;
 use crate::reader::SceReader;
+use crate::storage::{HeldBytes, HoldsStaticBytes, StoresBytes};
+use crate::table::FrameBytes;
 
 /// The slots a routine reads into, its inputs first.
 pub const SLOTS: usize = 16;
@@ -100,7 +103,7 @@ const INPUT_FOLLOWS: u64 = 2;
 /// A decode makes one, and so does the `Default` of a variant whose default arm
 /// the build crosses; the encode writes the bytes as they are. Two are equal
 /// where their tags and their bytes are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Crossed<T, B> {
     tag: T,
     body: B,
@@ -133,6 +136,83 @@ impl<T: Copy, B> Crossed<T, B> {
             tag: self.tag,
             body: f(self.body),
         }
+    }
+}
+
+impl<T: Copy, B: HeldBytes, const MAX: usize, const MIN: usize> Crossed<T, Bounded<B, MAX, MIN>> {
+    /// The bytes of the body.
+    pub fn bytes(&self) -> &[u8] {
+        self.body.inner().held_bytes()
+    }
+
+    /// The same arm, its bytes lent: what a form of the value that holds it
+    /// hands the encode, which writes them as they are.
+    pub fn lend(&self) -> Crossed<T, Bytes<'_, MAX, MIN>> {
+        Crossed {
+            tag: self.tag,
+            body: self.body.as_bytes(),
+        }
+    }
+}
+
+impl<'f, T: Copy, const MAX: usize, const MIN: usize> Crossed<T, Bytes<'f, MAX, MIN>> {
+    /// The same arm as the profile `S` holds the bytes `Tag` of a frame of the
+    /// lifetime `'f`: where an owned value keeps what a read lent it.
+    pub fn store<S, Tag>(self) -> Result<Crossed<T, Bounded<S::Bytes, MAX, MIN>>, CodecError>
+    where
+        S: StoresBytes<'f, Tag>,
+    {
+        Ok(Crossed {
+            tag: self.tag,
+            body: self.body.store::<S, Tag>()?,
+        })
+    }
+}
+
+/// The arm of `tag` a build crosses, read from `r` by the routine at `at` of
+/// `program`: its bytes, lent from the frame, at most `MAX` of them. A body
+/// of more is refused as a length out of range, and where the reader refused
+/// the frame the arm holds no byte, the verdict the reader's.
+#[inline(never)]
+pub fn read<'a, T: Copy + Default, const MAX: usize>(
+    r: &mut SceReader<'a>,
+    program: &[u64],
+    at: usize,
+    tag: T,
+) -> Crossed<T, Bytes<'a, MAX>> {
+    let body = crossed(r, program, at, &[]);
+    let body = r.settle(Bounded::new(FrameBytes::new(body)).ok_or(CodecError::LengthOutOfRange));
+    Crossed { tag, body }
+}
+
+/// The arm of `tag` whose body is `frame`, lent: what a value made by
+/// default holds where it starts at an arm the build crosses, `frame` the
+/// least frame of the arm's body, which the generator prints. A frame past
+/// `MAX` is none the generator prints, and is held as no byte.
+pub fn lent<'f, T: Copy, const MAX: usize>(tag: T, frame: &'f [u8]) -> Crossed<T, Bytes<'f, MAX>> {
+    Crossed {
+        tag,
+        body: Bounded::new(FrameBytes::new(frame)).unwrap_or_default(),
+    }
+}
+
+/// [`lent`], held as the profile `S` holds the bytes `Tag`. The least frame
+/// of a crossed body is one the build accepts, so it is within the most bytes
+/// a profile that holds the variant holds; a profile that refuses it holds no
+/// byte.
+pub fn least<S, Tag, T: Copy + Default, const MAX: usize>(
+    tag: T,
+    frame: &'static [u8],
+) -> Crossed<T, Bounded<S::Bytes, MAX>>
+where
+    S: HoldsStaticBytes<Tag>,
+{
+    Crossed {
+        tag,
+        body: lent::<T, MAX>(tag, frame)
+            .body
+            .store_static::<S, Tag>()
+            .unwrap_or_default(),
     }
 }
 

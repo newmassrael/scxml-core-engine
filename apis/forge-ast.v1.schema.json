@@ -13328,8 +13328,12 @@
           "description": "Import alias naming the body codec for this arm.",
           "type": "string"
         },
+        "crosses": {
+          "description": "Whether a build that leaves [`Self::feature`] off crosses the arm (`unbuilt=\"cross\"`, docs/adr/0072, amendment of 2026-12-15): its decode reads past the body by its framing alone and hands over the tag and the body's bytes, where `false` (`unbuilt=\"refuse\"`, the default) refuses the tag. Set only with a feature; the catch-all and the `default=\"true\"` arm may name a feature only where they cross. `false` serializes as nothing, so a document that crosses no arm keeps its `--emit-ast` bytes.",
+          "type": "boolean"
+        },
         "feature": {
-          "description": "The build feature the arm is compiled under (`feature=\"<name>\"`, docs/adr/0072), in Cargo's kebab case `[a-z][a-z0-9-]*`; a build that leaves the feature off has no such arm, and its decode refuses the arm's tag rather than read the frame as another arm. Never set on the catch-all or on the `default=\"true\"` arm, which every build holds. `None` serializes as nothing, so a document that names no feature keeps its `--emit-ast` bytes.",
+          "description": "The build feature the arm is compiled under (`feature=\"<name>\"`, docs/adr/0072), in Cargo's kebab case `[a-z][a-z0-9-]*`; a build that leaves the feature off has no such arm, and its decode refuses the arm's tag rather than read the frame as another arm, or crosses it where [`Self::crosses`] says so. Set on the catch-all or on the `default=\"true\"` arm only where it crosses: every build holds those, as the arm or as its crossing. `None` serializes as nothing, so a document that names no feature keeps its `--emit-ast` bytes.",
           "type": [
             "string",
             "null"

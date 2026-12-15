@@ -411,6 +411,21 @@ impl<'f> Records<'f> {
         self.reader.fail(refused);
     }
 
+    /// Read past the record at the head, of an arm the build crosses
+    /// (docs/adr/0072, amendment of 2026-12-15), by the routine at `at` of
+    /// `program`: its tag `tag` and its bytes, at most `MAX` of them. `None`
+    /// where the record is refused, the sequence's verdict.
+    pub fn cross<T: Copy + Default, const MAX: usize>(
+        &mut self,
+        program: &[u64],
+        at: usize,
+        tag: T,
+    ) -> Option<crate::cross::Crossed<T, crate::bounded::Bytes<'f, MAX>>> {
+        let crossed = crate::cross::read::<T, MAX>(&mut self.reader, program, at, tag);
+        self.close();
+        (!self.reader.failed()).then_some(crossed)
+    }
+
     /// Hand out the record at the head, of the kind `W` its tag says. Until it
     /// is read, the next head skips it as a `W`.
     #[inline]

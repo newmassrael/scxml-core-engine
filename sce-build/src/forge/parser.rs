@@ -9572,11 +9572,18 @@ fn parse_codec_variant(
                     label.diagnostic_label,
                     format!("<sce:arm value=\"{value_str}\">"),
                 )?;
+                let crosses = read_unbuilt(
+                    &child,
+                    label.diagnostic_label,
+                    format!("<sce:arm value=\"{value_str}\">"),
+                    feature.as_deref(),
+                )?;
                 // The arm `Default` builds the codec's value from is held by
-                // every build, so it cannot be one a build leaves out. The
-                // grammar cannot say so: `default` and `feature` are each
-                // optional on `<sce:arm>`.
-                if let (true, Some(feature)) = (is_default, &feature) {
+                // every build, as the arm or as its crossing (docs/adr/0072,
+                // amendment of 2026-12-15), so it cannot be one a build
+                // refuses. The grammar cannot say so: `default`, `feature`
+                // and `unbuilt` are each optional on `<sce:arm>`.
+                if let (true, Some(feature), false) = (is_default, &feature, crosses) {
                     return Err(located(
                         &child,
                         label.diagnostic_label,
@@ -9593,6 +9600,7 @@ fn parse_codec_variant(
                     body_alias,
                     is_default,
                     feature,
+                    crosses,
                     line: Some(row_of(&child)),
                 });
             }
@@ -9628,18 +9636,25 @@ fn parse_codec_variant(
                     .to_string();
                 // The catch-all stands for every tag the document does not
                 // name; it has no tag of its own a build without it could
-                // refuse in its place (docs/adr/0072), so no build leaves it
-                // out. The grammar declares no `feature` on `<sce:default>`
-                // and refuses it first where it runs; a build without the
-                // `xsd` feature reaches this.
-                if let Some(feature) = child.attribute("feature") {
+                // refuse in its place (docs/adr/0072), so a build that leaves
+                // it out crosses it (the amendment of 2026-12-15) and no build
+                // refuses it.
+                let feature =
+                    read_build_feature(&child, label.diagnostic_label, "<sce:default>".into())?;
+                let crosses = read_unbuilt(
+                    &child,
+                    label.diagnostic_label,
+                    "<sce:default>".into(),
+                    feature.as_deref(),
+                )?;
+                if let (Some(feature), false) = (&feature, crosses) {
                     return Err(located(
                         &child,
                         label.diagnostic_label,
                         ValidationError::CodecVariantFeatureOnRequiredArm {
                             codec: label.identifier.to_string(),
                             arm_value: None,
-                            feature: feature.to_string(),
+                            feature: feature.clone(),
                         },
                     ));
                 }
@@ -9659,7 +9674,8 @@ fn parse_codec_variant(
                     value_text: String::new(),
                     body_alias,
                     is_default: false,
-                    feature: None,
+                    feature,
+                    crosses,
                     line: Some(row_of(&child)),
                 });
             }
@@ -9916,6 +9932,54 @@ fn read_build_feature(
         ));
     }
     Ok(Some(feature.to_string()))
+}
+
+/// What a build without the feature an `<sce:arm>` or the `<sce:default>`
+/// names does with its tag (`unbuilt="refuse|cross"`, docs/adr/0072,
+/// amendment of 2026-12-15): `true` where it crosses the arm, `false` where it
+/// refuses the tag, the default. `feature` is the feature the element names;
+/// `unbuilt` says what a build without it does, so it is refused on an element
+/// that names none. `element` is how a refusal names the element.
+fn read_unbuilt(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: String,
+    feature: Option<&str>,
+) -> Result<bool, Located<ForgeError>> {
+    let Some(unbuilt) = node.attribute("unbuilt") else {
+        return Ok(false);
+    };
+    let crosses = match unbuilt {
+        "refuse" => false,
+        "cross" => true,
+        other => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element,
+                    attr: "unbuilt".into(),
+                    value: other.to_string(),
+                    allowed: vec!["refuse".into(), "cross".into()],
+                },
+            ));
+        }
+    };
+    if feature.is_none() {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr: "unbuilt".into(),
+                value: unbuilt.to_string(),
+                rule: "says what a build without the element's feature does with its tag, and the \
+                       element names no feature"
+                    .into(),
+            },
+        ));
+    }
+    Ok(crosses)
 }
 
 /// The build feature a field of a gated arm names (`feature="<name>"`,
