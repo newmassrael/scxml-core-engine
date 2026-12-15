@@ -217,6 +217,8 @@ pub mod code {
     pub const BEHAVIOR_UP_TO_THIS_POINT: u32 = 2121;
     /// The state a behaviour's cycle returns to: its number, then the action.
     pub const BACK_TO_STATE: u32 = 2122;
+    /// How long a run took and when it ended: `Finished in`.
+    pub const FINISHED: u32 = 2186;
     /// A search that found no error.
     pub const SUCCESS: u32 = 2193;
     /// The depth of a complete search.
@@ -539,6 +541,12 @@ pub fn messages(output: &str) -> Vec<Message> {
 /// code, is read in ([`sany_report`]). A message never closed is shown as
 /// its lines; a text with no message is itself.
 pub fn plain(output: &str) -> String {
+    plain_leaving_out(output, &[])
+}
+
+/// The plain form of `output` ([`plain`]) without each message of a code
+/// among `left_out`, and what it holds.
+pub fn plain_leaving_out(output: &str, left_out: &[u32]) -> String {
     if !output.contains(STARTMSG) {
         return output.to_string();
     }
@@ -559,6 +567,9 @@ pub fn plain(output: &str) -> String {
                     .flat_map(|(_, _, lines)| lines)
                     .collect();
                 let (code, class, mut lines) = open.pop().expect("the message closed is open");
+                if left_out.contains(&code) {
+                    continue;
+                }
                 lines.extend(inner);
                 Message {
                     code,
@@ -3339,6 +3350,39 @@ Finished in 00s at (2026-12-05 02:30:00)";
             "{shown}"
         );
         assert!(!shown.contains(DELIM), "{shown}");
+    }
+
+    /// Turns red if the plain form asked without some messages keeps one of
+    /// them, or anything they hold, or loses a line besides them; or if the
+    /// plain form asked without none differs from the plain form.
+    #[test]
+    fn the_plain_form_leaves_out_the_messages_asked() {
+        let output = format!(
+            "{}{}{}{}{}",
+            said::invariant_violated("Safe"),
+            said::state(1, "<Initial predicate>", "/\\ x = 0"),
+            said::message(
+                code::PROGRESS_STATS,
+                CLASS_NONE,
+                "Progress(1) at 2026-12-15 10:00:00: 2 states generated (120 s/min), 1 distinct \
+                 states found (60 ds/min), 0 states left on queue."
+            ),
+            said::stats(2, 1, 0),
+            said::message(
+                code::FINISHED,
+                CLASS_NONE,
+                "Finished in 1000ms at (2026-12-15 10:00:01)"
+            )
+        );
+        assert_eq!(
+            plain_leaving_out(&output, &[code::PROGRESS_STATS, code::FINISHED]),
+            "Error: Invariant Safe is violated.\n\
+             State 1: <Initial predicate>\n/\\ x = 0\n\n\
+             2 states generated, 1 distinct states found, 0 states left on queue.\n"
+        );
+        assert_eq!(plain_leaving_out(&output, &[]), plain(&output));
+        assert!(plain(&output).contains("Progress(1) at"), "{output}");
+        assert!(plain(&output).contains("Finished in"), "{output}");
     }
 
     /// Turns red if a variable TLC names unassigned is not read, or one is

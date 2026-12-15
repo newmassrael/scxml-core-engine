@@ -2372,11 +2372,20 @@ fn possible_verdict(possible: Result<bool, String>, holding: &Verdict) -> Verdic
     }
 }
 
+/// What TLC prints of a run rather than of its answer: how far the search
+/// had gone and how fast when it printed that (`PROGRESS_STATS`, which TLC
+/// prints once more at the end in its tool mode alone), and how long the run
+/// took (`FINISHED`). Two runs of one check by one worker differ in these
+/// alone, and the counts at the end (`STATS`) say how far the search went.
+const OF_THE_RUN: &[u32] = &[tlc::code::PROGRESS_STATS, tlc::code::FINISHED];
+
 /// TLC's account of a violation: its report from the first error on, the
 /// behaviour that shows it, in the form TLC prints outside its tool mode
-/// ([`tlc::plain`]), cut to its last 8000 characters.
+/// ([`tlc::plain`]) without what it printed of the run ([`OF_THE_RUN`]),
+/// cut to its last 8000 characters: the same for every run of one check by
+/// one worker.
 fn account(output: &str) -> String {
-    let output = tlc::plain(output);
+    let output = tlc::plain_leaving_out(output, OF_THE_RUN);
     let from = output.find("Error:").unwrap_or(0);
     let shown = &output[from..];
     let cut = shown.len().saturating_sub(8000);
@@ -2437,6 +2446,50 @@ mod tests {
     use super::*;
     use crate::formal::tlc::said;
     use std::time::Duration;
+
+    /// Turns red if the account of a violation keeps what TLC printed of the
+    /// run rather than of its answer ([`OF_THE_RUN`]), so that two runs of
+    /// one check by one worker give two accounts, or if it loses the counts
+    /// at the end of the search.
+    #[test]
+    fn an_account_is_the_same_for_every_run_of_one_check() {
+        let run = |at: &str, rate: u64, took: u64| {
+            format!(
+                "{}{}{}{}{}{}",
+                said::invariant_violated("G"),
+                said::behaviour_follows(),
+                said::state(1, "<Initial predicate>", "/\\ x = 0"),
+                said::message(
+                    tlc::code::PROGRESS_STATS,
+                    tlc::CLASS_NONE,
+                    &format!(
+                        "Progress(1) at {at}: 2 states generated ({rate} s/min), 1 distinct \
+                         states found ({rate} ds/min), 0 states left on queue."
+                    ),
+                ),
+                said::stats(2, 1, 0),
+                said::message(
+                    tlc::code::FINISHED,
+                    tlc::CLASS_NONE,
+                    &format!("Finished in {took}ms at ({at})"),
+                ),
+            )
+        };
+        let first = account(&run("2026-12-15 10:00:00", 120, 900));
+        assert_eq!(first, account(&run("2026-12-15 10:00:07", 95, 1300)));
+        assert!(
+            first.starts_with("Error: Invariant G is violated."),
+            "{first}"
+        );
+        assert!(
+            first.ends_with(
+                "2 states generated, 1 distinct states found, 0 states left on queue.\n"
+            ),
+            "{first}"
+        );
+        assert!(!first.contains("Progress("), "{first}");
+        assert!(!first.contains("Finished in"), "{first}");
+    }
 
     /// docs/adr/0156, D17: the judge's digest a verdict is recorded with is
     /// of the pinned Apalache, whose standard modules every run reads beside
@@ -4418,10 +4471,8 @@ mod tests {
             let holding = runner.bounds_of(&questions.bounds, &states).holding;
             let ends = runner.property(MACROSTEPS_END).expect("the run is made");
             assert_eq!(
-                timeless(&judged.macrosteps),
-                timeless(
-                    &runner.read_scenario(classify(&ends, tlc::LIVENESS, &holding), &ends.output)
-                ),
+                judged.macrosteps,
+                runner.read_scenario(classify(&ends, tlc::LIVENESS, &holding), &ends.output),
                 "{properties}: every macrostep ends"
             );
             assert_eq!(
@@ -4462,32 +4513,9 @@ mod tests {
                             guarantee.req
                         );
                     }
-                    other => assert_eq!(
-                        timeless(other),
-                        timeless(&alone),
-                        "{properties}: {}",
-                        guarantee.req
-                    ),
+                    other => assert_eq!(other, &alone, "{properties}: {}", guarantee.req),
                 }
             }
-        }
-    }
-
-    /// `verdict` without the line TLC ends its account with, which tells when
-    /// the run ended and so differs from one run of the same check to the
-    /// next: the rest of the account, the counts of the states among it, and
-    /// the scenario are the run's.
-    fn timeless(verdict: &Verdict) -> Verdict {
-        match verdict {
-            Verdict::Violated { run, scenario } => Verdict::Violated {
-                run: run
-                    .lines()
-                    .filter(|line| !line.starts_with("Finished in"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                scenario: scenario.clone(),
-            },
-            other => other.clone(),
         }
     }
 
