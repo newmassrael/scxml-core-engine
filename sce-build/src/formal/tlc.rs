@@ -219,6 +219,9 @@ pub mod code {
     pub const BACK_TO_STATE: u32 = 2122;
     /// How long a run took and when it ended: `Finished in`.
     pub const FINISHED: u32 = 2186;
+    /// How long the check of the temporal properties took and when it ended:
+    /// `Finished checking temporal properties in`.
+    pub const CHECKING_TEMPORAL_PROPS_END: u32 = 2267;
     /// A search that found no error.
     pub const SUCCESS: u32 = 2193;
     /// The depth of a complete search.

@@ -2374,10 +2374,16 @@ fn possible_verdict(possible: Result<bool, String>, holding: &Verdict) -> Verdic
 
 /// What TLC prints of a run rather than of its answer: how far the search
 /// had gone and how fast when it printed that (`PROGRESS_STATS`, which TLC
-/// prints once more at the end in its tool mode alone), and how long the run
-/// took (`FINISHED`). Two runs of one check by one worker differ in these
-/// alone, and the counts at the end (`STATS`) say how far the search went.
-const OF_THE_RUN: &[u32] = &[tlc::code::PROGRESS_STATS, tlc::code::FINISHED];
+/// prints once more at the end in its tool mode alone), how long the check
+/// of the temporal properties took (`CHECKING_TEMPORAL_PROPS_END`), and how
+/// long the run took (`FINISHED`). Two runs of one check by one worker
+/// differ in these alone, and the counts at the end (`STATS`) say how far
+/// the search went.
+const OF_THE_RUN: &[u32] = &[
+    tlc::code::PROGRESS_STATS,
+    tlc::code::CHECKING_TEMPORAL_PROPS_END,
+    tlc::code::FINISHED,
+];
 
 /// TLC's account of a violation: its report from the first error on, the
 /// behaviour that shows it, in the form TLC prints outside its tool mode
@@ -2455,7 +2461,7 @@ mod tests {
     fn an_account_is_the_same_for_every_run_of_one_check() {
         let run = |at: &str, rate: u64, took: u64| {
             format!(
-                "{}{}{}{}{}{}",
+                "{}{}{}{}{}{}{}",
                 said::invariant_violated("G"),
                 said::behaviour_follows(),
                 said::state(1, "<Initial predicate>", "/\\ x = 0"),
@@ -2466,6 +2472,11 @@ mod tests {
                         "Progress(1) at {at}: 2 states generated ({rate} s/min), 1 distinct \
                          states found ({rate} ds/min), 0 states left on queue."
                     ),
+                ),
+                said::message(
+                    tlc::code::CHECKING_TEMPORAL_PROPS_END,
+                    tlc::CLASS_NONE,
+                    &format!("Finished checking temporal properties in {took}s at {at}"),
                 ),
                 said::stats(2, 1, 0),
                 said::message(
@@ -2489,6 +2500,7 @@ mod tests {
         );
         assert!(!first.contains("Progress("), "{first}");
         assert!(!first.contains("Finished in"), "{first}");
+        assert!(!first.contains("Finished checking"), "{first}");
     }
 
     /// docs/adr/0156, D17: the judge's digest a verdict is recorded with is
