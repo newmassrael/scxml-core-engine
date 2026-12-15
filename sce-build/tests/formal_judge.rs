@@ -1753,12 +1753,15 @@ fn a_condition_keyed_by_its_tree_and_not_its_spelling() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// docs/adr/0230: a deployment judged by composition with `--stored`, then
-/// again with the gate's contract written as another tree that says the same
-/// (`a_condition_keyed_by_its_tree_and_not_its_spelling`): the post's runs are
-/// read from the store, each named by its member, and the gate's are judged
-/// again. Turns red if a member whose documents did not move is judged again,
-/// or one whose module moved is read.
+/// docs/adr/0230, D3 and D8: a deployment judged by composition with
+/// `--stored`, then again with the gate's contract written as another tree
+/// that says the same (`a_condition_keyed_by_its_tree_and_not_its_spelling`):
+/// the post's runs are read from the store, each named by its member; of the
+/// gate's, the runs that read its guarantee are judged again and those that
+/// read no guarantee are read, since a run is keyed by the definitions it
+/// names. Turns red if a member whose documents did not move is judged again,
+/// a run that reads the moved guarantee is read, or a run that reads none is
+/// judged again.
 #[test]
 #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
 fn a_deployment_judges_again_the_member_that_moved_alone() {
@@ -1782,8 +1785,24 @@ fn a_deployment_judges_again_the_member_that_moved_alone() {
     };
     assert_eq!(of(&second.judged(), "post"), 0, "{:?}", second.judged());
     assert!(of(&second.read(), "post") > 0, "{:?}", second.read());
-    assert!(of(&second.judged(), "gate") > 0, "{:?}", second.judged());
-    assert_eq!(of(&second.read(), "gate"), 0, "{:?}", second.read());
+    let guarantee = |runs: &[&str], reads: bool| -> usize {
+        runs.iter()
+            .filter(|line| line.contains(", gate, ") && line.contains("Guarantee") == reads)
+            .count()
+    };
+    assert!(
+        guarantee(&second.judged(), true) > 0,
+        "{:?}",
+        second.judged()
+    );
+    assert_eq!(
+        guarantee(&second.judged(), false),
+        0,
+        "{:?}",
+        second.judged()
+    );
+    assert_eq!(guarantee(&second.read(), true), 0, "{:?}", second.read());
+    assert!(guarantee(&second.read(), false) > 0, "{:?}", second.read());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
