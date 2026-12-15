@@ -172,7 +172,7 @@ fn rust_reads_each_guarded_byte_through_the_proved_read() {
             "{name}: the read is the proved read:\n{source}"
         );
         assert!(
-            !code.contains("algorithm::at("),
+            !code.contains("algorithm::checked::at("),
             "{name}: no read is checked where it runs:\n{source}"
         );
         assert!(

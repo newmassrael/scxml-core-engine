@@ -229,9 +229,9 @@ fn the_reads_lower_at_any_depth() {
             "for word in row.tags.clone()",
             "for cells in ev.grid.clone()",
             "for n in cells.clone()",
-            "sce_forge_runtime::algorithm::at_ref(&ev.items, i)?.tags",
-            "sce_forge_runtime::algorithm::at(sce_forge_runtime::algorithm::at_ref(&ev.grid, 1)?, 0)?",
-            "sce_forge_runtime::algorithm::at(&ev.maybe, 0)?",
+            "sce_forge_runtime::algorithm::checked::at_ref(&ev.items, i as i128)?.tags",
+            "sce_forge_runtime::algorithm::checked::at(sce_forge_runtime::algorithm::checked::at_ref(&ev.grid, 1)?, 0)?",
+            "sce_forge_runtime::algorithm::checked::at(&ev.maybe, 0)?",
         ],
     );
 }
@@ -304,7 +304,7 @@ fn a_machine_without_an_allocator_reads_the_payload_in_bounded_types() {
         &[
             "    pub items: ::sce_rust_runtime::portable::BoundedList<BatchReaderItemRecord, 3, SceStorage>,",
             "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8, SceStorage>, 4, SceStorage>,",
-            "sce_forge_runtime::algorithm::at_ref(&ev.items, i)?.tags",
+            "sce_forge_runtime::algorithm::checked::at_ref(&ev.items, i as i128)?.tags",
         ],
     );
     for header in [

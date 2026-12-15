@@ -268,7 +268,7 @@ fn an_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(
         &at,
         &format!(
-            "let picked: {SHAPE} = sce_forge_runtime::algorithm::at_ref(&shapes, at)?.clone();"
+            "let picked: {SHAPE} = sce_forge_runtime::algorithm::checked::at_ref(&shapes, at as i128)?.clone();"
         ),
     );
     holds(&at, "picked.kind()");

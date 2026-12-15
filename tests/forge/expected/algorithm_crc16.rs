@@ -23,7 +23,7 @@ pub fn algorithm_crc16(data: &[u8]) -> u16 {
             } else {
                 crc = crc << 1;
             }
-            i = sce_forge_runtime::algorithm::proven::add::<u8>(i, 1);
+            i = sce_forge_runtime::algorithm::proven::u8::add(i, 1);
         }
     }
     return crc;

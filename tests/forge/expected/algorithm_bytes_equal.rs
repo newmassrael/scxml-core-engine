@@ -17,10 +17,10 @@ pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
     }
     let mut i: u32 = 0;
     while (i as usize) < a.len() {
-        if sce_forge_runtime::algorithm::proven::at(&a, i) != sce_forge_runtime::algorithm::proven::at(&b, i) {
+        if sce_forge_runtime::algorithm::proven::at(&a, i as i128) != sce_forge_runtime::algorithm::proven::at(&b, i as i128) {
             return false;
         }
-        i = sce_forge_runtime::algorithm::proven::add::<u32>(i, 1);
+        i = sce_forge_runtime::algorithm::proven::u32::add(i, 1);
     }
     return true;
 }

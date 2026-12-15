@@ -17,7 +17,7 @@ pub fn algorithm_crc16_table(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;
     for &b in data.iter() {
         let idx: u16 = (crc >> 8 ^ b as u16) & 0xFF;
-        crc = crc << 8 ^ sce_forge_runtime::algorithm::proven::at(&CRC16_TABLE, idx);
+        crc = crc << 8 ^ sce_forge_runtime::algorithm::proven::at(&CRC16_TABLE, idx as i128);
     }
     return crc;
 }

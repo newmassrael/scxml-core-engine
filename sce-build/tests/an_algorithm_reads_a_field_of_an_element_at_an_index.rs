@@ -364,7 +364,7 @@ fn compact(path: &Path, language: Language) -> String {
 fn expected(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &[
-            "sce_forge_runtime::algorithm::at_ref(&pairs,at)?.hi",
+            "sce_forge_runtime::algorithm::checked::at_ref(&pairs,atasi128)?.hi",
             "sce_forge_runtime::algorithm::proven::at_ref(&kept,0).lo",
             ",0).hi",
         ],
@@ -441,7 +441,7 @@ fn rust_checks_the_read_no_guard_holds_and_proves_the_others() {
         "`pairs[at]` is no read a guard holds inside:\n{code}"
     );
     assert!(
-        !code.contains("algorithm::at_ref(&kept,0)?"),
+        !code.contains("algorithm::checked::at_ref(&kept,0)?"),
         "`kept[0]` is held inside by `len(kept) > 0`:\n{code}"
     );
 }
@@ -681,7 +681,9 @@ fn a_field_the_schema_does_not_declare_is_refused_at_an_index() {
 /// payload object.
 fn copied(language: Language) -> &'static [&'static str] {
     match language {
-        Language::Rust => &["sce_forge_runtime::algorithm::at_ref(&pairs,at)?.clone()"],
+        Language::Rust => {
+            &["sce_forge_runtime::algorithm::checked::at_ref(&pairs,atasi128)?.clone()"]
+        }
         Language::C11 => &[
             "sce_forge_checked_index_from_u(&sce_failure_,at,pairs.len)",
             "(__typeof__(pairs.data[at])){0}",

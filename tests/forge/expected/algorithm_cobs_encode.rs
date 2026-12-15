@@ -31,22 +31,22 @@ pub fn algorithm_cobs_encode_into<SceStorage: ::sce_forge_runtime::portable::Lis
     while done == false {
         let mut q: u32 = p;
         let mut run: u16 = 0;
-        while (q as usize) < data.len() && run < 254 && sce_forge_runtime::algorithm::at(&data, q)? != 0 {
-            q = sce_forge_runtime::algorithm::proven::add::<u32>(q, 1);
-            run = sce_forge_runtime::algorithm::proven::add::<u16>(run, 1);
+        while (q as usize) < data.len() && run < 254 && sce_forge_runtime::algorithm::checked::at(&data, q as i128)? != 0 {
+            q = sce_forge_runtime::algorithm::proven::u32::add(q, 1);
+            run = sce_forge_runtime::algorithm::proven::u16::add(run, 1);
         }
-        let code: u8 = sce_forge_runtime::algorithm::proven::add::<u16>(run, 1) as u8;
+        let code: u8 = sce_forge_runtime::algorithm::proven::u16::add(run, 1) as u8;
         out.push(code)?;
         let mut k: u32 = p;
         while k < q {
-            out.push(sce_forge_runtime::algorithm::at(&data, k)?)?;
-            k = sce_forge_runtime::algorithm::proven::add::<u32>(k, 1);
+            out.push(sce_forge_runtime::algorithm::checked::at(&data, k as i128)?)?;
+            k = sce_forge_runtime::algorithm::proven::u32::add(k, 1);
         }
         if q as usize >= data.len() {
             done = true;
         } else {
             if run < 254 {
-                p = sce_forge_runtime::algorithm::proven::add::<u32>(q, 1);
+                p = sce_forge_runtime::algorithm::proven::u32::add(q, 1);
                 if p as usize >= data.len() {
                     let last: u8 = 1;
                     out.push(last)?;

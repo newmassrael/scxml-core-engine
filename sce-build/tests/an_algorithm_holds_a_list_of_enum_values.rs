@@ -226,7 +226,10 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
     holds(&any, "xs: &[probe_status::ProbeStatus]");
     holds(&any, "for &s in xs.iter() {");
     // A proven read of the list, through the runtime (SCE_FORGE.md §3.4.1).
-    holds(&any, "sce_forge_runtime::algorithm::proven::at(&xs, i)");
+    holds(
+        &any,
+        "sce_forge_runtime::algorithm::proven::at(&xs, i as i128)",
+    );
     holds(&any, "probe_status::ProbeStatus::Open");
 
     let kept = rust_unit("status_kept", &status_kept());
@@ -240,7 +243,10 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
     );
     holds(&kept, "for &r in rest.iter() {");
     holds(&kept, "rest.push(s)?;");
-    holds(&kept, "= sce_forge_runtime::algorithm::at(&xs, at)?;");
+    holds(
+        &kept,
+        "= sce_forge_runtime::algorithm::checked::at(&xs, at as i128)?;",
+    );
     holds(&kept, "out.push(probe_status::ProbeStatus::Done)?;");
 
     // The enum of a list the body reads by its length alone is imported.

@@ -297,7 +297,7 @@ fn rust_checks_each_operation_and_returns_through_a_result() {
     .expect("Rust lowers may-fail");
     for needle in [
         "-> Result<u32, sce_forge_runtime::algorithm::AlgorithmError>",
-        "sce_forge_runtime::algorithm::add::<u32>(prev, 1)?",
+        "sce_forge_runtime::algorithm::checked::u32::add(prev, 1)?",
         "return Ok(",
     ] {
         assert!(checked.contains(needle), "missing `{needle}`:\n{checked}");
@@ -307,7 +307,7 @@ fn rust_checks_each_operation_and_returns_through_a_result() {
     assert!(
         !plain.contains("Result<")
             && !plain.contains("?;")
-            && plain.contains("sce_forge_runtime::algorithm::proven::add::<u32>(prev, 1)"),
+            && plain.contains("sce_forge_runtime::algorithm::proven::u32::add(prev, 1)"),
         "an undeclared algorithm returns its value through the proven operation:\n{plain}"
     );
 }
@@ -332,7 +332,7 @@ fn a_division_in_float_context_stays_real_division() {
 "#;
     let out = generate("probe_float_ctx", text, &[], Language::Rust).expect("Rust lowers it");
     assert_eq!(
-        out.matches("sce_forge_runtime::algorithm::div::<i32>(a, b)?")
+        out.matches("sce_forge_runtime::algorithm::checked::i32::div(a, b)?")
             .count(),
         1,
         "only the integer division is checked:\n{out}"

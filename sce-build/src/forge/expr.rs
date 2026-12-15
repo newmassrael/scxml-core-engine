@@ -15728,10 +15728,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             rust_contract(
                 *discharge,
                 "at_ref",
-                vec![
-                    rust_list_operand(left)?,
-                    emit_rust(index, InferredType::Unknown)?,
-                ],
+                vec![rust_list_operand(left)?, rust_index_position(index)?],
             )
             .field(property.as_str())
         }
@@ -15831,7 +15828,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             discharge,
         } => {
             let list = rust_list_operand(left)?;
-            let index = emit_rust(index, InferredType::Unknown)?;
+            let index = rust_index_position(index)?;
             // A union, typed by no operand type, is no `Copy` value either: the
             // element a union local copies is read by reference and cloned out
             // of the list, which keeps its own (docs/adr/0099, section 5.2). So
@@ -15851,8 +15848,9 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
         }
         // SCE_FORGE.md §3.4.1: the runtime's checked helper at the operation's
         // own width, its failure returned through the algorithm's `Result`
-        // by `?`. The width rides as a turbofish so a literal operand takes
-        // it too, where a method call on the literal would be ambiguous.
+        // by `?`. The width is the module of the helper (docs/adr/0231, D2),
+        // whose parameters a literal operand takes the type of, where a method
+        // call on the literal would be ambiguous.
         ExprKind::Checked {
             op,
             left,
@@ -15867,12 +15865,10 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 .at(expr.span.clone()));
             };
             if *op == CheckedOp::Narrow {
-                // The value at its own type; the helper names both.
-                let InferredType::Int {
-                    signed: from_signed,
-                    bits: from_bits,
-                } = left.ty
-                else {
+                // The value at its own type, read at the 128 bits every SCE
+                // integer fits, which the narrowing of every width takes
+                // (docs/adr/0231, D2).
+                let InferredType::Int { .. } = left.ty else {
                     return Err(ExprError::UnsupportedConstruct {
                         construct: format!("a checked narrowing from {:?}", left.ty),
                         observed: None,
@@ -15881,11 +15877,10 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
                 };
                 return Ok(RustExpr::path_call(
                     format!(
-                        "sce_forge_runtime::algorithm::narrow::<{}, {}>",
-                        rust_int_type(signed, bits),
-                        rust_int_type(from_signed, from_bits)
+                        "sce_forge_runtime::algorithm::checked::{}::narrow",
+                        rust_int_type(signed, bits)
                     ),
-                    vec![emit_rust(left, left.ty)?],
+                    vec![emit_rust(left, left.ty)?.cast("i128")],
                 )
                 .tried());
             }
@@ -15895,7 +15890,7 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             }
             rust_contract(
                 *discharge,
-                &format!("{}::<{}>", op.helper(), rust_int_type(signed, bits)),
+                &format!("{}::{}", rust_int_type(signed, bits), op.helper()),
                 operands,
             )
         }
@@ -15915,9 +15910,12 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
 ///   is fully qualified, as a wrapping operation is, so a literal operand takes
 ///   the type; and none names the runtime, so a kind that depends on none still
 ///   depends on none;
-/// - the checked shift is the forge runtime's `algorithm::shl`, `shr` and
-///   `ushr`, whose out-of-range failure for a count below 0 `?` hands on, the
-///   count taken at its own type.
+/// - the checked shift is the forge runtime's `algorithm::checked::<width>::shl`,
+///   `shr` and `ushr`, whose out-of-range failure for a count below 0 `?`
+///   hands on, the count read at the 128 bits every count fits
+///   ([`rust_as_i128`]);
+/// - the proven one is `algorithm::proven::<width>::shl` or `shr`, the count as
+///   the `u32` number of places, which holds every count below a width.
 fn rust_settled_shift(
     expr: &TypedExpr,
     op: CheckedOp,
@@ -15932,8 +15930,11 @@ fn rust_settled_shift(
     match discharge {
         Discharge::AtRun => {
             return Ok(RustExpr::path_call(
-                format!("sce_forge_runtime::algorithm::{}::<{ty}, _>", op.helper()),
-                vec![value, written],
+                format!(
+                    "sce_forge_runtime::algorithm::checked::{ty}::{}",
+                    op.helper()
+                ),
+                vec![value, rust_as_i128(count, written)],
             )
             .tried())
         }
@@ -15943,9 +15944,17 @@ fn rust_settled_shift(
         // where it is `>>`.
         Discharge::AtBuild => {
             let helper = if op == CheckedOp::Shl { "shl" } else { "shr" };
+            let places = match count.ty.strip_quantity() {
+                InferredType::Int {
+                    signed: false,
+                    bits: 32,
+                } => written,
+                _ if integer_literal_parts(count).is_some() => written,
+                _ => written.cast("u32"),
+            };
             return Ok(RustExpr::path_call(
-                format!("sce_forge_runtime::algorithm::proven::{helper}::<{ty}, _>"),
-                vec![value, written],
+                format!("sce_forge_runtime::algorithm::proven::{ty}::{helper}"),
+                vec![value, places],
             ));
         }
         Discharge::Total => {}
@@ -16021,12 +16030,16 @@ fn rust_shift_places(count: &TypedExpr, written: RustExpr) -> RustExpr {
 /// the caller of a `may-fail` body by `?`, or the runtime's `proven` function,
 /// for an operation the interval analysis proved ([`Discharge::AtBuild`]).
 /// Either way the operation is a call, so the crate the file is compiled in
-/// holds no operator and no index of its own for it.
+/// holds no operator and no index of its own for it. `helper` is the path
+/// below `checked` or `proven`: `<width>::<operation>` for an operation of a
+/// width, and `at` or `at_ref` for an index read (docs/adr/0231, D2).
 fn rust_contract(discharge: Discharge, helper: &str, args: Vec<RustExpr>) -> RustExpr {
     match discharge {
-        Discharge::AtRun => {
-            RustExpr::path_call(format!("sce_forge_runtime::algorithm::{helper}"), args).tried()
-        }
+        Discharge::AtRun => RustExpr::path_call(
+            format!("sce_forge_runtime::algorithm::checked::{helper}"),
+            args,
+        )
+        .tried(),
         // A total operation is a shift's alone, which [`rust_settled_shift`]
         // prints; no operation of the contract reaches here so marked.
         Discharge::AtBuild | Discharge::Total => RustExpr::path_call(
@@ -16034,6 +16047,27 @@ fn rust_contract(discharge: Discharge, helper: &str, args: Vec<RustExpr>) -> Rus
             args,
         ),
     }
+}
+
+/// The integer `node`, written `written`, read at the 128 bits every SCE
+/// integer and every index fits, as the runtime's index reads, checked shifts
+/// and narrowings take it (docs/adr/0231, D2): a literal as its digits, which
+/// take the type, and any other value widened by a cast, which is exact.
+fn rust_as_i128(node: &TypedExpr, written: RustExpr) -> RustExpr {
+    if integer_literal_parts(node).is_some() {
+        written
+    } else {
+        written.cast("i128")
+    }
+}
+
+/// The index `index` of a read of the runtime's `at` or `at_ref`, which take an
+/// index of every width at the 128 bits every one fits ([`rust_as_i128`]).
+fn rust_index_position(index: &TypedExpr) -> Result<RustExpr, Refusal> {
+    Ok(rust_as_i128(
+        index,
+        emit_rust(index, InferredType::Unknown)?,
+    ))
 }
 
 /// The local a call that writes the list, the text or the byte string it
@@ -21380,7 +21414,7 @@ mod tests {
         };
         assert_eq!(
             checked(ExprTarget::Rust),
-            "sce_forge_runtime::algorithm::shl::<i32, _>(s, s)?"
+            "sce_forge_runtime::algorithm::checked::i32::shl(s, s as i128)?"
         );
         assert_eq!(
             checked(ExprTarget::C),
@@ -24386,7 +24420,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             text,
-            "u32::wrapping_add(sce_forge_runtime::algorithm::add::<u32>(now, 1)?, last)"
+            "u32::wrapping_add(sce_forge_runtime::algorithm::checked::u32::add(now, 1)?, last)"
         );
     }
 
@@ -24488,7 +24522,10 @@ mod tests {
     fn a_statechart_checks_an_operation_its_declared_types_do_not_prove() {
         let (text, fails) = statechart("level + 3", ExprTarget::Rust, int(false, 8));
         assert!(fails, "{text}");
-        assert_eq!(text, "sce_forge_runtime::algorithm::add::<u8>(level, 3)?");
+        assert_eq!(
+            text,
+            "sce_forge_runtime::algorithm::checked::u8::add(level, 3)?"
+        );
         let (text, fails) = statechart("level / step", ExprTarget::Rust, int(false, 8));
         assert!(fails, "a divisor that can be 0: {text}");
         let (text, fails) = statechart("level + 3", ExprTarget::Js, int(false, 8));
@@ -24505,8 +24542,8 @@ mod tests {
         assert!(!fails, "{text}");
         assert!(!text.contains('?'), "{text}");
         assert!(
-            text.contains("sce_forge_runtime::algorithm::proven::div::<u8>(level, 2)")
-                && text.starts_with("sce_forge_runtime::algorithm::proven::add::<u8>("),
+            text.contains("sce_forge_runtime::algorithm::proven::u8::div(level, 2)")
+                && text.starts_with("sce_forge_runtime::algorithm::proven::u8::add("),
             "{text}"
         );
         let (text, fails) = statechart("level / 2 + 1", ExprTarget::Js, int(false, 8));
@@ -24531,7 +24568,7 @@ mod tests {
         );
         assert!(!fails, "{text}");
         assert!(
-            text.contains("sce_forge_runtime::algorithm::proven::div::<u8>(level, step)"),
+            text.contains("sce_forge_runtime::algorithm::proven::u8::div(level, step)"),
             "{text}"
         );
     }
@@ -24553,7 +24590,7 @@ mod tests {
         let (text, fails) = statechart("wide", ExprTarget::Rust, int(false, 8));
         assert!(fails, "{text}");
         assert!(
-            text.contains("sce_forge_runtime::algorithm::narrow::<u8, u64>(wide)?"),
+            text.contains("sce_forge_runtime::algorithm::checked::u8::narrow(wide as i128)?"),
             "{text}"
         );
     }

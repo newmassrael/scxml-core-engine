@@ -182,157 +182,269 @@ pub fn append_encoded<const N: usize, S: ListStorage>(
     }
 }
 
-/// The integer widths an algorithm declares, with the checked operations the
-/// helpers need. Implemented for exactly the SCE integer types.
-pub trait CheckedInt: Copy {
-    fn checked_add_(self, rhs: Self) -> Option<Self>;
-    fn checked_sub_(self, rhs: Self) -> Option<Self>;
-    fn checked_mul_(self, rhs: Self) -> Option<Self>;
-    fn checked_div_(self, rhs: Self) -> Option<Self>;
-    fn checked_rem_(self, rhs: Self) -> Option<Self>;
-    fn checked_neg_(self) -> Option<Self>;
-    fn is_zero(self) -> bool;
+// Each operation of the contract is defined once, as a `const fn` at each width
+// the SCE integer types have (docs/adr/0231, D2): the run-time call of a
+// generated function and the evaluation of one in a constant run the same body,
+// so the two answer alike by construction. A `const fn` calls no trait method on
+// the MSRV, so each width is a module of its own functions, written once by the
+// macros below, and no generic over a trait stands between a body and its
+// operation.
+
+/// A shift's count `n`, read at the 128 bits every count fits, as the number of
+/// places it shifts, or an out-of-range failure when it is below 0, where a
+/// shift has no exact result. A count past `u32` is past every width, and shifts
+/// as `u32::MAX` does.
+const fn places(n: i128) -> Result<u32, AlgorithmError> {
+    if n < 0 {
+        Err(AlgorithmError::OutOfRange)
+    } else if n > u32::MAX as i128 {
+        Ok(u32::MAX)
+    } else {
+        Ok(n as u32)
+    }
 }
 
-macro_rules! checked_int {
-    ($($t:ty),*) => {$(
-        impl CheckedInt for $t {
-            fn checked_add_(self, rhs: Self) -> Option<Self> { self.checked_add(rhs) }
-            fn checked_sub_(self, rhs: Self) -> Option<Self> { self.checked_sub(rhs) }
-            fn checked_mul_(self, rhs: Self) -> Option<Self> { self.checked_mul(rhs) }
-            fn checked_div_(self, rhs: Self) -> Option<Self> { self.checked_div(rhs) }
-            fn checked_rem_(self, rhs: Self) -> Option<Self> { self.checked_rem(rhs) }
-            fn checked_neg_(self) -> Option<Self> { self.checked_neg() }
-            fn is_zero(self) -> bool { self == 0 }
+/// The index `i`, read at the 128 bits every index fits, as a `usize`, or
+/// `usize::MAX` for one below 0 or past what a `usize` holds. No slice holds an
+/// element at `usize::MAX`: an element's index is below its slice's length, and
+/// no length is past `usize::MAX`. So an index no `usize` holds is read as one past
+/// the end, and the read answers what it answers there.
+const fn position(i: i128) -> usize {
+    if i >= 0 && i <= usize::MAX as i128 {
+        i as usize
+    } else {
+        usize::MAX
+    }
+}
+
+/// The element of `xs` at `i`, or none where `i` is not below the length: the
+/// one read of an element of the contract, checked and proven alike. A split
+/// and a slice pattern, so the read holds no index and no panic of its own.
+#[inline(always)]
+const fn element<T>(xs: &[T], i: usize) -> Option<&T> {
+    match xs.split_at_checked(i) {
+        Some((_, [element, ..])) => Some(element),
+        _ => None,
+    }
+}
+
+/// The checked operations of one width, `$t`: each computes the operation at
+/// the width or answers why it has no value there. A signed width names the
+/// unsigned type of its bits and its last bit, which its shifts read.
+macro_rules! checked_width {
+    ($t:ident) => {
+        checked_width!(@ops $t);
+        /// The logical shift `>>>` of an unsigned value is its `>>`.
+        pub const fn ushr(a: $t, n: i128) -> Result<$t, AlgorithmError> {
+            shr(a, n)
         }
-    )*};
-}
-
-checked_int!(u8, u16, u32, u64, i8, i16, i32, i64);
-
-pub fn add<T: CheckedInt>(a: T, b: T) -> Result<T, AlgorithmError> {
-    a.checked_add_(b).ok_or(AlgorithmError::Overflow)
-}
-
-pub fn sub<T: CheckedInt>(a: T, b: T) -> Result<T, AlgorithmError> {
-    a.checked_sub_(b).ok_or(AlgorithmError::Overflow)
-}
-
-pub fn mul<T: CheckedInt>(a: T, b: T) -> Result<T, AlgorithmError> {
-    a.checked_mul_(b).ok_or(AlgorithmError::Overflow)
-}
-
-/// Truncated toward zero, as every backend divides (SCE_FORGE.md §3.4.1).
-pub fn div<T: CheckedInt>(a: T, b: T) -> Result<T, AlgorithmError> {
-    if b.is_zero() {
-        return Err(AlgorithmError::DivideByZero);
-    }
-    a.checked_div_(b).ok_or(AlgorithmError::Overflow)
-}
-
-/// The sign of the dividend, as every backend's remainder has it.
-pub fn rem<T: CheckedInt>(a: T, b: T) -> Result<T, AlgorithmError> {
-    if b.is_zero() {
-        return Err(AlgorithmError::DivideByZero);
-    }
-    a.checked_rem_(b).ok_or(AlgorithmError::Overflow)
-}
-
-pub fn neg<T: CheckedInt>(a: T) -> Result<T, AlgorithmError> {
-    a.checked_neg_().ok_or(AlgorithmError::Overflow)
-}
-
-/// The integer widths a shift is made at (SCE_FORGE.md §3.4.1, "The width of
-/// a shift"), with the total shifts the generator prints: each is the exact
-/// result reduced to the width for every count at least 0, so a count at or
-/// past the width leaves 0, or the sign for an arithmetic `>>` of a negative
-/// value. Rust's own `<<` and `>>` panic there in a build that checks
-/// overflow, and take the count modulo the width in one that does not.
-/// Implemented for exactly the SCE integer types.
-pub trait ShiftInt: Copy {
-    /// `self * 2^n` reduced to the width.
-    fn shl_total(self, n: u32) -> Self;
-    /// The floor of `self / 2^n`.
-    fn shr_total(self, n: u32) -> Self;
-    /// The floor of `u / 2^n`, `u` the width's unsigned bits of `self`,
-    /// read back at its type.
-    fn ushr_total(self, n: u32) -> Self;
-}
-
-macro_rules! shift_int {
-    ($($t:ty => $u:ty, $last:expr);*) => {$(
-        impl ShiftInt for $t {
-            fn shl_total(self, n: u32) -> Self { self.checked_shl(n).unwrap_or(0) }
-            fn shr_total(self, n: u32) -> Self { self.wrapping_shr(n.min($last)) }
-            fn ushr_total(self, n: u32) -> Self {
-                (self as $u).checked_shr(n).unwrap_or(0) as $t
+        /// `a >> n`, the floor of `a / 2^n`: 0 for a count at or past the
+        /// width, and an out-of-range failure for one below 0.
+        pub const fn shr(a: $t, n: i128) -> Result<$t, AlgorithmError> {
+            match crate::algorithm::places(n) {
+                Ok(n) => Ok(match a.checked_shr(n) {
+                    Some(shifted) => shifted,
+                    None => 0,
+                }),
+                Err(failure) => Err(failure),
             }
         }
-    )*};
-}
-
-// An unsigned `>>` past the width is 0, which `wrapping_shr` by the last bit
-// is not, so each unsigned type's arithmetic and logical shifts are one.
-macro_rules! shift_uint {
-    ($($t:ty),*) => {$(
-        impl ShiftInt for $t {
-            fn shl_total(self, n: u32) -> Self { self.checked_shl(n).unwrap_or(0) }
-            fn shr_total(self, n: u32) -> Self { self.checked_shr(n).unwrap_or(0) }
-            fn ushr_total(self, n: u32) -> Self { self.shr_total(n) }
+    };
+    ($t:ident, signed $unsigned:ident, $last:literal) => {
+        checked_width!(@ops $t);
+        /// `a >> n`, the floor of `a / 2^n`: 0 or -1 for a count at or past
+        /// the width, which `wrapping_shr` by the last bit leaves, and an
+        /// out-of-range failure for one below 0.
+        pub const fn shr(a: $t, n: i128) -> Result<$t, AlgorithmError> {
+            match crate::algorithm::places(n) {
+                Ok(n) => Ok(a.wrapping_shr(if n < $last { n } else { $last })),
+                Err(failure) => Err(failure),
+            }
         }
-    )*};
+        /// `a >>> n`, the logical shift of the width's bits of `a`, made in
+        /// the unsigned type of the width: 0 for a count at or past the width,
+        /// and an out-of-range failure for one below 0.
+        pub const fn ushr(a: $t, n: i128) -> Result<$t, AlgorithmError> {
+            match crate::algorithm::places(n) {
+                Ok(n) => Ok(match (a as $unsigned).checked_shr(n) {
+                    Some(shifted) => shifted as $t,
+                    None => 0,
+                }),
+                Err(failure) => Err(failure),
+            }
+        }
+    };
+    (@ops $t:ident) => {
+        /// `a + b`, or an overflow where the width does not hold it.
+        pub const fn add(a: $t, b: $t) -> Result<$t, AlgorithmError> {
+            match a.checked_add(b) {
+                Some(sum) => Ok(sum),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// `a - b`, or an overflow where the width does not hold it.
+        pub const fn sub(a: $t, b: $t) -> Result<$t, AlgorithmError> {
+            match a.checked_sub(b) {
+                Some(difference) => Ok(difference),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// `a * b`, or an overflow where the width does not hold it.
+        pub const fn mul(a: $t, b: $t) -> Result<$t, AlgorithmError> {
+            match a.checked_mul(b) {
+                Some(product) => Ok(product),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// `a / b`, truncated toward zero, as every backend divides
+        /// (SCE_FORGE.md §3.4.1): a division by zero refused before it is
+        /// attempted, and the one quotient past a signed width (`MIN / -1`) an
+        /// overflow.
+        pub const fn div(a: $t, b: $t) -> Result<$t, AlgorithmError> {
+            if b == 0 {
+                return Err(AlgorithmError::DivideByZero);
+            }
+            match a.checked_div(b) {
+                Some(quotient) => Ok(quotient),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// `a % b`, of the dividend's sign, as every backend's remainder has it,
+        /// refused as [`div`] is.
+        pub const fn rem(a: $t, b: $t) -> Result<$t, AlgorithmError> {
+            if b == 0 {
+                return Err(AlgorithmError::DivideByZero);
+            }
+            match a.checked_rem(b) {
+                Some(remainder) => Ok(remainder),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// `-a`, or an overflow where the width does not hold it: every
+        /// unsigned value but 0, and a signed width's `MIN`.
+        pub const fn neg(a: $t) -> Result<$t, AlgorithmError> {
+            match a.checked_neg() {
+                Some(negated) => Ok(negated),
+                None => Err(AlgorithmError::Overflow),
+            }
+        }
+
+        /// The value `v`, read at the 128 bits every SCE integer fits, stored
+        /// where this width is declared: the same value, or an overflow where
+        /// the width cannot hold it, never a wrapped one.
+        pub const fn narrow(v: i128) -> Result<$t, AlgorithmError> {
+            if v >= $t::MIN as i128 && v <= $t::MAX as i128 {
+                Ok(v as $t)
+            } else {
+                Err(AlgorithmError::Overflow)
+            }
+        }
+
+        /// `a << n` at the width, the count read at the 128 bits every count
+        /// fits: 0 for a count at or past the width, and an out-of-range failure
+        /// for one below 0.
+        pub const fn shl(a: $t, n: i128) -> Result<$t, AlgorithmError> {
+            match crate::algorithm::places(n) {
+                Ok(n) => Ok(match a.checked_shl(n) {
+                    Some(shifted) => shifted,
+                    None => 0,
+                }),
+                Err(failure) => Err(failure),
+            }
+        }
+    };
 }
 
-shift_int!(i8 => u8, 7; i16 => u16, 15; i32 => u32, 31; i64 => u64, 63);
-shift_uint!(u8, u16, u32, u64);
+/// The operations of an algorithm that declares `may-fail` (SCE_FORGE.md
+/// §3.4.1), which the interval analysis did not prove: each computes the
+/// operation or answers the failure the algorithm hands its caller, and the
+/// generator prints each followed by `?`, or, in a body evaluated where it is
+/// built, by the `match` `?` stands for (docs/adr/0231, D4). The operations of a
+/// width are its module (`checked::u8::add`, `checked::i64::narrow`); an index
+/// read is the same at every width of its index, which the call reads at the
+/// 128 bits every index fits.
+pub mod checked {
+    use super::AlgorithmError;
 
-/// A shift's count `n` as the number of places it shifts, or an out-of-range
-/// failure when it is below 0, where a shift has no exact result. A count past
-/// `u32` is past every width, and shifts as `u32::MAX` does.
-fn places<C: TryInto<i128>>(n: C) -> Result<u32, AlgorithmError> {
-    let n: i128 = n.try_into().map_err(|_| AlgorithmError::OutOfRange)?;
-    if n < 0 {
-        return Err(AlgorithmError::OutOfRange);
+    /// The element of `xs` at `i`, or an out-of-range failure when `i` is below
+    /// 0 or not below `xs`'s length: never a read past the end, and never a
+    /// panic.
+    pub const fn at<T: Copy>(xs: &[T], i: i128) -> Result<T, AlgorithmError> {
+        match super::element(xs, super::position(i)) {
+            Some(element) => Ok(*element),
+            None => Err(AlgorithmError::OutOfRange),
+        }
     }
-    Ok(u32::try_from(n).unwrap_or(u32::MAX))
+
+    /// [`at`] for an element that is not `Copy`, handed back by reference: a
+    /// record that owns text, a field of which an expression reads through the
+    /// reference and never moves out of the list.
+    pub const fn at_ref<T>(xs: &[T], i: i128) -> Result<&T, AlgorithmError> {
+        match super::element(xs, super::position(i)) {
+            Some(element) => Ok(element),
+            None => Err(AlgorithmError::OutOfRange),
+        }
+    }
+
+    /// The checked operations of `u8`.
+    pub mod u8 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(u8);
+    }
+    /// The checked operations of `u16`.
+    pub mod u16 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(u16);
+    }
+    /// The checked operations of `u32`.
+    pub mod u32 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(u32);
+    }
+    /// The checked operations of `u64`.
+    pub mod u64 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(u64);
+    }
+    /// The checked operations of `i8`.
+    pub mod i8 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(i8, signed u8, 7);
+    }
+    /// The checked operations of `i16`.
+    pub mod i16 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(i16, signed u16, 15);
+    }
+    /// The checked operations of `i32`.
+    pub mod i32 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(i32, signed u32, 31);
+    }
+    /// The checked operations of `i64`.
+    pub mod i64 {
+        use crate::algorithm::AlgorithmError;
+        checked_width!(i64, signed u64, 63);
+    }
 }
 
-/// `a << n` at the width of `T`, the count at its own type: 0 for a count at
-/// or past the width, and an out-of-range failure for one below 0.
-pub fn shl<T: ShiftInt, C: TryInto<i128>>(a: T, n: C) -> Result<T, AlgorithmError> {
-    places(n).map(|n| a.shl_total(n))
+/// A checked index read whose index's width the code that prints it does not
+/// know: a statechart's read of a list element, lowered from the text of its
+/// index (SCE Accepted Subset §2.15). The index is read at its own type and
+/// handed to [`checked::at`], which answers it; an index no `i128` holds is
+/// past every length.
+pub fn at<T: Copy, I: TryInto<i128>>(xs: &[T], i: I) -> Result<T, AlgorithmError> {
+    checked::at(xs, i.try_into().unwrap_or(i128::MAX))
 }
 
-/// `a >> n`, the floor of `a / 2^n`: 0 or -1 for a count at or past the width,
-/// and an out-of-range failure for one below 0.
-pub fn shr<T: ShiftInt, C: TryInto<i128>>(a: T, n: C) -> Result<T, AlgorithmError> {
-    places(n).map(|n| a.shr_total(n))
-}
-
-/// `a >>> n`, the logical shift of the width's bits of `a`: 0 for a count at
-/// or past the width, and an out-of-range failure for one below 0.
-pub fn ushr<T: ShiftInt, C: TryInto<i128>>(a: T, n: C) -> Result<T, AlgorithmError> {
-    places(n).map(|n| a.ushr_total(n))
-}
-
-/// The element of `xs` at `i`, or an out-of-range failure when `i` is below
-/// 0 or not below `xs`'s length — never a read past the end, and never a
-/// panic.
-pub fn at<T: Copy, I: TryInto<usize>>(xs: &[T], i: I) -> Result<T, AlgorithmError> {
-    i.try_into()
-        .ok()
-        .and_then(|i| xs.get(i).copied())
-        .ok_or(AlgorithmError::OutOfRange)
-}
-
-/// [`at`] for an element that is not `Copy`, handed back by reference: a
-/// record that owns text, a field of which an expression reads through the
-/// reference and never moves out of the list.
-pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError> {
-    i.try_into()
-        .ok()
-        .and_then(|i| xs.get(i))
-        .ok_or(AlgorithmError::OutOfRange)
+/// [`at`] by reference, through [`checked::at_ref`].
+pub fn at_ref<T, I: TryInto<i128>>(xs: &[T], i: I) -> Result<&T, AlgorithmError> {
+    checked::at_ref(xs, i.try_into().unwrap_or(i128::MAX))
 }
 
 // A generated Rust body compares an unsigned index of at most 32 bits with the
@@ -344,11 +456,91 @@ pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError
 // refused here, where the guard would otherwise drop an index's high bits.
 const _: () = assert!(usize::BITS >= u32::BITS);
 
+/// The proven operations of one width, `$t`: see [`proven`].
+macro_rules! proven_width {
+    ($t:ident) => {
+        proven_width!(@ops $t);
+    };
+    ($t:ident, signed) => {
+        proven_width!(@ops $t);
+        /// `-a`, proven in range.
+        #[inline(always)]
+        pub const fn neg(a: $t) -> $t {
+            -a
+        }
+    };
+    (@ops $t:ident) => {
+        /// `a + b`, proven in range.
+        #[inline(always)]
+        pub const fn add(a: $t, b: $t) -> $t {
+            a + b
+        }
+
+        /// `a - b`, proven in range.
+        #[inline(always)]
+        pub const fn sub(a: $t, b: $t) -> $t {
+            a - b
+        }
+
+        /// `a * b`, proven in range.
+        #[inline(always)]
+        pub const fn mul(a: $t, b: $t) -> $t {
+            a * b
+        }
+
+        /// `a / b`, truncated toward zero, `b` proven not zero and the quotient
+        /// proven in range. The operator itself panics on a zero divisor and on
+        /// the one quotient past a signed width (`MIN / -1`) whatever the build
+        /// checks, so the quotient is the checked one, which tests what `/` tests,
+        /// and a broken proof takes the runtime's stop.
+        #[inline(always)]
+        pub const fn div(a: $t, b: $t) -> $t {
+            match a.checked_div(b) {
+                Some(quotient) => quotient,
+                None => crate::stop::broken(
+                    "a division SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
+                ),
+            }
+        }
+
+        /// `a % b`, of the dividend's sign, `b` proven not zero: checked as
+        /// [`div`] is, for the same reason.
+        #[inline(always)]
+        pub const fn rem(a: $t, b: $t) -> $t {
+            match a.checked_rem(b) {
+                Some(remainder) => remainder,
+                None => crate::stop::broken(
+                    "a remainder SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
+                ),
+            }
+        }
+
+        /// `a << n`, the count proven at least 0 and below the width
+        /// (SCE_FORGE.md §3.4.1, "The width of a shift"), as the `u32` number of
+        /// places, which holds every such count.
+        #[inline(always)]
+        pub const fn shl(a: $t, n: u32) -> $t {
+            a << n
+        }
+
+        /// `a >> n`, the count proven at least 0 and below the width:
+        /// arithmetic for a signed width, and the logical shift `>>>` is for an
+        /// unsigned one.
+        #[inline(always)]
+        pub const fn shr(a: $t, n: u32) -> $t {
+            a >> n
+        }
+    };
+}
+
 /// The operations of an algorithm that does not declare `may-fail`, whose
 /// interval analysis proved, while the document was built, that none of them
 /// reaches a failure of the integer arithmetic contract (SCE_FORGE.md §3.4.1):
 /// no integer `+ - * / %` or unary `-` leaves its width or divides by zero,
-/// and no index is below 0 or not below its collection's length.
+/// and no index is below 0 or not below its collection's length. The
+/// operations of a width are its module (`proven::u32::add`); an index read is
+/// the same at every width of its index, which the call reads at the 128 bits
+/// every index fits.
 ///
 /// The generator lowers each such operation of a Rust body to a function here
 /// rather than to the operator or the index it stands for, so that the crate
@@ -365,9 +557,37 @@ const _: () = assert!(usize::BITS >= u32::BITS);
 /// what it computed there; nothing changes meaning. A division, a remainder
 /// and an index read test the proof where the operator would have tested
 /// it, and stop the program where it is broken through the runtime's one
-/// stop (docs/adr/0219, D2): a panic where debug assertions are on, and none
-/// where they are off, so a release image reaches no panic from here. A
-/// broken proof stops the program and never reads past the end.
+/// stop (docs/adr/0219, D2, as docs/adr/0231, D3 amends it). A broken proof
+/// stops the program and never reads past the end.
+///
+/// Each is a `const fn` (docs/adr/0231): a constant that calls a generated
+/// function evaluated at build runs the same body, and a proof broken there is
+/// a compile error, as the stop is one where a constant is evaluated.
+///
+/// ```
+/// use sce_forge_runtime::algorithm::proven;
+/// const QUOTIENT: u8 = proven::u8::div(7, 2);
+/// const ELEMENT: u8 = proven::at(&[3, 5, 7], 2);
+/// fn main() {
+///     assert_eq!((QUOTIENT, ELEMENT), (3, 7));
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use sce_forge_runtime::algorithm::proven;
+/// const QUOTIENT: u8 = proven::u8::div(7, 0);
+/// fn main() {
+///     assert_eq!(QUOTIENT, 0);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use sce_forge_runtime::algorithm::proven;
+/// const ELEMENT: u8 = proven::at(&[3, 5, 7], 3);
+/// fn main() {
+///     assert_eq!(ELEMENT, 0);
+/// }
+/// ```
 ///
 /// No attribute here forces an index read out of line: whether its body is
 /// copied where it is read is the build's optimization level's to decide, as
@@ -379,101 +599,23 @@ const _: () = assert!(usize::BITS >= u32::BITS);
 ///
 /// That stop is the answer of a body that has no failure to return. A body
 /// that declares `may-fail` has one, so the generator reads each index there,
-/// proven or not, through the checked `algorithm::at` and `at_ref`, whose
-/// out-of-range failure `?` hands on: a program whose every algorithm that
-/// reads an index declares `may-fail` holds no stop for a read.
+/// proven or not, through the checked [`super::checked::at`] and
+/// [`super::checked::at_ref`], whose out-of-range failure the body hands on: a
+/// program whose every algorithm that reads an index declares `may-fail` holds no
+/// stop for a read.
 pub mod proven {
-    use super::CheckedInt;
-
-    /// `a + b`, proven in range.
-    #[inline(always)]
-    pub fn add<T: CheckedInt + core::ops::Add<Output = T>>(a: T, b: T) -> T {
-        a + b
-    }
-
-    /// `a - b`, proven in range.
-    #[inline(always)]
-    pub fn sub<T: CheckedInt + core::ops::Sub<Output = T>>(a: T, b: T) -> T {
-        a - b
-    }
-
-    /// `a * b`, proven in range.
-    #[inline(always)]
-    pub fn mul<T: CheckedInt + core::ops::Mul<Output = T>>(a: T, b: T) -> T {
-        a * b
-    }
-
-    /// `a / b`, truncated toward zero, `b` proven not zero and the quotient
-    /// proven in range. The operator itself panics on a zero divisor and on
-    /// the one quotient past a signed width (`MIN / -1`) whatever the build
-    /// checks, so the quotient is the checked one, which tests what `/`
-    /// tests, and a broken proof takes the runtime's stop.
-    #[inline(always)]
-    pub fn div<T: CheckedInt>(a: T, b: T) -> T {
-        match a.checked_div_(b) {
-            Some(quotient) => quotient,
-            None => crate::stop::broken(
-                "a division SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
-            ),
-        }
-    }
-
-    /// `a % b`, of the dividend's sign, `b` proven not zero: checked as
-    /// [`div`] is, for the same reason.
-    #[inline(always)]
-    pub fn rem<T: CheckedInt>(a: T, b: T) -> T {
-        match a.checked_rem_(b) {
-            Some(remainder) => remainder,
-            None => crate::stop::broken(
-                "a remainder SCE's interval analysis proved defined was not (SCE_FORGE.md §3.4.1)",
-            ),
-        }
-    }
-
-    /// `-a`, proven in range.
-    #[inline(always)]
-    pub fn neg<T: CheckedInt + core::ops::Neg<Output = T>>(a: T) -> T {
-        -a
-    }
-
-    /// `a << n`, the count `n` at its own type, proven at least 0 and below
-    /// the width of `T` (SCE_FORGE.md §3.4.1, "The width of a shift").
-    #[inline(always)]
-    pub fn shl<T: CheckedInt + core::ops::Shl<C, Output = T>, C>(a: T, n: C) -> T {
-        a << n
-    }
-
-    /// `a >> n`, the count `n` at its own type, proven at least 0 and below
-    /// the width of `T`: arithmetic for a signed `T`, and the logical shift
-    /// `>>>` is for an unsigned one.
-    #[inline(always)]
-    pub fn shr<T: CheckedInt + core::ops::Shr<C, Output = T>, C>(a: T, n: C) -> T {
-        a >> n
-    }
-
     /// The element of `xs` at `i`, `i` proven at least 0 and below the
-    /// length. The index is taken at its own type, as [`super::at`] takes it,
-    /// and read by `value_at`.
+    /// length, and read by `value_at`.
     #[inline(always)]
-    pub fn at<T: Copy, I: TryInto<usize>>(xs: &[T], i: I) -> T {
-        value_at(xs, index(i))
+    pub const fn at<T: Copy>(xs: &[T], i: i128) -> T {
+        value_at(xs, super::position(i))
     }
 
     /// [`at`] for an element that is not `Copy`, handed back by reference,
     /// read by `element_at`.
     #[inline(always)]
-    pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> &T {
-        element_at(xs, index(i))
-    }
-
-    /// `i` as a `usize`, or `usize::MAX` for an index below 0 or past what a
-    /// `usize` holds. No slice holds an element at `usize::MAX`: an element's
-    /// index is below its slice's length, and no length is past `usize::MAX`.
-    /// So an index no `usize` holds is read as one past the end, and the read
-    /// takes it to the same stop.
-    #[inline(always)]
-    fn index<I: TryInto<usize>>(i: I) -> usize {
-        i.try_into().unwrap_or(usize::MAX)
+    pub const fn at_ref<T>(xs: &[T], i: i128) -> &T {
+        element_at(xs, super::position(i))
     }
 
     /// The read of [`at`]: one body for each element type, generic over
@@ -482,21 +624,16 @@ pub mod proven {
     /// under a guard that compares the same `usize` index with the same
     /// length, its test is the guard's and the optimizer removes it (D7).
     #[inline]
-    fn value_at<T: Copy>(xs: &[T], i: usize) -> T {
-        *element(xs, i)
+    const fn value_at<T: Copy>(xs: &[T], i: usize) -> T {
+        *element_at(xs, i)
     }
 
-    /// The read of [`at_ref`], left to the build as [`value_at`] is.
+    /// The read of [`at_ref`], left to the build as [`value_at`] is: the element
+    /// of `xs` at `i`, or the runtime's stop where the proof that `i` is below
+    /// the length was broken, so no read past the end.
     #[inline]
-    fn element_at<T>(xs: &[T], i: usize) -> &T {
-        element(xs, i)
-    }
-
-    /// The element of `xs` at `i`, or the runtime's stop where the proof that
-    /// `i` is below the length was broken: no read past the end.
-    #[inline(always)]
-    fn element<T>(xs: &[T], i: usize) -> &T {
-        match xs.get(i) {
+    const fn element_at<T>(xs: &[T], i: usize) -> &T {
+        match super::element(xs, i) {
             Some(element) => element,
             None => crate::stop::broken(
                 "an index SCE's interval analysis proved in range was not (SCE_FORGE.md §3.4.1)",
@@ -520,12 +657,39 @@ pub mod proven {
             );
         }
     }
-}
 
-/// A value of type `S` stored where a `T` is declared: the same value, or an
-/// overflow when `T` cannot hold it — never a wrapped one.
-pub fn narrow<T: CheckedInt + TryFrom<S>, S: CheckedInt>(v: S) -> Result<T, AlgorithmError> {
-    T::try_from(v).map_err(|_| AlgorithmError::Overflow)
+    /// The proven operations of `u8`.
+    pub mod u8 {
+        proven_width!(u8);
+    }
+    /// The proven operations of `u16`.
+    pub mod u16 {
+        proven_width!(u16);
+    }
+    /// The proven operations of `u32`.
+    pub mod u32 {
+        proven_width!(u32);
+    }
+    /// The proven operations of `u64`.
+    pub mod u64 {
+        proven_width!(u64);
+    }
+    /// The proven operations of `i8`.
+    pub mod i8 {
+        proven_width!(i8, signed);
+    }
+    /// The proven operations of `i16`.
+    pub mod i16 {
+        proven_width!(i16, signed);
+    }
+    /// The proven operations of `i32`.
+    pub mod i32 {
+        proven_width!(i32, signed);
+    }
+    /// The proven operations of `i64`.
+    pub mod i64 {
+        proven_width!(i64, signed);
+    }
 }
 
 /// The value a reading found, or an out-of-range failure when it found none:
@@ -557,54 +721,81 @@ mod tests {
 
     #[test]
     fn a_proven_operation_is_the_operation_it_stands_for() {
-        assert_eq!(proven::add(u32::MAX - 1, 1), u32::MAX);
-        assert_eq!(proven::sub(0i8, i8::MAX), -i8::MAX);
-        assert_eq!(proven::mul(16u8, 15), 240);
-        assert_eq!(proven::div(-7i32, 2), -3);
-        assert_eq!(proven::rem(-7i32, 3), -1);
-        assert_eq!(proven::neg(5i64), -5);
+        assert_eq!(proven::u32::add(u32::MAX - 1, 1), u32::MAX);
+        assert_eq!(proven::i8::sub(0, i8::MAX), -i8::MAX);
+        assert_eq!(proven::u8::mul(16, 15), 240);
+        assert_eq!(proven::i32::div(-7, 2), -3);
+        assert_eq!(proven::i32::rem(-7, 3), -1);
+        assert_eq!(proven::i64::neg(5), -5);
         let bytes = [3u8, 5, 7];
         for (i, b) in bytes.iter().enumerate() {
-            assert_eq!(proven::at(&bytes, i), *b);
-            assert_eq!(proven::at(&bytes, i as u32), *b);
-            assert_eq!(proven::at_ref(&bytes, i as u8), b);
+            assert_eq!(proven::at(&bytes, i as i128), *b);
+            assert_eq!(proven::at_ref(&bytes, i as i128), b);
         }
     }
 
     #[test]
     fn a_proven_shift_is_the_operator() {
-        assert_eq!(proven::shl(1u32, 31u8), 1u32 << 31);
-        assert_eq!(proven::shl(-1i16, 15i32), i16::MIN);
-        assert_eq!(proven::shr(-128i8, 7u64), -1);
-        assert_eq!(proven::shr(0x80u8, 7u8), 1);
+        assert_eq!(proven::u32::shl(1, 31), 1u32 << 31);
+        assert_eq!(proven::i16::shl(-1, 15), i16::MIN);
+        assert_eq!(proven::i8::shr(-128, 7), -1);
+        assert_eq!(proven::u8::shr(0x80, 7), 1);
+    }
+
+    /// A constant evaluated where the crate is built reads what a call at run
+    /// time reads (docs/adr/0231, D2): one body serves both, checked and proven
+    /// alike, a failure included.
+    #[test]
+    fn a_constant_reads_what_the_call_at_run_time_reads() {
+        use core::hint::black_box;
+        const SUM: u32 = proven::u32::add(40, 2);
+        const SHIFTED: i16 = proven::i16::shr(-64, 3);
+        const ELEMENT: u16 = proven::at(&[3, 5, 7], 1);
+        const OVERFLOW: Result<u8, AlgorithmError> = checked::u8::add(250, 6);
+        const NARROWED: Result<i8, AlgorithmError> = checked::i8::narrow(-129);
+        const LOGICAL: Result<i32, AlgorithmError> = checked::i32::ushr(-1, 28);
+        const PAST: Result<u16, AlgorithmError> = checked::at(&[3, 5, 7], 3);
+        assert_eq!(SUM, proven::u32::add(black_box(40), black_box(2)));
+        assert_eq!(SHIFTED, proven::i16::shr(black_box(-64), black_box(3)));
+        assert_eq!(ELEMENT, proven::at(black_box(&[3u16, 5, 7]), black_box(1)));
+        assert_eq!(OVERFLOW, checked::u8::add(black_box(250), black_box(6)));
+        assert_eq!(OVERFLOW, Err(AlgorithmError::Overflow));
+        assert_eq!(NARROWED, checked::i8::narrow(black_box(-129)));
+        assert_eq!(NARROWED, Err(AlgorithmError::Overflow));
+        assert_eq!(LOGICAL, Ok(0xF));
+        assert_eq!(PAST, checked::at(black_box(&[3u16, 5, 7]), black_box(3)));
+        assert_eq!(PAST, Err(AlgorithmError::OutOfRange));
     }
 
     /// SCE_FORGE.md §3.4.1, "The width of a shift": the exact result reduced
     /// to the width for every count at least 0, and no value below 0.
     #[test]
     fn a_shift_past_its_width_is_its_reduced_exact_result() {
-        assert_eq!(shl(0xFFu8, 7u8), Ok(0x80));
-        assert_eq!(shl(0xFFu8, 8u8), Ok(0));
-        assert_eq!(shl(1i64, 200u8), Ok(0));
-        assert_eq!(shl(1u32, u64::MAX), Ok(0));
-        assert_eq!(shr(-5i32, 1u8), Ok(-3));
-        assert_eq!(shr(i64::MIN, 64u8), Ok(-1));
-        assert_eq!(shr(i16::MAX, 300i32), Ok(0));
-        assert_eq!(shr(u64::MAX, 64u8), Ok(0));
-        assert_eq!(ushr(-1i32, 28u8), Ok(0xF));
-        assert_eq!(ushr(-1i8, 8u8), Ok(0));
-        assert_eq!(ushr(0x8000u16, 15u8), Ok(1));
-        assert_eq!(shl(1u8, -1i32), Err(AlgorithmError::OutOfRange));
-        assert_eq!(shr(-1i64, i64::MIN), Err(AlgorithmError::OutOfRange));
-        assert_eq!(ushr(1u16, -8i8), Err(AlgorithmError::OutOfRange));
+        assert_eq!(checked::u8::shl(0xFF, 7), Ok(0x80));
+        assert_eq!(checked::u8::shl(0xFF, 8), Ok(0));
+        assert_eq!(checked::i64::shl(1, 200), Ok(0));
+        assert_eq!(checked::u32::shl(1, u64::MAX as i128), Ok(0));
+        assert_eq!(checked::i32::shr(-5, 1), Ok(-3));
+        assert_eq!(checked::i64::shr(i64::MIN, 64), Ok(-1));
+        assert_eq!(checked::i16::shr(i16::MAX, 300), Ok(0));
+        assert_eq!(checked::u64::shr(u64::MAX, 64), Ok(0));
+        assert_eq!(checked::i32::ushr(-1, 28), Ok(0xF));
+        assert_eq!(checked::i8::ushr(-1, 8), Ok(0));
+        assert_eq!(checked::u16::ushr(0x8000, 15), Ok(1));
+        assert_eq!(checked::u8::shl(1, -1), Err(AlgorithmError::OutOfRange));
+        assert_eq!(
+            checked::i64::shr(-1, i128::from(i64::MIN)),
+            Err(AlgorithmError::OutOfRange)
+        );
+        assert_eq!(checked::u16::ushr(1, -8), Err(AlgorithmError::OutOfRange));
     }
 
     /// A proven read reads the element at an index of any integer type.
     #[test]
     fn a_proven_index_reads_the_element_where_it_is() {
-        assert_eq!(proven::at(&[3u8, 5, 7], 2u32), 7);
-        assert_eq!(proven::at(&[3u8, 5, 7], 0i64), 3);
-        assert_eq!(proven::at_ref(&["a", "b"], 1usize), &"b");
+        assert_eq!(proven::at(&[3u8, 5, 7], 2), 7);
+        assert_eq!(proven::at(&[3u8, 5, 7], 0), 3);
+        assert_eq!(proven::at_ref(&["a", "b"], 1), &"b");
     }
 
     // A broken proof stops the program through the runtime's one stop, which
@@ -615,14 +806,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_at_the_length_panics() {
-        let _ = proven::at(&[3u8, 5, 7], 3u32);
+        let _ = proven::at(&[3u8, 5, 7], 3);
     }
 
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "proved in range was not")]
     fn a_proven_index_below_zero_panics_and_reads_nothing_from_the_end() {
-        let _ = proven::at_ref(&[3u8, 5, 7], -1i32);
+        let _ = proven::at_ref(&[3u8, 5, 7], -1);
     }
 
     /// The attributes on the lines above the declaration of the function
@@ -631,9 +822,10 @@ mod tests {
     /// lines are walked in place.
     fn attributes_of<'s>(source: &'s str, name: &str) -> impl Iterator<Item = &'s str> {
         let declares = |line: &str| {
-            line.trim_start()
-                .strip_prefix("pub ")
-                .unwrap_or(line.trim_start())
+            let line = line.trim_start();
+            let line = line.strip_prefix("pub ").unwrap_or(line);
+            line.strip_prefix("const ")
+                .unwrap_or(line)
                 .strip_prefix("fn ")
                 .and_then(|rest| rest.strip_prefix(name))
                 .is_some_and(|rest| rest.starts_with('<'))
@@ -678,10 +870,10 @@ mod tests {
     /// A proven division and remainder compute what the operators compute.
     #[test]
     fn a_proven_division_is_the_operators_quotient_and_remainder() {
-        assert_eq!(proven::div::<i32>(-7, 2), -3);
-        assert_eq!(proven::rem::<i32>(-7, 3), -1);
-        assert_eq!(proven::div::<u8>(200, 7), 28);
-        assert_eq!(proven::rem::<u8>(200, 7), 4);
+        assert_eq!(proven::i32::div(-7, 2), -3);
+        assert_eq!(proven::i32::rem(-7, 3), -1);
+        assert_eq!(proven::u8::div(200, 7), 28);
+        assert_eq!(proven::u8::rem(200, 7), 4);
     }
 
     /// A division whose proof was broken takes the runtime's stop, not the
@@ -690,14 +882,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a division SCE's interval analysis proved defined was not")]
     fn a_proven_division_by_zero_stops_the_program() {
-        let _ = proven::div::<u32>(1, 0);
+        let _ = proven::u32::div(1, 0);
     }
 
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a remainder SCE's interval analysis proved defined was not")]
     fn a_proven_remainder_of_the_one_quotient_past_its_width_stops_the_program() {
-        let _ = proven::rem::<i8>(i8::MIN, -1);
+        let _ = proven::i8::rem(i8::MIN, -1);
     }
 
     /// SCE_FORGE.md §4.12: each append a body makes under the proof (a byte,
@@ -756,34 +948,64 @@ mod tests {
 
     #[test]
     fn each_failure_is_named_and_every_value_passes() {
-        assert_eq!(add::<u32>(u32::MAX - 1, 1), Ok(u32::MAX));
-        assert_eq!(add::<u32>(u32::MAX, 1), Err(AlgorithmError::Overflow));
-        assert_eq!(sub::<u8>(0, 1), Err(AlgorithmError::Overflow));
-        assert_eq!(mul::<i16>(256, 128), Err(AlgorithmError::Overflow));
-        assert_eq!(div::<i32>(-7, 2), Ok(-3));
-        assert_eq!(rem::<i32>(-7, 3), Ok(-1));
-        assert_eq!(div::<u8>(1, 0), Err(AlgorithmError::DivideByZero));
-        assert_eq!(rem::<i64>(1, 0), Err(AlgorithmError::DivideByZero));
-        assert_eq!(div::<i8>(i8::MIN, -1), Err(AlgorithmError::Overflow));
-        assert_eq!(rem::<i8>(i8::MIN, -1), Err(AlgorithmError::Overflow));
-        assert_eq!(neg::<i32>(i32::MIN), Err(AlgorithmError::Overflow));
-        assert_eq!(neg::<i32>(5), Ok(-5));
-        assert_eq!(found(Some(7u8)), Ok(7u8));
-        assert_eq!(found::<u8>(None), Err(AlgorithmError::OutOfRange));
-        assert_eq!(narrow::<i32, i64>(i64::from(i32::MAX)), Ok(i32::MAX));
+        assert_eq!(checked::u32::add(u32::MAX - 1, 1), Ok(u32::MAX));
         assert_eq!(
-            narrow::<i32, i64>(i64::from(i32::MAX) + 1),
+            checked::u32::add(u32::MAX, 1),
             Err(AlgorithmError::Overflow)
         );
-        assert_eq!(narrow::<u8, i64>(-1), Err(AlgorithmError::Overflow));
-        assert_eq!(narrow::<i8, u64>(u64::MAX), Err(AlgorithmError::Overflow));
-        assert_eq!(narrow::<u64, i8>(-1), Err(AlgorithmError::Overflow));
-        assert_eq!(narrow::<i64, u8>(200), Ok(200));
+        assert_eq!(checked::u8::sub(0, 1), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i16::mul(256, 128), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i32::div(-7, 2), Ok(-3));
+        assert_eq!(checked::i32::rem(-7, 3), Ok(-1));
+        assert_eq!(checked::u8::div(1, 0), Err(AlgorithmError::DivideByZero));
+        assert_eq!(checked::i64::rem(1, 0), Err(AlgorithmError::DivideByZero));
+        assert_eq!(checked::i8::div(i8::MIN, -1), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i8::rem(i8::MIN, -1), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i32::neg(i32::MIN), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i32::neg(5), Ok(-5));
+        assert_eq!(checked::u16::neg(0), Ok(0));
+        assert_eq!(checked::u16::neg(1), Err(AlgorithmError::Overflow));
+        assert_eq!(found(Some(7u8)), Ok(7u8));
+        assert_eq!(found::<u8>(None), Err(AlgorithmError::OutOfRange));
+        assert_eq!(checked::i32::narrow(i128::from(i32::MAX)), Ok(i32::MAX));
+        assert_eq!(
+            checked::i32::narrow(i128::from(i32::MAX) + 1),
+            Err(AlgorithmError::Overflow)
+        );
+        assert_eq!(checked::u8::narrow(-1), Err(AlgorithmError::Overflow));
+        assert_eq!(
+            checked::i8::narrow(i128::from(u64::MAX)),
+            Err(AlgorithmError::Overflow)
+        );
+        assert_eq!(checked::u64::narrow(-1), Err(AlgorithmError::Overflow));
+        assert_eq!(checked::i64::narrow(200), Ok(200));
+        assert_eq!(checked::at(&[1u8, 2, 3], 2), Ok(3));
+        assert_eq!(
+            checked::at(&[1u8, 2, 3], 3),
+            Err(AlgorithmError::OutOfRange)
+        );
+        assert_eq!(
+            checked::at(&[1u8, 2, 3], -1),
+            Err(AlgorithmError::OutOfRange)
+        );
+        assert_eq!(checked::at::<u8>(&[], 0), Err(AlgorithmError::OutOfRange));
+        assert_eq!(checked::at(&[7u16; 256], 255), Ok(7));
+        assert_eq!(
+            checked::at_ref(&["a", "b"], i128::MAX),
+            Err(AlgorithmError::OutOfRange)
+        );
+    }
+
+    /// A read whose index's width its printer does not know takes the index at
+    /// its own type, a `usize` among them, and answers what the checked read
+    /// of the same index answers.
+    #[test]
+    fn a_read_of_an_index_at_its_own_type_is_the_checked_read() {
         assert_eq!(at(&[1u8, 2, 3], 2u32), Ok(3));
-        assert_eq!(at(&[1u8, 2, 3], 3u32), Err(AlgorithmError::OutOfRange));
+        assert_eq!(at(&[1u8, 2, 3], 3usize), Err(AlgorithmError::OutOfRange));
         assert_eq!(at(&[1u8, 2, 3], -1i32), Err(AlgorithmError::OutOfRange));
         assert_eq!(at::<u8, u8>(&[], 0), Err(AlgorithmError::OutOfRange));
-        assert_eq!(at(&[7u16; 256], 255u16), Ok(7));
+        assert_eq!(at_ref(&["a", "b"], 1u64), Ok(&"b"));
     }
 
     // A machine's text is held to its bytes, not its characters, by the type it

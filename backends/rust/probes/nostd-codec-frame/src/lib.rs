@@ -739,5 +739,5 @@ pub unsafe extern "C" fn sce_codec_frame_control_proven_read(
     len: usize,
     at: u32,
 ) -> u8 {
-    sce_forge_runtime::algorithm::proven::at(core::slice::from_raw_parts(bytes, len), at)
+    sce_forge_runtime::algorithm::proven::at(core::slice::from_raw_parts(bytes, len), at as i128)
 }

@@ -70,20 +70,20 @@ fn rust_prints_the_proven_arithmetic_proven_and_checks_every_read() {
     holds(
         &code,
         &[
-            "sce_forge_runtime::algorithm::at(&data,i)?",
-            "sce_forge_runtime::algorithm::proven::add::<u32>(i,1)",
-            "sce_forge_runtime::algorithm::add::<u32>(sum,bonus)?",
-            "sce_forge_runtime::algorithm::at(&data,bonus)?",
-            "sce_forge_runtime::algorithm::narrow::<u8,u32>(n)?",
+            "sce_forge_runtime::algorithm::checked::at(&data,iasi128)?",
+            "sce_forge_runtime::algorithm::proven::u32::add(i,1)",
+            "sce_forge_runtime::algorithm::checked::u32::add(sum,bonus)?",
+            "sce_forge_runtime::algorithm::checked::at(&data,bonusasi128)?",
+            "sce_forge_runtime::algorithm::checked::u8::narrow(nasi128)?",
         ],
         &[
             "sce_forge_runtime::algorithm::proven::at(",
             "sce_forge_runtime::algorithm::proven::at_ref(",
-            "sce_forge_runtime::algorithm::add::<u32>(i,1)?",
+            "sce_forge_runtime::algorithm::checked::u32::add(i,1)?",
         ],
     );
     assert_eq!(
-        code.matches("sce_forge_runtime::algorithm::narrow::")
+        code.matches("sce_forge_runtime::algorithm::checked::u8::narrow(")
             .count(),
         1,
         "`i & 255` is proven to fit its `uint8` and is stored unchecked:\n{code}"

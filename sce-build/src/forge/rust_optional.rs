@@ -329,14 +329,14 @@ mod tests {
     #[test]
     fn a_default_is_evaluated_only_in_the_absent_arm() {
         let d = RustExpr::path_call(
-            "sce_forge_runtime::algorithm::mul::<i64>",
+            "sce_forge_runtime::algorithm::checked::i64::mul",
             vec![at("self.huge"), at("self.huge")],
         )
         .tried();
         assert_eq!(
             printed(coalesce(at("self.due"), d, false)),
             "match self.due { Some(sce_present) => sce_present, None => \
-             sce_forge_runtime::algorithm::mul::<i64>(self.huge, self.huge)? }"
+             sce_forge_runtime::algorithm::checked::i64::mul(self.huge, self.huge)? }"
         );
         assert_eq!(
             printed(coalesce(

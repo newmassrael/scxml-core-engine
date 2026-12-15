@@ -8092,3 +8092,26 @@ regenerated; every other set prints what it printed.
   read of each body, where each chain that states it printed its own `<CODEC>_<CHAIN>_ADMIT`, `<CODEC>_<CHAIN>_RULES`
   and `read_<codec>_<chain>_body_<id>`. A consumer whose set shared no item before compiles `shared_bodies.rs`
   beside its codec modules, under no codec's feature, as it does for every item of it (ADR 0225, D6).
+
+## An algorithm evaluated at build is a `const fn`, and the runtime's integer helpers are named by their width (ADR 0231)
+
+Landing: the commits that add this section. Every generated Rust algorithm and machine moves: its calls of the
+runtime's integer helpers are spelled again, whether or not it is evaluated at build.
+
+- **An algorithm whose signature states `evaluated-at-build="true"` is a `pub const fn`** in Rust, which a constant
+  calls: `const TABLE: u32 = build_checksum(&DATA);`. A constant that takes the value of a failed call, a `match`
+  whose `Err` arm panics, is a compile error, as a proven fact found broken is. Mark each algorithm the consumer's
+  constants call, and each algorithm it calls, and regenerate. A body that holds what no constant evaluates is
+  refused by name (`generate/unsupported-feature` or `expression/unsupported-construct`, naming the construct and
+  ADR 0231 D5); change the document where it says. Other backends print the algorithm as before.
+- **The helpers are one `const fn` for each width.** A hand-written call moves:
+  `sce_forge_runtime::algorithm::proven::add::<u32>(a, b)` is `proven::u32::add(a, b)`, and so for `sub`, `mul`,
+  `div`, `rem`, `neg`, `shl` and `shr` (a proven shift's count is the `u32` number of places);
+  `algorithm::add::<u32>(a, b)?` is `algorithm::checked::u32::add(a, b)?`, and so for every checked operation;
+  `algorithm::narrow::<u8, u32>(n)?` is `checked::u8::narrow(n as i128)?`; a checked shift's count is an `i128`.
+- **`proven::at`, `proven::at_ref`, `checked::at` and `checked::at_ref` take the index as an `i128`:**
+  `proven::at(xs, i as i128)`. `algorithm::at` and `algorithm::at_ref` still take an index of any integer type.
+- **`CheckedInt` and `ShiftInt` are gone.** A bound of a consumer's own generic function on either names the width
+  instead.
+- **A release build of the runtime with `std` panics at a broken proof**, where it aborted the process; a
+  `panic = "abort"` profile aborts as before. A build without `std` halts in place, as before.
