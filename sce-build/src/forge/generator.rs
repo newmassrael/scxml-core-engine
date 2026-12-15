@@ -36,6 +36,7 @@ mod c11_test_tables;
 mod c11_test_template;
 mod cpp_admission;
 mod go_admission;
+mod kotlin_admission;
 pub(crate) use cpp_admission::{
     entries_fn as cpp_chain_entries_fn, kept_fn as cpp_kept_fn, set_fn as cpp_admission_set_fn,
     shows_fn as cpp_chain_shows_fn,
@@ -43,6 +44,10 @@ pub(crate) use cpp_admission::{
 pub(crate) use go_admission::{
     entries_fn as go_chain_entries_fn, kept_fn as go_kept_fn, set_fn as go_admission_set_fn,
     shows_fn as go_chain_shows_fn,
+};
+pub(crate) use kotlin_admission::{
+    entries_fn as kotlin_chain_entries_fn, kept_fn as kotlin_kept_fn,
+    set_val as kotlin_admission_set_val, shows_fn as kotlin_chain_shows_fn,
 };
 mod cpp_source;
 mod cpp_test_tables;
@@ -20226,6 +20231,29 @@ fn render_codec(
             .into(),
         );
     }
+    // docs/adr/0229: what a Kotlin codec whose chains state which entries they
+    // admit holds for them: the rules, sets and body reads its decode judges
+    // by, its participant's read and whether it shows an entry, in its
+    // companion, and the entries its value keeps, methods of the value.
+    if matches!(lang, crate::generator::Language::Kotlin) {
+        let tag_arg = if has_caller_tag { ", tag" } else { "" };
+        let admission = kotlin_admission::items(
+            m,
+            imports,
+            &l,
+            &format!("{flag_input_params_decl}{dispatch_tag_param_decl}"),
+            &format!(
+                "{}{tag_arg}",
+                compute_flag_input_call_args(&m.flag_inputs, lang)
+            ),
+            kotlin_printed.as_ref().map(|(plan, _)| &**plan),
+        );
+        ctx.insert("kotlin_admission_members".into(), admission.members.into());
+        ctx.insert(
+            "kotlin_admission_companion".into(),
+            admission.companion.into(),
+        );
+    }
     // docs/adr/0229: what a Go package of a codec whose chains state which
     // entries they admit declares for them after its decode: the rules, sets
     // and body reads its decode judges by, its participant's read, and the
@@ -25623,7 +25651,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                 "val {id} = run {{\n                \
                      val _len = ({sibling}).toInt()\n                \
                      val _raw = cursor.peekSlice(_len) ?: {KOTLIN_NEED_MORE_BYTES}\n                \
-                     val _inner = SceCursor(_raw)\n                \
+                     val _inner = cursor.part(_raw)\n                \
                      val _v = {body_type}.decode(_inner{thread_arg}).{KOTLIN_OR_REFUSE}\n                \
                      if (!cursor.advance(_len)) {KOTLIN_NEED_MORE_BYTES}\n                \
                      _v\n            \
@@ -25633,7 +25661,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
                 "val {id}: {body_type}? = if ({test}) {{\n                \
                      val _len = ({sibling}).toInt()\n                \
                      val _raw = cursor.peekSlice(_len) ?: {KOTLIN_NEED_MORE_BYTES}\n                \
-                     val _inner = SceCursor(_raw)\n                \
+                     val _inner = cursor.part(_raw)\n                \
                      val _v = {body_type}.decode(_inner{thread_arg}).{KOTLIN_OR_REFUSE}\n                \
                      if (!cursor.advance(_len)) {KOTLIN_NEED_MORE_BYTES}\n                \
                      _v\n            \
@@ -28066,20 +28094,28 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                 max_depth,
                 "                ",
             );
-            let body = match (&entry_flag_acc, entry_binds.is_empty()) {
+            let body = match (&entry_flag_acc, entry_binds.is_empty() && admit.is_none()) {
                 (None, true) => format!(
                     "                    if (cursor.remaining() == 0) break\n                    \
                      it.add({body_type}.decode(cursor{decode_arg}).{KOTLIN_OR_REFUSE})\n                "
                 ),
                 // The entry is bound to a local when the loop reads something
-                // off it, before it goes into the list.
+                // off it, before it goes into the list: the flag that ends the
+                // chain, the identifier a per-entry flag-input waits for, and
+                // the identity its admission judges (docs/adr/0229).
                 (acc, _) => {
                     let indent = "                    ";
                     let mut lines =
                         chain_end_of_frame_stop(acc, "if (cursor.remaining() == 0) break");
+                    lines.extend(admit.map(|admit| admit.mark_line()));
                     lines.push(format!(
                         "val _entry = {body_type}.decode(cursor{decode_arg}).{KOTLIN_OR_REFUSE}"
                     ));
+                    lines.extend(
+                        admit
+                            .into_iter()
+                            .flat_map(|admit| admit.judge_lines("_entry", indent)),
+                    );
                     if let Some(acc) = acc {
                         lines.push(format!("_more = _entry.{acc}()"));
                     }
@@ -28093,9 +28129,12 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "                ");
+            let admit_decls = admit
+                .map(|admit| admit.decls("                "))
+                .unwrap_or_default();
             format!(
                 "val {id}: MutableList<{body_type}> = mutableListOf<{body_type}>().also {{\n                \
-                     {more_decl}{loop_head}\n{body}\
+                     {admit_decls}{more_decl}{loop_head}\n{body}\
                      }}{overflow_check}\n            \
                  }}"
             )
@@ -28471,18 +28510,26 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
                 max_depth,
                 "                ",
             );
-            let body = match (&entry_flag_acc, entry_binds.is_empty()) {
+            let body = match (&entry_flag_acc, entry_binds.is_empty() && admit.is_none()) {
                 (None, true) => format!(
                     "                    if (cursor.remaining() == 0) break\n                    \
                      it.add({body_type}.decode(cursor{decode_arg}).{KOTLIN_OR_REFUSE})\n                "
                 ),
+                // The identity of each entry is judged by the chain's admission
+                // where it states one (docs/adr/0229).
                 (acc, _) => {
                     let indent = "                    ";
                     let mut lines =
                         chain_end_of_frame_stop(acc, "if (cursor.remaining() == 0) break");
+                    lines.extend(admit.map(|admit| admit.mark_line()));
                     lines.push(format!(
                         "val _entry = {body_type}.decode(cursor{decode_arg}).{KOTLIN_OR_REFUSE}"
                     ));
+                    lines.extend(
+                        admit
+                            .into_iter()
+                            .flat_map(|admit| admit.judge_lines("_entry", indent)),
+                    );
                     if let Some(acc) = acc {
                         lines.push(format!("_more = _entry.{acc}()"));
                     }
@@ -28496,10 +28543,13 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             };
             let loop_head = chain_loop_head(lang, max_depth);
             let more_decl = more_decl_line(lang, &entry_flag_acc, entry_binds, "                ");
+            let admit_decls = admit
+                .map(|admit| admit.decls("                "))
+                .unwrap_or_default();
             format!(
                 "val {id}: MutableList<{body_type}>? = if ({test}) {{\n            \
                      mutableListOf<{body_type}>().also {{\n                \
-                         {more_decl}{loop_head}\n{body}\
+                         {admit_decls}{more_decl}{loop_head}\n{body}\
                          }}{overflow_check}\n            \
                      }}\n        \
                  }} else {{\n            \
@@ -34162,10 +34212,10 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
 /// admits (docs/adr/0173 decision 5) and the admission sets its document names
 /// (docs/adr/0199): a read its reader hands a set judges each entry by it. The
 /// Rust printer prints it, as the chain's scan table judges it; the C11, the
-/// C++ and the Go printer as the read's cursor carries the admission and the
-/// chain's walk judges each entry it reads by the runtime's one judge
-/// (docs/adr/0229). Every other backend refuses a codec that states one by
-/// name until it prints it.
+/// C++, the Go and the Kotlin printer as the read's cursor carries the
+/// admission and the chain's walk judges each entry it reads by the runtime's
+/// one judge (docs/adr/0229). Every other backend refuses a codec that states
+/// one by name until it prints it.
 pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
     matches!(
         lang,
@@ -34173,6 +34223,7 @@ pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
             | crate::generator::Language::C11
             | crate::generator::Language::Cpp
             | crate::generator::Language::Go
+            | crate::generator::Language::Kotlin
     )
 }
 

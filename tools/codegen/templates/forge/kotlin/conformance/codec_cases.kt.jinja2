@@ -104,3 +104,68 @@
         )
     }
 {% endfor %}
+{# The verdicts of a participant's read of each frame a codec whose chains state
+   which entries they admit is stated with (docs/adr/0173 decision 5,
+   docs/adr/0229), by the document's own rules (`null`) and by each set the
+   document names, one private function per frame: the read refuses the entry
+   the independent model refuses, by its chain, its place, its identity, its
+   mark and why, or reads the frame and shows of each of the codec's own chains
+   the entries the model shows, and keeps in each kept identity's method the
+   entry the model keeps there, the same instance as the entry at its place. #}
+{% for a in f.admissions %}
+{% set admission_index = loop.index0 %}
+
+    private fun {{ camel }}Admission{{ admission_index }}() {
+        val frame = byteArrayOf({% for b in a.encoded %}{{ b }}.toByte(){% if not loop.last %}, {% endif %}{% endfor %})
+{% for v in a.verdicts %}
+        run {
+            val admitted = {{ pascal }}.decodeAdmitting(com.sce.forge.runtime.SceCursor(frame), {{ v.symbol }})
+{% if v.refused %}
+            val refused = admitted.refused
+            assertTrue(
+                admitted.decoded == com.sce.forge.runtime.Decoded.Refused(com.sce.forge.runtime.CodecError.ChainEntryRefused) &&
+                    refused != null &&
+                    refused.site.codec == "{{ v.refused.codec }}" &&
+                    refused.site.field == "{{ v.refused.chain }}" &&
+                    refused.entry == {{ v.refused.entry }} &&
+                    refused.identity == {{ v.refused.identity }}uL &&
+                    refused.mandatory == {{ "true" if v.refused.mandatory else "false" }} &&
+                    refused.why == {{ v.refused.why_symbol }},
+                "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read did not refuse entry {{ v.refused.entry }} of {{ v.refused.chain }} as {{ v.refused.why }} (${admitted.decoded}, $refused): {{ a.note }}",
+            )
+{% else %}
+            assertTrue(
+                admitted.decoded is com.sce.forge.runtime.Decoded.Ok,
+                "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read refused (${admitted.decoded}, ${admitted.refused}): {{ a.note }}",
+            )
+{% for c in v.chains %}
+            run {
+                val value = admitted.decoded.valueOrNull()!!
+                val entries = value.{{ c.entries }}()
+                val shown = entries.indices.filter { {{ c.shows }}(entries[it]) }
+                assertEquals(
+                    listOf<Int>({{ c.shown | join(", ") }}),
+                    shown,
+                    "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: the read shows other entries of {{ c.chain }}: {{ a.note }}",
+                )
+{% for k in c.kept %}
+                run {
+                    val kept = value.{{ k.symbol }}()
+{% if k.place is none %}
+                    assertTrue(
+                        kept == null,
+{% else %}
+                    assertTrue(
+                        kept != null && entries.indexOfFirst { it === kept } == {{ k.place }},
+{% endif %}
+                        "{{ f.name }} admission {{ admission_index }} by {{ v.set }}: {{ k.keep }} keeps another entry of {{ c.chain }}: {{ a.note }}",
+                    )
+                }
+{% endfor %}
+            }
+{% endfor %}
+{% endif %}
+        }
+{% endfor %}
+    }
+{% endfor %}

@@ -283,10 +283,15 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
 }
 
 /// The backends that print a chain's admission: Rust, through the chain's
-/// scan table, and C11, C++ and Go, through the walk of its read
+/// scan table, and C11, C++, Go and Kotlin, through the walk of its read
 /// (docs/adr/0229).
-const PRINTS_ADMISSION: [Language; 4] =
-    [Language::Rust, Language::C11, Language::Cpp, Language::Go];
+const PRINTS_ADMISSION: [Language; 5] = [
+    Language::Rust,
+    Language::C11,
+    Language::Cpp,
+    Language::Go,
+    Language::Kotlin,
+];
 
 /// The options the generation of `lang` names: Go qualifies every import by
 /// its module.

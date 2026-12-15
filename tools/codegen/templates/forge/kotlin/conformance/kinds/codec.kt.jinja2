@@ -127,3 +127,6 @@
 {% for r in f.rejects %}
         {{ f.name | to_camel_case }}Reject{{ loop.index0 }}()
 {% endfor %}
+{% for a in f.admissions %}
+        {{ f.name | to_camel_case }}Admission{{ loop.index0 }}()
+{% endfor %}

@@ -8011,3 +8011,21 @@ or reads moves, and `Decode<Codec>` reads every frame it read.
   hand after `Decode<Codec>` calls it instead, and reads the entries it is shown with the value's
   `ChainEntries<Chain>()` and `ChainShows<Chain>(entry)`, and the entry each kept identity names with
   `Kept<Keep>()`.
+
+## A Kotlin read judges a chain by the set its reader names (ADR 0229)
+
+Landing: the commit that adds this section. Every Kotlin file of a codec whose chain states which entries it admits,
+which the Kotlin backend refused before, is now generated; every other Kotlin file gains no member. No byte a codec
+writes or reads moves, and `decode` reads every frame it read.
+
+- **`com.sce.forge.runtime.SceCursor` gains `admission`**, the admission of a participant's read, `null` from its
+  constructor. A cursor over a part of a frame a decode reads is made by `cursor.part(bytes)`, which carries the
+  parent's; a decode that made one with the constructor now reads an observer's part of a participant's read.
+- **`CodecError.ChainEntryRefused`** is a new kind: a participant's read refused an entry of a chain. A `when` over
+  the kinds that names every one, with no `else`, adds it.
+- **A participant's read** is `decodeAdmitting(cursor, ..., admissionSet)` of the codec's companion: `admissionSet` is
+  `Codec.admission<Set>` or `null` for the document's own rules, and the `Admitted` it answers holds the decode's
+  `Decoded` and the refused entry (its chain's site, its place, its identity, whole, its mark and why). A reader that
+  judged a chain by hand after `decode` calls it instead, and reads the entries it is shown with the value's
+  `chainEntries<Chain>()` and `Codec.chainShows<Chain>(entry)`, and the entry each kept identity names with
+  `kept<Keep>()`.

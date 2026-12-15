@@ -172,6 +172,23 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                     "field '{id}': a list on one side of a gate held to a law"
                 ));
             }
+            // The value answers the entries of a chain that states which
+            // entries it admits (docs/adr/0229, [`chain_entries`]) off the
+            // element that holds them; a group's arm holds a chain of its
+            // memberships in the class of the kinds it says, a bare entry's
+            // place apart from the others (R6a), so the template, whose value
+            // holds the chain's entries as the frame does, prints it.
+            if matches!(
+                &member.bit_size,
+                BitSize::TlvChain {
+                    admission: Some(_),
+                    ..
+                }
+            ) {
+                forms.push(format!(
+                    "field '{id}': a chain that states which entries it admits, held by a group"
+                ));
+            }
             forms.extend(value_forms(plan, imports, id, &value));
         }
     }
@@ -529,6 +546,24 @@ fn entries_or_none(plan: &EncodePlan<'_>, id: &str, local: &str) -> String {
         format!("({local} ?: emptyList())")
     } else {
         format!("({local}?.entries ?: emptyList())")
+    }
+}
+
+/// The entries of the chain `id` the value `value` of `plan` holds, a plan
+/// [`unlowered`] answers `None` for, as a `List` of sources of its entries'
+/// codec in the order the frame holds them, empty where a gate leaves the
+/// chain out (docs/adr/0229): the `entries` of the class of its bound, or of
+/// the class of its law, which holds them alike. `unlowered` prints a chain
+/// that states which entries it admits only where the value holds it as an
+/// element of its own.
+pub(super) fn chain_entries(plan: &EncodePlan<'_>, l: &LangCtx, id: &str, value: &str) -> String {
+    let element = element_of(plan, id)
+        .expect("`unlowered` prints a chain that states its admission as an element");
+    let content = format!("{value}.{}", l.codec_field_id(id));
+    if element.presence.optional() {
+        entries_or_none(plan, id, &content)
+    } else {
+        list_entries(plan, id, &content)
     }
 }
 

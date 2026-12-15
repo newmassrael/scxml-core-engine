@@ -4845,6 +4845,7 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
         c11_admission_set_fn, c11_chain_entries_fn, c11_chain_entry_type, c11_chain_shows_fn,
         c11_kept_fn, cpp_admission_set_fn, cpp_chain_entries_fn, cpp_chain_shows_fn, cpp_kept_fn,
         go_admission_set_fn, go_chain_entries_fn, go_chain_shows_fn, go_kept_fn,
+        kotlin_admission_set_val, kotlin_chain_entries_fn, kotlin_chain_shows_fn, kotlin_kept_fn,
     };
     match language {
         Language::C11 => Some(AdmissionSpelling {
@@ -4889,7 +4890,36 @@ fn admission_spelling(language: Language) -> Option<AdmissionSpelling> {
             shows: |codec, chain| format!("{codec}.{}", go_chain_shows_fn(chain)),
             kept: |_, keep| go_kept_fn(keep),
         }),
-        Language::Rust | Language::Kotlin | Language::Python | Language::Swift => None,
+        // The Kotlin fragment names the codec by its class; a set and whether
+        // the read shows an entry are members of its companion, the entries
+        // and a kept entry methods of the value.
+        Language::Kotlin => Some(AdmissionSpelling {
+            document: "null",
+            set: |codec, set| {
+                format!(
+                    "{}.{}",
+                    crate::filters::to_pascal_case(codec.to_string()),
+                    kotlin_admission_set_val(set)
+                )
+            },
+            refusal: |why| {
+                format!(
+                    "com.sce.forge.runtime.Refusal.{}",
+                    crate::filters::to_pascal_case(why.replace('-', "_"))
+                )
+            },
+            entry_type: None,
+            entries: |_, chain| kotlin_chain_entries_fn(chain),
+            shows: |codec, chain| {
+                format!(
+                    "{}.{}",
+                    crate::filters::to_pascal_case(codec.to_string()),
+                    kotlin_chain_shows_fn(chain)
+                )
+            },
+            kept: |_, keep| kotlin_kept_fn(keep),
+        }),
+        Language::Rust | Language::Python | Language::Swift => None,
     }
 }
 
@@ -7083,6 +7113,74 @@ mod tests {
         assert!(
             !rust && other.get("admissions").is_none(),
             "a harness that reads the oracle itself is handed no verdict"
+        );
+    }
+
+    /// docs/adr/0229: the verdicts reach the Kotlin harness spelled with the
+    /// members of the codec's companion for the set and whether the read shows
+    /// an entry, the methods of the value for the chain's entries and its kept
+    /// entries, and the refusal by the runtime's `Refusal`, with no type of
+    /// the entries, which the fragment does not spell.
+    ///
+    /// Turns red where the Kotlin row of `admission_spelling` spells a set, a
+    /// member or a refusal otherwise than `kotlin_admission.rs` and
+    /// `Admission.kt` name it.
+    #[test]
+    fn the_verdicts_of_a_participants_read_reach_the_kotlin_harness_by_its_companion() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("the reference reads"),
+        )
+        .expect("the reference parses");
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|f| f.name == "codec_admission_push")
+            .expect("the catalog holds codec_admission_push");
+        let mut value = serde_json::to_value(fixture).expect("a fixture serializes");
+        let folded = fold_admission_cases(
+            &mut value,
+            &reference,
+            fixture,
+            Language::Kotlin,
+            &reference_path,
+        )
+        .expect("every verdict of the push message folds");
+        assert!(folded, "the push message states verdicts");
+        let verdicts = value["admissions"][0]["verdicts"]
+            .as_array()
+            .expect("the verdicts are a list");
+        let by = |set: &str| {
+            verdicts
+                .iter()
+                .find(|v| v["set"] == set)
+                .unwrap_or_else(|| panic!("no verdict by {set}"))
+        };
+        assert_eq!(by("document")["symbol"], "null");
+        assert_eq!(
+            by("lenient")["symbol"],
+            "CodecAdmissionPush.admissionLenient"
+        );
+        assert_eq!(
+            by("audit")["refused"]["why_symbol"],
+            "com.sce.forge.runtime.Refusal.UnreadBody"
+        );
+        assert_eq!(
+            by("document")["chains"],
+            serde_json::json!([{
+                "chain": "extensions",
+                "entries": "chainEntriesExtensions",
+                "shows": "CodecAdmissionPush.chainShowsExtensions",
+                "shown": [0, 1],
+                "kept": [
+                    { "keep": "shm", "symbol": "keptShm", "place": null },
+                    { "keep": "timestamp", "symbol": "keptTimestamp", "place": 0 },
+                ],
+            }])
         );
     }
 

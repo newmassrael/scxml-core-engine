@@ -96,7 +96,7 @@ data class CodecZenohSourceInfoExt(
             val info = run {
                 val _len = (ext_size).toInt()
                 val _raw = cursor.peekSlice(_len) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
-                val _inner = SceCursor(_raw)
+                val _inner = cursor.part(_raw)
                 val _v = CodecZenohSourceInfo.decode(_inner).valueOr { _refused -> return _refused }
                 if (!cursor.advance(_len)) return Decoded.Refused(CodecError.NeedMoreBytes)
                 _v

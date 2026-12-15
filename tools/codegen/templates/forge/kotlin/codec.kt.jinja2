@@ -387,6 +387,12 @@ data class {{ struct_name }}(
         return _list.toByteArray()
     }
 {% endif %}
+{% if kotlin_admission_members %}
+{# docs/adr/0229: the entries of each chain that states which entries it admits,
+   and the entry each kept identity names. #}
+
+{{ kotlin_admission_members }}
+{% endif %}
 
     companion object {
 {% if kotlin_source %}
@@ -616,6 +622,13 @@ data class {{ struct_name }}(
                 }
             }
         }
+{% endif %}
+{% if kotlin_admission_companion %}
+{# docs/adr/0229: the rules and the sets the decode judges a chain that states
+   which entries it admits by, the read of a participant, and whether it shows
+   an entry. #}
+
+{{ kotlin_admission_companion }}
 {% endif %}
     }
 }

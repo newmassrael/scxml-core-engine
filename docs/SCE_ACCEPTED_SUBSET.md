@@ -13964,6 +13964,18 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   identity known under a feature is known in every Go build, as Go keeps every
   arm (ADR 0072). A body bounded by a length is read through `cursor.Part`,
   which carries the same admission.
+- **Accepted** on the Kotlin backend (ADR 0229), but for a chain placed by
+  identity, as on C11: the cursor carries the admission and the walk judges
+  each entry by the runtime's `cursorAdmit`. The codec's companion holds
+  `decodeAdmitting(cursor, ..., admissionSet)`, which answers an `Admitted`:
+  the decode's `Decoded`, `Refused(CodecError.ChainEntryRefused)` where the
+  set refused an entry, and that entry. It holds one `admission<Set>` per set,
+  `chainRules<Chain>` and `chainShows<Chain>(entry)` per chain; the value
+  answers `chainEntries<Chain>()` and one `kept<Keep>()` per kept identity.
+  An identity known under a feature is known in every Kotlin build (ADR 0072).
+  A codec whose such chain a group of its memberships holds keeps the
+  template's encode. A body bounded by a length is read through
+  `cursor.part`, which carries the same admission.
 - **Refused by name** on every other backend, and in every document that
   imports such a codec: `generate/unsupported-feature`, the `place` of the
   first chain placed by identity, else the `keep`, `feature` or `body` of

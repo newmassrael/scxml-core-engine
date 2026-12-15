@@ -132,6 +132,10 @@ sealed class CodecError {
     /// past it in a list read to the end of the frame, refused before that
     /// entry is read (docs/adr/0077 §2).
     data object TooManyElements : CodecError()
+    /// A participant's read refused an entry of a chain that states which
+    /// entries it admits (docs/adr/0229); the read's [Admitted.refused] names
+    /// it. An observer's read never answers it.
+    data object ChainEntryRefused : CodecError()
 }
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value
@@ -176,7 +180,23 @@ private const val ZINT_FLAGGED_BYTES = 8
 /// `peekSlice` to bounds-check + read fixed-offset bytes positionally,
 /// then `advance` after the construction succeeds.
 class SceCursor(private val buf: ByteArray, private var pos: Int = 0) {
+    /// The admission of a participant's read (docs/adr/0229), `null` for an
+    /// observer's, which judges no chain.
+    var admission: Admission? = null
+
     fun remaining(): Int = buf.size - pos
+
+    /// Where the cursor stands, counted from the start of its frame.
+    fun position(): Int = pos
+
+    /// A cursor over `bytes`, a part of the frame a decode reads through a
+    /// cursor of its own (a body bounded by a length), which carries this
+    /// cursor's admission, so one read judges every chain it reads.
+    fun part(bytes: ByteArray): SceCursor = SceCursor(bytes).also { it.admission = admission }
+
+    /// A copy of the bytes from `from` of the frame to where the cursor
+    /// stands: the bytes of the entry a chain's walk has just read.
+    internal fun since(from: Int): ByteArray = buf.copyOfRange(from, pos)
 
     /// Returns a copy of the next `n` bytes without advancing.
     /// Returns `null` when the cursor's tail is shorter than `n`.
