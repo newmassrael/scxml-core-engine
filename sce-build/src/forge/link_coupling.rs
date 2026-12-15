@@ -135,6 +135,11 @@ pub struct RustCouplingRow {
     /// it. Empty for a row whose post holds nothing, which is posted as the
     /// owned record.
     pub framed_fields: Vec<RustCouplingField>,
+    /// The byte strings of the record an argument lends on (docs/adr/0111,
+    /// D7), each a view the drive makes of the hold of the frame's slot it
+    /// takes, which the borrowed form reads as `sce_lent_<id>`. Empty for a
+    /// row none of whose byte strings is lent on.
+    pub lent_on: Vec<RustCouplingField>,
 }
 
 /// The pool the events a link's post makes hold their frame's slot in
@@ -270,6 +275,11 @@ pub struct RustCouplingKind {
     pub lends: bool,
     /// Whether a row of it is lent as the owned record the coupling makes.
     pub owns: bool,
+    /// Whether an argument lends a byte string of a row of it on
+    /// (docs/adr/0111, D7): the call under the drive is then handed the pool
+    /// and the index of the frame's slot, as the post is, and answers whether
+    /// it processed the event.
+    pub lends_on: bool,
     pub rows: Vec<RustCouplingRow>,
     /// Its refusals, where the link names the event they are posted as.
     pub refusal: Option<RustCouplingRefusal>,
@@ -396,6 +406,8 @@ pub fn rust_coupling(
         carrier: RustCarrier::Json,
     };
     let mut kinds = Vec::new();
+    // docs/adr/0111, D7: the byte strings of each row an argument lends on.
+    let rows_lent_on = crate::forge::lent::rows_lent_on(model);
     for (index, kind) in model.link_kinds.iter().enumerate() {
         if kind.rows.is_empty() {
             continue;
@@ -443,6 +455,21 @@ pub fn rust_coupling(
                     made: made.text,
                 });
             }
+            // docs/adr/0111, D7: a byte string an argument lends on is a view of
+            // the frame's slot, which only an event that holds the slot holds.
+            let lent_on = rows_lent_on.get(event);
+            if lent_on.is_some_and(|fields| !fields.is_empty())
+                && rust_frame_held(model, machine, event).is_none()
+            {
+                return Err(unmade(format!(
+                    "an argument lends on a byte string of the record {alias}, which holds no \
+                     view of its frame's slot: a row's byte string is lent on where its link is \
+                     pumped over an rx-pool whose sharing is shared and the machine's own readers \
+                     read typed data (docs/adr/0111, D7)"
+                )));
+            }
+            let lends_field = |id: &str| lent_on.is_some_and(|fields| fields.contains(id));
+            let mut lent_on_fields = Vec::new();
             // A record that holds a text or a byte string is lent in its
             // borrowed form, each member made of what the pump handed on in
             // place.
@@ -465,6 +492,19 @@ pub fn rust_coupling(
                             LINK_FIELD | HEADER_FIELD => id.clone(),
                             _ => format!("value.{id}"),
                         };
+                        // The view the drive makes of the hold it takes, which
+                        // the form borrows for the call.
+                        if lends_field(id) {
+                            lent_on_fields.push(RustCouplingField {
+                                id: id.clone(),
+                                made: format!("frame.bytes_of(&{place}[..])"),
+                            });
+                            lent_fields.push(RustCouplingField {
+                                id: id.clone(),
+                                made: format!("&sce_lent_{id}"),
+                            });
+                            continue;
+                        }
                         let made = lent_made(ty, &place, model, &spelling).map_err(|why| {
                             unmade(format!("the field '{id}' of the record {alias}: {why}"))
                         })?;
@@ -514,9 +554,11 @@ pub fn rust_coupling(
                 lent,
                 lent_fields,
                 framed_fields,
+                lent_on: lent_on_fields,
             });
         }
         let lends = rows.iter().any(|row| !row.lent.is_empty());
+        let lends_on = rows.iter().any(|row| !row.lent_on.is_empty());
         let owns = rows.iter().any(|row| row.lent.is_empty());
         // Every record of a link that names its listeners holds the listener,
         // so the first row's says whether the link's do.
@@ -584,6 +626,7 @@ pub fn rust_coupling(
             fallible: fallible || frames.is_some(),
             lends,
             owns,
+            lends_on,
             rows,
             refusal,
             listener,
@@ -996,11 +1039,16 @@ pub(crate) fn lent_row(
         machine,
         carrier: RustCarrier::Json,
     };
+    // docs/adr/0111, D7: a byte string an argument lends on is read as the view
+    // that holds the frame's slot.
+    let lent_on = crate::forge::lent::rows_lent_on(model)
+        .remove(event)
+        .unwrap_or_default();
     Some(
         record
             .fields
             .iter()
-            .map(|(id, ty)| lent_member(id, ty, model, &spelling))
+            .map(|(id, ty)| lent_member(id, ty, lent_on.contains(id), model, &spelling))
             .collect(),
     )
 }
@@ -1051,10 +1099,14 @@ fn plain_record(alias: &str, model: &SCXMLModel) -> bool {
         })
 }
 
-/// The member `id` of `ty` of a borrowed form ([`lent_row`]).
+/// The member `id` of `ty` of a borrowed form ([`lent_row`]); `lent_on` says
+/// an argument lends it on (docs/adr/0111, D7), so a byte string is the view
+/// that holds the frame's slot, which the record of an event that holds the
+/// slot holds ([`rust_frame_held`]) and the drive makes of the frame.
 fn lent_member(
     id: &str,
     ty: &ValueType,
+    lent_on: bool,
     model: &SCXMLModel,
     spelling: &RustComposed<'_>,
 ) -> Result<LentMember, String> {
@@ -1089,6 +1141,18 @@ fn lent_member(
         }
         _ => None,
     };
+    if lent_on {
+        return match ty {
+            ValueType::Bytes { .. } => Ok(member(
+                format!("&'e {}", crate::forge::generator::RUST_FRAME_BYTES),
+                format!("&self.{id}"),
+            )),
+            _ => Err(format!(
+                "the field '{id}' is of the type {ty}, and only a byte string is lent on \
+                 (docs/adr/0111, D7)"
+            )),
+        };
+    }
     if let Some(slice) = borrowed(ty) {
         return Ok(member(slice.to_string(), format!("&self.{id}")));
     }
@@ -3229,7 +3293,7 @@ mod tests {
             refused.contains("which the borrowed form of a row's record does not hold yet"),
             "{refused}"
         );
-        let refused = lent_member("f", &list, &SCXMLModel::default(), &spelling())
+        let refused = lent_member("f", &list, false, &SCXMLModel::default(), &spelling())
             .expect_err("the form holds no list");
         assert!(
             refused.starts_with("the field 'f' is of the type"),
@@ -3240,7 +3304,7 @@ mod tests {
     #[test]
     fn the_borrowed_form_borrows_a_text_for_the_turn_and_copies_a_number() {
         let member = |ty: &ValueType| {
-            lent_member("f", ty, &SCXMLModel::default(), &spelling())
+            lent_member("f", ty, false, &SCXMLModel::default(), &spelling())
                 .unwrap_or_else(|why| panic!("the member is held: {why}"))
         };
         assert_eq!(
@@ -3268,6 +3332,35 @@ mod tests {
                 ty: "u16".to_string(),
                 read: "self.f".to_string(),
             }
+        );
+    }
+
+    /// docs/adr/0111, D7: a byte string an argument lends on is read as the view
+    /// that holds the frame's slot, borrowed for the turn, and nothing else is
+    /// lent on. Red if the form reads it as the slice, which no host can keep.
+    #[test]
+    fn a_byte_string_lent_on_is_the_view_that_holds_its_slot() {
+        let lent = lent_member(
+            "f",
+            &ValueType::Bytes { max: Bound::of(4) },
+            true,
+            &SCXMLModel::default(),
+            &spelling(),
+        )
+        .unwrap_or_else(|why| panic!("a byte string is lent on: {why}"));
+        assert_eq!(
+            lent,
+            LentMember {
+                id: "f".to_string(),
+                ty: "&'e ::sce_rust_runtime::portable::FrameBytes".to_string(),
+                read: "&self.f".to_string(),
+            }
+        );
+        let refused = lent_member("f", &text(), true, &SCXMLModel::default(), &spelling())
+            .expect_err("a text is not lent on");
+        assert!(
+            refused.contains("only a byte string is lent on"),
+            "{refused}"
         );
     }
 

@@ -2469,7 +2469,7 @@ fn reject_host_handles_in_unsupported_lang(
 /// whose templates write the member that holds one, the argument that lends it
 /// and the drive that hands a lent-on link's frame to its coupling. A lane joins
 /// in the change that lands those and the fixtures that drive them.
-const LENT_LANES: &[Language] = &[];
+const LENT_LANES: &[Language] = &[Language::Rust];
 
 /// Whether `language`'s machine is lent a slot and lends it on ([`LENT_LANES`]).
 pub fn serves_lent(language: Language) -> bool {
@@ -5745,6 +5745,9 @@ fn render_rust(
         event_payload_row_wire => &payload.row_wire,
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
+        // docs/adr/0111, D7: whether a queued payload holds a byte string lent
+        // on, which a saved state leaves out.
+        event_payload_queued_lent => &payload.queued_lent,
         // docs/adr/0156, D17: the data a run trace says of each event the model
         // gives data, written from the data every reader reads.
         event_payload_trace_data => &payload.trace_data,

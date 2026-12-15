@@ -3366,7 +3366,7 @@ pub fn save<P: StatePolicy>(
             .external_queue
             .queued()
             .filter(|_| match payloads.next() {
-                Some(payload) => P::queued_link_row(payload).is_none(),
+                Some(payload) => P::queued_link_row(payload).is_none() && !P::queued_lent(payload),
                 None => true,
             })
             .map(|queued| SavedEvent {

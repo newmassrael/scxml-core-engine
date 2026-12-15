@@ -7174,6 +7174,11 @@ pub struct RustEventPayload {
     /// lends or posts (docs/adr/0111, D2). `""` for a machine that imports no
     /// link with rows, or whose readers read the typed data alone.
     pub row_wire: String,
+    /// The `queued_lent` override (docs/adr/0111, D7): whether the payload of
+    /// a queued event holds a byte string lent on, which a saved state leaves
+    /// out. `""` for a machine none of whose events holds one, and under
+    /// `no_std`, which saves no state.
+    pub queued_lent: String,
 }
 
 /// The struct the typed payload channel of the Rust machine `machine_name`
@@ -7254,6 +7259,7 @@ pub fn build_rust_event_payload(
         compiled_lends: String::new(),
         trace_data: String::new(),
         row_wire: String::new(),
+        queued_lent: String::new(),
     };
     let enum_name = format!("{machine_name}Payload");
     // docs/adr/0124: the data of the event being processed as every reader
@@ -7336,6 +7342,13 @@ pub fn build_rust_event_payload(
     // per payload event whose data the document's model gives a type.
     let traced = crate::formal::document_model::events_with_data(model);
     let mut trace_arms = String::new();
+    // docs/adr/0111, D7: the fields of each event whose schema declares a byte
+    // string lent on, which its host makes and nothing lifts out of text; the
+    // checks that hold such a payload to its bounds where a queue hands it to
+    // the machine, and the variants a saved state leaves out.
+    let lent_fields = crate::forge::lent::lent_fields(model);
+    let mut lent_checks = String::new();
+    let mut lent_variants: Vec<String> = Vec::new();
     // docs/adr/0111, D2: the arms that write the wire of a link row's data,
     // one per row event, for a machine whose own readers read the wire.
     let mut row_wire_arms = String::new();
@@ -7381,9 +7394,27 @@ pub fn build_rust_event_payload(
 /// Binds the event name and payload variant in one call (name\u{2194}type\n    \
 /// pairing cannot be constructed inconsistently)."
         );
+        // docs/adr/0111, D7: the schema of an event that holds a byte string
+        // lent on, whose inject answers the field a host's value breaks the
+        // bound of, and queues nothing then.
+        let lent = entry_schemas
+            .get(event)
+            .filter(|_| lent_fields.contains_key(event));
+        let answer = if lent.is_some() {
+            " -> ::core::result::Result<(), ::sce_rust_runtime::LentBreach>"
+        } else {
+            ""
+        };
         if injectable {
+            let refused = if lent.is_some() {
+                "\n    ///\n    /// # Errors\n    ///\n    /// The lent byte string that holds more bytes than its field's bound, \
+whose\n    /// event is not queued; the payload is dropped, and its holds with it\n    \
+/// (docs/adr/0111, D7)."
+            } else {
+                ""
+            };
             trait_methods.push_str(&format!(
-                "{doc}\n    fn {method}(&mut self, payload: {struct_name});\n"
+                "{doc}{refused}\n    fn {method}(&mut self, payload: {struct_name}){answer};\n"
             ));
         }
         // The struct's members, the lift's reader of each, the JSON the inject
@@ -7443,7 +7474,17 @@ pub fn build_rust_event_payload(
         // of text. A delivery under its name that carries none is refused
         // whole, in the sentence the C11 door says: its record is what is
         // absent, at the whole of the delivery.
-        if !no_std && !crate::forge::link_coupling::door_lifts(model, event, wire_read) {
+        // docs/adr/0111, D7: an event whose schema holds a lent byte string is
+        // made by its host alone, and has no form as text, so a delivery under
+        // its name that carries no payload is refused whole as well.
+        let unlifted = if lent.is_some() {
+            Some(crate::forge::lent::NO_TEXT_OF_A_LENT_SLOT)
+        } else if !crate::forge::link_coupling::door_lifts(model, event, wire_read) {
+            Some(crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK)
+        } else {
+            None
+        };
+        if let (false, Some(unlifted)) = (no_std, unlifted) {
             lift_arms.push_str(&format!(
                 "            {machine_name}Event::{variant} => {{\n                \
 return ::core::result::Result::Err(\n                    \
@@ -7452,9 +7493,7 @@ return ::core::result::Result::Err(\n                    \
 \"\",\n                        \
 \"{}\",\n                    \
 ),\n                );\n            }}\n",
-                filters::escape_rust(
-                    crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK.to_string()
-                )
+                filters::escape_rust(unlifted.to_string())
             ));
         } else if !no_std {
             // A field a later revision of the schema added is read out of the
@@ -7522,7 +7561,59 @@ data,\n                    \"{}\",\n                    {},\n                   
 }}))\n                }})?;\n            }}\n"
             ));
         }
-        let inject_body = if no_std {
+        // docs/adr/0111, D7: a payload whose schema holds a lent byte string is
+        // held to the bound of each where its host hands it to the machine, and
+        // is queued as the typed payload alone: it has no form as text. The lift
+        // holds a payload a queue was handed another way to the same bounds.
+        let lent_bounds: Vec<(&str, u32)> = lent
+            .map(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .filter(|f| f.lent)
+                    .map(|f| (f.id.as_str(), lift_bytes_bound(f)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // The breach of the field `id` of the payload `held` past `bound`.
+        let breach = |held: &str, id: &str, bound: u32| {
+            format!(
+                "::sce_rust_runtime::LentBreach::within(\"{}\", {held}.{id}.len(), {bound})",
+                filters::escape_rust(id.to_string())
+            )
+        };
+        if lent.is_some() {
+            lent_variants.push(variant.clone());
+            let held: String = lent_bounds
+                .iter()
+                .map(|(id, bound)| {
+                    format!(
+                        "            {}\n                \
+.map_err(::sce_rust_runtime::event_payload::lent_refusal)?;\n",
+                        breach("held", id, *bound)
+                    )
+                })
+                .collect();
+            if lent_checks.is_empty() {
+                lent_checks.push_str(
+                    "        // docs/adr/0111, D7: a byte string lent on is held to its field's\n        \
+// bound wherever a queue was handed it.\n",
+                );
+            }
+            lent_checks.push_str(&format!(
+                "        if let {enum_name}::{variant}(held) = &*payload {{\n{held}        }}\n"
+            ));
+        }
+        let inject_body = if lent.is_some() {
+            let within: String = lent_bounds
+                .iter()
+                .map(|(id, bound)| format!("        {}?;\n", breach("payload", id, *bound)))
+                .collect();
+            format!(
+                "{within}        self.raise_external_typed({machine_name}Event::{variant}, \
+{enum_name}::{variant}(payload));\n        ::core::result::Result::Ok(())\n"
+            )
+        } else if no_std {
             format!(
                 "        self.raise_external_typed({machine_name}Event::{variant}, \
 {enum_name}::{variant}(payload));\n"
@@ -7536,7 +7627,7 @@ self.raise_external_typed_with_data(\n            {machine_name}Event::{variant}
         };
         if injectable {
             entry_fns.push_str(&format!(
-                "    fn {method}(&mut self, payload: {struct_name}) {{\n{inject_body}    }}\n"
+                "    fn {method}(&mut self, payload: {struct_name}){answer} {{\n{inject_body}    }}\n"
             ));
         }
         structs.push_str(&format!(
@@ -7682,7 +7773,7 @@ impl{policy_generics_decl} {machine_name}Inject for ::sce_rust_runtime::Engine<{
         format!(
             "    fn lift_event_payload(\n        event: Self::Event,\n        {data}: &str,\n        \
 payload: &mut Self::Payload,\n    ) -> ::core::result::Result<(), \
-::sce_rust_runtime::event_payload::PayloadRefusal> {{\n        \
+::sce_rust_runtime::event_payload::PayloadRefusal> {{\n{lent_checks}        \
 // A typed payload already rode with the event, so the producer was the\n        \
 // inject seam and there is nothing to read out of `data`.\n        \
 if *payload != {enum_name}::None {{\n            return Ok(());\n        }}\n        \
@@ -7728,6 +7819,22 @@ fn row_wire(self) -> ::std::string::String {{\n        match self {{\n{row_wire_
 _ => ::std::string::String::new(),\n        }}\n    }}\n}}\n"
         )
     };
+    // docs/adr/0111, D7: the payloads that hold a byte string lent on, which a
+    // saved state leaves out: a restore lends no slot. `std` only, as a saved
+    // state is.
+    let queued_lent = if lent_variants.is_empty() || no_std {
+        String::new()
+    } else {
+        let held: Vec<String> = lent_variants
+            .iter()
+            .map(|variant| format!("{enum_name}::{variant}(_)"))
+            .collect();
+        format!(
+            "    fn queued_lent(payload: &Self::Payload) -> bool {{\n        \
+matches!(payload, {})\n    }}\n",
+            held.join(" | ")
+        )
+    };
     RustEventPayload {
         defs,
         type_name: enum_name,
@@ -7740,6 +7847,7 @@ _ => ::std::string::String::new(),\n        }}\n    }}\n}}\n"
         compiled_lends,
         trace_data,
         row_wire,
+        queued_lent,
     }
 }
 
@@ -7913,11 +8021,13 @@ fn rust_entry_payload(
     }
     // A struct that holds an enum has no default: the enum is the machine's
     // own, with no value that is the one to start from, and the payload
-    // enum's `None` is what stands for a payload nothing has bound.
+    // enum's `None` is what stands for a payload nothing has bound. Nor does
+    // one that holds a lent byte string: a view holds a slot, and there is no
+    // slot to start from (docs/adr/0111, D7).
     let derives = if schema
         .fields
         .iter()
-        .any(|f| matches!(f.sce_type.present_type(), SceType::Enum(_)))
+        .any(|f| f.lent || matches!(f.sce_type.present_type(), SceType::Enum(_)))
     {
         "Clone, Debug, PartialEq"
     } else {
@@ -7955,6 +8065,11 @@ pub fn data(&self) -> {data_name}{anon} {{\n        {data_name} {{\n{data_fields
 /// a byte string borrowed for `'e`, an optional one as the optional of the
 /// borrow, and every other value, a number, a truth value or an enum, by copy.
 fn rust_entry_data_field(l: &LangCtx, f: &EntryField) -> (String, String) {
+    // docs/adr/0111, D7: a lent byte string is read as the view that holds its
+    // slot, borrowed, which an argument lends on whole and nothing else reads.
+    if f.lent {
+        return (format!("&'e {RUST_FRAME_BYTES}"), format!("&self.{}", f.id));
+    }
     let (present, lent) = match f.sce_type.present_type() {
         SceType::String => ("&'e str".to_string(), true),
         SceType::Bytes => ("&'e [u8]".to_string(), true),
@@ -8137,6 +8252,11 @@ fn rust_composed_payload(
 /// (docs/adr/0055) is the backend's optional type over the type its present
 /// value is ([`rust_record_present_type`]).
 fn rust_record_field_type(l: &LangCtx, f: &EntryField) -> String {
+    // docs/adr/0111, D7: a lent byte string is held as the view of the slot a
+    // pool lent it in, which holds the slot, a few words whatever its bound.
+    if f.lent {
+        return RUST_FRAME_BYTES.to_string();
+    }
     let present = rust_record_present_type(l, f);
     match f.sce_type {
         // An optional field is held in the backend's one optional type over its
@@ -8147,6 +8267,11 @@ fn rust_record_field_type(l: &LangCtx, f: &EntryField) -> String {
         EntryType::Scalar(_) => present,
     }
 }
+
+/// The type a Rust machine holds a byte string lent on in (docs/adr/0111, D7):
+/// the view of the bytes that lie in a slot a pool lent, which holds the slot
+/// by a hold of its own and dereferences to the bytes.
+pub(crate) const RUST_FRAME_BYTES: &str = "::sce_rust_runtime::portable::FrameBytes";
 
 /// The Rust type a present value of one field of a typed record is generated as
 /// ([`rust_record_field_type`]): the field's own type, or the type an optional

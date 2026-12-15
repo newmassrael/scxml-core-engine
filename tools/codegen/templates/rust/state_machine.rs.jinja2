@@ -655,12 +655,35 @@ pub trait {{ machine_name }}Receive {
     /// on by the instance's pump with the framer's value, processed now. `link`
     /// is the handle of the instance; an event of an instance the link's table
     /// no longer holds is discarded.
+{% if kind.lends_on %}
+    ///
+    /// A byte string of a row an argument lends on (docs/adr/0111, D7) is lent
+    /// to the host as the view of the frame's slot, made of `frame`, the index
+    /// the pump handed on, in `frames`, the pool the link is pumped over, so
+    /// the host may keep the slot by a hold of its own. True where the event was
+    /// handed to the engine; false, with nothing processed and nothing held,
+    /// where `frame` names no slot `frames` holds lent or the byte string does
+    /// not lie in that slot, as a post answers `Unfit`, and where the instance
+    /// is one the book of the machine's link tables names no longer, or the
+    /// value does not fit the record its event carries.
+    fn receive_{{ kind.method }}<St>(
+        &mut self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        frames: &'static {{ kind.frames.pool }}<St>,
+        frame: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) -> bool
+    where
+        St: {{ kind.frames.store }} + ::core::marker::Send + 'static;
+{% else %}
     fn receive_{{ kind.method }}(
         &mut self,
         link: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
         header: &{{ kind.framer }},
     );
+{% endif %}
 {% if kind.refusal %}
     /// A frame, or a value of one, an instance of the link `{{ kind.alias }}`
     /// refused, handed on by the instance's pump, processed now as the event
@@ -678,12 +701,30 @@ pub trait {{ machine_name }}Receive {
 
 impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime::Engine<{{ machine_name }}Policy{{ policy_generics_use }}> {
 {% for kind in link_coupling.kinds %}
+{# docs/adr/0111, D7: the call of a link a row of which an argument lends on is
+   handed the frame's slot and answers whether it processed the event; every
+   way out of it says so. #}
+{% set refused = "return false;" if kind.lends_on else "return;" %}
+{% if kind.lends_on %}
+    fn receive_{{ kind.method }}<St>(
+        &mut self,
+        {{ kind.receive_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
+        frames: &'static {{ kind.frames.pool }}<St>,
+        frame: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        {{ kind.receive_names.header }}: &{{ kind.framer }},
+    ) -> bool
+    where
+        St: {{ kind.frames.store }} + ::core::marker::Send + 'static,
+    {
+{% else %}
     fn receive_{{ kind.method }}(
         &mut self,
         {{ kind.receive_names.link }}: ::sce_rust_runtime::portable::SlotIndex,
         received: &{{ kind.received }},
         {{ kind.receive_names.header }}: &{{ kind.framer }},
     ) {
+{% endif %}
 {% if kind.listener %}
         {# docs/adr/0111, amendment of 2026-12-14: the listener the instance came
            in on, which the book of the machine's link tables keeps; an event of an
@@ -692,7 +733,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
         let ::core::option::Option::Some(came_in_on) =
             {{ machine_name }}Payload::listener_of_{{ kind.method }}(self.link_listening({{ kind.index }}, {{ kind.receive_names.link }}))
         else {
-            return;
+            {{ refused }}
         };
 {% endif %}
 {% if kind.lends %}
@@ -703,6 +744,21 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
         match received {
 {% for row in kind.rows %}{% if row.lent %}
             {{ kind.received }}::{{ row.received }}({{ row.value }}) => {
+{% if row.lent_on %}
+                {# docs/adr/0111, D7: each byte string an argument lends on is the
+                   view of the frame's slot, made of a hold the call takes, so the
+                   host it is lent to may keep the slot by a hold of its own. #}
+                let ::core::option::Option::Some(frame) =
+                    ::sce_rust_runtime::portable::FrameHold::take(frames, frame)
+                else {
+                    return false;
+                };
+{% for f in row.lent_on %}
+                let ::core::option::Option::Some(sce_lent_{{ f.id }}) = {{ f.made }} else {
+                    return false;
+                };
+{% endfor %}
+{% endif %}
                 let event_data = {{ machine_name }}EventData::{{ row.variant }}({{ row.lent }} {
 {% for f in row.lent_fields %}
                     {{ f.id }}: {{ f.made }},
@@ -713,6 +769,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 {% else %}
                 self.process_event_with({{ machine_name }}Event::{{ row.variant }}, event_data);
 {% endif %}
+{% if kind.lends_on %}
+                true
+{% endif %}
             }
 {% endif %}{% endfor %}
 {% if kind.owns %}
@@ -721,7 +780,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
                 let ::core::option::Option::Some((event, payload)) =
                     {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }})
                 else {
-                    return;
+                    {{ refused }}
                 };
 {% else %}
                 let (event, payload) = {{ machine_name }}Payload::received_{{ kind.method }}({{ kind.receive_names.link }}, {{ "came_in_on, " if kind.listener else "" }}received, {{ kind.receive_names.header }});
@@ -731,6 +790,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
                 self.process_event_with_wire(event, event_data, &event_data.row_wire());
 {% else %}
                 self.process_event_with(event, payload.data());
+{% endif %}
+{% if kind.lends_on %}
+                true
 {% endif %}
             }
 {% endif %}
@@ -3993,6 +4055,13 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // meets: each text and byte string held to the bound the lift holds it to,
     // and refused in the lift's words.
 {{ event_payload_admit }}
+{% endif %}
+{% if event_payload_queued_lent and not no_std %}
+
+    // docs/adr/0111, D7: a payload that holds a byte string lent on, which a
+    // saved state leaves out, as it leaves out a link's row: a restore lends no
+    // slot.
+{{ event_payload_queued_lent }}
 {% endif %}
 {% if event_payload_trace_data and not no_std %}
 

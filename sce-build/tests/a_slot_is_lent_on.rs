@@ -13,7 +13,7 @@
 //! a lent slot refuses the document by name.
 //!
 //! The committed documents are `link_events_lender.scxml`, which lends the
-//! body of a row of `link_events_gathered.scxml` on, and
+//! user data of a row of `link_events_carried.scxml` on, and
 //! `link_events_gate.scxml`, which is lent one by its host by
 //! `link_events_gate_request.scxml`, of `tests/forge/conformance/link_events`.
 //! Each refusal is a document of its own, written beside copies of them.
@@ -47,20 +47,34 @@ fn committed(name: &str) -> SCXMLModel {
 
 /// The committed documents a document here imports, and what they read.
 const BESIDE: &[&str] = &[
+    "link_events_carried.scxml",
+    "link_events_carried_can.scxml",
+    "link_events_carried_data.scxml",
+    "link_events_carried_head.scxml",
     "link_events_gate_request.scxml",
-    "link_events_gathered.scxml",
     "link_events_rx_pool.scxml",
-    "stream_header_frame.scxml",
-    "stream_header_message.scxml",
 ];
 
 /// `text` parsed from a file of its own beside copies of the committed
 /// documents, and `schema` as a schema of its own, `request.scxml`, so its
 /// imports resolve.
 fn read_with(text: &str, schema: Option<&str>) -> Result<SCXMLModel, ForgeError> {
+    read_beside(text, schema, &[])
+}
+
+/// [`read_with`], each committed document `replaced` names written as its
+/// text says in place of the committed one.
+fn read_beside(
+    text: &str,
+    schema: Option<&str>,
+    replaced: &[(&str, String)],
+) -> Result<SCXMLModel, ForgeError> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for name in BESIDE {
-        let committed = std::fs::read_to_string(fixtures().join(name)).expect("read a document");
+        let committed = match replaced.iter().find(|(replaced, _)| replaced == name) {
+            Some((_, text)) => text.clone(),
+            None => std::fs::read_to_string(fixtures().join(name)).expect("read a document"),
+        };
         std::fs::write(dir.path().join(name), committed).expect("copy a document");
     }
     if let Some(schema) = schema {
@@ -248,7 +262,7 @@ fn a_row_s_byte_string_is_lent_on_where_its_link_gathers_its_frames() {
         .collect();
     assert_eq!(
         lent,
-        [("gathered.message".to_string(), vec!["body".to_string()])]
+        [("carried.data".to_string(), vec!["user_data".to_string()])]
     );
     assert!(sce_build::forge::lent::lent_fields(&lender).is_empty());
     assert!(sce_build::forge::lent::lends(&lender));
@@ -259,7 +273,7 @@ fn a_row_s_byte_string_is_lent_on_where_its_link_gathers_its_frames() {
         .replace(
             r#"<assign location="forwarded" expr="forwarded + 1"/>"#,
             r#"<assign location="forwarded" expr="forwarded + 1"/>
-      <sce:action name="keep" effect="duty"><sce:arg name="copy" expr="_event.data.body"/></sce:action>"#,
+      <sce:action name="keep" effect="duty"><sce:arg name="copy" expr="_event.data.user_data"/></sce:action>"#,
         );
     let rule = match read_with(&text, None) {
         Ok(_) => panic!("the copy beside the lend is refused"),
@@ -269,7 +283,7 @@ fn a_row_s_byte_string_is_lent_on_where_its_link_gathers_its_frames() {
         rule.construct,
         r#"<sce:action name="keep"> <sce:arg name="copy"> expr"#
     );
-    assert_eq!(rule.observed, "_event.data.body");
+    assert_eq!(rule.observed, "_event.data.user_data");
     assert_eq!(rule.rule, sce_build::forge::lent::READ_RULE);
 }
 
@@ -463,9 +477,157 @@ fn the_page_keeps_a_lent_field_and_an_argument_that_lends() {
     assert_eq!(lends(&back), lends(&gate));
 }
 
-/// No lane holds a view of a lent slot yet, so every lane refuses a document
-/// that is lent one, by name. Red if a lane takes the document and copies the
-/// bytes it was asked not to.
+/// The statechart `m`, as the Rust lane writes it with the wire.
+fn rust_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    sce_build::generator::generate(
+        &m,
+        &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
+        false,
+    )
+    .map_err(Box::new)
+}
+
+/// The line of `text` that holds `needle`.
+fn line_holding<'t>(text: &'t str, needle: &str) -> &'t str {
+    text.lines()
+        .find(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("a line holds {needle}:\n{text}"))
+}
+
+/// The Rust machine holds a lent field as the view that holds its slot, a few
+/// words whatever the field's bound, and hands it on to its host as that view:
+/// the parameter is `&FrameBytes`, which a host clones to keep the slot. A host
+/// makes the event of a view, held to the field's bound where it hands it over;
+/// no delivery's text is lifted into one, a saved state leaves a queued one
+/// out, and a run trace says no data of it. Red if the record holds the bytes,
+/// if the call hands the host a slice it cannot keep, or if a host's view past
+/// the bound is queued.
+#[test]
+fn rust_holds_a_lent_field_as_the_view_that_holds_its_slot() {
+    let rust = rust_of(committed("link_events_gate.scxml"))
+        .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"));
+    for written in [
+        "#[derive(Clone, Debug, PartialEq)]\npub struct LinkEventsGateGateRequestPayload {",
+        "    pub body: ::sce_rust_runtime::portable::FrameBytes,",
+        "    pub body: &'e ::sce_rust_runtime::portable::FrameBytes,",
+        "fn deliver(&mut self, address: u16, body: &::sce_rust_runtime::portable::FrameBytes);",
+        "fn raise_gate_request(&mut self, payload: LinkEventsGateGateRequestPayload) -> \
+         ::core::result::Result<(), ::sce_rust_runtime::LentBreach>",
+        "::sce_rust_runtime::LentBreach::within(\"body\", payload.body.len(), 4096)?;",
+        "::sce_rust_runtime::LentBreach::within(\"body\", held.body.len(), 4096)",
+        sce_build::forge::lent::NO_TEXT_OF_A_LENT_SLOT,
+        "fn queued_lent(payload: &Self::Payload) -> bool {",
+        "matches!(payload, LinkEventsGatePayload::GateRequest(_))",
+    ] {
+        assert!(
+            rust.contains(written),
+            "the Rust machine writes {written}:\n{rust}"
+        );
+    }
+    let call = line_holding(&rust, "self.actions.deliver(");
+    assert!(
+        call.contains("ev.body)") && !call.contains("ev.body["),
+        "the call hands the host the view itself: {call}"
+    );
+    assert!(
+        !rust.contains("fn traces_event_data("),
+        "a run trace says no data of an event that holds a lent slot:\n{rust}"
+    );
+    // A recording host keeps a copy of what it was lent, never a hold.
+    for recorded in [
+        "Deliver { address: u16, body: Vec<u8> }",
+        "body: body.to_vec()",
+    ] {
+        assert!(
+            rust.contains(recorded),
+            "the recorder writes {recorded}:\n{rust}"
+        );
+    }
+}
+
+/// A row's byte string an argument lends on is read as the view of the frame's
+/// slot, in the record a post queues and in the form the drive lends alike. The
+/// drive is handed the pool and the index of the frame's slot, as the post is,
+/// takes a hold of it for the call, makes the view the host is lent of it, and
+/// answers whether it processed the event. Red if the drive lends the host the
+/// slice of a slot only the delivery holds, which no host can keep.
+#[test]
+fn rust_lends_a_row_s_byte_string_on_from_the_hold_of_its_frame() {
+    let lender = committed("link_events_lender.scxml");
+    assert!(
+        !lender.needs_script_engine,
+        "the lender's readers read typed data: {:?}",
+        lender.script_engine_causes
+    );
+    let carried = &lender.link_kinds[0];
+    assert_eq!(
+        (carried.frames_pool.as_deref(), carried.frames_shared),
+        (Some("link_events_rx_pool"), true),
+        "the link is pumped over a shared rx-pool: {carried:?}"
+    );
+    let rust = rust_of(lender)
+        .unwrap_or_else(|refused| panic!("the Rust machine is written: {refused:?}"));
+    for written in [
+        "    pub user_data: &'e ::sce_rust_runtime::portable::FrameBytes,",
+        "fn forward(&mut self, address: u16, body: &::sce_rust_runtime::portable::FrameBytes);",
+        "fn receive_carried<St>(",
+        "::sce_rust_runtime::portable::FrameHold::take(frames, frame)",
+        "let ::core::option::Option::Some(sce_lent_user_data) =",
+        "frame.bytes_of(&value.user_data[..])",
+        "user_data: &sce_lent_user_data,",
+        "user_data: frame.bytes_of(&value.user_data[..])?,",
+    ] {
+        assert!(
+            rust.contains(written),
+            "the Rust machine writes {written}:\n{rust}"
+        );
+    }
+    let receive = &rust[rust
+        .find("fn receive_carried<St>(")
+        .expect("the drive entry is written")..];
+    assert!(
+        receive.contains(") -> bool"),
+        "the drive answers whether it processed the event:\n{receive}"
+    );
+    let call = line_holding(&rust, "self.actions.forward(");
+    assert!(
+        call.contains("ev.user_data)") && !call.contains("ev.user_data["),
+        "the call hands the host the view itself: {call}"
+    );
+}
+
+/// A row's byte string is lent on only where the event holds its frame's slot:
+/// the link is pumped over an rx-pool whose sharing is `shared`. A pool an
+/// owner keeps is not `Sync`, so no view of it is held past the call, and the
+/// Rust coupling refuses the lend by name. Red if the lane lends the host a
+/// view the record does not hold.
+#[test]
+fn a_row_s_byte_string_is_lent_on_only_where_its_event_holds_the_frame_s_slot() {
+    let lender = std::fs::read_to_string(fixtures().join("link_events_lender.scxml"))
+        .expect("read the lender");
+    let pool = std::fs::read_to_string(fixtures().join("link_events_rx_pool.scxml"))
+        .expect("read the pool")
+        .replace(
+            "<sce:sharing>shared</sce:sharing>",
+            "<sce:sharing>owner</sce:sharing>",
+        );
+    let m = read_beside(&lender, None, &[("link_events_rx_pool.scxml", pool)])
+        .unwrap_or_else(|e| panic!("the lender over an owner's pool parses: {e:?}"));
+    match rust_of(m).map_err(|refused| *refused) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+            detail.contains("an argument lends on a byte string of the record")
+                && detail.contains("shared"),
+            "{detail}"
+        ),
+        other => panic!("the lend is refused by name, not {other:?}"),
+    }
+}
+
+/// Rust holds a view of a lent slot, and every other lane but C11 refuses a
+/// document that is lent one, by name, naming the lane that holds one. Red if a
+/// lane takes the document and copies the bytes it was asked not to.
 #[test]
 fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
     use sce_build::generator::{serves_lent, Language};
@@ -473,23 +635,13 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut gate, &[], &[])
         .expect("nothing of the host's own is declared");
     let templates = repository().join("tools/codegen/templates");
-    let refused = sce_build::generator::generate(
-        &gate,
-        &sce_build::find_template_dir_for(Language::Rust),
-        false,
-    )
-    .err();
-    match refused {
+    match sce_build::generator::generate_go(&gate, &templates).err() {
         Some(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
-            detail.contains("is lent a slot of a pool") && detail.contains("'link_events_gate'"),
+            detail.contains("is lent a slot of a pool")
+                && detail.contains("'link_events_gate'")
+                && detail.contains("`--lang rust`"),
             "{detail}"
         ),
-        other => panic!("rust refuses the lent slot by name, not {other:?}"),
-    }
-    match sce_build::generator::generate_go(&gate, &templates).err() {
-        Some(GenerateError::UnsupportedFeature { detail, .. }) => {
-            assert!(detail.contains("is lent a slot of a pool"), "{detail}")
-        }
         other => panic!("go refuses the lent slot by name, not {other:?}"),
     }
     let serving: Vec<Language> = Language::ALL
@@ -497,5 +649,5 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
         .copied()
         .filter(|&language| serves_lent(language))
         .collect();
-    assert_eq!(serving, Vec::<Language>::new());
+    assert_eq!(serving, [Language::Rust]);
 }

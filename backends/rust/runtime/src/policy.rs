@@ -1157,6 +1157,18 @@ pub trait StatePolicy: Sized {
         None
     }
 
+    /// Whether `payload`, the payload of an event a queue holds, holds a byte
+    /// string lent on to the machine (docs/adr/0111, D7): a view of a slot a
+    /// pool lent, which the event holds by a hold of its own. A saved state
+    /// leaves such an entry out, as it leaves out the event of a link's row
+    /// ([`queued_link_row`](Self::queued_link_row)): a restore lends no slot,
+    /// and the view has no form as text. False for every payload of a machine
+    /// whose events hold no lent byte string, which is the default.
+    #[cfg(feature = "std")]
+    fn queued_lent(_payload: &Self::Payload) -> bool {
+        false
+    }
+
     /// The machine's variables as a run trace says them once a step is over
     /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
     /// its value in the form a saved state writes it, for a machine whose state

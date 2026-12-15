@@ -40,6 +40,16 @@ pub const READ_RULE: &str = "a byte string that holds the slot a pool lent it in
      that reads them declares the field bytes[N] and is handed them (docs/adr/0111, \
      D7)";
 
+/// What the door of a machine says of a delivery of an event whose schema holds
+/// a lent field and that carries no payload (docs/adr/0111, D7): text a host or
+/// a peer handed the machine under the event's name, an entry of a save. Such
+/// an event is its host's to make, and a view of a slot has no form as text, so
+/// no delivery's text is lifted into one; the lanes say it behind the event's
+/// name, as they say [`crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK`].
+pub const NO_TEXT_OF_A_LENT_SLOT: &str =
+    "the event holds a slot lent on, which its host hands the machine, and this delivery \
+     carries no view of one";
+
 /// The lent fields of the data of each event an imported event schema types,
 /// in the order the schema declares them, by the event: each field the schema
 /// declares `sce:lent="true"`. An event whose schema declares none is not here.

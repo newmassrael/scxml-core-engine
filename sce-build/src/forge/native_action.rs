@@ -1671,7 +1671,38 @@ fn realization_member(lang: Language) -> &'static str {
 /// length sibling, a pair no single type string can express. The per-language
 /// expansion happens once, at emit, in [`params_for`] and [`args_for`], which
 /// is also the one place their arities are kept equal.
-type Signature = Vec<(String, EntryType)>;
+type Signature = Vec<HostParam>;
+
+/// One parameter of a host operation as every lane spells it: the name the
+/// document gives it, the type it is declared with, and whether the argument
+/// is lent on (docs/adr/0111, D7), a view that holds the slot a pool lent its
+/// bytes in, which the parameter takes in place of the bytes.
+#[derive(Debug, Clone, PartialEq)]
+struct HostParam {
+    name: String,
+    ty: EntryType,
+    lent: bool,
+}
+
+impl HostParam {
+    /// The parameter `name` of the type `ty`, of an argument handed as its value.
+    fn of(name: impl Into<String>, ty: EntryType) -> Self {
+        Self {
+            name: name.into(),
+            ty,
+            lent: false,
+        }
+    }
+
+    /// The parameter `name` of a byte string lent on (docs/adr/0111, D7).
+    fn lent(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ty: EntryType::Scalar(SceType::Bytes),
+            lent: true,
+        }
+    }
+}
 
 /// Per-transition payload context for lowering an arg-bearing `<sce:action>`.
 struct PayloadBinding<'a> {
@@ -1853,8 +1884,29 @@ fn call_expression(lang: Language, name: &str, args: &[String]) -> String {
 /// make a byte run readable at all in C. Keeping that expansion here (and its
 /// mirror in [`args_for`]) is what lets the signature table stay in declared
 /// `SceType`s while each backend spells them its own way.
-fn params_for(lang: Language, pname: &str, ty: &EntryType) -> Vec<String> {
-    let ident = param_ident(lang, pname);
+fn params_for(lang: Language, param: &HostParam) -> Vec<String> {
+    let ident = param_ident(lang, &param.name);
+    let ty = &param.ty;
+    // docs/adr/0111, D7: an argument lent on is the view that holds its slot,
+    // lent for the call; a host that keeps the slot takes a hold of its own.
+    if param.lent {
+        return match lang {
+            Language::Rust => vec![format!(
+                "{ident}: &{}",
+                crate::forge::generator::RUST_FRAME_BYTES
+            )],
+            Language::C11
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::Swift => panic!(
+                "the {} host operation was lent a slot: a lane that holds no view of one \
+                 refuses the document before it is rendered (docs/adr/0111, D7)",
+                lang.canonical_name()
+            ),
+        };
+    }
     match (lang, ty) {
         (Language::C11, EntryType::Scalar(SceType::Bytes)) => vec![
             crate::forge::generator::c_declaration("const uint8_t *", &ident),
@@ -2316,10 +2368,10 @@ fn c11_trace_calls(
         let method = method_name(lang, name);
         let thunk = format!("trace_port_act_{method}");
         let mut params = vec![format!("void *{C11_USER_DATA}")];
-        params.extend(sig.iter().flat_map(|(n, t)| params_for(lang, n, t)));
+        params.extend(sig.iter().flat_map(|p| params_for(lang, p)));
         let mut args = vec![format!("{C11_THUNK_MACHINE}->trace_host.user_data")];
         let mut told = String::new();
-        for (n, t) in sig {
+        for HostParam { name: n, ty: t, .. } in sig {
             let id = param_ident(lang, n);
             args.push(id.clone());
             if matches!(t, EntryType::Scalar(SceType::Bytes)) {
@@ -2456,17 +2508,14 @@ fn go_trace_calls(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
-        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
+        let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         let mut body = String::new();
         let told = if sig.is_empty() {
             "\"\"".to_string()
         } else {
             body.push_str("\tsceArguments := sce.NewJSONObject()\n");
-            for (n, t) in sig {
+            for HostParam { name: n, ty: t, .. } in sig {
                 body.push_str(&format!(
                     "\tsceArguments.Set(\"{}\", {})\n",
                     filters::escape_go(n.clone()),
@@ -2569,18 +2618,15 @@ fn python_trace_calls(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let sep = if params.is_empty() { "" } else { ", " };
-        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         let told = if sig.is_empty() {
             "None".to_string()
         } else {
             let members: Vec<String> = sig
                 .iter()
-                .map(|(n, t)| {
+                .map(|HostParam { name: n, ty: t, .. }| {
                     format!(
                         "                {}: {},\n",
                         filters::py_string_literal(n.clone()),
@@ -2689,17 +2735,14 @@ fn kotlin_trace_calls(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
-        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
+        let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         let mut body = String::new();
         let told = if sig.is_empty() {
             "null".to_string()
         } else {
             body.push_str("        val sceArguments = LinkedHashMap<String, Any?>()\n");
-            for (n, t) in sig {
+            for HostParam { name: n, ty: t, .. } in sig {
                 body.push_str(&format!(
                     "        sceArguments[\"{}\"] = {}\n",
                     filters::escape_kotlin(n.clone()),
@@ -2810,18 +2853,15 @@ fn swift_trace_calls(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
-        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
+        let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         let act = filters::escape_swift(name.clone());
         let tell = if sig.is_empty() {
             format!("        sceTell(\"{act}\", nil)\n")
         } else {
             let members: Vec<String> = sig
                 .iter()
-                .map(|(n, t)| {
+                .map(|HostParam { name: n, ty: t, .. }| {
                     format!(
                         "                (key: \"{}\", value: {}),\n",
                         filters::escape_swift(n.clone()),
@@ -2938,17 +2978,14 @@ fn cpp_trace_calls(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
-        let args: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
+        let args: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         let act = filters::escape_cpp(name.clone());
         let tell = if sig.is_empty() {
             format!("        tell_(\"{act}\", std::nullopt);\n")
         } else {
             let mut body = "        ::SCE::Saved::JsonObject sceArguments;\n".to_string();
-            for (n, t) in sig {
+            for HostParam { name: n, ty: t, .. } in sig {
                 body.push_str(&format!(
                     "        sceArguments.set(\"{}\", {});\n",
                     filters::escape_cpp(n.clone()),
@@ -3237,6 +3274,29 @@ impl CallRendering<'_> {
             let mut reads_payload = false;
             let mut can_fail = false;
             for (i, arg) in action.params.iter().enumerate() {
+                let pname = if arg.name.is_empty() {
+                    format!("arg{}", i + 1)
+                } else {
+                    arg.name.clone()
+                };
+                // docs/adr/0111, D7: an argument that lends hands the host the
+                // view the event's data holds, which holds the slot, and reads
+                // nothing of its bytes. Validation held it to a whole field of
+                // the data of the event the transition takes.
+                if arg.lent {
+                    let (Some(binding), Some(field)) =
+                        (binding, crate::forge::link_handle::carried_field(&arg.expr))
+                    else {
+                        panic!(
+                            "validated: the argument '{pname}' of '{name}' lends a whole field of \
+                             the data of its transition's event"
+                        );
+                    };
+                    reads_payload = true;
+                    call_args.push(format!("{}.{field}", payload_accessor(lang, binding.event)));
+                    params.push(HostParam::lent(pname));
+                    continue;
+                }
                 let lowered = crate::forge::static_lowering::lower_static_argument(
                     static_scope,
                     event,
@@ -3246,22 +3306,17 @@ impl CallRendering<'_> {
                     &self.held_enums,
                 )
                 .expect("validated: a sce-static argument is typed against this scope");
-                let pname = if arg.name.is_empty() {
-                    format!("arg{}", i + 1)
-                } else {
-                    arg.name.clone()
-                };
                 reads_payload |= lowered.reads_payload;
                 can_fail |= lowered.can_fail;
                 call_args.push(lowered.text);
-                params.push((pname, lowered.ty));
+                params.push(HostParam::of(pname, lowered.ty));
             }
             // The signature keeps the first call site's; the types the arguments
             // are held in while a failing one is received are this site's own.
             let typed_args: Vec<(String, EntryType)> = call_args
                 .iter()
                 .cloned()
-                .zip(params.iter().map(|(_, ty)| ty.clone()))
+                .zip(params.iter().map(|p| p.ty.clone()))
                 .collect();
             self.sigs.entry(name.clone()).or_insert(params);
             let callee = format!("{}{}", receiver(lang), method_name(lang, &name));
@@ -3341,7 +3396,7 @@ impl CallRendering<'_> {
             // An eligible schema holds no optional field (docs/adr/0055).
             let ty = f.sce_type.present_type();
             call_args.extend(args_for(lang, &accessor, field, ty));
-            params.push((pname, EntryType::Scalar(ty.clone())));
+            params.push(HostParam::of(pname, EntryType::Scalar(ty.clone())));
         }
 
         self.payload_events.insert(binding.event.to_string());
@@ -3896,11 +3951,8 @@ fn build_interface(
             .collect::<Vec<_>>()
             .join("")
     };
-    let plist = |sig: &Signature| -> Vec<String> {
-        sig.iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect()
-    };
+    let plist =
+        |sig: &Signature| -> Vec<String> { sig.iter().flat_map(|p| params_for(lang, p)).collect() };
 
     // The realization leads the members, so a reader of the interface meets
     // what the host owes before the operations it owes it through.
@@ -4266,12 +4318,9 @@ fn swift_recording_host(
     }
     for (name, sig) in sigs {
         let method = method_name(lang, name);
-        let types: Vec<String> = sig.iter().map(|(_, t)| host_param_type(lang, t)).collect();
-        let idents: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
+        let types: Vec<String> = sig.iter().map(|p| host_param_type(lang, &p.ty)).collect();
+        let idents: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let (case, recorded) = if sig.is_empty() {
             (format!("        case {method}\n"), format!(".{method}"))
         } else {
@@ -4398,17 +4447,14 @@ fn kotlin_recording_host(
     for (name, sig) in sigs {
         let method = method_name(lang, name);
         let variant = filters::to_pascal_case(method.clone());
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         // A `bytes` argument arrives as a `ByteArray`, which a data class
         // compares by reference; it is recorded as a copy in a `List<Byte>`,
         // which compares by value, so the promise above holds for it too. One
         // that may be absent is a `ByteArray?`, recorded as a `List<Byte>?`.
         let fields: Vec<String> = sig
             .iter()
-            .map(|(n, t)| match t {
+            .map(|HostParam { name: n, ty: t, .. }| match t {
                 EntryType::Scalar(SceType::Bytes) => {
                     format!("val {}: List<Byte>", param_ident(lang, n))
                 }
@@ -4420,7 +4466,7 @@ fn kotlin_recording_host(
             .collect();
         let args: Vec<String> = sig
             .iter()
-            .map(|(n, t)| match t {
+            .map(|HostParam { name: n, ty: t, .. }| match t {
                 EntryType::Scalar(SceType::Bytes) => format!("{}.toList()", param_ident(lang, n)),
                 EntryType::Optional {
                     elem: SceType::Bytes,
@@ -4562,10 +4608,7 @@ fn rust_recording_host(
     for (name, sig) in sigs {
         let method = method_name(lang, name);
         let variant = filters::to_pascal_case(method.clone());
-        let params: Vec<String> = sig
-            .iter()
-            .flat_map(|(n, t)| params_for(lang, n, t))
-            .collect();
+        let params: Vec<String> = sig.iter().flat_map(|p| params_for(lang, p)).collect();
         let sep = if params.is_empty() { "" } else { ", " };
         let told_name = filters::escape_rust(name.clone());
         if sig.is_empty() {
@@ -4580,11 +4623,13 @@ fn rust_recording_host(
         }
         let fields: Vec<String> = sig
             .iter()
-            .map(|(n, t)| format!("{}: {}", param_ident(lang, n), owned(t)))
+            .map(|HostParam { name: n, ty: t, .. }| {
+                format!("{}: {}", param_ident(lang, n), owned(t))
+            })
             .collect();
         let values: Vec<String> = sig
             .iter()
-            .map(|(n, t)| {
+            .map(|HostParam { name: n, ty: t, .. }| {
                 let id = param_ident(lang, n);
                 match t {
                     EntryType::Scalar(SceType::String) => format!("{id}: {id}.to_string()"),
@@ -4605,7 +4650,7 @@ fn rust_recording_host(
         // state writes it.
         let saved: Vec<String> = sig
             .iter()
-            .map(|(n, t)| {
+            .map(|HostParam { name: n, ty: t, .. }| {
                 let id = param_ident(lang, n);
                 let value = match t {
                     EntryType::Scalar(SceType::Bytes) => {
@@ -4625,7 +4670,7 @@ fn rust_recording_host(
                 )
             })
             .collect();
-        let bound: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
+        let bound: Vec<String> = sig.iter().map(|p| param_ident(lang, &p.name)).collect();
         told_arms.push_str(&format!(
             "                {interface_name}Call::{variant} {{ {} }} => {{\n                    \
              let sce_arguments = ::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(vec![\n\
@@ -5443,8 +5488,8 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
@@ -5700,8 +5745,8 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
@@ -5745,15 +5790,15 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "keep".to_string(),
-            vec![(
-                "blob".to_string(),
+            vec![HostParam::of(
+                "blob",
                 EntryType::Optional {
                     elem: SceType::Bytes,
                 },
@@ -5806,8 +5851,8 @@ mod tests {
         sigs.insert(
             "forward".to_string(),
             vec![
-                ("sm".to_string(), EntryType::Scalar(SceType::Uint16)),
-                ("user_data".to_string(), EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("sm", EntryType::Scalar(SceType::Uint16)),
+                HostParam::of("user_data", EntryType::Scalar(SceType::Bytes)),
             ],
         );
         let declared_once = |list: &str| {
@@ -5858,11 +5903,11 @@ mod tests {
         sigs.insert(
             "forward".to_string(),
             vec![
-                ("a".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("arguments".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("tell".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("recorded".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("calls".to_string(), EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("a", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("arguments", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("tell", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("recorded", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("calls", EntryType::Scalar(SceType::Uint32)),
             ],
         );
         let go = go_trace_calls("M", "MActions", &sigs, &[], false, &[]);
@@ -5978,16 +6023,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6056,16 +6101,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6133,16 +6178,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6218,16 +6263,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6294,16 +6339,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6371,16 +6416,16 @@ mod tests {
         sigs.insert(
             "append_fragment".to_string(),
             vec![
-                ("payload".to_string(), EntryType::Scalar(SceType::Bytes)),
-                ("offset".to_string(), EntryType::Scalar(SceType::Uint32)),
-                ("total".to_string(), EntryType::Scalar(SceType::Int64)),
+                HostParam::of("payload", EntryType::Scalar(SceType::Bytes)),
+                HostParam::of("offset", EntryType::Scalar(SceType::Uint32)),
+                HostParam::of("total", EntryType::Scalar(SceType::Int64)),
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
         sigs.insert(
             "show_due".to_string(),
-            vec![(
-                "day".to_string(),
+            vec![HostParam::of(
+                "day",
                 EntryType::Optional {
                     elem: SceType::Int32,
                 },
@@ -6533,10 +6578,10 @@ mod tests {
         sigs.insert(
             "show".to_string(),
             vec![
-                ("day".to_string(), optional(SceType::Int32)),
-                ("note".to_string(), optional(SceType::String)),
-                ("blob".to_string(), optional(SceType::Bytes)),
-                ("urgent".to_string(), optional(SceType::Bool)),
+                HostParam::of("day", optional(SceType::Int32)),
+                HostParam::of("note", optional(SceType::String)),
+                HostParam::of("blob", optional(SceType::Bytes)),
+                HostParam::of("urgent", optional(SceType::Bool)),
             ],
         );
         sigs
@@ -6590,9 +6635,9 @@ mod tests {
         sigs.insert(
             "show".to_string(),
             vec![
-                ("day".to_string(), optional(SceType::Int32)),
-                ("urgent".to_string(), optional(SceType::Bool)),
-                ("ratio".to_string(), optional(SceType::Float64)),
+                HostParam::of("day", optional(SceType::Int32)),
+                HostParam::of("urgent", optional(SceType::Bool)),
+                HostParam::of("ratio", optional(SceType::Float64)),
             ],
         );
         let out = build_interface(Language::C11, "m_actions_t", None, &sigs, &[], false, &[]);

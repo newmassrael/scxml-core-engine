@@ -3241,10 +3241,14 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
             });
         }
     }
+    // docs/adr/0111, D7: a run trace says no data of an event whose schema
+    // holds a byte string lent on, which has no form as text.
+    let lent = crate::forge::lent::lent_fields(model);
     let mut events: BTreeSet<String> = statics
         .payloads
         .into_iter()
         .filter_map(|(event, fields)| fields.map(|_| event))
+        .filter(|event| !lent.contains_key(event))
         .collect();
     events.extend(one_values);
     events.into_iter().collect()

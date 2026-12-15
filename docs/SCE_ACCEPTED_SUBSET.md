@@ -14650,7 +14650,17 @@ place of the bytes. A host action lends it by an argument that says `lent`.
 - The slot is not reused while a hold of it remains: the event's, the
   host's, and those of each event the host makes of it. The pool's book counts
   them; the pool bounds the frames held, not the queues.
-- **Refused by name** on every backend: `generate/unsupported-feature`.
+- **Rust**: the field is held as `sce_rust_runtime::portable::FrameBytes`,
+  the view that holds the slot, and the parameter is `&FrameBytes`, which a
+  host clones to keep the slot. A host makes the event with
+  `raise_<event>`, which answers `Err(LentBreach)` and queues nothing for
+  a view longer than the field's bound. No delivery's text is lifted into
+  such an event, a saved state leaves a queued one out, and a run trace says
+  no data of it. A link whose row's byte string is lent on is pumped over an
+  rx-pool whose sharing is `shared`; its drive, `receive_<alias>`, is
+  handed the pool and the frame's slot as its post is, and answers whether
+  it processed the event.
+- **Refused by name** on every other backend: `generate/unsupported-feature`.
 - **Validation**: `sce:lent` other than `true` or `false`, or `lent` on an
   `<sce:arg>` other than those, `validation/invalid-attribute`; the mark on a
   field of a record member of an inductive document, on a field that is no

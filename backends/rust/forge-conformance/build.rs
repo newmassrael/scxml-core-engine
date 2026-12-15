@@ -1074,6 +1074,19 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 27: a slot lent on (docs/adr/0111, D7). `link_events_lender`
+    // imports `link_events_carried`, which receives into the shared pool
+    // `link_events_rx_pool`, and lends the user data of each frame it serves
+    // to its host's duty as the view of the frame's slot; `link_events_gate`
+    // imports no link, and is lent such a view by its host through the schema
+    // `link_events_gate_request`, whose body says `sce:lent="true"`, and lends
+    // it on to a duty of its own. `forge_link_events.rs` hands the view from
+    // the one machine's host to the other's and holds every slot to the pool's
+    // book.
+    for machine in ["link_events_lender", "link_events_gate"] {
+        generate_statechart_module(machine, &link_fixtures, &rust_templates, &out_dir);
+    }
 }
 
 /// Generate the statechart `name` of `dir` to Rust into

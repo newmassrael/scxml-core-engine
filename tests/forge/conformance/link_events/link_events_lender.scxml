@@ -3,39 +3,40 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!--
   A machine that lends a slot on (docs/adr/0111, D7): it imports
-  link_events_gathered.scxml, which receives into its receive pool, as
-  `gathered`, and hands the body of each message for the address it serves
+  link_events_carried.scxml, which receives into its receive pool, as
+  `carried`, and hands the user data of each frame for the target it serves
   to its host by the duty `forward`, as the view of the slot the frame lies
-  in (`lent="true"`), not as a copy of its bytes. The machine never reads the
-  body. A message for another address is dropped, and its slot is the
-  pool's again once the step that dropped it is complete; a keepalive is
-  counted. The host may hand the view on to link_events_gate.scxml, whose
-  request holds the slot until the gate's own duty is done with it.
+  in (`lent="true"`), not as a copy of its bytes, whatever its length. The
+  machine reads the header and never the user data. User data for another
+  target is dropped, and its slot is the pool's again once the step that
+  dropped it is complete; a frame that says it is alive is counted. The host
+  may hand the view on to link_events_gate.scxml, whose request holds the slot
+  until the gate's own duty is done with it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static"
        name="link_events_lender" initial="lending">
-  <sce:import kind="link" src="link_events_gathered.scxml" as="gathered"/>
+  <sce:import kind="link" src="link_events_carried.scxml" as="carried"/>
   <datamodel>
     <data id="served" sce:type="uint16" expr="1"/>
     <data id="forwarded" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="dropped" sce:type="uint32" expr="0" sce:direction="out"/>
-    <data id="keepalives" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="alive" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="lending">
-    <transition event="gathered.message" cond="_event.data.address === served">
+    <transition event="carried.data" cond="_event.data.target === served">
       <assign location="forwarded" expr="forwarded + 1"/>
       <sce:action name="forward" effect="duty">
-        <sce:arg name="address" expr="_event.data.address"/>
-        <sce:arg name="body" expr="_event.data.body" lent="true"/>
+        <sce:arg name="address" expr="_event.data.source"/>
+        <sce:arg name="body" expr="_event.data.user_data" lent="true"/>
       </sce:action>
     </transition>
-    <transition event="gathered.message">
+    <transition event="carried.data">
       <assign location="dropped" expr="dropped + 1"/>
     </transition>
-    <transition event="gathered.keepalive">
-      <assign location="keepalives" expr="keepalives + 1"/>
+    <transition event="carried.alive">
+      <assign location="alive" expr="alive + 1"/>
     </transition>
     <transition event="stop" target="stopped"/>
   </state>
