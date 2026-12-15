@@ -560,6 +560,10 @@ fn the_source_interface_names_the_arms_each_build_holds() {
 /// In a build without the feature, each decode's `match` on the tag refuses
 /// the gated arm's tag in the arm's place, under `cfg(not(..))`, and the query
 /// arm's tag has no such refusal.
+///
+/// Turns red where a read of the value or of the view matches on the tag
+/// apart from its read into place and leaves the refusal out, or where either
+/// read into place reads a gated tag as the catch-all's.
 #[test]
 fn a_rust_build_without_the_feature_refuses_the_gated_arms_tag() {
     let code = generate(
@@ -589,9 +593,11 @@ fn a_rust_build_without_the_feature_refuses_the_gated_arms_tag() {
         refusals.len(),
         "a refusal of a gated tag outside an arm the reader knows"
     );
-    // The builder's decode, the view's read of a value and its read into the
-    // place that holds one (docs/adr/0128), each refusing tags 1 and 2.
-    let expected: Vec<String> = ["1u8", "2u8", "1u8", "2u8", "1u8", "2u8"]
+    // The value's read into the place that holds one and the view's (docs/adr/
+    // 0128), each refusing tags 1 and 2. Every other read of either is that
+    // read into a default value (docs/adr/0227, amendment of 2026-12-13), so
+    // it refuses where its read into place does and matches on no tag itself.
+    let expected: Vec<String> = ["1u8", "2u8", "1u8", "2u8"]
         .iter()
         .map(|tag| tag.to_string())
         .collect();
