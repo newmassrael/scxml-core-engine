@@ -422,6 +422,23 @@ impl<'f> Records<'f> {
         tag: T,
     ) -> Option<crate::cross::Crossed<T, crate::bounded::Bytes<'f, MAX>>> {
         let crossed = crate::cross::read::<T, MAX>(&mut self.reader, program, at, tag);
+        self.crossed(crossed)
+    }
+
+    /// [`Self::cross`], the record read past by `body`, the printed routine of
+    /// the arm's body (`crate::cross::hold`).
+    pub fn hold_crossed<T: Copy + Default, const MAX: usize>(
+        &mut self,
+        tag: T,
+        body: fn(&mut SceReader<'f>),
+    ) -> Option<crate::cross::Crossed<T, crate::bounded::Bytes<'f, MAX>>> {
+        let crossed = crate::cross::hold::<T, MAX>(&mut self.reader, tag, body);
+        self.crossed(crossed)
+    }
+
+    /// The record the head was read past as, where the sequence did not refuse
+    /// it.
+    fn crossed<C>(&mut self, crossed: C) -> Option<C> {
         self.close();
         (!self.reader.failed()).then_some(crossed)
     }

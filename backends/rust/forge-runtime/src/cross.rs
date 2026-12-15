@@ -18,6 +18,16 @@
 //! [`cross`]: the crossing of a program links it once, and no code of the
 //! codecs it crosses.
 //!
+//! The same program is also lowered to printed code (docs/adr/0072, amendment
+//! of 2026-12-15, section H): `sce-build`'s `forge::cross_print` specializes
+//! this interpreter to one program, one function per routine, each instruction
+//! a call of the step it is here ([`take`], [`pick`], [`fixed`], [`skip`],
+//! [`list`], [`chain`], [`unnamed`] and the reader's own reads), and the
+//! decode holds what it read past by [`hold`]. The steps are one code, which
+//! the interpreter calls with the operands it reads off the words and a printed
+//! routine with the operands the generator read off them, so the two lowerings
+//! consume the same bytes and refuse alike.
+//!
 //! It judges nothing but what keeps it from the end of the body: a frame shorter
 //! than what it says (`NeedMoreBytes`), a length no input holds
 //! (`LengthOutOfRange`), a tag
@@ -181,6 +191,32 @@ pub fn read<'a, T: Copy + Default, const MAX: usize>(
     tag: T,
 ) -> Crossed<T, Bytes<'a, MAX>> {
     let body = crossed(r, program, at, &[]);
+    held(r, tag, body)
+}
+
+/// The arm of `tag` a build crosses, read from `r` by `body`, the printed
+/// routine of the arm's body (`sce-build`'s `forge::cross_print`): its bytes,
+/// lent from the frame, at most `MAX` of them, as [`read`] answers them.
+#[inline(never)]
+pub fn hold<'a, T: Copy + Default, const MAX: usize>(
+    r: &mut SceReader<'a>,
+    tag: T,
+    body: fn(&mut SceReader<'a>),
+) -> Crossed<T, Bytes<'a, MAX>> {
+    let from = r.mark();
+    body(r);
+    let bytes = r.since(from);
+    held(r, tag, bytes)
+}
+
+/// The arm of `tag` whose body is `body`, the bytes a crossing read past:
+/// refused as a length out of range past `MAX`, and no byte where the reader
+/// refused the frame.
+fn held<'a, T: Copy + Default, const MAX: usize>(
+    r: &mut SceReader<'a>,
+    tag: T,
+    body: &'a [u8],
+) -> Crossed<T, Bytes<'a, MAX>> {
     let body = r.settle(Bounded::new(FrameBytes::new(body)).ok_or(CodecError::LengthOutOfRange));
     Crossed { tag, body }
 }
@@ -234,6 +270,115 @@ pub fn cross(r: &mut SceReader<'_>, program: &[u64], at: usize, inputs: &[u64]) 
         *slot = *value;
     }
     run(r, program, at, &mut slots);
+}
+
+/// `TAKE`: consume `n` bytes, a count no `usize` holds refused as a length
+/// out of range.
+pub fn take(r: &mut SceReader<'_>, n: u64) {
+    match usize::try_from(n) {
+        Ok(n) => r.advance(n),
+        Err(_) => r.fail(CodecError::LengthOutOfRange),
+    }
+}
+
+/// `PICK`: the integer of the `bytes` bytes at `at` of the routine that
+/// started at the mark `start`, in `order`, and 0 where the routine has not
+/// read them.
+pub fn pick(r: &SceReader<'_>, start: usize, at: u64, bytes: usize, order: usize) -> u64 {
+    let head = r.since(start);
+    let at = usize::try_from(at).unwrap_or(usize::MAX);
+    at.checked_add(bytes)
+        .and_then(|end| head.get(at..end))
+        .map_or(0, |b| integer(b, order))
+}
+
+/// `WORD`: the integer of the next `bytes` bytes in `order`, consumed.
+pub fn fixed(r: &mut SceReader<'_>, bytes: usize, order: usize) -> u64 {
+    integer(r.take_slice(bytes), order)
+}
+
+/// `SKIP`: consume `length` bytes and `addend`, a signed number in two's
+/// complement, more; a sum below zero or past a `usize` refused as a length
+/// out of range.
+pub fn skip(r: &mut SceReader<'_>, length: u64, addend: u64) {
+    match length
+        .checked_add_signed(addend as i64)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        Some(n) => r.advance(n),
+        None => r.fail(CodecError::LengthOutOfRange),
+    }
+}
+
+/// `LIST`: the entries `entry` reads, `count` of them or, where it is
+/// `None`, as many as the frame holds. Entries of one routine and the same
+/// inputs that take no byte are alike: once one takes none, every one after it
+/// does, so a counted list ends there whatever its count, and a list read to
+/// the frame's end is refused as too many elements.
+pub fn list<'a>(
+    r: &mut SceReader<'a>,
+    count: Option<u64>,
+    mut entry: impl FnMut(&mut SceReader<'a>),
+) {
+    match count {
+        Some(count) => {
+            for _ in 0..count {
+                let before = r.position();
+                entry(r);
+                if r.failed() || r.position() == before {
+                    return;
+                }
+            }
+        }
+        None => {
+            while r.remaining() > 0 {
+                let before = r.position();
+                entry(r);
+                if r.position() == before && !r.failed() {
+                    r.fail(CodecError::TooManyElements);
+                }
+            }
+        }
+    }
+}
+
+/// `CHAIN`: the entries `entry` reads, each handed the identifier of the
+/// entry before where it had one, and answering the bits its end flag holds and
+/// its identifier where it has one. Where `by_flag`, the chain ends at the
+/// entry whose end bits are clear; otherwise with the frame. An entry that
+/// takes no byte is refused as too many elements.
+pub fn chain<'a>(
+    r: &mut SceReader<'a>,
+    by_flag: bool,
+    mut entry: impl FnMut(&mut SceReader<'a>, Option<u64>) -> (u64, Option<u64>),
+) {
+    let mut previous = None;
+    loop {
+        if !by_flag && r.remaining() == 0 {
+            return;
+        }
+        let before = r.position();
+        let (end, id) = entry(r, previous);
+        if r.failed() {
+            return;
+        }
+        if r.position() == before {
+            r.fail(CodecError::TooManyElements);
+            return;
+        }
+        if id.is_some() {
+            previous = id;
+        }
+        if by_flag && end == 0 {
+            return;
+        }
+    }
+}
+
+/// `VARIANT` of a tag no arm names, with no catch-all: refused as a value no
+/// arm declares.
+pub fn unnamed(r: &mut SceReader<'_>) {
+    r.fail(CodecError::UndeclaredEnumValue);
 }
 
 /// The word at `i`, and 0, which ends a routine, past the program's end.
@@ -326,22 +471,13 @@ fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]
         match op {
             TAKE => {
                 if on {
-                    match usize::try_from(word(p, pc)) {
-                        Ok(n) => r.advance(n),
-                        Err(_) => r.fail(CodecError::LengthOutOfRange),
-                    }
+                    take(r, word(p, pc));
                 }
                 pc += 1;
             }
             PICK => {
                 if on {
-                    let head = r.since(start);
-                    let at = usize::try_from(word(p, pc)).unwrap_or(usize::MAX);
-                    let n = byte(w, 4);
-                    let value = at
-                        .checked_add(n)
-                        .and_then(|end| head.get(at..end))
-                        .map_or(0, |b| integer(b, byte(w, 3)));
+                    let value = pick(r, start, word(p, pc), byte(w, 4), byte(w, 3));
                     let shifted = value.checked_shr(byte(w, 5) as u32).unwrap_or(0);
                     keep(slots, byte(w, 2), shifted & word(p, pc + 1));
                 }
@@ -349,9 +485,9 @@ fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]
             }
             WORD => {
                 if on {
-                    let b = r.take_slice(byte(w, 4));
+                    let value = fixed(r, byte(w, 4), byte(w, 3));
                     if byte(w, 2) != NONE {
-                        keep(slots, byte(w, 2), integer(b, byte(w, 3)));
+                        keep(slots, byte(w, 2), value);
                     }
                 }
             }
@@ -369,14 +505,7 @@ fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]
             }
             SKIP => {
                 if on {
-                    let length = bits(slots, w >> 16, word(p, pc));
-                    match length
-                        .checked_add_signed(word(p, pc + 1) as i64)
-                        .and_then(|n| usize::try_from(n).ok())
-                    {
-                        Some(n) => r.advance(n),
-                        None => r.fail(CodecError::LengthOutOfRange),
-                    }
+                    skip(r, bits(slots, w >> 16, word(p, pc)), word(p, pc + 1));
                 }
                 pc += 2;
             }
@@ -399,7 +528,10 @@ fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]
                 let counted = byte(w, 3) != 0;
                 let (callee, next) = inputs(p, pc + 2, byte(w, 2), slots, None);
                 if on {
-                    list(r, p, routine, &callee, counted.then_some(count));
+                    list(r, counted.then_some(count), |r| {
+                        let mut entry = callee;
+                        run(r, p, routine, &mut entry);
+                    });
                 }
                 pc = next;
             }
@@ -454,48 +586,12 @@ fn run(r: &mut SceReader<'_>, p: &[u64], mut pc: usize, slots: &mut [u64; SLOTS]
                     pc = next;
                 }
                 if !taken {
-                    r.fail(CodecError::UndeclaredEnumValue);
+                    unnamed(r);
                 }
             }
             _ => {
                 r.fail(CodecError::UndeclaredEnumValue);
                 return;
-            }
-        }
-    }
-}
-
-/// The entries of a list, `count` of them or, where it is `None`, as many as
-/// the frame holds.
-fn list(
-    r: &mut SceReader<'_>,
-    p: &[u64],
-    routine: usize,
-    inputs: &[u64; SLOTS],
-    count: Option<u64>,
-) {
-    match count {
-        // Entries of one routine and the same inputs that take no byte are
-        // alike: once one takes none, every one after it does, so the list
-        // ends there whatever its count.
-        Some(count) => {
-            for _ in 0..count {
-                let before = r.position();
-                let mut entry = *inputs;
-                run(r, p, routine, &mut entry);
-                if r.failed() || r.position() == before {
-                    return;
-                }
-            }
-        }
-        None => {
-            while r.remaining() > 0 {
-                let before = r.position();
-                let mut entry = *inputs;
-                run(r, p, routine, &mut entry);
-                if r.position() == before && !r.failed() {
-                    r.fail(CodecError::TooManyElements);
-                }
             }
         }
     }
@@ -526,35 +622,24 @@ impl Chain {
     /// Read the chain's entries, setting each watch whose identifier an entry
     /// has.
     fn read(&self, r: &mut SceReader<'_>, p: &[u64], slots: &mut [u64; SLOTS]) {
-        let mut previous = None;
-        loop {
-            if !self.by_flag && r.remaining() == 0 {
-                return;
-            }
-            let before = r.position();
+        // A watch is set by the entry that has its identifier, before the
+        // chain asks whether the entry read anything: where it did not, or
+        // where the frame was refused, the crossing is refused and no slot is
+        // read again.
+        chain(r, self.by_flag, |r, previous| {
             let (mut entry, _) = inputs(p, self.inputs, self.arity, slots, previous);
             run(r, p, self.routine, &mut entry);
-            if r.failed() {
-                return;
-            }
-            if r.position() == before {
-                r.fail(CodecError::TooManyElements);
-                return;
-            }
-            if let Some((at, mask)) = self.id {
-                let id = bits(&entry, at, mask);
+            let id = self.id.map(|(at, mask)| bits(&entry, at, mask));
+            if let Some(id) = id {
                 for k in 0..self.count {
                     if word(p, self.watches + 2 * k) == id {
                         let watch = usize::try_from(word(p, self.watches + 2 * k + 1));
                         keep(slots, watch.unwrap_or(NONE), 1);
                     }
                 }
-                previous = Some(id);
             }
-            if self.by_flag && bits(&entry, self.end.0, self.end.1) == 0 {
-                return;
-            }
-        }
+            (bits(&entry, self.end.0, self.end.1), id)
+        });
     }
 }
 
@@ -723,6 +808,48 @@ mod tests {
             crossing(&p, 0, &[0x00, 0x20, 0xAA, 0xBB, 0xCC]),
             (Ok(()), 4)
         );
+    }
+
+    /// [`GATED`] and a ZInt kept nowhere, as `forge::cross_print` prints it:
+    /// the routine's steps called with the operands its words hold.
+    fn printed_gated(r: &mut SceReader<'_>) {
+        let s0 = fixed(r, 1, 0);
+        let mut s1 = 0;
+        if s0 & 0x1 != 0 {
+            s1 = r.read_vle_u64();
+        }
+        if s0 & 0x1 != 0 {
+            skip(r, s1, 0);
+        }
+        let _ = r.read_vle_u64();
+    }
+
+    /// Where `printed_gated` turns red: a step of the printed routine reads
+    /// another number of bytes, or refuses otherwise, than the interpreter's
+    /// step of the same instruction.
+    #[test]
+    fn a_printed_routine_holds_what_the_interpreter_holds() {
+        let (p, _) = program_of(&GATED, &[ZINT | (0xFF << 16), END]);
+        let frames: [&[u8]; 5] = [
+            &[0x01, 0x02, 0xAA, 0xBB, 0x05, 0x42],
+            &[0x00, 0x05, 0x99],
+            &[0x01, 0x05, 0xAA],
+            &[0x01],
+            &[0x00, 0x80],
+        ];
+        for frame in frames {
+            let mut by_table = SceReader::new(frame);
+            let table = read::<u8, 4>(&mut by_table, &p, 0, 7);
+            let mut by_print = SceReader::new(frame);
+            let printed = hold::<u8, 4>(&mut by_print, 7, printed_gated);
+            assert_eq!(printed, table, "{frame:02X?}");
+            assert_eq!(by_print.verdict(), by_table.verdict(), "{frame:02X?}");
+            assert_eq!(by_print.position(), by_table.position(), "{frame:02X?}");
+        }
+        // A body past the bound is refused alike.
+        let mut by_print = SceReader::new(&[0x01, 0x04, 0xAA, 0xBB, 0xCC, 0xDD, 0x00]);
+        let _ = hold::<u8, 4>(&mut by_print, 7, printed_gated);
+        assert_eq!(by_print.verdict(), Err(CodecError::LengthOutOfRange));
     }
 
     #[test]
