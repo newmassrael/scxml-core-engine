@@ -670,9 +670,7 @@ impl LinkTable {
         saved: &[LinkEntry],
     ) -> Vec<SlotIndex> {
         self.made(shapes);
-        for asked in &mut self.asked[kind] {
-            *asked = None;
-        }
+        self.asked[kind].fill(None);
         let entries = self.entries(shapes, kind);
         let mut closed = Vec::new();
         for (slot, (entry, saved)) in entries.iter_mut().zip(saved).enumerate() {
