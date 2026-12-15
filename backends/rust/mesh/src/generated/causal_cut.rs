@@ -97,9 +97,10 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
                                 low = entry.seq;
                             }
                         }
-                        naming = naming | sce_forge_runtime::algorithm::at(&bit_of, t)?;
+                        naming =
+                            naming | sce_forge_runtime::algorithm::checked::at(&bit_of, t as i128)?;
                     }
-                    t = sce_forge_runtime::algorithm::proven::add::<u32>(t, 1);
+                    t = sce_forge_runtime::algorithm::proven::u32::add(t, 1);
                 }
             }
             if naming == everyone && low > 0 {
@@ -124,7 +125,8 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
             let mut k: u32 = 0;
             for &candidate in stable.iter() {
                 if (k as usize) < first_at.len() {
-                    let place: u32 = sce_forge_runtime::algorithm::at(&first_at, k)?;
+                    let place: u32 =
+                        sce_forge_runtime::algorithm::checked::at(&first_at, k as i128)?;
                     if (!started || place > after) && (!chosen || place < best) {
                         best = place;
                         chosen = true;
@@ -132,7 +134,7 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
                         best_lo = candidate.lo;
                         best_seq = candidate.seq;
                     }
-                    k = sce_forge_runtime::algorithm::proven::add::<u32>(k, 1);
+                    k = sce_forge_runtime::algorithm::proven::u32::add(k, 1);
                 }
             }
             if chosen {

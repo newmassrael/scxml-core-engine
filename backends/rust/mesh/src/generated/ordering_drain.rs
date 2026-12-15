@@ -28,7 +28,7 @@ pub fn ordering_drain(
     let mut next: u64 = start;
     for &slot in pending.iter() {
         if slot.seq == next {
-            next = sce_forge_runtime::algorithm::add::<u64>(next, 1)?;
+            next = sce_forge_runtime::algorithm::checked::u64::add(next, 1)?;
         }
     }
     return Ok(next);

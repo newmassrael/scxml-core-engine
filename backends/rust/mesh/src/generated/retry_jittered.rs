@@ -27,25 +27,25 @@ pub fn retry_jittered(
     if !(base_ms > 0 && jitter_pct >= 0 && jitter_pct <= 100 && draw >= 0) {
         return Err(sce_forge_runtime::algorithm::AlgorithmError::Precondition);
     }
-    let delta: i64 = sce_forge_runtime::algorithm::add::<i64>(
-        sce_forge_runtime::algorithm::proven::mul::<i64>(
-            sce_forge_runtime::algorithm::proven::div::<i64>(base_ms, 100),
+    let delta: i64 = sce_forge_runtime::algorithm::checked::i64::add(
+        sce_forge_runtime::algorithm::proven::i64::mul(
+            sce_forge_runtime::algorithm::proven::i64::div(base_ms, 100),
             jitter_pct,
         ),
-        sce_forge_runtime::algorithm::proven::div::<i64>(
-            sce_forge_runtime::algorithm::proven::mul::<i64>(
-                sce_forge_runtime::algorithm::proven::rem::<i64>(base_ms, 100),
+        sce_forge_runtime::algorithm::proven::i64::div(
+            sce_forge_runtime::algorithm::proven::i64::mul(
+                sce_forge_runtime::algorithm::proven::i64::rem(base_ms, 100),
                 jitter_pct,
             ),
             100,
         ),
     )?;
-    let waited: i64 = sce_forge_runtime::algorithm::add::<i64>(
-        sce_forge_runtime::algorithm::proven::sub::<i64>(base_ms, delta),
-        sce_forge_runtime::algorithm::proven::rem::<i64>(
+    let waited: i64 = sce_forge_runtime::algorithm::checked::i64::add(
+        sce_forge_runtime::algorithm::proven::i64::sub(base_ms, delta),
+        sce_forge_runtime::algorithm::proven::i64::rem(
             draw,
-            sce_forge_runtime::algorithm::add::<i64>(
-                sce_forge_runtime::algorithm::mul::<i64>(2, delta)?,
+            sce_forge_runtime::algorithm::checked::i64::add(
+                sce_forge_runtime::algorithm::checked::i64::mul(2, delta)?,
                 1,
             )?,
         ),

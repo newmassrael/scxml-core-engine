@@ -50,7 +50,7 @@ pub fn causal_admit(
     if dot.seq <= seen {
         result = causal_admission::CausalAdmission::Drop;
     }
-    if dot.seq == sce_forge_runtime::algorithm::add::<u64>(seen, 1)? && covered {
+    if dot.seq == sce_forge_runtime::algorithm::checked::u64::add(seen, 1)? && covered {
         result = causal_admission::CausalAdmission::Deliver;
     }
     return Ok(result);

@@ -26,7 +26,7 @@ pub fn outbound_stale(
 ) -> Result<bool, sce_forge_runtime::algorithm::AlgorithmError> {
     let mut stale: bool = false;
     if max_age_ms > 0 {
-        stale = sce_forge_runtime::algorithm::sub::<i64>(now, enqueued_at_ms)? > max_age_ms;
+        stale = sce_forge_runtime::algorithm::checked::i64::sub(now, enqueued_at_ms)? > max_age_ms;
     }
     return Ok(stale);
 }

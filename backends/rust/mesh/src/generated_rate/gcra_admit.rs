@@ -32,13 +32,13 @@ pub fn gcra_admit(
         return Err(sce_forge_runtime::algorithm::AlgorithmError::Precondition);
     }
     let start: i64 = if tat > now { tat } else { now };
-    let arrival: i64 = sce_forge_runtime::algorithm::add::<i64>(
+    let arrival: i64 = sce_forge_runtime::algorithm::checked::i64::add(
         start,
-        sce_forge_runtime::algorithm::mul::<i64>(cost as i64, interval)?,
+        sce_forge_runtime::algorithm::checked::i64::mul(cost as i64, interval)?,
     )?;
-    let limit: i64 = sce_forge_runtime::algorithm::add::<i64>(
+    let limit: i64 = sce_forge_runtime::algorithm::checked::i64::add(
         now,
-        sce_forge_runtime::algorithm::mul::<i64>(burst as i64, interval)?,
+        sce_forge_runtime::algorithm::checked::i64::mul(burst as i64, interval)?,
     )?;
     let decision = gcra_decision::GcraDecisionPayload {
         admitted: arrival <= limit,
@@ -46,7 +46,7 @@ pub fn gcra_admit(
         retry_after: if arrival <= limit {
             0
         } else {
-            sce_forge_runtime::algorithm::sub::<i64>(arrival, limit)?
+            sce_forge_runtime::algorithm::checked::i64::sub(arrival, limit)?
         },
     };
     return Ok(decision);

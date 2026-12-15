@@ -32,7 +32,8 @@ pub fn ordering_gap_end(
     for &slot in pending.iter() {
         if first
             && slot.seq != next
-            && sce_forge_runtime::algorithm::sub::<i64>(now, slot.arrived_at_ms)? >= timeout_ms
+            && sce_forge_runtime::algorithm::checked::i64::sub(now, slot.arrived_at_ms)?
+                >= timeout_ms
         {
             resume = slot.seq;
         }

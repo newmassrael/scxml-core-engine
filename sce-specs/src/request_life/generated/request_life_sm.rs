@@ -2719,7 +2719,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at =
+                        sce_forge_runtime::algorithm::checked::u64::add(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -2950,7 +2951,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
+                    self.v_attempt =
+                        sce_forge_runtime::algorithm::checked::u32::add(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -2963,7 +2965,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at =
+                        sce_forge_runtime::algorithm::checked::u64::add(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3000,7 +3003,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
+                    self.v_attempt =
+                        sce_forge_runtime::algorithm::checked::u32::add(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3013,7 +3017,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at =
+                        sce_forge_runtime::algorithm::checked::u64::add(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3067,7 +3072,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
+                    self.v_attempt =
+                        sce_forge_runtime::algorithm::checked::u32::add(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3080,7 +3086,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at =
+                        sce_forge_runtime::algorithm::checked::u64::add(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3182,7 +3189,8 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at =
+                        sce_forge_runtime::algorithm::checked::u64::add(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,

@@ -50,7 +50,7 @@ pub fn dedup_admit<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
         if i >= skip {
             out.push(kept)?;
         }
-        i = sce_forge_runtime::algorithm::add::<u32>(i, 1)?;
+        i = sce_forge_runtime::algorithm::checked::u32::add(i, 1)?;
     }
     if !held {
         out.push(id)?;
