@@ -16094,6 +16094,29 @@ pub(crate) fn parse_algorithm_signature(
     let mut ensures = Vec::new();
     let mut budget: Option<crate::forge::budget::DeclaredBudget> = None;
     let mut exemptions = Vec::new();
+    // docs/adr/0231, D1: whether the algorithm is evaluated where its caller is
+    // built, declared on the signature, a property of the whole function. Read
+    // as `may-fail` is: either spelling of each `xs:boolean` value, and
+    // anything else refused rather than read as `false`.
+    let evaluated_at_build = match node.attribute("evaluated-at-build").map(str::trim) {
+        None | Some("false" | "0") => false,
+        Some("true" | "1") => true,
+        Some(_) => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element: "<sce:signature>".into(),
+                    attr: "evaluated-at-build".into(),
+                    value: node
+                        .attribute("evaluated-at-build")
+                        .unwrap_or_default()
+                        .into(),
+                    allowed: vec!["true".into(), "false".into()],
+                },
+            ));
+        }
+    };
 
     let signature: &'static [&'static str] = &["param", "return", "ensure", "budget", "exempt"];
     for child in sce_children_among(node, signature) {
@@ -16368,6 +16391,7 @@ pub(crate) fn parse_algorithm_signature(
         params,
         return_type,
         may_fail,
+        evaluated_at_build,
         ensures,
         budget,
         exemptions,

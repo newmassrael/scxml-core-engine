@@ -1721,6 +1721,14 @@ pub struct TypeCtx<'a> {
     ///
     /// [`prove_integer_operations`]: crate::forge::expr::prove_integer_operations
     pub integers_proven: bool,
+    /// Whether the expression sits in the body of an algorithm evaluated at
+    /// build (`<sce:signature evaluated-at-build="true">`, docs/adr/0231), set
+    /// by the algorithm renderer for the Rust backend and nowhere else. There the
+    /// Rust emitter writes the expression as the body of a `const fn`: what a
+    /// constant cannot evaluate is refused by name, two values of an enum are
+    /// compared by their carrier values, and a failure is handed on by the
+    /// `match` `?` stands for.
+    pub evaluated_at_build: bool,
     /// Whether an integer operation of an expression that receives failures
     /// ([`Self::receives_failures`]) is checked only where it can fail when
     /// every value it reads holds any value of its declared type
@@ -2287,6 +2295,7 @@ impl<'a> TypeCtx<'a> {
             project_str_args_as_bytes_view: false,
             receives_failures: false,
             integers_proven: false,
+            evaluated_at_build: false,
             proves_operations: false,
             shift_counts: ShiftCounts::new(),
             proven_in_body: std::collections::BTreeMap::new(),

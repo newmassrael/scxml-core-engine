@@ -759,6 +759,9 @@ fn lower_at(
     position: Position,
 ) -> Result<Lowered, Refusal> {
     let (ast, expected) = rewritten_at(expr, target, ctx, renames, expected, position)?;
+    if matches!(target, ExprTarget::Rust) && ctx.evaluated_at_build {
+        return lower_rust_at_build(ast, expected);
+    }
 
     // The Rust and Go emitters refuse at a node; the others refuse nothing of
     // their own, so a refusal they pass on carries no range.
@@ -835,6 +838,168 @@ fn lower_at(
         text,
         can_fail: can_fail(&ast),
     })
+}
+
+/// The Rust of `ast`, an expression of an algorithm evaluated at build
+/// (docs/adr/0231): the body of a `const fn`, which a constant evaluates where
+/// its crate is built and a call evaluates at run time. What has no form a
+/// constant evaluates is refused by name ([`refuse_unevaluated_at_build`]); two
+/// values of an enum are compared by their carrier values
+/// ([`compare_enums_by_underlying`]); and a failure is handed on by the `match`
+/// `?` stands for ([`RustExpr::failures_handed_on_by_match`]). Every value the
+/// subset holds is a number, a `bool`, a value of an enum, a record of them or a
+/// slice the caller lends, so each place reads the expression as it is.
+fn lower_rust_at_build(mut ast: TypedExpr, expected: InferredType) -> Result<Lowered, Refusal> {
+    refuse_unevaluated_at_build(&ast)?;
+    let can_fail = can_fail(&ast);
+    compare_enums_by_underlying(&mut ast)?;
+    Ok(Lowered {
+        text: emit_rust(&ast, expected)?
+            .failures_handed_on_by_match()
+            .to_string(),
+        can_fail,
+    })
+}
+
+/// Refuses the first construct of `node` that has no form a Rust constant
+/// evaluates on the MSRV (docs/adr/0231, D5): a `const fn` calls no trait method
+/// and allocates nothing, so a value that may be absent, a text joined or
+/// tested, a comparison of anything but numbers, `bool`s and enum values, a
+/// rounding of a real, `max` and `min`, a total shift, a call that writes into
+/// a destination and a call of the runtime's own readers are each named here,
+/// where the document asks for them, rather than left for the compiler of the
+/// generated crate to refuse.
+fn refuse_unevaluated_at_build(node: &TypedExpr) -> Result<(), Refusal> {
+    let refuse = |what: String| {
+        Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "{what} in an algorithm evaluated at build, whose Rust is a `const fn` \
+                 (docs/adr/0231, D5)"
+            ),
+            observed: None,
+        }
+        .at(node.span.clone()))
+    };
+    if optional_form(node).is_some() {
+        return refuse("a value that may be absent".to_string());
+    }
+    match &node.kind {
+        ExprKind::NullLit => return refuse("`null`".to_string()),
+        ExprKind::Binary { op, left, right } if is_string_concatenation(*op, left.ty, right.ty) => {
+            return refuse("a text joined by `+`, which allocates".to_string());
+        }
+        ExprKind::Binary { op, left, right }
+            if op.is_comparison() && !compared_at_build(*op, left.ty, right.ty) =>
+        {
+            return refuse(format!(
+                "a comparison of {} with {}, which Rust's `PartialEq` or `PartialOrd` makes",
+                left.ty.describe(),
+                right.ty.describe()
+            ));
+        }
+        ExprKind::Call {
+            callee,
+            args,
+            into_destination,
+            ..
+        } => {
+            if real_to_int_builtin(callee, args).is_some() {
+                return refuse(
+                    "a real rounded to an integer, which no `const fn` computes".to_string(),
+                );
+            }
+            if text_test(callee).is_some() || normal_form_of(callee).is_some() {
+                return refuse("a test or a normal form of a text".to_string());
+            }
+            if *into_destination {
+                return refuse(
+                    "a call of an algorithm that writes the list, the text or the byte string \
+                     it returns into a destination"
+                        .to_string(),
+                );
+            }
+            if let ExprKind::Raw(path) = &callee.kind {
+                if path.starts_with("sce_forge_runtime::") {
+                    return refuse(format!("a call of the runtime's `{path}`"));
+                }
+            }
+        }
+        ExprKind::Total {
+            op: TotalOp::Lattice(_),
+            ..
+        } => {
+            return refuse("`max` or `min`, which Rust's `Ord` computes".to_string());
+        }
+        ExprKind::Checked {
+            op,
+            discharge: Discharge::Total,
+            ..
+        } if op.shift().is_some() => {
+            return refuse(
+                "a shift whose count is not proven below its width, which Rust's total shift \
+                 reads through `Option::unwrap_or`"
+                    .to_string(),
+            );
+        }
+        _ => {}
+    }
+    node.children()
+        .into_iter()
+        .try_for_each(refuse_unevaluated_at_build)
+}
+
+/// Whether `left op right`, a comparison, is one a Rust constant evaluates: of
+/// two numbers or two `bool`s, which Rust compares without a trait method, or
+/// the equality of two values of an enum ([`compare_enums_by_underlying`]). A
+/// value of an enum is typed by no operand type; in the body of an algorithm
+/// evaluated at build it is the one such value an equality reads, since a
+/// union, a codec's value and a map are refused where the body declares them.
+fn compared_at_build(op: BinOp, left: InferredType, right: InferredType) -> bool {
+    let primitive = |ty: InferredType| {
+        matches!(
+            ty.strip_quantity(),
+            InferredType::UntypedInt
+                | InferredType::UntypedFloat
+                | InferredType::Int { .. }
+                | InferredType::Float { .. }
+                | InferredType::Bool
+        )
+    };
+    (primitive(left) && primitive(right))
+        || (matches!(op, BinOp::StrictEq | BinOp::StrictNeq)
+            && left == InferredType::Unknown
+            && right == InferredType::Unknown)
+}
+
+/// Each equality of two values of an enum under `node` written as the equality
+/// of their carrier values, which the enum's own `to_underlying`, a `const fn`,
+/// reads: an enum's `==` is `PartialEq`'s, which no constant calls. Two
+/// variants of an enum carry two values, so the two equalities agree.
+fn compare_enums_by_underlying(node: &mut TypedExpr) -> Result<(), Refusal> {
+    for child in node.children_mut() {
+        compare_enums_by_underlying(child)?;
+    }
+    if let ExprKind::Binary {
+        op: BinOp::StrictEq | BinOp::StrictNeq,
+        left,
+        right,
+    } = &mut node.kind
+    {
+        if left.ty == InferredType::Unknown && right.ty == InferredType::Unknown {
+            for side in [left, right] {
+                let carried = emit_rust(side, InferredType::Unknown)?
+                    .failures_handed_on_by_match()
+                    .method("to_underlying", Vec::new());
+                let span = side.span.clone();
+                **side = TypedExpr {
+                    kind: ExprKind::Raw(carried.to_string()),
+                    ty: InferredType::Unknown,
+                    span,
+                };
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a value this expression gives, written for the Interpreter, may hold

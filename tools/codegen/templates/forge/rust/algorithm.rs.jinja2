@@ -90,10 +90,16 @@ pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}) -> {{ return_type }}
 {% if inline_hint %}
 #[inline]
 {% endif %}
+{# An algorithm evaluated at build (`evaluated-at-build` on its signature,
+   docs/adr/0231) is a `const fn`: a constant of its caller calls it where the
+   caller is built, and a call at run time runs the same body. The generator
+   held its body to what a constant evaluates and refused the rest by name, and
+   it returns no value written into a destination, so it is never the pair of
+   functions above. #}
 {% if into_symbol %}
 pub fn {{ into_symbol }}{{ into_generics }}({{ into_params }}) -> {{ return_type }} {
 {% else %}
-pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}){% if has_return %} -> {{ return_type }}{% endif %} {
+pub {% if evaluated_at_build %}const {% endif %}fn {{ primary_symbol }}{{ generics }}({{ params_str }}){% if has_return %} -> {{ return_type }}{% endif %} {
 {% endif %}
 {{ body }}
 }

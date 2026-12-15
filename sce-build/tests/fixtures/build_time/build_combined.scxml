@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A caller of the algorithms beside it, evaluated at build too
+  (docs/adr/0231): it builds a point, calls build_scaled once for its failure
+  alone and once for its value, handing either failure on, and folds in the
+  checksum of the bytes it is lent.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="build_combined" version="1.0">
+  <sce:import kind="enum" src="build_level.scxml" as="Level"/>
+  <sce:import kind="event-schema" src="build_point.scxml" as="Point"/>
+  <sce:import kind="algorithm" src="build_checksum.scxml" as="Checksum"/>
+  <sce:import kind="algorithm" src="build_scaled.scxml" as="Scaled"/>
+  <sce:signature evaluated-at-build="true">
+    <sce:param name="data" type="bytes[64]"/>
+    <sce:param name="x" type="uint16"/>
+    <sce:param name="y" type="uint16"/>
+    <sce:param name="level" type="enum:Level"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="p" type="record:Point">
+      <sce:set name="x" expr="x"/>
+      <sce:set name="y" expr="y"/>
+    </sce:var>
+    <sce:call target="Scaled" args="p, level"/>
+    <sce:var name="s" type="uint16" init="Scaled(p, level)"/>
+    <sce:var name="c" type="uint32" init="Checksum(data)"/>
+    <sce:return expr="c ^ s"/>
+  </sce:body>
+</scxml>

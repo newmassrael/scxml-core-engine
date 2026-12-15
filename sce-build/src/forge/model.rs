@@ -6310,6 +6310,15 @@ pub struct AlgorithmSignature {
     /// operation is proven safe ([`crate::forge::int_ranges`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_fail: bool,
+    /// `<sce:signature evaluated-at-build="true">` (docs/adr/0231, D1): the
+    /// algorithm is evaluated where its caller is built as well as where it
+    /// runs, so the Rust backend declares it a `const fn` its caller's constant
+    /// may call, and holds its body to the constructs a constant evaluates,
+    /// refusing every other one by name (D5). The other backends print it as
+    /// they print any algorithm. `false` for an algorithm that says nothing,
+    /// whose function is evaluated where it runs alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evaluated_at_build: bool,
     /// `<sce:ensure cond>` inside `<sce:signature>`, after the parameters and
     /// the return (docs/adr/0170, D1 and its amendment of order step 2, item
     /// 8): what the algorithm promises when it returns, over its parameters,

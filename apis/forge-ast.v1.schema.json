@@ -614,6 +614,10 @@
           },
           "type": "array"
         },
+        "evaluated_at_build": {
+          "description": "`<sce:signature evaluated-at-build=\"true\">` (docs/adr/0231, D1): the algorithm is evaluated where its caller is built as well as where it runs, so the Rust backend declares it a `const fn` its caller's constant may call, and holds its body to the constructs a constant evaluates, refusing every other one by name (D5). The other backends print it as they print any algorithm. `false` for an algorithm that says nothing, whose function is evaluated where it runs alone.",
+          "type": "boolean"
+        },
         "exemptions": {
           "description": "`<sce:exempt obligation reason>` inside `<sce:signature>` (docs/adr/0169, D4): the obligations of a call of the algorithm the document waives, each with its reason, in document order. A `cost` exemption waives the budget a call is held to ([`crate::forge::cost_term::check`]) where its cost passes it, and is refused where it does not.",
           "items": {

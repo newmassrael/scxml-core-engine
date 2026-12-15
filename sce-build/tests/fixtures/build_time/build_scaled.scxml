@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The sum of a point's coordinates at the high level and its first one at the
+  low, evaluated at build (docs/adr/0231): the level is compared as a value of
+  its enum, and the sum is checked, so it declares may-fail and an overflow is
+  its failure, at build as where it runs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="build_scaled" version="1.0">
+  <sce:import kind="enum" src="build_level.scxml" as="Level"/>
+  <sce:import kind="event-schema" src="build_point.scxml" as="Point"/>
+  <sce:signature evaluated-at-build="true">
+    <sce:param name="p" type="record:Point"/>
+    <sce:param name="level" type="enum:Level"/>
+    <sce:return type="uint16" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="level === Level.high">
+      <sce:return expr="p.x + p.y"/>
+    </sce:if>
+    <sce:return expr="p.x"/>
+  </sce:body>
+</scxml>

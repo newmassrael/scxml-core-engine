@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A point with its coordinates swapped, evaluated at build (docs/adr/0231):
+     a record built from its fields and returned whole. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="build_swapped" version="1.0">
+  <sce:import kind="event-schema" src="build_point.scxml" as="Point"/>
+  <sce:signature evaluated-at-build="true">
+    <sce:param name="p" type="record:Point"/>
+    <sce:return type="record:Point"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="record:Point">
+      <sce:set name="x" expr="p.y"/>
+      <sce:set name="y" expr="p.x"/>
+    </sce:var>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

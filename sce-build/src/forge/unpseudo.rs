@@ -1646,7 +1646,7 @@ fn parse_observer(head: &Line<'_>, body: &[&Line<'_>]) -> Result<ObserverModel, 
     Ok(m)
 }
 
-/// `algorithm <name>(<p>: <t>, …) [-> <t> [returns-max <n>] [may-fail]]`.
+/// `algorithm <name>(<p>: <t>, …) [-> <t> [returns-max <n>] [may-fail]] [evaluated-at-build]`.
 ///
 /// The first kind whose body nests arbitrarily deep, so [`group`] is
 /// applied recursively rather than once.
@@ -1729,6 +1729,10 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
         .into_iter()
         .chain(returned.split_whitespace())
         .collect();
+    // Where the algorithm is evaluated closes the head, after the return and
+    // its clauses, as `pseudo` writes it (docs/adr/0231, D1).
+    let evaluated_at_build = tail.last().copied() == Some("evaluated-at-build");
+    let tail = &tail[..tail.len() - usize::from(evaluated_at_build)];
     let (return_type, may_fail) = match (arrow, tail.first().copied()) {
         (None, None) => (None, false),
         (Some(t), _) => {
@@ -1779,6 +1783,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             params,
             return_type,
             may_fail,
+            evaluated_at_build,
             ensures: Vec::new(),
             budget: None,
             exemptions: Vec::new(),

@@ -320,6 +320,116 @@ impl RustExpr {
         Self::Try(Box::new(self))
     }
 
+    /// This expression with each failure `?` hands on written as the `match`
+    /// the operator stands for (docs/adr/0231, D4): `?` converts the failure
+    /// through the `Try` and `From` traits, whose methods no `const fn` calls on
+    /// the MSRV, and the `match` hands the failure on as it is, the one failure
+    /// type every function an algorithm evaluated at build calls answers.
+    pub(crate) fn failures_handed_on_by_match(self) -> Self {
+        let each = |exprs: Vec<RustExpr>| -> Vec<RustExpr> {
+            exprs
+                .into_iter()
+                .map(RustExpr::failures_handed_on_by_match)
+                .collect()
+        };
+        let one = |expr: Box<RustExpr>| Box::new(expr.failures_handed_on_by_match());
+        match self {
+            Self::Try(value) => Self::Match {
+                scrutinee: one(value),
+                arms: vec![
+                    RustArm {
+                        pattern: "Ok(sce_value)".to_string(),
+                        body: Self::atom("sce_value"),
+                    },
+                    RustArm {
+                        pattern: "Err(sce_failure)".to_string(),
+                        body: Self::atom("return Err(sce_failure)"),
+                    },
+                ],
+                trailing_comma: false,
+            },
+            Self::Atom(_) | Self::FullRange => self,
+            Self::Call { callee, args } => Self::Call {
+                callee: one(callee),
+                args: each(args),
+            },
+            Self::Macro { name, args } => Self::Macro {
+                name,
+                args: each(args),
+            },
+            Self::MethodCall {
+                receiver,
+                method,
+                args,
+            } => Self::MethodCall {
+                receiver: one(receiver),
+                method,
+                args: each(args),
+            },
+            Self::Field { base, member } => Self::Field {
+                base: one(base),
+                member,
+            },
+            Self::Index { base, index } => Self::Index {
+                base: one(base),
+                index: one(index),
+            },
+            Self::Unary { op, operand } => Self::Unary {
+                op,
+                operand: one(operand),
+            },
+            Self::Cast { value, ty } => Self::Cast {
+                value: one(value),
+                ty,
+            },
+            Self::Binary { op, left, right } => Self::Binary {
+                op,
+                left: one(left),
+                right: one(right),
+            },
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => Self::If {
+                condition: one(condition),
+                then: one(then),
+                otherwise: one(otherwise),
+            },
+            Self::Match {
+                scrutinee,
+                arms,
+                trailing_comma,
+            } => Self::Match {
+                scrutinee: one(scrutinee),
+                arms: arms
+                    .into_iter()
+                    .map(|arm| RustArm {
+                        pattern: arm.pattern,
+                        body: arm.body.failures_handed_on_by_match(),
+                    })
+                    .collect(),
+                trailing_comma,
+            },
+            Self::Block { statements, tail } => Self::Block {
+                statements: statements
+                    .into_iter()
+                    .map(|statement| match statement {
+                        RustStmt::Let { pattern, init } => RustStmt::Let {
+                            pattern,
+                            init: init.failures_handed_on_by_match(),
+                        },
+                        RustStmt::Expr(value) => {
+                            RustStmt::Expr(value.failures_handed_on_by_match())
+                        }
+                        RustStmt::Item(item) => RustStmt::Item(item),
+                    })
+                    .collect(),
+                tail: one(tail),
+            },
+        }
+    }
+
     /// This value converted by `as` to the type `ty`.
     pub(crate) fn cast(self, ty: impl Into<String>) -> Self {
         Self::Cast {

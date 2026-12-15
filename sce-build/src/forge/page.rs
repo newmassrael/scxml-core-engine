@@ -130,6 +130,9 @@ pub enum Word {
     Algorithm,
     ReturnsMax,
     MayFail,
+    /// An algorithm evaluated where its caller is built as well as where it
+    /// runs (`evaluated-at-build` on its signature, docs/adr/0231, D1).
+    EvaluatedAtBuild,
     On,
     When,
     BufferPool,
@@ -499,6 +502,7 @@ impl Word {
         Word::Algorithm,
         Word::ReturnsMax,
         Word::MayFail,
+        Word::EvaluatedAtBuild,
         Word::On,
         Word::When,
         Word::BufferPool,
@@ -754,6 +758,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Algorithm => "algorithm",
         Word::ReturnsMax => "returns-max",
         Word::MayFail => "may-fail",
+        Word::EvaluatedAtBuild => "evaluated-at-build",
         Word::On => "on",
         Word::When => "when",
         Word::BufferPool => "buffer-pool",
@@ -1430,6 +1435,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Algorithm => "알고리즘",
         Word::ReturnsMax => "반환최대",
         Word::MayFail => "실패가능",
+        Word::EvaluatedAtBuild => "빌드시평가",
         Word::On => "이벤트",
         Word::When => "조건이면",
         Word::BufferPool => "버퍼풀",

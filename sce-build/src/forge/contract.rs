@@ -324,6 +324,7 @@ pub(crate) fn check_algorithm(
                 .collect(),
             return_type: None,
             may_fail: false,
+            evaluated_at_build: false,
             ensures: Vec::new(),
             budget: None,
             exemptions: Vec::new(),

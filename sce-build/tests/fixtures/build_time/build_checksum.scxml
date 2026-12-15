@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A checksum of the bytes it is lent, evaluated at build (docs/adr/0231): a
+  while loop reads each byte at an index its condition proves inside and steps
+  the index by a sum it proves, both through the runtime's proven functions,
+  and a walk over the same bytes folds each one in again. Nothing in it can
+  fail, so it declares no may-fail.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="build_checksum" version="1.0">
+  <sce:signature evaluated-at-build="true">
+    <sce:param name="data" type="bytes[64]"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(data)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:var name="sum" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n" max-iter="64">
+      <sce:assign target="sum" expr="sum ^ data[i]"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="sum" expr="(sum &lt;&lt; 1) ^ b"/>
+    </sce:foreach>
+    <sce:return expr="sum"/>
+  </sce:body>
+</scxml>

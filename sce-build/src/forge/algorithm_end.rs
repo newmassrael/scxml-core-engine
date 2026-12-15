@@ -256,6 +256,7 @@ mod tests {
                 params: Vec::new(),
                 return_type: returns.then_some(AlgorithmValueType::Scalar(SceType::Uint16)),
                 may_fail: false,
+                evaluated_at_build: false,
                 ensures: Vec::new(),
                 budget: None,
                 exemptions: Vec::new(),

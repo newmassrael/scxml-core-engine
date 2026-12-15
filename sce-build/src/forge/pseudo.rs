@@ -186,7 +186,7 @@
 //!       namelist <n> / content <c> / content-expr <e>
 //!       <param>
 //!
-//!   algorithm <name>(<param>: <type>, ...) [-> <type> [returns-max <n>] [may-fail]]
+//!   algorithm <name>(<param>: <type>, ...) [-> <type> [returns-max <n>] [may-fail]] [evaluated-at-build]
 //!     ensure <cond>
 //!     budget <ticks>
 //!     exempt <obligation>
@@ -1192,6 +1192,11 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
         if m.signature.may_fail {
             head.push(Part::Word(Word::MayFail));
         }
+    }
+    // Where the algorithm is evaluated closes the head, after the return and
+    // its clauses, with a return or without one (docs/adr/0231, D1).
+    if m.signature.evaluated_at_build {
+        head.push(Part::Word(Word::EvaluatedAtBuild));
     }
     out.line_of(head);
 

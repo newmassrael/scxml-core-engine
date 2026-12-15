@@ -2797,6 +2797,19 @@ A parameter, a local and a return may be a `map<K, T>` or a `set<K>` of the one 
 
 **Executed in the numerical conformance harness** on each backend `ALGORITHM_MAP_BACKENDS` lists and on the Interpreter (docs/adr/0108, "Order of work" step 7b): `take_generation`, and `any_above` (`sce-build/tests/fixtures/static_datamodel/algorithm_any_above.scxml`), which only reads the map it is lent. The manifest writes a map argument as `{"map": {"key": <part>, "value": <part>}, "capacity": N}`, with `"inout": true` where the algorithm writes it in place, each part an integer, a `bool` or `{"record": "<event-schema fixture>"}`, and `N` the bound of the map each harness builds; the oracle writes the map in its saved form (D8), the array of its entries in the map's order, each `[key, value]`, a 64-bit integer as the text of its digits, and states under `after` the map each `inout` slot is left holding. An answer of a union is written `{"union": "<union fixture>"}` and compared with the oracle's wire object. A backend that lowers no algorithm's map leaves such a fixture out of its harness by that list (`conformance::lang_supports_fixture`).
 
+#### Evaluated at build — `evaluated-at-build`
+
+An algorithm whose `<sce:signature evaluated-at-build="true">` states it is evaluated where its caller is built as well as where it runs (docs/adr/0231). The Rust backend declares it a `pub const fn`, so a constant of its caller, `const TABLE: u32 = build_checksum(&DATA);`, calls the same function a call at run time does and is the value that call answers. Every other backend prints it as it prints any algorithm, and a document that says nothing is evaluated where it runs alone.
+
+What a constant evaluates is what the body may hold, and each other construct is refused by name (`generate/unsupported-feature` for a statement, a parameter, a return or an import, `expression/unsupported-construct` for an expression; docs/adr/0231, D5):
+
+- it takes, holds and returns numbers, `bool`s, values of an enum and records whose fields are those, and reads the byte strings, texts and lists of those its caller lends;
+- it walks a byte string or a list a parameter lends, with `<sce:foreach>`, and loops with `<sce:while>`;
+- it calls only algorithms evaluated at build, and imports nothing else but enums and event schemas;
+- it holds no buffer, no `<sce:append>`, no value that may be absent, no union, no map or set, no codec, no bounded collection and no record that holds a text or a list; it compares texts, byte strings and records with nothing; it joins no text, tests no text, rounds no real, takes no `max` or `min` and shifts by no count the analysis has not proven below the width; and its build counts no ticks.
+
+Its body is written as a constant evaluates it (docs/adr/0231, D4): a failure of a `may-fail` body is handed on by the `match` `?` stands for, a walk takes the first element of the slice by its own pattern and keeps the rest, and two values of an enum are compared by the numbers they carry (`to_underlying`). Its integer operations are the runtime's `checked` and `proven` functions every Rust algorithm calls (section 3.4.1), so an overflow a constant meets is the failure the call meets at run time; a constant that takes the value of a failed call, or a proven fact found broken, is a compile error. Held by `sce-build/tests/an_algorithm_evaluated_at_build_is_a_const_fn.rs`, which builds a program whose constants call the algorithms and runs it.
+
 #### Test vectors — `<sce:test-vector>`
 
 A row of an algorithm's own reference: the arguments it is handed and the value it returns, written after the body and run by each backend's sidecar as tests of its own, beside the unit the algorithm generates.

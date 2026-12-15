@@ -3299,6 +3299,11 @@
         <xs:any namespace="##any" processContents="lax"
                 minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
+      <!-- docs/adr/0231, D1: the algorithm is evaluated where its caller is
+           built as well as where it runs. The Rust backend declares it a
+           const fn and refuses by name each construct of its body a constant
+           cannot evaluate; the other backends print it as any algorithm. -->
+      <xs:attribute name="evaluated-at-build" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
 

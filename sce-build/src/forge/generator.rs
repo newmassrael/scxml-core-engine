@@ -999,6 +999,12 @@ pub struct ImportContext {
     #[serde(skip)]
     pub may_fail: bool,
 
+    /// For an imported algorithm that is evaluated at build (docs/adr/0231,
+    /// D1): one that an algorithm evaluated at build may call, since its Rust
+    /// is a `const fn` too. `false` for every other import.
+    #[serde(skip)]
+    pub evaluated_at_build: bool,
+
     /// For an imported algorithm that takes its caller's map seed: it is lent
     /// no map and returns none, and builds one or calls an algorithm that
     /// takes one, the fixed point over the algorithms its calls reach
@@ -2784,6 +2790,7 @@ fn resolve_single_import(
         destination_only: None,
         record_slots: None,
         may_fail: false,
+        evaluated_at_build: false,
         takes_map_seed: false,
         cost: None,
         holds_work: false,
@@ -49823,6 +49830,217 @@ fn unreached_end(lang: crate::generator::Language, name: &str, pad: &str) -> Str
 /// does not lower one in an algorithm yet (docs/adr/0092, Landing order step 5):
 /// the algorithm is valid and judged on every backend, and a backend joins
 /// [`crate::forge::codegen_matrix::ALGORITHM_UNION_BACKENDS`] when it lowers one.
+/// docs/adr/0231, D5: an algorithm evaluated at build is, in Rust, a `const fn`,
+/// which a constant of its caller calls where the caller is built. Its body is
+/// held to the constructs a constant evaluates on the MSRV, and the first one
+/// it holds that has no such form is refused by name
+/// ([`rust_unevaluated_at_build`]), as is a build that counts ticks, whose
+/// count no constant writes. An expression is held to them where it is read
+/// (`crate::forge::expr`, `refuse_unevaluated_at_build`). Every other backend
+/// prints the algorithm as it prints any.
+fn reject_unevaluated_at_build(
+    m: &AlgorithmModel,
+    imports: &[ImportContext],
+    lang: crate::generator::Language,
+    options: &crate::ForgeCompileOptions,
+) -> Result<(), ForgeError> {
+    if lang != crate::generator::Language::Rust || !m.signature.evaluated_at_build {
+        return Ok(());
+    }
+    let construct = if options.count_ticks {
+        Some("a build that counts ticks, whose count no constant writes".to_string())
+    } else {
+        rust_unevaluated_at_build(m, imports)
+    };
+    match construct {
+        None => Ok(()),
+        Some(construct) => Err(GenerateError::unsupported_at(
+            format!(
+                "algorithm '{}' is evaluated at build, and its Rust is a `const fn`, which holds \
+                 no {construct} (docs/adr/0231, D5)",
+                m.name
+            ),
+            m.source_location.clone(),
+        )
+        .into()),
+    }
+}
+
+/// The first construct of the algorithm `m` that a Rust `const fn` does not
+/// hold on the MSRV (docs/adr/0231, D5), described for a refusal, or `None`
+/// when it holds none. A `const fn` calls no trait method and allocates
+/// nothing, and one evaluated at build calls only functions that are `const`
+/// too, so the algorithm takes and holds numbers, `bool`s, values of an enum
+/// and records of them; reads the byte strings, texts and lists of those its
+/// caller lends; walks only a byte string or a list it is lent; and calls only
+/// algorithms evaluated at build. A buffer, a value that may be absent, a
+/// union, a map, a codec, a bounded collection and a record that holds a text
+/// or a list each have no `const` form, so each is named.
+fn rust_unevaluated_at_build(m: &AlgorithmModel, imports: &[ImportContext]) -> Option<String> {
+    // A value a `const fn` holds: a number, a `bool`, a value of an enum or a
+    // record of plain data, each held in place and none allocated.
+    let held = |ty: &AlgorithmValueType| match ty.record_alias() {
+        Some(alias) => imports
+            .iter()
+            .find(|imp| imp.alias == alias)
+            .and_then(|imp| imp.record.as_ref())
+            .is_some_and(|record| {
+                record.lists.is_empty() && !record.holds_text() && !record.codec_value
+            }),
+        None => ty
+            .scalar()
+            .is_some_and(|ty| !matches!(ty, SceType::Bytes | SceType::String)),
+    };
+    // ... and what its caller lends it: a byte string, a text and a list of
+    // values it holds, each a slice.
+    let lent = |ty: &AlgorithmValueType| {
+        held(ty)
+            || matches!(
+                ty,
+                AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Text { .. }
+            )
+            || ty.list_elem().is_some_and(held)
+    };
+    // What a walk walks: a byte string or a list a parameter lends.
+    let walked = |source: &str| {
+        m.signature.params.iter().any(|param| {
+            param.name == source.trim()
+                && (matches!(param.sce_type, AlgorithmValueType::Bytes { .. })
+                    || param.sce_type.list_elem().is_some())
+        })
+    };
+    fn unlowered(
+        stmts: &[AlgorithmStmt],
+        imports: &[ImportContext],
+        held: &dyn Fn(&AlgorithmValueType) -> bool,
+        walked: &dyn Fn(&str) -> bool,
+    ) -> Option<String> {
+        stmts.iter().find_map(|s| match s {
+            AlgorithmStmt::Var { name, sce_type, .. } if !held(sce_type) => Some(format!(
+                "local `{name}` of {}, which is no number, bool, value of an enum or \
+                 record of them",
+                sce_type.as_attr()
+            )),
+            AlgorithmStmt::RecordFromCall { name, init, .. }
+                if crate::forge::codec_call::whole_call(init, imports).is_some() =>
+            {
+                Some(format!("local `{name}` decoded by a codec"))
+            }
+            AlgorithmStmt::RecordFromCall { name, init, .. }
+                if crate::forge::expr::reads_an_element_whole(init) =>
+            {
+                Some(format!(
+                    "local `{name}` copied whole from an element of a list, which Rust \
+                     clones"
+                ))
+            }
+            AlgorithmStmt::UnionVar { name, .. } | AlgorithmStmt::UnionCopied { name, .. } => {
+                Some(format!("union local `{name}`"))
+            }
+            AlgorithmStmt::Append { target, .. } => Some(format!("append to `{target}`")),
+            AlgorithmStmt::Put { target, .. }
+            | AlgorithmStmt::Remove { target, .. }
+            | AlgorithmStmt::Clear { target, .. } => Some(format!("write of the map `{target}`")),
+            AlgorithmStmt::Foreach {
+                source,
+                key: Some(_),
+                ..
+            } => Some(format!("walk over the map `{source}`")),
+            AlgorithmStmt::Foreach { source, .. } if !walked(source) => Some(format!(
+                "walk over `{source}`, which is no byte string or list a parameter lends"
+            )),
+            AlgorithmStmt::Foreach { body, .. } | AlgorithmStmt::While { body, .. } => {
+                unlowered(body, imports, held, walked)
+            }
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => unlowered(then_body, imports, held, walked).or_else(|| {
+                else_body
+                    .as_deref()
+                    .and_then(|body| unlowered(body, imports, held, walked))
+            }),
+            AlgorithmStmt::Static(_) => Some("static statement".to_string()),
+            AlgorithmStmt::Var { .. }
+            | AlgorithmStmt::RecordVar { .. }
+            | AlgorithmStmt::RecordFromCall { .. }
+            | AlgorithmStmt::Assign { .. }
+            | AlgorithmStmt::Return { .. }
+            | AlgorithmStmt::Call { .. }
+            | AlgorithmStmt::Require { .. } => None,
+        })
+    }
+    if let Some(param) = m
+        .signature
+        .params
+        .iter()
+        .find(|param| !lent(&param.sce_type))
+    {
+        return Some(format!(
+            "parameter `{}` of {}",
+            param.name,
+            param.sce_type.as_attr()
+        ));
+    }
+    if let Some(returned) = m.signature.return_type.as_ref().filter(|ty| !held(ty)) {
+        return Some(format!(
+            "return of {}, which is no number, bool, value of an enum or record of them",
+            returned.as_attr()
+        ));
+    }
+    // An import whose function is a `const fn` too: an algorithm evaluated at
+    // build. An enum and an event schema declare types alone.
+    if let Some(imp) = imports.iter().find(|imp| match imp.kind.as_str() {
+        "algorithm" => !imp.evaluated_at_build,
+        "enum" | "event-schema" => false,
+        _ => true,
+    }) {
+        return Some(if imp.kind == "algorithm" {
+            format!(
+                "call of the algorithm '{}', which is not evaluated at build \
+                 (<sce:signature evaluated-at-build=\"true\">)",
+                imp.alias
+            )
+        } else {
+            format!("import of the {} '{}'", imp.kind, imp.alias)
+        });
+    }
+    unlowered(&m.body, imports, &held, &walked)
+}
+
+/// docs/adr/0231, D4: the head of an `<sce:foreach>` of an algorithm evaluated
+/// at build, over the slice `source` its caller lends: a `for` loop calls
+/// `Iterator::next`, which no constant calls, so the walk takes the first
+/// element by the slice's own pattern and keeps the rest, with no index and no
+/// arithmetic. The item `item` is the element copied, or lent where it is no
+/// `Copy` value (`borrowed`), as the `for` loop binds it; an item nothing
+/// reads is not bound. The body follows, and the loop's `}` closes it.
+fn rust_slice_walk_head(
+    pad: &str,
+    source: &str,
+    item: &str,
+    unread: bool,
+    borrowed: bool,
+) -> String {
+    let stem = item.trim_start_matches("r#");
+    let walk = format!("sce_walk_{stem}");
+    let rest = format!("sce_rest_{stem}");
+    let first = if unread {
+        "_".to_string()
+    } else {
+        format!("sce_first_{stem}")
+    };
+    let mut head = format!(
+        "{pad}let mut {walk}: &[_] = {source};\n{pad}while let [{first}, {rest} @ ..] = {walk} {{\n{pad}    {walk} = {rest};\n"
+    );
+    if !unread {
+        let read = if borrowed { first } else { format!("*{first}") };
+        head.push_str(&format!("{pad}    let {item} = {read};\n"));
+    }
+    head
+}
+
 fn reject_union_in_unsupported_lang(
     m: &AlgorithmModel,
     lang: crate::generator::Language,
@@ -56796,6 +57014,11 @@ fn lower_algorithm_stmt(
                     ) => None,
                 };
                 let header = match lang {
+                    // docs/adr/0231, D4: a body evaluated at build walks the slice
+                    // by its own pattern, which a constant evaluates.
+                    Language::Rust if type_ctx.evaluated_at_build => {
+                        rust_slice_walk_head(pad, &src_lowered, &it, unread, item_is_borrowed)
+                    }
                     Language::Rust if unread => format!("{pad}for _ in {src_lowered}.iter() {{\n"),
                     Language::Cpp if unread => format!(
                         "{pad}for ([[maybe_unused]] {item_name} {it} : {src_lowered}) {{\n"
@@ -57316,7 +57539,14 @@ fn lower_algorithm_stmt(
                     // Reached only from a body that receives failures
                     // (`algorithm_call_target`), which passes this one on as
                     // the expression form does.
-                    if imp.may_fail {
+                    // docs/adr/0231, D4: in a body evaluated at build, by the
+                    // `match` `?` stands for, which a constant evaluates.
+                    if imp.may_fail && type_ctx.evaluated_at_build {
+                        out.push_str(&format!(
+                            "{pad}if let Err(sce_failure) = {call} {{\n{pad}    return Err(sce_failure);\n{pad}}}\n"
+                        ));
+                        return Ok(());
+                    } else if imp.may_fail {
                         let ty = imp
                             .ret_type
                             .as_ref()
@@ -61447,6 +61677,7 @@ fn render_algorithm(
     // the sidecar emitter. The previously-required `render_algorithm`
     // gate was deleted in the final (Python) closure.
     reject_may_fail_in_unsupported_lang(m, lang)?;
+    reject_unevaluated_at_build(m, imports, lang, options)?;
     reject_union_in_unsupported_lang(m, lang)?;
     reject_map_in_unsupported_lang(m, lang)?;
     reject_map_order_in_unsupported_lang(m, lang)?;
@@ -61743,6 +61974,9 @@ fn render_algorithm(
     if lang == Language::Rust {
         type_ctx.length_locals = algorithm_length_locals(m);
     }
+    // docs/adr/0231, D4: the expressions of a Rust algorithm evaluated at build
+    // are written as a constant evaluates them.
+    type_ctx.evaluated_at_build = lang == Language::Rust && m.signature.evaluated_at_build;
     // docs/adr/0092, Landing order step 5: a union the algorithm holds is the
     // type its own unit declares, which a read of its member is spelled on.
     for &(_, alias) in &types.unions {
@@ -62930,6 +63164,11 @@ fn render_algorithm(
         );
     }
     ctx.insert("primary_symbol".into(), primary_symbol.into());
+    // docs/adr/0231, D1: a Rust algorithm evaluated at build is a `const fn`.
+    ctx.insert(
+        "evaluated_at_build".into(),
+        (lang == Language::Rust && m.signature.evaluated_at_build).into(),
+    );
     // A leaf, a function that calls no algorithm or other function a document
     // generates, whose body is no larger than the call it replaces, is hinted
     // inline in Rust (SCE_FORGE.md §4.12, docs/adr/0219 D4). A body whose
@@ -65421,6 +65660,7 @@ mod tests {
             destination_only: None,
             record_slots: None,
             may_fail: false,
+            evaluated_at_build: false,
             takes_map_seed: false,
             cost: None,
             holds_work: false,
@@ -66396,6 +66636,7 @@ mod tests {
                 destination_only: None,
                 record_slots: None,
                 may_fail: false,
+                evaluated_at_build: false,
                 takes_map_seed: false,
                 cost: None,
                 holds_work: false,
@@ -66500,6 +66741,7 @@ mod tests {
                 destination_only: None,
                 record_slots: None,
                 may_fail: false,
+                evaluated_at_build: false,
                 takes_map_seed: false,
                 cost: None,
                 holds_work: false,

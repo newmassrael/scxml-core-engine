@@ -333,6 +333,7 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
                 max: Some(Bound::of(4)),
             }),
             may_fail: false,
+            evaluated_at_build: false,
             ensures: Vec::new(),
             budget: None,
             exemptions: Vec::new(),

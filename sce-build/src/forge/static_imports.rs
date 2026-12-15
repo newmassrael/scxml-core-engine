@@ -1688,6 +1688,7 @@ mod tests {
             params: Vec::new(),
             return_type,
             may_fail: false,
+            evaluated_at_build: false,
             ensures: Vec::new(),
             budget: None,
             exemptions: Vec::new(),
