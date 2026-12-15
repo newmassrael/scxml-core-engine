@@ -3192,12 +3192,20 @@ fn every_printed_skeleton_is_parsed_by_sany() {
             ],
         ),
     ];
+    // The pinned library is installed read-only and a copy keeps its mode, so
+    // each directory is given it once: the shared directory here, and each
+    // skeleton's own directory below.
+    std::fs::copy(library.join("TLAPS.tla"), into.join("TLAPS.tla")).expect("TLAPS.tla");
     for (without, model, modules) in skeletons {
+        std::fs::copy(
+            library.join("TLAPS.tla"),
+            into.join(without).join("TLAPS.tla"),
+        )
+        .expect("TLAPS.tla");
         for dir in [into.clone(), into.join(without)] {
             for name in [format!("{model}.tla"), format!("{model}Assumptions.tla")] {
                 std::fs::copy(formal.join(&name), dir.join(&name)).expect("copied");
             }
-            std::fs::copy(library.join("TLAPS.tla"), dir.join("TLAPS.tla")).expect("TLAPS.tla");
             for module in modules {
                 let ran = Command::new(&java)
                     .arg("-cp")
