@@ -1672,11 +1672,93 @@ fn a_judgement_asked_again_reads_each_run_whose_key_did_not_move() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The guarantee of the gate of the guard fixtures as its document writes it.
+const GATE_KEPT: &str = r#"cond="!sent('#post', 'post.revoke')""#;
+
+/// The same guarantee written with parentheses the condition's tree does not
+/// keep: the module is written alike.
+const GATE_KEPT_PARENTHESISED: &str = r#"cond="!(sent('#post', 'post.revoke'))""#;
+
+/// The same guarantee written as a conjunction of itself: alike in what it
+/// says, and another tree, so another statement in the module.
+const GATE_KEPT_TWICE: &str =
+    r#"cond="!sent('#post', 'post.revoke') &amp;&amp; !sent('#post', 'post.revoke')""#;
+
+/// The key of each unit of the judgement of the gate of the guard fixtures
+/// in `dir`, judged as a machine of its own, by its name.
+fn gate_keys(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    properties_list(
+        &dir.join("guard_gate_properties.scxml"),
+        &dir.join("guard_gate_exploration.scxml"),
+    )
+    .into_iter()
+    .map(|line| {
+        (
+            line["unit"].as_str().expect("a unit").to_string(),
+            line["key"].as_str().expect("a key").to_string(),
+        )
+    })
+    .collect()
+}
+
+/// docs/adr/0230, D3: a key is of the module a condition is written as, not
+/// of the condition's spelling. Parentheses the condition's tree does not
+/// keep move the key of the declaration alone, whose inputs are the
+/// documents; the guarantee written as another tree that says the same moves
+/// its own unit's key too, and no other's. Turns red if a unit's key holds the
+/// document's text in place of the module its runs read, or the module stops
+/// writing a guarantee by its tree.
+#[test]
+fn a_condition_keyed_by_its_tree_and_not_its_spelling() {
+    let dir = properties_copy("keyed-guard", &["guard_"]);
+    let before = gate_keys(&dir);
+    let declaration = "guard_gate_properties.scxml/declaration".to_string();
+    let moved =
+        |after: &std::collections::BTreeMap<String, String>| -> std::collections::BTreeSet<String> {
+            assert_eq!(
+                before.keys().collect::<Vec<_>>(),
+                after.keys().collect::<Vec<_>>()
+            );
+            before
+                .iter()
+                .filter(|(unit, key)| after[*unit] != **key)
+                .map(|(unit, _)| unit.clone())
+                .collect()
+        };
+    let kept = before
+        .keys()
+        .find(|unit| unit.ends_with("/GATE-1"))
+        .expect("the gate's guarantee is a unit")
+        .clone();
+    rewrite(
+        &dir,
+        "guard_gate_properties.scxml",
+        GATE_KEPT,
+        GATE_KEPT_PARENTHESISED,
+    );
+    assert_eq!(
+        moved(&gate_keys(&dir)),
+        std::collections::BTreeSet::from([declaration.clone()])
+    );
+    rewrite(
+        &dir,
+        "guard_gate_properties.scxml",
+        GATE_KEPT_PARENTHESISED,
+        GATE_KEPT_TWICE,
+    );
+    assert_eq!(
+        moved(&gate_keys(&dir)),
+        std::collections::BTreeSet::from([kept, declaration])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// docs/adr/0230: a deployment judged by composition with `--stored`, then
-/// again with the gate's contract written otherwise but alike: the post's
-/// runs are read from the store, each named by its member, and the gate's
-/// are judged again. Turns red if a member whose documents did not move is
-/// judged again, or one whose documents moved is read.
+/// again with the gate's contract written as another tree that says the same
+/// (`a_condition_keyed_by_its_tree_and_not_its_spelling`): the post's runs are
+/// read from the store, each named by its member, and the gate's are judged
+/// again. Turns red if a member whose documents did not move is judged again,
+/// or one whose module moved is read.
 #[test]
 #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
 fn a_deployment_judges_again_the_member_that_moved_alone() {
@@ -1688,8 +1770,8 @@ fn a_deployment_judges_again_the_member_that_moved_alone() {
     rewrite(
         &dir,
         "guard_gate_properties.scxml",
-        r#"cond="!sent('#post', 'post.revoke')""#,
-        r#"cond="!(sent('#post', 'post.revoke'))""#,
+        GATE_KEPT,
+        GATE_KEPT_TWICE,
     );
     let (second, _) = stored_judgement(&dir, documents, &store);
     let of = |runs: &[&str], member: &str| -> usize {
