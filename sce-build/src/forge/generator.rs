@@ -60166,6 +60166,9 @@ struct IndexedList<'a> {
     name: String,
     /// The alias of the schema of its element.
     alias: String,
+    /// The place of its element, `<list>[]`: a record of [`Self::alias`],
+    /// whose fields a read at an index is typed and bounded by.
+    element: String,
     /// The record its element is.
     record: &'a RecordImport,
 }
@@ -61030,6 +61033,7 @@ impl<'a> AlgorithmTypes<'a> {
             indexed_lists.push(IndexedList {
                 name: name.clone(),
                 alias: alias.clone(),
+                element: format!("{name}{}", crate::forge::value_path::ELEMENT),
                 record,
             });
         }
@@ -61423,6 +61427,18 @@ impl<'a> AlgorithmTypes<'a> {
                 name,
                 crate::forge::value_path::Place::of(crate::forge::value_type::ValueType::Record {
                     alias: alias.to_string(),
+                }),
+            );
+        }
+        // The element of a list of records read at an index, `<list>[]`, is a
+        // place of its record as an item is: a text or a byte field read at an
+        // index (`xs[i].f`) holds at most the bound the schema states of it,
+        // which a call it is lent to is held to (docs/adr/0192, D3).
+        for list in &self.indexed_lists {
+            type_ctx.held_records.insert(
+                list.element.as_str(),
+                crate::forge::value_path::Place::of(crate::forge::value_type::ValueType::Record {
+                    alias: list.alias.clone(),
                 }),
             );
         }

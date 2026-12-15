@@ -90,7 +90,7 @@ const GREET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_greet" version="1.0">
   <sce:signature>
-    <sce:param name="s" type="string"/>
+    <sce:param name="s" type="string[8]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
@@ -110,7 +110,7 @@ const PICK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_pick" version="1.0">
   <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
   <sce:signature>
-    <sce:param name="pairs" type="list&lt;record:Pair&gt;"/>
+    <sce:param name="pairs" type="list&lt;record:Pair&gt;[8]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="list&lt;record:Pair&gt;[4]" may-fail="true"/>
   </sce:signature>
@@ -150,7 +150,7 @@ fn over_pairs(name: &str, body: &str) -> String {
        sce:kind="algorithm" name="{name}" version="1.0">
   <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
   <sce:signature>
-    <sce:param name="pairs" type="list&lt;record:Pair&gt;"/>
+    <sce:param name="pairs" type="list&lt;record:Pair&gt;[8]"/>
     <sce:return type="uint64"/>
   </sce:signature>
   <sce:body>
@@ -181,7 +181,7 @@ const TEXT_READS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_text" version="1.0">
   <sce:import kind="event-schema" src="probe_named.scxml" as="Named"/>
   <sce:signature>
-    <sce:param name="pairs" type="list&lt;record:Named&gt;"/>
+    <sce:param name="pairs" type="list&lt;record:Named&gt;[8]"/>
     <sce:return type="record:Named"/>
   </sce:signature>
   <sce:body>
@@ -207,7 +207,7 @@ const TEXT_LENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="event-schema" src="probe_named.scxml" as="Named"/>
   <sce:import kind="algorithm" src="probe_greet.scxml" as="Greet"/>
   <sce:signature>
-    <sce:param name="pairs" type="list&lt;record:Named&gt;"/>
+    <sce:param name="pairs" type="list&lt;record:Named&gt;[8]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
@@ -231,7 +231,7 @@ fn over_marks(name: &str, body: &str) -> String {
   <sce:import kind="event-schema" src="probe_marked.scxml" as="Marked"/>
   <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
   <sce:signature>
-    <sce:param name="marks" type="list&lt;record:Marked&gt;"/>
+    <sce:param name="marks" type="list&lt;record:Marked&gt;[8]"/>
     <sce:return type="uint64"/>
   </sce:signature>
   <sce:body>
@@ -277,7 +277,7 @@ const COPY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_copy" version="1.0">
   <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
   <sce:signature>
-    <sce:param name="pairs" type="list&lt;record:Pair&gt;"/>
+    <sce:param name="pairs" type="list&lt;record:Pair&gt;[8]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="record:Pair" may-fail="true"/>
   </sce:signature>
@@ -306,7 +306,7 @@ const COPY_OTHER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="event-schema" src="probe_pair.scxml" as="Pair"/>
   <sce:import kind="event-schema" src="probe_named.scxml" as="Named"/>
   <sce:signature>
-    <sce:param name="names" type="list&lt;record:Named&gt;"/>
+    <sce:param name="names" type="list&lt;record:Named&gt;[8]"/>
     <sce:return type="uint64" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -360,13 +360,15 @@ fn compact(path: &Path, language: Language) -> String {
 }
 
 /// What `language` writes for each read of [`PICK`]: the parameter's checked
-/// read, the working list's and the output's plain one.
+/// read, the working list's and the output's plain one, which the analysis
+/// proves. Rust reads all three through the checked read, as it reads every
+/// index of a body that declares `may-fail`.
 fn expected(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &[
             "sce_forge_runtime::algorithm::checked::at_ref(&pairs,atasi128)?.hi",
-            "sce_forge_runtime::algorithm::proven::at_ref(&kept,0).lo",
-            ",0).hi",
+            "sce_forge_runtime::algorithm::checked::at_ref(&kept,0)?.lo",
+            "sce_forge_runtime::algorithm::checked::at_ref(&picked,0)?.hi",
         ],
         Language::C11 => &[
             "sce_forge_checked_index_from_u(&sce_failure_,at,pairs.len)",
@@ -429,21 +431,31 @@ fn every_backend_reads_a_field_of_an_element_at_an_index() {
     );
 }
 
-/// Rust reads the output at an index through the proved read of the list the
-/// caller's destination holds, and the parameter's element through the checked
-/// one, which the guard on `len(picked)` and the missing guard on `at` decide.
+/// Rust reads every index of a body that declares `may-fail` through the
+/// checked read, the reads the analysis proves among them (`kept[0]` under
+/// `len(kept) > 0`, `picked[0]` under `len(picked) > 0`): a broken proof
+/// there is the caller's `out-of-range`, not a stop
+/// (`discharge_proven_reads` in `sce-build/src/forge/expr.rs`). A body that
+/// declares no failure reads a proven index through the proved read
+/// (`a_guarded_read_is_proven_in_a_body_that_declares_no_failure`).
 #[test]
-fn rust_checks_the_read_no_guard_holds_and_proves_the_others() {
+fn rust_reads_every_index_of_a_body_that_may_fail_through_the_checked_read() {
     let dir = written(&[("probe_pick", PICK)]);
     let code = compact(&dir.path().join("probe_pick.scxml"), Language::Rust);
     assert!(
-        !code.contains("proven::at_ref(&pairs,at)"),
-        "`pairs[at]` is no read a guard holds inside:\n{code}"
+        !code.contains("algorithm::proven::at"),
+        "no read of a body that may fail is the proved one:\n{code}"
     );
-    assert!(
-        !code.contains("algorithm::checked::at_ref(&kept,0)?"),
-        "`kept[0]` is held inside by `len(kept) > 0`:\n{code}"
-    );
+    for read in [
+        "algorithm::checked::at_ref(&pairs,atasi128)?",
+        "algorithm::checked::at_ref(&kept,0)?",
+        "algorithm::checked::at_ref(&picked,0)?",
+    ] {
+        assert!(
+            code.contains(read),
+            "`{read}` is not the checked read:\n{code}"
+        );
+    }
 }
 
 /// A body that declares no failure reads a field at an index a length guard
