@@ -4014,6 +4014,40 @@
       ]
     },
     {
+      "module": "LentSlot",
+      "decision": "docs/adr/0111",
+      "parts": {
+        "FreeAtLast": "TRUE",
+        "HoldAtGen": "TRUE"
+      },
+      "no_progress": "it is the book of a pool's slots, of which docs/adr/0111 D7 holds safety alone: no slot lent again and none read while a hold of it is left; a holder may keep its hold for ever, and nothing owes it a release",
+      "runs": [
+        {
+          "config": "LentSlot.cfg",
+          "expect": "holds",
+          "states": 609
+        },
+        {
+          "config": "LentSlot_without_free_at_last.cfg",
+          "expect": "violates",
+          "invariant": "ReadHeld",
+          "without": "FreeAtLast"
+        },
+        {
+          "config": "LentSlot_without_free_at_last_book.cfg",
+          "expect": "violates",
+          "invariant": "BookCounts",
+          "without": "FreeAtLast"
+        },
+        {
+          "config": "LentSlot_without_hold_at_generation.cfg",
+          "expect": "violates",
+          "invariant": "Reused",
+          "without": "HoldAtGen"
+        }
+      ]
+    },
+    {
       "module": "StoreQueueService",
       "decision": "docs/adr/0182",
       "abstract": true,
