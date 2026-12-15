@@ -19885,6 +19885,12 @@ topology:
             // as amended 2026-12-05), not a type of the pool's own.
             "#include <sce/slot_index.h>",
             "typedef sce_slot_index_t rx_pool_sram1_slot_index_t;",
+            // docs/adr/0111, D7: the operations a byte string lent on holds a
+            // slot of the pool through, in the pool's own book.
+            "#include <sce/lent_bytes.h>",
+            "static inline bool rx_pool_sram1_over_lender_hold(void *pool, sce_slot_index_t index) {",
+            "return rx_pool_sram1_over_release((rx_pool_sram1_over_t *)pool, index);",
+            "static inline const sce_slot_lender_t *rx_pool_sram1_over_lender(void) {",
             "#define RX_POOL_SRAM1_RETIRED (RX_POOL_SRAM1_STATE_BITS)",
             "static inline rx_pool_sram1_slot_index_t rx_pool_sram1_over_into_index(rx_pool_sram1_over_t *pool, sce_slot_handle_t *handle)",
             "static inline sce_slot_handle_t rx_pool_sram1_over_reclaim(rx_pool_sram1_over_t *pool, rx_pool_sram1_slot_index_t index, sce_slot_state_t state)",

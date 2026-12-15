@@ -4,7 +4,8 @@
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="buffer-pool") */
-/* Runtime: header-only; `sce/slot_index.h`, SCE's one generational index. */
+/* Runtime: header-only; `sce/slot_index.h`, SCE's one generational index, and
+   `sce/lent_bytes.h`, the view a slot is lent on by. */
 /* Do not edit — regenerate from the source SCXML file. */
 /*
  * The lending form of the buffer pool `{{ name }}` (docs/adr/0111 D4): a
@@ -32,6 +33,7 @@
 #ifndef {{ over_guard }}
 #define {{ over_guard }}
 
+#include <sce/lent_bytes.h>
 #include <sce/slot_index.h>
 
 #ifdef __cplusplus
@@ -752,6 +754,38 @@ static inline {{ snake_name }}_span_t {{ snake_name }}_over_lent({{ snake_name }
     span.len = {{ snake_name }}_over_room(pool, idx, &start);
     span.ptr = start;
     return span;
+}
+
+/* ── A slot lent on (docs/adr/0111 D7) ─────────────────────────────────
+ *
+ * The operations a byte string lent on holds a slot of this pool through
+ * (`sce/lent_bytes.h`): `hold`, `release` and `frame` are `_over_hold`,
+ * `_over_release` and `_over_lent` of the pool `pool` points to, so a view
+ * that holds a slot holds it in this pool's book, and an index of another
+ * generation is refused and counted as each of them refuses and counts it. */
+static inline bool {{ snake_name }}_over_lender_hold(void *pool, sce_slot_index_t index) {
+    return {{ snake_name }}_over_hold(({{ snake_name }}_over_t *)pool, index);
+}
+
+static inline bool {{ snake_name }}_over_lender_release(void *pool, sce_slot_index_t index) {
+    return {{ snake_name }}_over_release(({{ snake_name }}_over_t *)pool, index);
+}
+
+static inline const uint8_t *{{ snake_name }}_over_lender_frame(void *pool, sce_slot_index_t index, size_t *len) {
+    {{ snake_name }}_span_t span = {{ snake_name }}_over_lent(({{ snake_name }}_over_t *)pool, index);
+    *len = span.len;
+    return span.ptr;
+}
+
+/* The operations of this pool a byte string lent on of one of its slots holds
+ * the slot through, the same table for every pool of this type. */
+static inline const sce_slot_lender_t *{{ snake_name }}_over_lender(void) {
+    static const sce_slot_lender_t lender = {
+        {{ snake_name }}_over_lender_hold,
+        {{ snake_name }}_over_lender_release,
+        {{ snake_name }}_over_lender_frame,
+    };
+    return &lender;
 }
 
 /* ── The prefixed take (docs/adr/0111 D4) ───────────────────────────

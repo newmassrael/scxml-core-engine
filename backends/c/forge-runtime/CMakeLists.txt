@@ -36,9 +36,10 @@ cmake_minimum_required(VERSION 3.16)
 #     by C++ consumers; a second copy of the macro in this tree would
 #     make the two definitions free to drift.
 #
-#   * `<sce/text.h>`, `<sce/log.h>`, `<sce/real_text.h>`, `<sce/slot_index.h>`
-#     — the text, log and index contracts the codecs, the map and the test
-#     vectors name.
+#   * `<sce/text.h>`, `<sce/log.h>`, `<sce/real_text.h>`, `<sce/slot_index.h>`,
+#     `<sce/lent_bytes.h>` — the text, log, index and lent-view contracts the
+#     codecs, the map, a pool's lender (docs/adr/0111, D7) and the test vectors
+#     name.
 #
 # Tier 1 is header-only but for the one engine every C11 machine runs on
 # (`sce_c_engine`, docs/adr/0224), a freestanding static library from which a
