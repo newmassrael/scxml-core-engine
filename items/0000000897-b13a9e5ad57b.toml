@@ -6,3 +6,9 @@ commit = "0b525339130b896afd71b08c39f23cafa4b985ca"
 base = "279d58467a546663dd679fab7d865eb95a36e9ed"
 machine = "mf977c53d872e"
 at = 1797408396
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 2; its output 8433a2f0005d693f (12 line(s)); it ended so when judged again on the same tree, saying the same: a judgment again ends the same way, and it is not the machines' (docs/rfc/0024, 4.6c, rule 6)"
+report = "mb2af4e1c456c:0000000897-b13a9e5ad57b/attempt-1.log"
+at = 1797408858
