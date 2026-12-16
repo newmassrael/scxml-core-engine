@@ -418,7 +418,8 @@ fn go_spells_an_optional_text_byte_string_enum_and_record_in_an_algorithms_slots
 /// `goal_until` of the fixture directory — an optional day in, an optional count
 /// of days out, an early return of `null` — spelled by each backend in its one
 /// optional type, read through the emitter's spellings of a test and a proven
-/// read.
+/// read. C11 writes the returned value through the place its caller hands it
+/// (docs/adr/0175, D11), so that place is of the optional type.
 #[test]
 fn every_backend_spells_an_optional_parameter_and_return_in_its_optional_type() {
     let path = fixtures().join("algorithm_goal_until.scxml");
@@ -449,7 +450,7 @@ fn every_backend_spells_an_optional_parameter_and_return_in_its_optional_type() 
             "c11" => &[
                 "#include \"sce/c/forge/optional.h\"",
                 "sce_optional_int64_t day",
-                "sce_optional_int64_t value;",
+                "sce_optional_int64_t *SCE_RESTRICT sce_out_",
                 "!day.present",
                 "sce_optional_int64_none()",
                 "day.value",
