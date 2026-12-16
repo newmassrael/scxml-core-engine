@@ -61,7 +61,7 @@ check (T) or a construct query (Q, D6 item 3).
 | literal without U | An integer literal in an unsigned context carries `U` (`UL`, `ULL` for wider) | P, R; Q |
 | duplicate definition | One definition of each entity in a program: a unit several machines import is generated once (ADR 0174) and guarded by its identity, not by its path | P; Q |
 | signedness or category change, implicit narrowing, signed bitwise operand | No implicit integral conversion that changes width or signedness: each narrow operand is cast to the type the operation is done in, the result is cast to its destination, and a bitwise operand is unsigned | P, R; F `-Wconversion -Wsign-conversion`, T `hicpp-signed-bitwise`, `cppcoreguidelines-narrowing-conversions`, Q |
-| special member signature, special members incomplete, reference return not ref-qualified | A class declares all five special members or none; an assignment operator and a member returning a reference to the object's state are `&`-qualified | P, R; T `cppcoreguidelines-special-member-functions`, Q |
+| special member signature, special members incomplete, reference return not ref-qualified | A class declares all five special members or none, and a class that holds values only declares none (the rule of zero, below); an assignment operator and a member returning a reference to the object's state are `&`-qualified | P, R; T `cppcoreguidelines-special-member-functions`, Q |
 | name hiding | No declaration hides another of an enclosing scope or class, a member of a nested class included | P, R; F `-Wshadow`, Q |
 | c array | A fixed sequence is `std::array` | P, R; T `cppcoreguidelines-avoid-c-arrays` |
 | static local | No variable of a function has static storage; a constant is a `constexpr` at namespace or class scope | P, R; Q |
@@ -80,6 +80,16 @@ check (T) or a construct query (Q, D6 item 3).
 A finding the analyser makes on code that holds the rule (it read a move that does not happen, a definition that is
 one) is first written away: the code is changed so the construct the analyser misreads is not there. Only a line no
 rewrite can clear is reported back to the consumer with its file, its line and why.
+
+**"All five or none" is read as the rule of zero.** A record, a payload and every other generated class that holds
+values only declares no special member: it is copied, moved and destroyed as its members are, and a record stays an
+aggregate, which the generated code and a host build by aggregate initialisation. The consumer's analyser counts the
+members the compiler declares implicitly and reports such a class as declaring some of the five and not the others;
+that count is the finding this reading answers (the special member signature and special members incomplete
+findings). It is reported back to the consumer with this paragraph rather than written away: declaring all five would
+make a record no aggregate (a class with a user-declared constructor is none from C++20 on), every site that builds one
+by its members would change, and the class would hold the same values. A class that declares one special member, an
+engine or a runtime type that owns a resource, declares all five.
 
 ### D2. What the rule set holds
 
@@ -167,15 +177,24 @@ default warnings; this one holds the corpus to the rule set, in the same images.
 
 1. This ADR.
 2. D3 and D4: the saved unit, and no `scripting/` header for a machine without an engine. The half of D4 that
-   moves `valueText` to `common/ValueText.h` is a runtime header's change and comes with the runtime steps (6),
+   moves `valueText` to `common/ValueText.h` is a runtime header's change and comes with the runtime steps (7),
    where the headers that call it are rewritten.
 3. D5 for the generated production files: the guard, the casts and suffixes, the parentheses, the final `else`, the
-   names of nested members, `std::array`, no function-like macro, no static local, the special members, the base
-   initializers, `const`, and the payload and result types of a bounded value.
+   names of nested members, `std::array`, no static local, the base initializers, `const`, and the policy's
+   methods written in its class body, so a machine is its header and its saved unit. The special members are held
+   by the rule of zero (D1).
 4. D5 for the generated test headers.
-5. The gate (D6) with its baseline.
-6. One step per runtime header of D2, largest first by the consumer's count, each shrinking the baseline; the last
-   deletes it.
+5. One definition of each unit several machines import: a statechart's generation names the units it imports as
+   generated elsewhere (the statechart `--extern`, the open item of ADR 0174), so a deployment that generates its
+   machines apart generates and defines each shared unit once. This closes the duplicate definition class.
+6. The gate (D6) with its baseline.
+7. One step per runtime header of D2, largest first by the consumer's count, each shrinking the baseline; the last
+   deletes it. The first adds the fixed-capacity type of a bounded text, byte string and list, a runtime header and
+   so an embed input, and in the same step the generator holds in it an event's payload, an algorithm's result and
+   the lists the policy answers the engine with, which closes the dynamic allocation class in the generated files: the
+   runtime first, the generator after. A generated construct that names a runtime header's API changes in the step of
+   that header: the function-like macro `AOT_DEBUG` with `core/LogMacros.h`, whose macro it wraps, and the C array
+   `HOST_INVOKE_IDS` with `static/StaticExecutionEngine.h`, which reads it as a pointer and a count.
 
 Each step keeps behaviour: every existing test describes the same behaviour after it as before.
 
@@ -185,6 +204,8 @@ Each step keeps behaviour: every existing test describes the same behaviour afte
   (docs/SCE_CODEC_CONSUMER_MIGRATION.md).
 - A deployment that never saves compiles none of the saved-state headers and none of the JSON model under them, as a
   C11 deployment that does not persist links none of its saved unit.
+- No C++ statechart writes `<stem>_sm.inl`: a build that lists the generated files by hand drops it
+  (docs/SCE_CODEC_CONSUMER_MIGRATION.md).
 - Generated C++ is longer where it casts and parenthesises; it computes the same values.
 - A runtime header that held a recursive walk, a C library routine or a heap container is rewritten, one per step,
   each with the tests that held it.
