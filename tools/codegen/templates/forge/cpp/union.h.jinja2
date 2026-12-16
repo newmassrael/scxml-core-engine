@@ -14,6 +14,9 @@
 {# docs/adr/0092, section 7, the C++ row, and its item 2. The tag's enum and each
    case's record through the header of its document, and only the documents the
    type names. `std_includes` is read off the text by the render door. #}
+{% if payload_grammar %}
+#include <array>
+{% endif %}
 #include <cstdint>
 #include <cstdlib>
 #include <variant>
@@ -35,9 +38,9 @@ inline constexpr std::uint64_t DATA_MAX_LEN = {{ data_max_len }}u;
 inline constexpr const char *SCHEMA_ID = "{{ schema_id }}";
 {% if payload_grammar %}
 /// A value as a JSON Schema (2020-12): the `oneOf` of the cases, each its tag `{{ tag }}` beside the fields
-/// of its record, every bound as this build resolved it. Held as its characters, since no string literal
-/// holds a text of any length.
-inline constexpr char JSON_SCHEMA[] = {{ json_schema_chars }};
+/// of its record, every bound as this build resolved it. Held as its characters and the zero that ends
+/// them, since no string literal holds a text of any length; `JSON_SCHEMA.data()` is the text.
+inline constexpr {{ json_schema_array }} JSON_SCHEMA{ {{ json_schema_chars }} };
 {% else %}
 // No JSON_SCHEMA: {{ payload_grammar_absent }}.
 {% endif %}

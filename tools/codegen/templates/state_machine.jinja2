@@ -50,8 +50,10 @@
 #include <cstdlib>
 #include <variant>
 {% endif %}
-{% if model.emitted_transition_table %}
+{% if model.emitted_transition_table or answer_schemas %}
 #include <array>
+{% endif %}
+{% if model.emitted_transition_table %}
 #include <cstddef>
 #include <optional>
 {% endif %}
@@ -572,17 +574,17 @@ struct {{ model.name }}Deployment {
 // Each schema its model generations name with `sce:answer`: its id, which is
 // the `answer_schema` its request carries, with the JSON Schema and the GBNF
 // grammar a host hands its provider. A host resolves a request's id here and
-// nowhere else. Each text is a `char` array, since no string literal holds a
-// text of any length.
+// nowhere else. Each text is an array of its characters and the zero that ends
+// them, since no string literal holds a text of any length.
 {% for entry in answer_schemas %}
-inline constexpr char ANSWER_SCHEMA_JSON_{{ loop.index0 }}[] = {{ entry.json_schema_chars }};
-inline constexpr char ANSWER_SCHEMA_GBNF_{{ loop.index0 }}[] = {{ entry.gbnf_chars }};
+inline constexpr {{ entry.json_schema_array }} ANSWER_SCHEMA_JSON_{{ loop.index0 }}{ {{ entry.json_schema_chars }} };
+inline constexpr {{ entry.gbnf_array }} ANSWER_SCHEMA_GBNF_{{ loop.index0 }}{ {{ entry.gbnf_chars }} };
 {% endfor %}
-inline constexpr ::SCE::AnswerSchema ANSWER_SCHEMAS[] = {
+inline constexpr std::array<::SCE::AnswerSchema, {{ answer_schemas | length }}> ANSWER_SCHEMAS{ {
 {% for entry in answer_schemas %}
-    {"{{ entry.id }}", ANSWER_SCHEMA_JSON_{{ loop.index0 }}, ANSWER_SCHEMA_GBNF_{{ loop.index0 }}},
+    {"{{ entry.id }}", ANSWER_SCHEMA_JSON_{{ loop.index0 }}.data(), ANSWER_SCHEMA_GBNF_{{ loop.index0 }}.data()},
 {% endfor %}
-};
+} };
 {% endif %}
 {# docs/adr/0147, D3: the machine's inbox port switch, whose default is the build's
    (`SCE_INBOX_PORT`, core/InboxPort.h, which StaticExecutionEngine.h includes, 0

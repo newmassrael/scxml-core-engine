@@ -270,3 +270,56 @@ fn an_algorithms_narrow_operation_is_written_in_the_type_it_is_done_in() {
     }
 }
 
+/// docs/adr/0236, D1, "c-array": a text a C++ file holds as its characters (a
+/// payload's JSON Schema, an answer schema's two grammars) is a `std::array`, and
+/// so is the machine's table of answer schemas, which a host reads through
+/// `std::begin` and `std::end` as it read the C array.
+///
+/// Turns red where `event_schema.h.jinja2` or `state_machine.jinja2` declares
+/// the text as `char NAME[]` again.
+#[test]
+fn a_text_and_a_table_are_held_in_a_std_array() {
+    let dir = scratch("array");
+    let out = generate(&dir, "static_host_model");
+    let files: Vec<(PathBuf, String)> = cpp_files(&out)
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            (path, text)
+        })
+        .collect();
+    for (path, text) in &files {
+        for line in text.lines() {
+            assert!(
+                !(line.contains("constexpr char ") && line.contains("[]")),
+                "{}: a text held in a C array: {line}",
+                path.display()
+            );
+        }
+    }
+    let machine = &files
+        .iter()
+        .find(|(path, _)| path.ends_with("static_host_model_sm.h"))
+        .expect("the machine's header is generated")
+        .1;
+    // Read with no whitespace, as the formatter the generator runs lays it out.
+    let packed = |text: &str| -> String { text.split_whitespace().collect() };
+    let machine_packed = packed(machine);
+    for needle in [
+        "inlineconstexprstd::array<::SCE::AnswerSchema,1>ANSWER_SCHEMAS{{",
+        "ANSWER_SCHEMA_JSON_0.data(),ANSWER_SCHEMA_GBNF_0.data()}",
+        "#include<array>",
+    ] {
+        assert!(
+            machine_packed.contains(needle),
+            "missing `{needle}`:\n{machine}"
+        );
+    }
+    assert!(
+        files
+            .iter()
+            .any(|(_, text)| packed(text).contains(">JSON_SCHEMA{{")),
+        "an imported event schema holds its JSON Schema in a std::array"
+    );
+}

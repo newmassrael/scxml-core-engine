@@ -5647,10 +5647,12 @@ fn request_field_enums(
 /// as every backend's template declares it: one row per schema the document
 /// names with `sce:answer`, its `id`, its `json_schema` and its `gbnf`, the
 /// texts [`SCXMLModel::answer_schemas`] holds, written by the payload grammar's
-/// one fold. C and C++ hold each text in a `char` array, whose initializer is
-/// `json_schema_chars` and `gbnf_chars`, since no string literal of either
-/// holds a text of any length (`forge::generator::c_text_initializer`). Empty
-/// for a machine that names none, which declares no table.
+/// one fold. C and C++ hold each text in an array of its characters, whose
+/// initializer is `json_schema_chars` and `gbnf_chars`, since no string literal
+/// of either holds a text of any length (`forge::generator::c_text_initializer`);
+/// C++'s is the `std::array` `json_schema_array` and `gbnf_array` name
+/// (`forge::generator::cpp_text_array_type`). Empty for a machine that names
+/// none, which declares no table.
 fn answer_schemas_context(model: &SCXMLModel, lang: Language) -> minijinja::Value {
     let chars = matches!(lang, Language::C11 | Language::Cpp);
     let rows: Vec<serde_json::Value> = model
@@ -5666,6 +5668,10 @@ fn answer_schemas_context(model: &SCXMLModel, lang: Language) -> minijinja::Valu
                 row["json_schema_chars"] =
                     crate::forge::generator::c_text_initializer(&entry.json_schema).into();
                 row["gbnf_chars"] = crate::forge::generator::c_text_initializer(&entry.gbnf).into();
+                row["json_schema_array"] =
+                    crate::forge::generator::cpp_text_array_type(&entry.json_schema).into();
+                row["gbnf_array"] =
+                    crate::forge::generator::cpp_text_array_type(&entry.gbnf).into();
             }
             row
         })

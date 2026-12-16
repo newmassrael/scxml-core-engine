@@ -239,7 +239,15 @@ fn every_unit_declares_the_json_schema_payload_schema_prints() {
         cpp.contains("inline constexpr const char *SCHEMA_ID = \"urn:sce:schema:answer_slot:1\";"),
         "{cpp}"
     );
-    assert_eq!(char_array_after(&cpp, "JSON_SCHEMA[] ="), json_schema);
+    // docs/adr/0236, D1, "c-array": C++ holds the text in a `std::array` of its
+    // bytes and the zero that ends them.
+    let declaration = format!(
+        "inline constexpr std::array<char, {}> JSON_SCHEMA{{",
+        json_schema.len() + 1
+    );
+    assert_eq!(char_array_after(&cpp, &declaration), json_schema);
+    assert!(!cpp.contains("JSON_SCHEMA[]"), "{cpp}");
+    assert!(cpp.contains("#include <array>\n"), "{cpp}");
     assert!(!cpp.contains("GBNF"), "{cpp}");
     let c = generated(&document, "c");
     assert!(

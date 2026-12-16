@@ -5466,6 +5466,14 @@ pub(crate) fn c_text_initializer(text: &str) -> String {
     format!("{{\n{}\n}}", lines.join(",\n"))
 }
 
+/// The C++ type a text written by [`c_text_initializer`] is held in: a
+/// `std::array` of its bytes and the terminating zero, not a C array
+/// (docs/adr/0236, D1, "c-array"). Its initializer is that of the array it
+/// holds, in braces of its own.
+pub(crate) fn cpp_text_array_type(text: &str) -> String {
+    format!("std::array<char, {}>", text.len() + 1)
+}
+
 /// The most bytes a literal piece of a template's text is written in, at a
 /// character boundary: a C string literal is promised 4095 characters (ISO C11
 /// 5.2.4.1), a Kotlin one 65,535 bytes of modified UTF-8, and a piece this short
@@ -6092,6 +6100,10 @@ fn render_event_schema(
                 ctx.insert(
                     "json_schema_chars".into(),
                     c_text_initializer(&json_schema).into(),
+                );
+                ctx.insert(
+                    "json_schema_array".into(),
+                    cpp_text_array_type(&json_schema).into(),
                 );
             }
             ctx.insert("json_schema".into(), json_schema.into());
@@ -6872,6 +6884,10 @@ fn render_union_cpp(
         ctx.insert(
             "json_schema_chars".into(),
             c_text_initializer(&json_schema).into(),
+        );
+        ctx.insert(
+            "json_schema_array".into(),
+            cpp_text_array_type(&json_schema).into(),
         );
     }
     ctx.insert("union_type".into(), union_type.into());

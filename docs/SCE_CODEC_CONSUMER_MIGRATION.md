@@ -8163,3 +8163,15 @@ saved state holds; the API a host calls to save and restore a machine moves to a
   `saved/SavedEngine.h` or `saved/SavedValues.h` through the machine.
 - **A machine that consults no script engine no longer includes `scripting/IScriptEngine.h`;** it declares
   `SCE::IScriptEngine` alone. A host that names the script engine's members includes the header itself.
+
+## A C++ text and answer table are held in `std::array` (ADR 0236, D1)
+
+Landing: the commit that adds this section. No value changes; the C++ type that holds a schema's text does.
+
+- **`JSON_SCHEMA` of a C++ event-schema or union unit is a `std::array<char, N>`,** whose last element is the zero
+  that ends the text, in place of `char JSON_SCHEMA[]`. Code that passed it where a `const char *` is taken writes
+  `JSON_SCHEMA.data()`; `sizeof(JSON_SCHEMA)` and `std::size(JSON_SCHEMA)` still count the zero.
+- **A machine's `ANSWER_SCHEMAS` is a `std::array<::SCE::AnswerSchema, N>`,** and each `ANSWER_SCHEMA_JSON_<i>` and
+  `ANSWER_SCHEMA_GBNF_<i>` a `std::array<char, N>`. A host that reads the table through `std::begin` and `std::end`,
+  or by a range-for, changes nothing; one that took `ANSWER_SCHEMAS` as a pointer writes `ANSWER_SCHEMAS.data()`
+  and `ANSWER_SCHEMAS.size()`.

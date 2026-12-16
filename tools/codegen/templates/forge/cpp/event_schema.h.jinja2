@@ -18,6 +18,9 @@
 #define {{ document_digest_macro }} {{ document_digest }}ULL
 
 {% endif %}
+{% if payload_grammar %}
+#include <array>
+{% endif %}
 #include <cstdint>
 {% if needs_optional %}
 #include <optional>
@@ -50,9 +53,9 @@ inline constexpr std::uint64_t DATA_MAX_LEN = {{ data_max_len }}u;
 inline constexpr const char *SCHEMA_ID = "{{ schema_id }}";
 {% if payload_grammar %}
 /// The payload as a JSON Schema (2020-12): one spelling of each value, every bound as this build resolved
-/// it, a text's in UTF-8 bytes in `x-sce-max-bytes`. Held as its characters, since no string literal holds a
-/// text of any length.
-inline constexpr char JSON_SCHEMA[] = {{ json_schema_chars }};
+/// it, a text's in UTF-8 bytes in `x-sce-max-bytes`. Held as its characters and the zero that ends them,
+/// since no string literal holds a text of any length; `JSON_SCHEMA.data()` is the text.
+inline constexpr {{ json_schema_array }} JSON_SCHEMA{ {{ json_schema_chars }} };
 {% else %}
 // No JSON_SCHEMA: {{ payload_grammar_absent }}.
 {% endif %}
