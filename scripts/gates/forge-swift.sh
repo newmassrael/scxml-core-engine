@@ -83,8 +83,15 @@ ran="${runs[1]}"
 
 # The number the generator wrote, read off the file it wrote, and the number the run ran. A
 # fixture whose test was written and not run is a unit held to nothing, and a file the generator
-# truncated is a suite that passes by being small, so the count is compared and floored.
-suite="backends/swift/tests/Tests/StaticDatamodelTests/NumericalConformanceTests.swift"
+# truncated is a suite that passes by being small, so the count is compared and floored. The file is
+# a build output the package's build tool plugin wrote into its work directory (docs/adr/0097, the
+# amendment of 2026-12-16), so it is read from the same tree written once more into a scratch
+# directory, which the action cache the build filled answers without running the generator.
+SUITE_TREE="$(mktemp -d)"
+sce_gate_on_exit "rm -rf '$SUITE_TREE'"
+"$(sce_codegen_require "$SCE_REPO_ROOT")" materialize swift-static-datamodel --into "$SUITE_TREE" \
+    || sce_gate_fail "the tree swift-static-datamodel could not be written to read its conformance suite"
+suite="$SUITE_TREE/backends/swift/tests/Generated/Tests/StaticDatamodelTests/NumericalConformanceTests.swift"
 [ -f "$suite" ] \
     || sce_gate_fail "$suite was not written: the run above held units to an oracle this check cannot find"
 written="$(grep -cE '^@Test func [A-Za-z0-9_]+MatchesReference\(\)' "$suite" || true)"

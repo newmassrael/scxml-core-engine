@@ -11,16 +11,17 @@ name: Swift backend (runtime, forge runtime, generated machines)
 # the packages by hand.
 #
 # What it runs is `scripts/gate swift-backend`, the gate the pre-push hook runs too:
-# `scripts/test_swift_backend.sh` regenerates the machines from the templates and runs the
-# packages (`backends/swift/runtime`, `forge-runtime`, `host-features`, `tests`, and
-# `feature-conformance`, the machine for every build of `tests/product_line/` held to each
-# build's own, docs/adr/0057 §10), and the gate reads
+# `scripts/test_swift_backend.sh` runs the packages (`backends/swift/runtime`, `forge-runtime`,
+# `host-features`, `tests`, whose build writes its machines from the templates through its
+# build tool plugin, and `feature-conformance`, the machine for every build of
+# `tests/product_line/` held to each build's own, docs/adr/0057 §10), and the gate reads
 # the verdict from the output as well as the exit status, so a package whose tests were not
 # discovered is red and not a silent pass. On the same toolchain it runs the Swift programs of
 # `sce-build`'s two equivalence tests, which hold the transition table a machine carries to the
 # export and the transition function to its producer, and reads both verdicts by name, so a
-# test that skipped or matched nothing is red too. Whether the COMMITTED machines are what the
-# generator writes is `regen-reproduces`' question and is kept there.
+# test that skipped or matched nothing is red too. The machines are not committed
+# (docs/adr/0097, the amendment of 2026-12-16), so no other lane holds a copy of them to the
+# generator.
 #
 # ⚠ THE GATES RUN IN THE SWIFT IMAGE (ADR 0145): `tools/ci-images/swift/Containerfile` holds
 # the pinned Swift toolchain and the packages it links against, and `scripts/gate` pulls the

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# Regenerate the Swift backend's committed machines and run its SwiftPM
+# Run the Swift backend's SwiftPM
 # packages: the statechart runtime (backends/swift/runtime), the forge runtime
 # (backends/swift/forge-runtime), the reference host of the standard host features
 # (backends/swift/host-features), the generated machines with the tests that drive
@@ -10,12 +10,13 @@
 # is run by the `forge` arm, with the numerical conformance tests of the generated units, and
 # not by the default list.
 #
-# Like `./gradlew test` for Kotlin, it writes: the machines under
-# backends/swift/tests/Sources are rewritten from the generator before they are
-# compiled, so what is tested is what the templates write today and not what was
-# last committed. Run on a build machine (`bx -- scripts/test_swift_backend.sh`), the
-# rewritten files stay there, and `bx --action regen-swift-tests` is what brings
-# them back (`regen-mesh-swift` for the Mesh core's standard documents).
+# The machines of backends/swift/tests are not committed: the package's build tool plugin
+# (backends/swift/tests/Plugins/MaterializeTree) writes each declared tree a target compiles at the
+# start of every build, so what is tested is what the templates write today (docs/adr/0097, the
+# amendment of 2026-12-16). The plugin runs the generator SCE_CODEGEN names, which this script
+# resolves below as every other consumer does. The Mesh core's standard documents are still
+# committed and written first by its own script (`regen-mesh-swift` brings them back on a build
+# machine).
 #
 # Usage (from repo root):
 #   scripts/test_swift_backend.sh [package ...]    # runtime, forge-runtime, host-features, tests,
@@ -56,6 +57,12 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+
+# The generator the Swift test package's build tool plugin writes its machines with, built from
+# these sources when no profile holds one that is (scripts/lib/sce_codegen.sh).
+source "$REPO_ROOT/scripts/lib/sce_codegen.sh"
+SCE_CODEGEN="$(sce_codegen_require "$REPO_ROOT")"
+export SCE_CODEGEN
 
 # `swift` is a link into a toolchain whose own tools (`swiftc`, `swift-build`) sit
 # beside the file it points at, and a toolchain installed by hand is not on PATH.
@@ -133,25 +140,21 @@ for package in "${PACKAGES[@]}"; do
         forge)
             # The Forge conformance question (`scripts/gate forge-swift`): the forge runtime's own
             # tests, then every unit the generator writes for a forge document held to the numerical
-            # oracle. The units are written by the sweep `tests` below also runs, and the tests that
-            # replay them are the ones named `...MatchesReference`; `tests` skips those, so each
-            # question is judged by one gate.
+            # oracle. The units are written by the sweep `tests` below also compiles, and the tests
+            # that replay them are the ones named `...MatchesReference`; `tests` skips those, so
+            # each question is judged by one gate.
             echo "== swift test: backends/swift/forge-runtime"
             swift_test backends/swift/forge-runtime
-            scripts/materialize.sh swift-static-datamodel
             echo "== swift test: backends/swift/tests (numerical conformance)"
-            swift_test backends/swift/tests --first "scripts/materialize.sh swift-static-datamodel" \
-                -- --filter MatchesReference
+            swift_test backends/swift/tests -- --filter MatchesReference
             ;;
         tests)
-            # The four committed targets of the package, each a declared tree
-            # (tools/codegen/trees/swift-*.toml).
-            scripts/materialize.sh swift-statecharts swift-static-datamodel swift-ecmascript swift-integration
+            # The targets of the package that compile a declared tree
+            # (tools/codegen/trees/swift-*.toml), which the build writes, and the tests beside them.
             echo "== swift test: backends/swift/tests"
             # A tree another lane left on this machine is built with the rest, and not run here;
             # the numerical conformance tests are the Forge lane's (`forge` above).
             swift_test backends/swift/tests \
-                --first "scripts/materialize.sh swift-statecharts swift-static-datamodel swift-ecmascript swift-integration" \
                 -- --skip W3cMachinesTests --skip Ecma262LoweredTests --skip MatchesReference
             ;;
         feature-conformance)

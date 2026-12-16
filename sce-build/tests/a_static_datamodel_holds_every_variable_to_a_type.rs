@@ -6497,7 +6497,8 @@ const NOT_YET_LOWERED: &[(&str, &str, &str)] = &[];
 
 /// Where each backend's static datamodel tree places a machine: the file that
 /// exists only if it did. A tree the checkout commits is read in the
-/// checkout; one it does not (the Rust tree, a build output of its crate,
+/// checkout; one it does not (the Rust tree, a build output of its crate, and
+/// the Swift tree, a build output of its package's build tool plugin,
 /// docs/adr/0097) is read where `sce-codegen materialize` writes it.
 const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     (
@@ -6517,8 +6518,8 @@ const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     ),
     (
         "swift",
-        Placed::Committed,
-        "backends/swift/tests/Sources/StaticDatamodelMachines/{m}_sm.swift",
+        Placed::Materialized("swift-static-datamodel"),
+        "backends/swift/tests/Generated/Sources/StaticDatamodelMachines/{m}_sm.swift",
     ),
 ];
 

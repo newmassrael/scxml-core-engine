@@ -239,6 +239,12 @@ backends/swift/tests/Tests/W3cMachinesTests/*
 # The machines of the feature conformance lane (docs/adr/0057 §10) are written the same way
 # (`scripts/regen_swift_feature_conformance.sh`); the tests that drive them are tracked.
 backends/swift/feature-conformance/Sources/
+# The declared trees of the Swift test package (tools/codegen/trees/swift-*.toml, `committed = false`)
+# are a build output: the package's build tool plugin writes them into its own work directory under
+# `.build` at the start of every build (docs/adr/0097, the amendment of 2026-12-16). Their roots are
+# here, in no target's directory, so the copy `scripts/materialize.sh swift-<tree>` writes into the
+# checkout to be read is compiled by nothing and kept out of git.
+backends/swift/tests/Generated/
 
 # Python AOT integration trees: a build output of the declared tree
 # tools/codegen/trees/python-integration.toml (`committed = false`,
