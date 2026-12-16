@@ -1020,8 +1020,8 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     found at run time, and the static datamodel's directory beside them. The W3C Go tree is a
 #     directory of its own, and a step of its own.
 #   - regen-python-integration: declared trees that each write a directory into one tree
-#     (tools/codegen/trees/python-*.toml). The W3C Python tree is a directory of its own, and a step
-#     of its own.
+#     (tools/codegen/trees/python-*.toml), the static datamodel's into static_datamodel/generated.
+#     The W3C Python tree is a directory of its own, and a step of its own.
 #   - The native-action and host-processor scripts each wrote the Rust, Go and Kotlin trees of one
 #     document, and belonged to no step. They were split by language, each run by its language's step;
 #     the Rust, Go and Kotlin halves are now generations of those languages' integration manifests.
@@ -1096,11 +1096,19 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # inputs before it runs (9d). Over-broad inputs only lower the hit rate; `bx --action <name> --learn`
 # tightens them.
 #
-# THREE ACTIONS ARE NOT CACHED YET: regen-kotlin-tests, regen-go-integration and
-# regen-python-integration. Restoring a cached result replaces everything its output patterns
-# cover and removes the files the run did not write, and the directory each of these names also
-# holds hand-written files (the Go `*_test.go` and `doc.go`, the Python tests and `__init__.py`,
-# Kotlin's `package-info.kt`). Their outputs have to name exactly what the generator writes first.
+# THE TEST TREES' OUTPUTS NAME THE GENERATED FILES ALONE. Restoring a cached result replaces
+# everything its output patterns cover and removes the files the run did not write, and the
+# directories regen-kotlin-tests, regen-go-integration and regen-python-integration write into also
+# hold files written by hand (the Go `*_test.go` and `doc.go`, the Python tests, `__init__.py`,
+# `scenario_bytes.py` and `transition_function_equivalence.py`, Kotlin's `package-info.kt`). So
+# each of their outputs is a `place` of its trees' manifests (tools/codegen/trees/<tree>.toml) joined
+# to one of that generation's `keep` patterns, which match the files the generator writes and no
+# other: the machines and transition functions of each stem's directory, each static datamodel
+# package, the W3C tests. The Python static datamodel is one package whose modules are named after
+# their documents, which no pattern tells from a test module, so they are written into a directory
+# of their own, backends/python/tests/integration/static_datamodel/generated, beside the tests that
+# import them. `a_regeneration_removes_what_it_no_longer_writes` holds that no file a cached
+# action's outputs cover is one its generator did not write.
 [actions.regen-runtime-rust]
 run = 'scripts/regen_all_committed_trees.sh runtime-rust'
 cache = true
@@ -1937,6 +1945,7 @@ outputs = [
 
 [actions.regen-kotlin-tests]
 run = 'scripts/regen_all_committed_trees.sh kotlin-tests'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2042,10 +2051,12 @@ inputs = [
     "backends/kotlin/tests/fixtures/**",
 ]
 outputs = [
-    "backends/kotlin/w3c/src/main/kotlin/com/sce/generated/**",
+    "backends/kotlin/w3c/src/main/kotlin/com/sce/generated/test*/*",
     "backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/Test*.kt",
-    "backends/kotlin/tests/src/main/kotlin/com/sce/generated/**",
-    "backends/kotlin/tests/src/main/kotlin/com/sce/integration/**",
+    "backends/kotlin/tests/src/main/kotlin/com/sce/integration/*/*Sm.kt",
+    "backends/kotlin/tests/src/main/kotlin/com/sce/integration/*/*TransitionFunction.kt",
+    "backends/kotlin/tests/src/main/kotlin/com/sce/integration/static_datamodel/*/*.kt",
+    "backends/kotlin/tests/src/main/kotlin/com/sce/generated/*/*.kt",
 ]
 
 [actions.regen-kotlin-method-size]
@@ -2258,6 +2269,7 @@ outputs = ["backends/go/tests/generated/**"]
 
 [actions.regen-go-integration]
 run = 'scripts/regen_all_committed_trees.sh go-integration'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2360,7 +2372,11 @@ inputs = [
     "examples/ai_loop/**",
     "backends/go/tests/go.mod",
 ]
-outputs = ["backends/go/tests/integration/**"]
+outputs = [
+    "backends/go/tests/integration/*/*_sm.go",
+    "backends/go/tests/integration/*/*_transition_function/*.go",
+    "backends/go/tests/integration/static_datamodel/*/*.go",
+]
 
 [actions.regen-python-w3c]
 run = 'scripts/regen_all_committed_trees.sh python-w3c'
@@ -2468,6 +2484,7 @@ outputs = ["backends/python/tests/generated/**"]
 
 [actions.regen-python-integration]
 run = 'scripts/regen_all_committed_trees.sh python-integration'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2569,7 +2586,11 @@ inputs = [
     "tests/integration/**",
     "examples/ai_loop/**",
 ]
-outputs = ["backends/python/tests/integration/**"]
+outputs = [
+    "backends/python/tests/integration/*/*_sm.py",
+    "backends/python/tests/integration/*/*_transition_function.py",
+    "backends/python/tests/integration/static_datamodel/generated/*.py",
+]
 
 [actions.regen-go-round-trip]
 run = 'scripts/regen_all_committed_trees.sh go-round-trip'

@@ -33,6 +33,8 @@
 //! * every committed file of a declared tree (`tools/codegen/trees`) is an
 //!   output of a regen action, so no declared tree is one the regeneration
 //!   never writes;
+//! * no file written by hand lies under an output of a cached action, whose
+//!   restored result replaces everything its outputs cover;
 //! * the Swift test package commits no generated file and no regeneration
 //!   writes into it: its build tool plugin writes each tree a target compiles,
 //!   declared as a build output (docs/adr/0097, the amendment of 2026-12-16).
@@ -50,7 +52,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 use sce_build::action::materialize::is_generated_file;
-use sce_build::action::tree::trees;
+use sce_build::action::tree::{trees, TreeManifest};
 use sce_build::forge::drift::{render_header, DriftHeader};
 use sce_build::parser::SCXMLParser;
 use tempfile::tempdir;
@@ -589,6 +591,9 @@ struct BxAction {
     outputs: Vec<String>,
     /// The actions it declares it runs after (`deps`, bx RFC 0029 section 4.8).
     deps: Vec<String>,
+    /// Whether bx keeps its result by the digest of its inputs (`cache = true`,
+    /// bx RFC 0003 section 9).
+    cache: bool,
 }
 
 /// The double-quoted strings of one line of bx.toml.
@@ -610,9 +615,10 @@ fn push_patterns(action: &mut BxAction, key: &str, patterns: Vec<String>) {
 
 /// Every `[actions.<name>]` table of bx.toml, by name.
 ///
-/// Read in the shape bx.toml writes them: `run = '...'` and `deps = [...]`
-/// each on one line, and `inputs` and `outputs` each either on one line or as
-/// an array of one double-quoted pattern a line. Comment lines are skipped.
+/// Read in the shape bx.toml writes them: `run = '...'`, `deps = [...]` and
+/// `cache = true` each on one line, and `inputs` and `outputs` each either on
+/// one line or as an array of one double-quoted pattern a line. Comment lines
+/// are skipped.
 fn bx_actions() -> BTreeMap<String, BxAction> {
     let manifest = read(&common::repository::root(), "bx.toml");
     let mut actions: BTreeMap<String, BxAction> = BTreeMap::new();
@@ -653,6 +659,7 @@ fn bx_actions() -> BTreeMap<String, BxAction> {
         match key {
             "run" => action.run = value.trim_matches(['\'', '"']).to_string(),
             "deps" => action.deps.extend(quoted(value)),
+            "cache" => action.cache = value == "true",
             "inputs" | "outputs" => {
                 push_patterns(action, key, quoted(value));
                 if !value.ends_with(']') {
@@ -996,6 +1003,28 @@ fn index_path(directory: &str, file: &str) -> String {
     }
 }
 
+/// The files of `tracked` that an `[[index]]` rule of `manifest` writes. Each
+/// opens with a licence header, so its first line does not say it is
+/// generated: the rule does.
+fn index_files<'a>(manifest: &TreeManifest, tracked: &'a [String]) -> Vec<&'a str> {
+    let mut files = Vec::new();
+    for index in &manifest.index {
+        let pattern = index_path(&index.directories, &index.file);
+        let left: Vec<String> = index
+            .except
+            .iter()
+            .map(|dir| index_path(dir, &index.file))
+            .collect();
+        files.extend(
+            tracked
+                .iter()
+                .map(String::as_str)
+                .filter(|rel| matches_whole(&pattern, rel) && !left.iter().any(|l| l == rel)),
+        );
+    }
+    files
+}
+
 /// Whether `pattern` matches the whole of `path`, component by component.
 fn matches_whole(pattern: &str, path: &str) -> bool {
     let pattern: Vec<&str> = pattern.split('/').collect();
@@ -1047,19 +1076,7 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
                 files.insert(rel);
             }
         }
-        for index in &manifest.index {
-            let pattern = index_path(&index.directories, &index.file);
-            let left: Vec<String> = index
-                .except
-                .iter()
-                .map(|dir| index_path(dir, &index.file))
-                .collect();
-            for rel in tracked.iter().map(String::as_str) {
-                if matches_whole(&pattern, rel) && !left.iter().any(|l| l == rel) {
-                    files.insert(rel);
-                }
-            }
-        }
+        files.extend(index_files(manifest, &tracked));
         for file in files {
             checked += 1;
             if !outputs.iter().any(|output| covers(output, file)) {
@@ -1080,6 +1097,80 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
          `sce_regen_steps` and as `[actions.regen-<step>]`, whose outputs hold it:\n  {}",
         uncovered.len(),
         uncovered.join("\n  ")
+    );
+}
+
+/// No file written by hand lies under an output of a cached action.
+///
+/// bx restores a cached action's result by replacing every file its outputs
+/// cover and removing each one the run did not write (bx RFC 0003, section 12,
+/// `--isolate`), so a test beside the machines of a stem, under an output drawn
+/// over the stem's whole directory, is deleted by the first hit. An output is
+/// judged where it meets a tree: a root of a declared tree
+/// (`tools/codegen/trees`) or a tree a step sets aside. A committed file it
+/// covers there is the generator's when it says so (`is_generated_file`) or is
+/// the index file a declared tree's `[[index]]` rule writes; any other is
+/// written by hand. Turns red if `cache = true` stands on an action whose output
+/// covers a directory of tests (`backends/go/tests/integration/**`), or if an
+/// output is widened over a file written by hand (`com/sce/integration/*`
+/// reaches `package-info.kt`).
+#[test]
+fn no_cached_action_covers_a_file_written_by_hand() {
+    let root = common::repository::root();
+    let actions = bx_actions();
+    let manifests = trees(&root).expect("the tree manifests read");
+    let mut tree_roots: Vec<String> = manifests
+        .iter()
+        .flat_map(|manifest| manifest.tree.roots.iter().cloned())
+        .collect();
+    tree_roots.extend(swept_trees());
+    let tracked: Vec<String> = common::repository::paths_git_tracks(&[])
+        .into_iter()
+        .filter(|rel| root.join(rel).is_file())
+        .collect();
+    let indexes: BTreeSet<&str> = manifests
+        .iter()
+        .flat_map(|manifest| index_files(manifest, &tracked))
+        .collect();
+
+    let mut cached = 0usize;
+    let mut judged = 0usize;
+    let mut by_hand = Vec::new();
+    for (name, action) in actions.iter().filter(|(_, action)| action.cache) {
+        cached += 1;
+        let meeting_a_tree = action
+            .outputs
+            .iter()
+            .filter(|output| tree_roots.iter().any(|tree| may_overlap(output, tree)));
+        for output in meeting_a_tree {
+            for rel in tracked.iter().filter(|rel| covers(output, rel)) {
+                judged += 1;
+                let generated = indexes.contains(rel.as_str())
+                    || is_generated_file(&root.join(rel)).expect("a tracked file reads");
+                if !generated {
+                    by_hand.push(format!("{rel} (`{output}`, [actions.{name}])"));
+                }
+            }
+        }
+    }
+    assert!(
+        cached >= 20,
+        "only {cached} action(s) of bx.toml say `cache = true` — the reading is broken, \
+         not the manifest"
+    );
+    assert!(
+        judged >= 1000,
+        "only {judged} committed file(s) under the outputs of the cached actions were \
+         judged — the scan is broken, not the tree"
+    );
+    assert!(
+        by_hand.is_empty(),
+        "{} file(s) written by hand lie under an output of a cached action of bx.toml, and \
+         restoring its result removes every file there the run did not write. Name the \
+         generated files alone (a `place` and a `keep` pattern of the tree's manifest), or \
+         move the generated files into a directory of their own:\n  {}",
+        by_hand.len(),
+        by_hand.join("\n  ")
     );
 }
 
