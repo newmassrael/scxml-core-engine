@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The machine of link_events_lender.scxml over a link whose slots hold the
+  most user data its codec reads (docs/adr/0111, D7; docs/adr/0233, D9 step
+  2): it imports link_events_wide_carried.scxml as `carried`, and hands the
+  user data of each frame for the target it serves, up to 262140 bytes, to its
+  host by the duty `forward`, as the view of the slot the frame lies in
+  (`lent="true"`), not as a copy of its bytes. User data for another target
+  is dropped, and its slot is the pool's again once the step that dropped it
+  is complete.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_wide_lender" initial="lending">
+  <sce:import kind="link" src="link_events_wide_carried.scxml" as="carried"/>
+  <datamodel>
+    <data id="served" sce:type="uint16" expr="1"/>
+    <data id="forwarded" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="dropped" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="lending">
+    <transition event="carried.data" cond="_event.data.target === served">
+      <assign location="forwarded" expr="forwarded + 1"/>
+      <sce:action name="forward" effect="duty">
+        <sce:arg name="address" expr="_event.data.source"/>
+        <sce:arg name="body" expr="_event.data.user_data" lent="true"/>
+      </sce:action>
+    </transition>
+    <transition event="carried.data">
+      <assign location="dropped" expr="dropped + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

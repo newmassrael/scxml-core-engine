@@ -68,9 +68,10 @@ fn sce_include_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// `document` of the link fixtures generated in `language` (`cpp`, `c11`)
-/// with every document it imports, into a fresh directory, which is answered.
-fn generate(document: &str, language: &str) -> tempfile::TempDir {
+/// `documents` of the link fixtures generated in `language` (`cpp`, `c11`)
+/// with every document they import, in one run, into a fresh directory, which
+/// is answered.
+fn generate(documents: &[&str], language: &str) -> tempfile::TempDir {
     let out = tempfile::tempdir().expect("a directory to generate into");
     let output = Command::new(sce_codegen_bin())
         .current_dir(repository())
@@ -87,12 +88,12 @@ fn generate(document: &str, language: &str) -> tempfile::TempDir {
         .arg(fixtures())
         .arg("--output-dir")
         .arg(out.path())
-        .arg(fixtures().join(document))
+        .args(documents.iter().map(|document| fixtures().join(document)))
         .output()
         .expect("run sce-codegen");
     assert!(
         output.status.success(),
-        "{document} generates for {language}:\n{}{}",
+        "{documents:?} generate for {language}:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -184,12 +185,12 @@ fn include_closure(compiler: &Path, out: &Path, unit: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The headers of the closure of every header the generation of `document`
+/// The headers of the closure of every header the generation of `documents`
 /// wrote that lie outside SCE's include directories, the generation's own
 /// and the compiler's search directories: none, where all the machine
 /// compiles is SCE's and the standard library's.
-fn reached_beyond(compiler: &Path, document: &str) -> Vec<PathBuf> {
-    let out = generate(document, "cpp");
+fn reached_beyond(compiler: &Path, documents: &[&str]) -> Vec<PathBuf> {
+    let out = generate(documents, "cpp");
     let unit = out.path().join("closure.cpp");
     let includes: String = headers(out.path())
         .iter()
@@ -209,25 +210,37 @@ fn reached_beyond(compiler: &Path, document: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Each machine of the link fixtures the C++ lane prints, with its driver
-/// under `tests/link_cpp`, which holds it to the C11 lane's test of the same
-/// document and which the ctest of `tests/CMakeLists.txt` links and runs.
-const DRIVEN: &[(&str, &str)] = &[
+/// The machines of the link fixtures the C++ lane prints, generated in one
+/// run, each set with its driver under `tests/link_cpp`, which holds them to
+/// the C11 lane's test of the same documents and which the ctest of
+/// `tests/CMakeLists.txt` links and runs.
+const DRIVEN: &[(&[&str], &str)] = &[
     (
-        "link_events_keepalive.scxml",
+        &["link_events_keepalive.scxml"],
         "a_machine_keeps_each_instance_of_its_link_alive.cpp",
     ),
     (
-        "link_events_reader.scxml",
+        &["link_events_reader.scxml"],
         "a_machine_receives_the_rows_of_a_framed_stream.cpp",
     ),
     (
-        "link_events_sessions.scxml",
+        &["link_events_sessions.scxml"],
         "a_machine_receives_the_rows_of_its_links.cpp",
     ),
     (
-        "link_events_talker.scxml",
+        &["link_events_talker.scxml"],
         "a_machine_talks_to_itself_over_a_loopback_link.cpp",
+    ),
+    // docs/adr/0233, D9 step 2: a slot lent on from a link's row to a duty and
+    // on to a second machine, and a body of 256 KiB in the slot of a pool wide
+    // enough for it.
+    (
+        &[
+            "link_events_lender.scxml",
+            "link_events_gate.scxml",
+            "link_events_wide_lender.scxml",
+        ],
+        "a_slot_lent_on_reaches_a_second_machine.cpp",
     ),
 ];
 
@@ -244,11 +257,11 @@ fn a_generated_link_machine_reaches_sce_s_headers_and_the_standard_library_s_alo
         );
         return;
     };
-    for (document, _) in DRIVEN {
-        let beyond = reached_beyond(&compiler, document);
+    for (documents, _) in DRIVEN {
+        let beyond = reached_beyond(&compiler, documents);
         assert!(
             beyond.is_empty(),
-            "the C++ generation of {document} reaches headers outside SCE's and the \
+            "the C++ generation of {documents:?} reaches headers outside SCE's and the \
              compiler's own: {beyond:#?}"
         );
     }
@@ -271,8 +284,8 @@ fn each_cpp_link_driver_compiles_against_its_generated_machine() {
         return;
     };
     let mut refused = Vec::new();
-    for (document, driver) in DRIVEN {
-        let out = generate(document, "cpp");
+    for (documents, driver) in DRIVEN {
+        let out = generate(documents, "cpp");
         let driver = repository().join("tests/link_cpp").join(driver);
         let output = compile(&compiler, out.path(), &driver)
             // The directory of the runs a driver holds its machine's to, as
@@ -449,7 +462,7 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
     };
     let mut refused = Vec::new();
     for document in C11_LINKS {
-        let out = generate(document, "c11");
+        let out = generate(&[*document], "c11");
         let header = out
             .path()
             .join(format!("{}.h", document.trim_end_matches(".scxml")));
@@ -482,7 +495,7 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
         }
     }
     for (document, pool) in CPP_LINKS {
-        let out = generate(document, "cpp");
+        let out = generate(&[*document], "cpp");
         let unit = out.path().join("link_unit.cpp");
         std::fs::write(&unit, cpp_link_unit(document, *pool)).expect("write the unit");
         let output = compile(&cxx, out.path(), &unit)

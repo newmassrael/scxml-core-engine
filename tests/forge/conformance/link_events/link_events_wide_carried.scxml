@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The stream link of link_events_carried.scxml, framed by the same header of
+  four numbers, whose frames of user data are read whole into the slots of
+  link_events_wide_rx_pool.scxml (docs/adr/0111, D2 and D4; docs/adr/0233, D9
+  step 2): a slot holds a frame of the most user data
+  link_events_carried_data.scxml reads, 262140 bytes. Its one row reads that
+  user data, and an event that outlives the pump's call views it in the slot
+  and holds it. link_events_wide_lender.scxml imports the link.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_wide_carried" version="1.0">
+  <sce:import as="link_events_carried_head" src="link_events_carried_head.scxml" kind="codec"/>
+  <sce:import as="link_events_carried_data" src="link_events_carried_data.scxml" kind="codec"/>
+  <sce:import as="link_events_wide_rx_pool" src="link_events_wide_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_carried_head" length-field="payload_length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_wide_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="carried.data" when="decoded.payload_type === 4"
+                 decode="link_events_carried_data"/>
+  </sce:events>
+</scxml>

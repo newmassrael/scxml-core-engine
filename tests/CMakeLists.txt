@@ -1294,10 +1294,12 @@ endif()
 # backends/c/tests/integration/test_a_machine_keeps_each_instance_of_its_link_alive.c,
 # link_events_reader and link_events_sessions to their cases of
 # test_a_machine_receives_the_rows_of_its_links.c, and link_events_talker to
-# test_a_machine_talks_to_itself_over_a_loopback_link.c. Each machine is generated with
-# every document it imports, the link and the codecs that frame and decode it
-# among them, in one run (`generate --with-imports`), into a directory of its
-# own. What it compiles is SCE's headers and the standard library's (D1): the
+# test_a_machine_talks_to_itself_over_a_loopback_link.c, and link_events_lender and
+# link_events_gate to test_a_slot_lent_on_reaches_a_second_machine.c, with
+# link_events_wide_lender, whose slots hold a body of 256 KiB. The machines of a
+# case, separated by ':', are generated with every document they import, the link
+# and the codecs that frame and decode it among them, in one run
+# (`generate --with-imports`), into a directory of the case's own. What it compiles is SCE's headers and the standard library's (D1): the
 # engine's and the C++ forge runtime's, which sce_runtime carries, and the C
 # runtime's header-only link family, whose include directories are read off the
 # C runtime's targets without linking them, since they link the compiled C
@@ -1310,10 +1312,17 @@ foreach(_LINK_CPP_CASE
         "keepalive;link_events_keepalive;a_machine_keeps_each_instance_of_its_link_alive"
         "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream"
         "sessions;link_events_sessions;a_machine_receives_the_rows_of_its_links"
-        "talker;link_events_talker;a_machine_talks_to_itself_over_a_loopback_link")
+        "talker;link_events_talker;a_machine_talks_to_itself_over_a_loopback_link"
+        "lent;link_events_lender:link_events_gate:link_events_wide_lender;a_slot_lent_on_reaches_a_second_machine")
     list(GET _LINK_CPP_CASE 0 _LINK_CPP_NAME)
-    list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINE)
+    list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINES)
     list(GET _LINK_CPP_CASE 2 _LINK_CPP_DRIVER)
+    string(REPLACE ":" ";" _LINK_CPP_MACHINES "${_LINK_CPP_MACHINES}")
+    set(_LINK_CPP_DOCUMENTS "")
+    foreach(_LINK_CPP_MACHINE IN LISTS _LINK_CPP_MACHINES)
+        list(APPEND _LINK_CPP_DOCUMENTS
+            "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/${_LINK_CPP_MACHINE}.scxml")
+    endforeach()
     # The platform's intrinsics, which the book of a shared receive pool reads its
     # words through (sce/c/forge/atomics.h): the hosted reference, as the C11
     # lane's tests of the same documents link it.
@@ -1321,7 +1330,7 @@ foreach(_LINK_CPP_CASE
         "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c")
     sce_add_forge(
         TARGET link_cpp_${_LINK_CPP_NAME}_test
-        DOCUMENTS "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/${_LINK_CPP_MACHINE}.scxml"
+        DOCUMENTS ${_LINK_CPP_DOCUMENTS}
         LANGUAGE cpp
         WITH_IMPORTS
         OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/link_cpp_generated/${_LINK_CPP_NAME}"
