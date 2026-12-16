@@ -1292,8 +1292,9 @@ endif()
 # docs/adr/0233, D4 to D6: a C++ machine that imports a link, held to what the
 # C11 lane's test of the same document holds: link_events_keepalive to
 # backends/c/tests/integration/test_a_machine_keeps_each_instance_of_its_link_alive.c,
-# and link_events_reader and link_events_sessions to their cases of
-# test_a_machine_receives_the_rows_of_its_links.c. Each machine is generated with
+# link_events_reader and link_events_sessions to their cases of
+# test_a_machine_receives_the_rows_of_its_links.c, and link_events_talker to
+# test_a_machine_talks_to_itself_over_a_loopback_link.c. Each machine is generated with
 # every document it imports, the link and the codecs that frame and decode it
 # among them, in one run (`generate --with-imports`), into a directory of its
 # own. What it compiles is SCE's headers and the standard library's (D1): the
@@ -1308,11 +1309,16 @@ endif()
 foreach(_LINK_CPP_CASE
         "keepalive;link_events_keepalive;a_machine_keeps_each_instance_of_its_link_alive"
         "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream"
-        "sessions;link_events_sessions;a_machine_receives_the_rows_of_its_links")
+        "sessions;link_events_sessions;a_machine_receives_the_rows_of_its_links"
+        "talker;link_events_talker;a_machine_talks_to_itself_over_a_loopback_link")
     list(GET _LINK_CPP_CASE 0 _LINK_CPP_NAME)
     list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINE)
     list(GET _LINK_CPP_CASE 2 _LINK_CPP_DRIVER)
-    add_executable(link_cpp_${_LINK_CPP_NAME}_test link_cpp/${_LINK_CPP_DRIVER}.cpp)
+    # The platform's intrinsics, which the book of a shared receive pool reads its
+    # words through (sce/c/forge/atomics.h): the hosted reference, as the C11
+    # lane's tests of the same documents link it.
+    add_executable(link_cpp_${_LINK_CPP_NAME}_test link_cpp/${_LINK_CPP_DRIVER}.cpp
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c")
     sce_add_forge(
         TARGET link_cpp_${_LINK_CPP_NAME}_test
         DOCUMENTS "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/${_LINK_CPP_MACHINE}.scxml"
@@ -1330,6 +1336,12 @@ foreach(_LINK_CPP_CASE
         PRIVATE
             sce_runtime
             pthread
+    )
+    # The directory of the runs a driver holds its machine's to, beside the
+    # documents (link_events_talker.<run>.cpp.json).
+    target_compile_definitions(link_cpp_${_LINK_CPP_NAME}_test
+        PRIVATE
+            SCE_LINK_EVENTS_DIR="${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events"
     )
     apply_sce_test_policies(link_cpp_${_LINK_CPP_NAME}_test)
     add_test(NAME link_cpp_${_LINK_CPP_NAME} COMMAND link_cpp_${_LINK_CPP_NAME}_test)

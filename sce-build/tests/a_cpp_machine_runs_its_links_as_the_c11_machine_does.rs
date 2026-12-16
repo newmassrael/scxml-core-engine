@@ -225,6 +225,10 @@ const DRIVEN: &[(&str, &str)] = &[
         "link_events_sessions.scxml",
         "a_machine_receives_the_rows_of_its_links.cpp",
     ),
+    (
+        "link_events_talker.scxml",
+        "a_machine_talks_to_itself_over_a_loopback_link.cpp",
+    ),
 ];
 
 /// D1 and D2: every header the closure of a generated link machine reaches is
@@ -271,6 +275,12 @@ fn each_cpp_link_driver_compiles_against_its_generated_machine() {
         let out = generate(document, "cpp");
         let driver = repository().join("tests/link_cpp").join(driver);
         let output = compile(&compiler, out.path(), &driver)
+            // The directory of the runs a driver holds its machine's to, as
+            // the ctest's build defines it.
+            .arg(format!(
+                "-DSCE_LINK_EVENTS_DIR=\"{}\"",
+                fixtures().display()
+            ))
             .args(OPTIMIZED)
             .output()
             .expect("run the compiler");

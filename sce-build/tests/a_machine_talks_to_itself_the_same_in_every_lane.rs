@@ -14,10 +14,12 @@
 //!
 //! - `rust`: `backends/rust/forge-conformance/tests/forge_link_loopback.rs`
 //! - `c11`: `backends/c/tests/integration/test_a_machine_talks_to_itself_over_a_loopback_link.c`
+//! - `cpp`: `tests/link_cpp/a_machine_talks_to_itself_over_a_loopback_link.cpp`
+//!   (docs/adr/0233, D9 step 2)
 //!
 //! Each lane holds its own run to its recorded file byte for byte, so the
-//! files are the lanes' runs as they are. Here the two lanes' recorded runs of
-//! a conversation are held to be one run, step for step and in what each step
+//! files are the lanes' runs as they are. Here every lane's recorded run of
+//! a conversation is held to be one run with the Rust lane's, step for step and in what each step
 //! says of the data (`sce_build::formal::replay::parting`), and each to be the
 //! conversation the document describes, so a lane whose coupling or whose send
 //! parts from the other's is seen without either lane's toolchain.
@@ -35,7 +37,7 @@ use sce_build::run_trace::{Microstep, RunTrace, Step};
 const RUNS: [&str; 2] = ["posted", "driven"];
 
 /// The lanes that couple a link and send over one.
-const LANES: [&str; 2] = ["rust", "c11"];
+const LANES: [&str; 3] = ["rust", "c11", "cpp"];
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -138,17 +140,22 @@ fn described(run: &str) -> Vec<Taken> {
     steps
 }
 
-/// docs/adr/0111, D2 and D3: the two lanes' recorded runs of each conversation
-/// are one run, in the steps they take and in what each step says of the data.
-/// Turns red if a lane's coupling raises a row's events in another order, its
-/// send encodes another frame, or its machine holds another datamodel after a
-/// step than the other lane's.
+/// docs/adr/0111, D2 and D3, and docs/adr/0233, D9 step 2: every lane's
+/// recorded run of each conversation is one run with the Rust lane's, in the
+/// steps they take and in what each step says of the data. Turns red if a
+/// lane's coupling raises a row's events in another order, its send encodes
+/// another frame, or its machine holds another datamodel after a step than
+/// the Rust lane's.
 #[test]
-fn each_conversation_is_one_run_in_both_lanes() {
+fn each_conversation_is_one_run_in_every_lane() {
     for run in RUNS {
-        let (rust, c11) = (recorded(run, "rust"), recorded(run, "c11"));
-        if let Some(parted) = parting(&rust, &c11) {
-            panic!("the conversation {run}, held to the Rust lane's run: {parted}");
+        let rust = recorded(run, "rust");
+        for lane in LANES.into_iter().filter(|lane| *lane != "rust") {
+            if let Some(parted) = parting(&rust, &recorded(run, lane)) {
+                panic!(
+                    "the {lane} lane's conversation {run}, held to the Rust lane's run: {parted}"
+                );
+            }
         }
     }
 }
