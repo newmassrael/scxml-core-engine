@@ -1318,10 +1318,11 @@ endif()
 # runtime's header-only link family, whose include directories are read off the
 # C runtime's targets without linking them, since they link the compiled C
 # engine as well. Each driver is a program of its own with standard headers
-# alone, which the toolchain gates of D3 compile as it is compiled here, and it
-# defines the seam of sce/contract.h, as a deployment does. sce-build's
-# `a_cpp_machine_runs_its_links_as_the_c11_machine_does` compiles the same
-# drivers against the same generations.
+# alone, and it defines the seam of sce/contract.h, as a deployment does.
+# sce-build's `a_cpp_machine_runs_its_links_as_the_c11_machine_does` compiles
+# the same drivers against the same generations, links each with sce_base's
+# sources compiled by the same compiler, and runs it; the gate
+# `cpp-link-toolchains` runs that test on each toolchain of D3.
 foreach(_LINK_CPP_CASE
         "keepalive;link_events_keepalive;a_machine_keeps_each_instance_of_its_link_alive"
         "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream"

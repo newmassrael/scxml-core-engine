@@ -191,10 +191,11 @@ pub const HARNESS_TOOLS: &[(&str, ToolSource)] = &[
     // the closure is only measured where ninja is.
     ("ninja", ToolSource::AptPackage("ninja-build")),
     // The C toolchain and binutils the image's `build-essential` brings.
-    // `ld` arrives with binutils, which gcc depends on, so no image
-    // carrying a C compiler is missing it.
+    // `ld` and `ar` arrive with binutils, which gcc depends on, so no image
+    // carrying a C compiler is missing them.
     ("cc", ToolSource::GateImage),
     ("ld", ToolSource::GateImage),
+    ("ar", ToolSource::GateImage),
     ("readelf", ToolSource::GateImage),
     ("gcc", ToolSource::GateImage),
     ("g++", ToolSource::GateImage),
