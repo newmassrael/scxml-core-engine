@@ -8,7 +8,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
 #define SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
 
@@ -23,47 +22,61 @@ inline SCE::Forge::AlgorithmResult<int32_t> algorithm_checked_arith(int32_t a, i
     SCE::Forge::AlgorithmFailure sce_failure_;
     int32_t r = 0;
     if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    if (const bool sce_cond1_ = op == 0; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::add<std::int32_t>(sce_failure_, a, b);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 0U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::add<std::int32_t>(sce_failure_, a, b);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 1; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::sub<std::int32_t>(sce_failure_, a, b);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 1U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::sub<std::int32_t>(sce_failure_, a, b);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 2; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::mul<std::int32_t>(sce_failure_, a, b);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 2U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::mul<std::int32_t>(sce_failure_, a, b);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 3; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::div<std::int32_t>(sce_failure_, a, b);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 3U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::div<std::int32_t>(sce_failure_, a, b);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 4; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::rem<std::int32_t>(sce_failure_, a, b);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 4U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::rem<std::int32_t>(sce_failure_, a, b);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 5; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::neg<std::int32_t>(sce_failure_, a);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 5U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = SCE::Forge::Checked::neg<std::int32_t>(sce_failure_, a);
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
-    if (const bool sce_cond1_ = op == 6; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
-    } else if (sce_cond1_) {
-        r = SCE::Forge::Checked::sub<std::uint8_t>(sce_failure_, op, 7);
+    {
+        const bool sce_cond1_ = static_cast<std::uint32_t>(op) == 6U;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        if (sce_cond1_) {
+            r = static_cast<std::int32_t>(SCE::Forge::Checked::sub<std::uint8_t>(sce_failure_, op, 7U));
+            if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<int32_t>::failure(sce_failure_.error());
+        }
     }
     {
         const int32_t sce_value_ = r;

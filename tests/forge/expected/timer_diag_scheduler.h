@@ -6,7 +6,6 @@
 // Runtime: sce_forge_runtime::hal
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_TIMER_DIAG_SCHEDULER_H
 #define SCE_FORGE_TIMER_DIAG_SCHEDULER_H
 

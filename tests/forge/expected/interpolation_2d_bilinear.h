@@ -4,7 +4,6 @@
 // Runtime: sce_forge_runtime
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_INTERPOLATION_2D_BILINEAR_H
 #define SCE_FORGE_INTERPOLATION_2D_BILINEAR_H
 

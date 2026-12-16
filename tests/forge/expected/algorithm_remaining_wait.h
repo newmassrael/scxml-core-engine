@@ -8,7 +8,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_ALGORITHM_REMAINING_WAIT_H
 #define SCE_FORGE_ALGORITHM_REMAINING_WAIT_H
 
@@ -18,7 +17,7 @@
 namespace SCE::Generated::AlgorithmRemainingWait {
 
 inline uint32_t algorithm_remaining_wait(uint32_t timeout, uint32_t spent) {
-    return SCE::Forge::Lattice::max<std::uint32_t>(SCE::Forge::Saturating::sub<std::uint32_t>(timeout, spent), 1);
+    return SCE::Forge::Lattice::max<std::uint32_t>(SCE::Forge::Saturating::sub<std::uint32_t>(timeout, spent), 1U);
 }
 
 }  // namespace SCE::Generated::AlgorithmRemainingWait

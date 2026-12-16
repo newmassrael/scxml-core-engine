@@ -8,7 +8,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_ALGORITHM_TICK_UNTIL_DUE_H
 #define SCE_FORGE_ALGORITHM_TICK_UNTIL_DUE_H
 

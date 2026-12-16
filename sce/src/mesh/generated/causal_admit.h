@@ -11,7 +11,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_CAUSAL_ADMIT_H
 #define SCE_FORGE_CAUSAL_ADMIT_H
 
@@ -35,20 +34,24 @@ causal_admit(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.
     SCE::Forge::AlgorithmFailure sce_failure_;
-    uint64_t seen = 0;
+    uint64_t seen = 0U;
     if (sce_failure_.failed()) {
         return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
             sce_failure_.error());
     }
     for (SCE::Generated::CausalEntry::CausalEntryPayload mine : delivered) {
-        if (const bool sce_cond2_ = mine.hi == dot.hi && mine.lo == dot.lo; sce_failure_.failed()) {
-            return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
-                sce_failure_.error());
-        } else if (sce_cond2_) {
-            seen = mine.seq;
+        {
+            const bool sce_cond2_ = (mine.hi == dot.hi) && (mine.lo == dot.lo);
             if (sce_failure_.failed()) {
                 return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                     sce_failure_.error());
+            }
+            if (sce_cond2_) {
+                seen = mine.seq;
+                if (sce_failure_.failed()) {
+                    return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
+                        sce_failure_.error());
+                }
             }
         }
     }
@@ -57,38 +60,45 @@ causal_admit(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
         return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
             sce_failure_.error());
     }
-    uint64_t have = 0;
+    uint64_t have = 0U;
     if (sce_failure_.failed()) {
         return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
             sce_failure_.error());
     }
     for (SCE::Generated::CausalEntry::CausalEntryPayload needed : context) {
-        have = 0;
+        have = 0U;
         if (sce_failure_.failed()) {
             return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                 sce_failure_.error());
         }
         for (SCE::Generated::CausalEntry::CausalEntryPayload held : delivered) {
-            if (const bool sce_cond3_ = held.hi == needed.hi && held.lo == needed.lo; sce_failure_.failed()) {
-                return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
-                    sce_failure_.error());
-            } else if (sce_cond3_) {
-                have = held.seq;
+            {
+                const bool sce_cond3_ = (held.hi == needed.hi) && (held.lo == needed.lo);
                 if (sce_failure_.failed()) {
                     return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                         sce_failure_.error());
                 }
+                if (sce_cond3_) {
+                    have = held.seq;
+                    if (sce_failure_.failed()) {
+                        return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
+                            sce_failure_.error());
+                    }
+                }
             }
         }
-        if (const bool sce_cond2_ = (needed.hi != dot.hi || needed.lo != dot.lo) && needed.seq > have;
-            sce_failure_.failed()) {
-            return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
-                sce_failure_.error());
-        } else if (sce_cond2_) {
-            covered = false;
+        {
+            const bool sce_cond2_ = ((needed.hi != dot.hi) || (needed.lo != dot.lo)) && (needed.seq > have);
             if (sce_failure_.failed()) {
                 return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                     sce_failure_.error());
+            }
+            if (sce_cond2_) {
+                covered = false;
+                if (sce_failure_.failed()) {
+                    return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
+                        sce_failure_.error());
+                }
             }
         }
     }
@@ -97,25 +107,32 @@ causal_admit(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
         return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
             sce_failure_.error());
     }
-    if (const bool sce_cond1_ = dot.seq <= seen; sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
-            sce_failure_.error());
-    } else if (sce_cond1_) {
-        result = SCE::Generated::CausalAdmission::CausalAdmission::Drop;
+    {
+        const bool sce_cond1_ = dot.seq <= seen;
         if (sce_failure_.failed()) {
             return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                 sce_failure_.error());
         }
+        if (sce_cond1_) {
+            result = SCE::Generated::CausalAdmission::CausalAdmission::Drop;
+            if (sce_failure_.failed()) {
+                return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
+                    sce_failure_.error());
+            }
+        }
     }
-    if (const bool sce_cond1_ = dot.seq == SCE::Forge::Checked::add<std::uint64_t>(sce_failure_, seen, 1) && covered;
-        sce_failure_.failed()) {
-        return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
-            sce_failure_.error());
-    } else if (sce_cond1_) {
-        result = SCE::Generated::CausalAdmission::CausalAdmission::Deliver;
+    {
+        const bool sce_cond1_ = (dot.seq == SCE::Forge::Checked::add<std::uint64_t>(sce_failure_, seen, 1U)) && covered;
         if (sce_failure_.failed()) {
             return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
                 sce_failure_.error());
+        }
+        if (sce_cond1_) {
+            result = SCE::Generated::CausalAdmission::CausalAdmission::Deliver;
+            if (sce_failure_.failed()) {
+                return SCE::Forge::AlgorithmResult<SCE::Generated::CausalAdmission::CausalAdmission>::failure(
+                    sce_failure_.error());
+            }
         }
     }
     {

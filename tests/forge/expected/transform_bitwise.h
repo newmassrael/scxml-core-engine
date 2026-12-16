@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_TRANSFORM_BITWISE_H
 #define SCE_FORGE_TRANSFORM_BITWISE_H
 
@@ -14,11 +13,11 @@
 namespace SCE::Generated::TransformBitwise {
 
 inline uint8_t computeHighNibble(uint8_t byte) {
-    return byte >> 4 & 0x0F;
+    return static_cast<std::uint8_t>((static_cast<std::uint32_t>(byte) >> 4U) & 0x0FU);
 }
 
 inline uint8_t computeLowNibble(uint8_t byte) {
-    return byte & 0x0F;
+    return static_cast<std::uint8_t>(static_cast<std::uint32_t>(byte) & 0x0FU);
 }
 
 }  // namespace SCE::Generated::TransformBitwise

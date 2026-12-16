@@ -8,7 +8,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_ALGORITHM_CONST_FOLD_SMOKE_H
 #define SCE_FORGE_ALGORITHM_CONST_FOLD_SMOKE_H
 
@@ -20,7 +19,7 @@ namespace SCE::Generated::AlgorithmConstFoldSmoke {
 inline constexpr std::array<uint16_t, 4> DOUBLED = { 0, 2, 4, 6 };
 
 inline uint16_t algorithm_const_fold_smoke() {
-    return 0;
+    return 0U;
 }
 
 }  // namespace SCE::Generated::AlgorithmConstFoldSmoke

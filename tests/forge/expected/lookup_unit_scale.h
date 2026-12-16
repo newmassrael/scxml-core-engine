@@ -4,7 +4,6 @@
 // Runtime: sce_forge_runtime
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_LOOKUP_UNIT_SCALE_H
 #define SCE_FORGE_LOOKUP_UNIT_SCALE_H
 

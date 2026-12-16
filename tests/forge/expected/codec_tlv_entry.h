@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CODEC_TLV_ENTRY_H
 #define SCE_FORGE_CODEC_TLV_ENTRY_H
 
@@ -190,6 +189,62 @@ struct CodecTlvEntry {
 private:
     uint8_t entry_type_{};
     ::SCE::Forge::Bounded<std::vector<std::uint8_t>, 32> entry_body_{};
+};
+
+/// A value of `CodecTlvEntry` that owns no bytes (docs/adr/0233, D9 step 2): its
+/// elements, presented by the same accessors, but the byte string is the view
+/// of the bytes it was decoded from, where they lie, and no copy. It is good for
+/// as long as those bytes stand, and is read, neither kept nor encoded:
+/// `CodecTlvEntry` is the value that owns its bytes.
+struct CodecTlvEntryBorrowed {
+    CodecTlvEntryBorrowed() = default;
+    /// The value of each element it presents, in declaration order (ADR 0059 §5).
+    CodecTlvEntryBorrowed(uint8_t entry_type, ::SCE::Forge::Bytes<32> entry_body)
+        : entry_type_(entry_type), entry_body_(entry_body) {}
+    /// The `entry_type` element.
+    [[nodiscard]] constexpr uint8_t entry_type() const noexcept { return entry_type_; }
+    /// The `entry_body` element.
+    [[nodiscard]] ::SCE::Forge::Bytes<32> entry_body() const noexcept { return entry_body_; }
+
+    /// Decode the next frame from `cursor` as `CodecTlvEntry::decode` does,
+    /// viewing the byte string where it lies in the frame and copying none of
+    /// it: the same frames are refused, each with the same `CodecError`, and
+    /// the cursor is moved by the same bytes.
+    static ::SCE::Forge::Decoded<CodecTlvEntryBorrowed> decode(::SCE::Forge::SceCursor& cursor) {
+        std::size_t _frame_len = cursor.remaining();
+        if (_frame_len < 2) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
+        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        uint8_t entry_type = raw[0];
+        uint8_t entry_len = raw[1];
+        if (entry_len > 32) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        if (_frame_len < static_cast<std::size_t>(2 + entry_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const ::SCE::Forge::Span<const std::uint8_t> entry_body = ::SCE::Forge::Span<const std::uint8_t>(raw + 2, static_cast<std::size_t>(2 + entry_len) - 2);
+        const auto _b_entry_body = ::SCE::Forge::Bytes<32>::make(entry_body);
+        if (!_b_entry_body) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        (void)entry_len;
+        CodecTlvEntryBorrowed _decoded{
+            /*entry_type=*/entry_type,
+            /*entry_body=*/*_b_entry_body,
+        };
+        // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode does): the
+        // end of the last length-ref field, at least the fixed fields' bytes, so that a
+        // codec holding this one as a body, an entry or an arm decodes on after it.
+        std::size_t _consumed = 2;
+        if (static_cast<std::size_t>(2 + entry_len) > _consumed) {
+            _consumed = static_cast<std::size_t>(2 + entry_len);
+        }
+        if (!cursor.advance(_consumed)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        return _decoded;
+    }
+
+private:
+    uint8_t entry_type_{};
+    ::SCE::Forge::Bytes<32> entry_body_{};
 };
 
 }  // namespace SCE::Generated::CodecTlvEntry

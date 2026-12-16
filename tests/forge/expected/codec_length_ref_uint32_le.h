@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CODEC_LENGTH_REF_UINT32_LE_H
 #define SCE_FORGE_CODEC_LENGTH_REF_UINT32_LE_H
 
@@ -163,6 +162,57 @@ struct CodecLengthRefUint32Le {
 
 private:
     ::SCE::Forge::Bounded<std::vector<std::uint8_t>, 1024> payload_{};
+};
+
+/// A value of `CodecLengthRefUint32Le` that owns no bytes (docs/adr/0233, D9 step 2): its
+/// elements, presented by the same accessors, but the byte string is the view
+/// of the bytes it was decoded from, where they lie, and no copy. It is good for
+/// as long as those bytes stand, and is read, neither kept nor encoded:
+/// `CodecLengthRefUint32Le` is the value that owns its bytes.
+struct CodecLengthRefUint32LeBorrowed {
+    CodecLengthRefUint32LeBorrowed() = default;
+    /// The value of each element it presents, in declaration order (ADR 0059 §5).
+    CodecLengthRefUint32LeBorrowed(::SCE::Forge::Bytes<1024> payload)
+        : payload_(payload) {}
+    /// The `payload` element.
+    [[nodiscard]] ::SCE::Forge::Bytes<1024> payload() const noexcept { return payload_; }
+
+    /// Decode the next frame from `cursor` as `CodecLengthRefUint32Le::decode` does,
+    /// viewing the byte string where it lies in the frame and copying none of
+    /// it: the same frames are refused, each with the same `CodecError`, and
+    /// the cursor is moved by the same bytes.
+    static ::SCE::Forge::Decoded<CodecLengthRefUint32LeBorrowed> decode(::SCE::Forge::SceCursor& cursor) {
+        std::size_t _frame_len = cursor.remaining();
+        if (_frame_len < 4) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
+        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        uint32_t payload_len = static_cast<uint32_t>(raw[0] | (static_cast<uint32_t>(raw[1]) << 8) | (static_cast<uint32_t>(raw[2]) << 16) | (static_cast<uint32_t>(raw[3]) << 24));
+        if (payload_len > 1024) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        if (_frame_len < static_cast<std::size_t>(4 + payload_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const ::SCE::Forge::Span<const std::uint8_t> payload = ::SCE::Forge::Span<const std::uint8_t>(raw + 4, static_cast<std::size_t>(4 + payload_len) - 4);
+        const auto _b_payload = ::SCE::Forge::Bytes<1024>::make(payload);
+        if (!_b_payload) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        (void)payload_len;
+        CodecLengthRefUint32LeBorrowed _decoded{
+            /*payload=*/*_b_payload,
+        };
+        // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode does): the
+        // end of the last length-ref field, at least the fixed fields' bytes, so that a
+        // codec holding this one as a body, an entry or an arm decodes on after it.
+        std::size_t _consumed = 4;
+        if (static_cast<std::size_t>(4 + payload_len) > _consumed) {
+            _consumed = static_cast<std::size_t>(4 + payload_len);
+        }
+        if (!cursor.advance(_consumed)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        return _decoded;
+    }
+
+private:
+    ::SCE::Forge::Bytes<1024> payload_{};
 };
 
 }  // namespace SCE::Generated::CodecLengthRefUint32Le

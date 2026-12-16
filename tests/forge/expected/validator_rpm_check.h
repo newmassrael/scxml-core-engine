@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_VALIDATOR_RPM_CHECK_H
 #define SCE_FORGE_VALIDATOR_RPM_CHECK_H
 
@@ -29,7 +28,7 @@ struct ValidatorRpmCheck {
             if (sce_delta > 500)
                 return {false, "rpm_rate_of_change_exceeded"};
         }
-        if (!(rpm == 0 || engineState != "STOP"))
+        if (!((static_cast<std::uint32_t>(rpm) == 0U) || (engineState != "STOP")))
             return {false, "plausibility_failed"};
         prevRpm_ = rpm;
         return {true, ""};

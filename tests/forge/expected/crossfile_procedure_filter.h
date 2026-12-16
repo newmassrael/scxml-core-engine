@@ -8,7 +8,6 @@
 // Supports <onentry>/<send>, event-driven <transition>, <assign>, <donedata>.
 // Pure decision trees (no events/sends) execute via Event::NONE transitions.
 
-#pragma once
 #ifndef SCE_FORGE_CROSSFILE_PROCEDURE_FILTER_L2_H
 #define SCE_FORGE_CROSSFILE_PROCEDURE_FILTER_L2_H
 

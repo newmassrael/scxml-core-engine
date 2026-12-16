@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CODEC_REPEAT_UNCONDITIONAL_COUNT_H
 #define SCE_FORGE_CODEC_REPEAT_UNCONDITIONAL_COUNT_H
 

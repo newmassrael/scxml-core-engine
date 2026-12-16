@@ -8,7 +8,6 @@
 // Supports <onentry>/<send>, event-driven <transition>, <assign>, <donedata>.
 // Pure decision trees (no events/sends) execute via Event::NONE transitions.
 
-#pragma once
 #ifndef SCE_FORGE_PROCEDURE_LINEAR_L2_H
 #define SCE_FORGE_PROCEDURE_LINEAR_L2_H
 

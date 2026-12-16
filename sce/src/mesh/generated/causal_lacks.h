@@ -11,7 +11,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_CAUSAL_LACKS_H
 #define SCE_FORGE_CAUSAL_LACKS_H
 
@@ -28,9 +27,9 @@ namespace SCE::Generated::CausalLacks {
 
 inline bool causal_lacks(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayload> vector,
                          SCE::Generated::CausalEntry::CausalEntryPayload dot) {
-    uint64_t seen = 0;
+    uint64_t seen = 0U;
     for (SCE::Generated::CausalEntry::CausalEntryPayload entry : vector) {
-        if (entry.hi == dot.hi && entry.lo == dot.lo) {
+        if ((entry.hi == dot.hi) && (entry.lo == dot.lo)) {
             seen = entry.seq;
         }
     }

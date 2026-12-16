@@ -7,7 +7,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_PAYLOAD_CODEC_H
 #define SCE_FORGE_PAYLOAD_CODEC_H
 

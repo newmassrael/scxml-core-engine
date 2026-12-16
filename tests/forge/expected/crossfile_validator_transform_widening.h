@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CROSSFILE_VALIDATOR_TRANSFORM_WIDENING_H
 #define SCE_FORGE_CROSSFILE_VALIDATOR_TRANSFORM_WIDENING_H
 
@@ -26,7 +25,7 @@ struct CrossfileValidatorTransformWidening {
     ValidationResult validate(uint8_t rawByte) {
         if (rawByte > 200)
             return {false, "raw_byte_out_of_range"};
-        if (!(SCE::Generated::TransformTemperature::computeTemperature(rawByte) > SCE::Generated::TransformTemperature::computeTemperature(0)))
+        if (!(SCE::Generated::TransformTemperature::computeTemperature(static_cast<std::uint16_t>(rawByte)) > SCE::Generated::TransformTemperature::computeTemperature(0U)))
             return {false, "plausibility_failed"};
         return {true, ""};
     }

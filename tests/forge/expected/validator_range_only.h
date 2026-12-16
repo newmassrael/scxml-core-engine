@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_VALIDATOR_RANGE_ONLY_H
 #define SCE_FORGE_VALIDATOR_RANGE_ONLY_H
 

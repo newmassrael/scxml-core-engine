@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CONDITION_RANGE_H
 #define SCE_FORGE_CONDITION_RANGE_H
 
@@ -14,7 +13,7 @@
 namespace SCE::Generated::ConditionRange {
 
 inline bool conditionRange(uint32_t rpm, uint32_t minRpm, uint32_t maxRpm) {
-    return rpm >= minRpm && rpm <= maxRpm;
+    return (rpm >= minRpm) && (rpm <= maxRpm);
 }
 
 }  // namespace SCE::Generated::ConditionRange

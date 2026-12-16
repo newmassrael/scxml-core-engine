@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CONDITION_PROGRAMMING_H
 #define SCE_FORGE_CONDITION_PROGRAMMING_H
 
@@ -14,7 +13,7 @@
 namespace SCE::Generated::ConditionProgramming {
 
 inline bool conditionProgramming(bool engineStop, bool ignition) {
-    return engineStop == true && ignition == true;
+    return (engineStop == true) && (ignition == true);
 }
 
 }  // namespace SCE::Generated::ConditionProgramming

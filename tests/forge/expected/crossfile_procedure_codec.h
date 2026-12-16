@@ -11,7 +11,6 @@
 // External dependencies (from sce:payload expressions — must be in scope):
 //   frame.encode()
 
-#pragma once
 #ifndef SCE_FORGE_CROSSFILE_PROCEDURE_CODEC_L2_H
 #define SCE_FORGE_CROSSFILE_PROCEDURE_CODEC_L2_H
 

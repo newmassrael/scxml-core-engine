@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_TRANSFORM_TEMPERATURE_H
 #define SCE_FORGE_TRANSFORM_TEMPERATURE_H
 

@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CODEC_TAIL_H
 #define SCE_FORGE_CODEC_TAIL_H
 
@@ -196,6 +195,58 @@ private:
     uint8_t msgId_{};
     uint8_t status_{};
     ::SCE::Forge::Bounded<std::vector<std::uint8_t>, 32> payload_{};
+};
+
+/// A value of `CodecTail` that owns no bytes (docs/adr/0233, D9 step 2): its
+/// elements, presented by the same accessors, but the byte string is the view
+/// of the bytes it was decoded from, where they lie, and no copy. It is good for
+/// as long as those bytes stand, and is read, neither kept nor encoded:
+/// `CodecTail` is the value that owns its bytes.
+struct CodecTailBorrowed {
+    CodecTailBorrowed() = default;
+    /// The value of each element it presents, in declaration order (ADR 0059 §5).
+    CodecTailBorrowed(uint8_t msgId, uint8_t status, ::SCE::Forge::Bytes<32> payload)
+        : msgId_(msgId), status_(status), payload_(payload) {}
+    /// The `msgId` element.
+    [[nodiscard]] constexpr uint8_t msgId() const noexcept { return msgId_; }
+    /// The `status` element.
+    [[nodiscard]] constexpr uint8_t status() const noexcept { return status_; }
+    /// The `payload` element.
+    [[nodiscard]] ::SCE::Forge::Bytes<32> payload() const noexcept { return payload_; }
+
+    /// Decode the next frame from `cursor` as `CodecTail::decode` does,
+    /// viewing the byte string where it lies in the frame and copying none of
+    /// it: the same frames are refused, each with the same `CodecError`, and
+    /// the cursor is moved by the same bytes.
+    static ::SCE::Forge::Decoded<CodecTailBorrowed> decode(::SCE::Forge::SceCursor& cursor) {
+        std::size_t _frame_len = cursor.remaining();
+        if (_frame_len < 2) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
+        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        uint8_t msgId = raw[0];
+        uint8_t status = raw[1];
+        if (!::SCE::Forge::length_within_bound((_frame_len - 2), 32)) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        const ::SCE::Forge::Span<const std::uint8_t> payload = ::SCE::Forge::Span<const std::uint8_t>(raw + 2, _frame_len - 2);
+        const auto _b_payload = ::SCE::Forge::Bytes<32>::make(payload);
+        if (!_b_payload) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        CodecTailBorrowed _decoded{
+            /*msgId=*/msgId,
+            /*status=*/status,
+            /*payload=*/*_b_payload,
+        };
+        // A tail field runs to the end of the frame, so the frame is consumed whole.
+        if (!cursor.advance(_frame_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        return _decoded;
+    }
+
+private:
+    uint8_t msgId_{};
+    uint8_t status_{};
+    ::SCE::Forge::Bytes<32> payload_{};
 };
 
 }  // namespace SCE::Generated::CodecTail

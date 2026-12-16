@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CODEC_SCOUT_ZID_BODY_H
 #define SCE_FORGE_CODEC_SCOUT_ZID_BODY_H
 
@@ -163,6 +162,57 @@ struct CodecScoutZidBody {
 
 private:
     ::SCE::Forge::Bounded<std::vector<std::uint8_t>, 16, 1> zid_{};
+};
+
+/// A value of `CodecScoutZidBody` that owns no bytes (docs/adr/0233, D9 step 2): its
+/// elements, presented by the same accessors, but the byte string is the view
+/// of the bytes it was decoded from, where they lie, and no copy. It is good for
+/// as long as those bytes stand, and is read, neither kept nor encoded:
+/// `CodecScoutZidBody` is the value that owns its bytes.
+struct CodecScoutZidBodyBorrowed {
+    CodecScoutZidBodyBorrowed() = default;
+    /// The value of each element it presents, in declaration order (ADR 0059 §5).
+    CodecScoutZidBodyBorrowed(::SCE::Forge::Bytes<16, 1> zid)
+        : zid_(zid) {}
+    /// The `zid` element.
+    [[nodiscard]] ::SCE::Forge::Bytes<16, 1> zid() const noexcept { return zid_; }
+
+    /// Decode the next frame from `cursor` as `CodecScoutZidBody::decode` does,
+    /// viewing the byte string where it lies in the frame and copying none of
+    /// it: the same frames are refused, each with the same `CodecError`, and
+    /// the cursor is moved by the same bytes.
+    static ::SCE::Forge::Decoded<CodecScoutZidBodyBorrowed> decode(::SCE::Forge::SceCursor& cursor) {
+        std::size_t _frame_len = cursor.remaining();
+        if (_frame_len < 1) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
+        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        uint8_t zid_len_m1 = raw[0];
+        if (zid_len_m1 > 15) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        if (_frame_len < static_cast<std::size_t>(1 + zid_len_m1 + 1)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const ::SCE::Forge::Span<const std::uint8_t> zid = ::SCE::Forge::Span<const std::uint8_t>(raw + 1, static_cast<std::size_t>(1 + zid_len_m1 + 1) - 1);
+        const auto _b_zid = ::SCE::Forge::Bytes<16, 1>::make(zid);
+        if (!_b_zid) {
+            return ::SCE::Forge::CodecError::LengthOutOfRange;
+        }
+        (void)zid_len_m1;
+        CodecScoutZidBodyBorrowed _decoded{
+            /*zid=*/*_b_zid,
+        };
+        // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode does): the
+        // end of the last length-ref field, at least the fixed fields' bytes, so that a
+        // codec holding this one as a body, an entry or an arm decodes on after it.
+        std::size_t _consumed = 1;
+        if (static_cast<std::size_t>(1 + zid_len_m1 + 1) > _consumed) {
+            _consumed = static_cast<std::size_t>(1 + zid_len_m1 + 1);
+        }
+        if (!cursor.advance(_consumed)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        return _decoded;
+    }
+
+private:
+    ::SCE::Forge::Bytes<16, 1> zid_{};
 };
 
 }  // namespace SCE::Generated::CodecScoutZidBody

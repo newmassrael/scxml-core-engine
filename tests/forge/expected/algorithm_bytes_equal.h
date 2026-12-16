@@ -8,7 +8,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_BYTES_EQUAL_H
 #define SCE_FORGE_BYTES_EQUAL_H
 
@@ -21,12 +20,12 @@ inline bool bytes_equal(SCE::Forge::Span<const std::uint8_t> a, SCE::Forge::Span
     if (a.size() != b.size()) {
         return false;
     }
-    uint32_t i = 0;
-    while (i < a.size()) {
-        if (a[i] != b[i]) {
+    uint32_t i = 0U;
+    while (i < static_cast<std::uint32_t>(a.size())) {
+        if (static_cast<std::uint32_t>(a[i]) != static_cast<std::uint32_t>(b[i])) {
             return false;
         }
-        i = i + 1;
+        i = i + 1U;
     }
     return true;
 }

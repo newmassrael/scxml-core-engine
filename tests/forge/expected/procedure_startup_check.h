@@ -8,7 +8,6 @@
 // Supports <onentry>/<send>, event-driven <transition>, <assign>, <donedata>.
 // Pure decision trees (no events/sends) execute via Event::NONE transitions.
 
-#pragma once
 #ifndef SCE_FORGE_PROCEDURE_STARTUP_CHECK_L2_H
 #define SCE_FORGE_PROCEDURE_STARTUP_CHECK_L2_H
 
@@ -125,9 +124,9 @@ public:
     processTransition(State state, Event event) const {
         switch (state) {
             case State::CheckVoltage:
-                // Eventless transition (guard: v_voltage >= 11.5f && v_voltage <= 14.5f)
+                // Eventless transition (guard: (v_voltage >= 11.5f) && (v_voltage <= 14.5f))
                 if (event == Event::NONE) {
-                    if (v_voltage >= 11.5f && v_voltage <= 14.5f) {
+                    if ((v_voltage >= 11.5f) && (v_voltage <= 14.5f)) {
                         return std::make_tuple(State::CheckTemp, std::size_t{ 0 }, false);
                     }
                 }

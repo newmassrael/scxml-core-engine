@@ -1,7 +1,6 @@
 /* SCE Forge: Auto-generated test-vector sidecar (RFC §synth-5-B B2) */
 /* Companion to algorithm_crc16.h — do not edit; regenerate from the source SCXML. */
 
-#pragma once
 #ifndef SCE_FORGE_ALGORITHM_CRC16_TEST_H
 #define SCE_FORGE_ALGORITHM_CRC16_TEST_H
 

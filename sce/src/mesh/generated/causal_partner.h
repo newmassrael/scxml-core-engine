@@ -11,7 +11,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_CAUSAL_PARTNER_H
 #define SCE_FORGE_CAUSAL_PARTNER_H
 
@@ -31,20 +30,20 @@ inline std::vector<SCE::Generated::EnvelopeId::EnvelopeIdPayload>
 causal_partner(SCE::Forge::Span<const SCE::Generated::EnvelopeId::EnvelopeIdPayload> members,
                SCE::Generated::EnvelopeId::EnvelopeIdPayload own, SCE::Generated::EnvelopeId::EnvelopeIdPayload last) {
     bool hasAfter = false;
-    uint64_t afterHi = 0;
-    uint64_t afterLo = 0;
+    uint64_t afterHi = 0U;
+    uint64_t afterLo = 0U;
     bool hasLeast = false;
-    uint64_t leastHi = 0;
-    uint64_t leastLo = 0;
+    uint64_t leastHi = 0U;
+    uint64_t leastLo = 0U;
     for (SCE::Generated::EnvelopeId::EnvelopeIdPayload member : members) {
-        if (member.hi != own.hi || member.lo != own.lo) {
-            if (!hasLeast || member.hi < leastHi || (member.hi == leastHi && member.lo < leastLo)) {
+        if ((member.hi != own.hi) || (member.lo != own.lo)) {
+            if ((!hasLeast || (member.hi < leastHi)) || ((member.hi == leastHi) && (member.lo < leastLo))) {
                 leastHi = member.hi;
                 leastLo = member.lo;
                 hasLeast = true;
             }
-            if ((member.hi > last.hi || (member.hi == last.hi && member.lo > last.lo)) &&
-                (!hasAfter || member.hi < afterHi || (member.hi == afterHi && member.lo < afterLo))) {
+            if (((member.hi > last.hi) || ((member.hi == last.hi) && (member.lo > last.lo))) &&
+                ((!hasAfter || (member.hi < afterHi)) || ((member.hi == afterHi) && (member.lo < afterLo)))) {
                 afterHi = member.hi;
                 afterLo = member.lo;
                 hasAfter = true;

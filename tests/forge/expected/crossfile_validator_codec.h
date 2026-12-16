@@ -4,7 +4,6 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
-#pragma once
 #ifndef SCE_FORGE_CROSSFILE_VALIDATOR_CODEC_H
 #define SCE_FORGE_CROSSFILE_VALIDATOR_CODEC_H
 
@@ -27,7 +26,7 @@ struct CrossfileValidatorCodec {
     ValidationResult validate(uint8_t msgId, uint16_t payload) {
         if (payload > 4095)
             return {false, "payload_out_of_range"};
-        if (!(this->v_frame.msgId() == msgId && this->v_frame.payload() == payload))
+        if (!((static_cast<std::uint32_t>(this->v_frame.msgId()) == static_cast<std::uint32_t>(msgId)) && (static_cast<std::uint32_t>(this->v_frame.payload()) == static_cast<std::uint32_t>(payload))))
             return {false, "plausibility_failed"};
         return {true, ""};
     }

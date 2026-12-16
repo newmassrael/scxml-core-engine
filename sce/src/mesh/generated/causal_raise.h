@@ -11,7 +11,6 @@
 // STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
 // std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
 
-#pragma once
 #ifndef SCE_FORGE_CAUSAL_RAISE_H
 #define SCE_FORGE_CAUSAL_RAISE_H
 
@@ -40,7 +39,7 @@ causal_raise(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
         return SCE::Forge::AlgorithmResult<std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(
             sce_failure_.error());
     }
-    uint64_t top = 0;
+    uint64_t top = 0U;
     if (sce_failure_.failed()) {
         return SCE::Forge::AlgorithmResult<std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(
             sce_failure_.error());
@@ -52,15 +51,19 @@ causal_raise(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
                 sce_failure_.error());
         }
         for (SCE::Generated::CausalEntry::CausalEntryPayload theirs : other) {
-            if (const bool sce_cond3_ = theirs.hi == mine.hi && theirs.lo == mine.lo && theirs.seq > top;
-                sce_failure_.failed()) {
-                return SCE::Forge::AlgorithmResult<
-                    std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
-            } else if (sce_cond3_) {
-                top = theirs.seq;
+            {
+                const bool sce_cond3_ = ((theirs.hi == mine.hi) && (theirs.lo == mine.lo)) && (theirs.seq > top);
                 if (sce_failure_.failed()) {
                     return SCE::Forge::AlgorithmResult<
                         std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
+                }
+                if (sce_cond3_) {
+                    top = theirs.seq;
+                    if (sce_failure_.failed()) {
+                        return SCE::Forge::AlgorithmResult<
+                            std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_
+                                                                                                       .error());
+                    }
                 }
             }
         }
@@ -87,25 +90,34 @@ causal_raise(SCE::Forge::Span<const SCE::Generated::CausalEntry::CausalEntryPayl
                 sce_failure_.error());
         }
         for (SCE::Generated::CausalEntry::CausalEntryPayload known : vector) {
-            if (const bool sce_cond3_ = known.hi == added.hi && known.lo == added.lo; sce_failure_.failed()) {
-                return SCE::Forge::AlgorithmResult<
-                    std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
-            } else if (sce_cond3_) {
-                named = true;
+            {
+                const bool sce_cond3_ = (known.hi == added.hi) && (known.lo == added.lo);
                 if (sce_failure_.failed()) {
                     return SCE::Forge::AlgorithmResult<
                         std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
                 }
+                if (sce_cond3_) {
+                    named = true;
+                    if (sce_failure_.failed()) {
+                        return SCE::Forge::AlgorithmResult<
+                            std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_
+                                                                                                       .error());
+                    }
+                }
             }
         }
-        if (const bool sce_cond2_ = !named; sce_failure_.failed()) {
-            return SCE::Forge::AlgorithmResult<std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(
-                sce_failure_.error());
-        } else if (sce_cond2_) {
-            SCE::Forge::Checked::append(sce_failure_, out, 64u, added);
+        {
+            const bool sce_cond2_ = !named;
             if (sce_failure_.failed()) {
                 return SCE::Forge::AlgorithmResult<
                     std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
+            }
+            if (sce_cond2_) {
+                SCE::Forge::Checked::append(sce_failure_, out, 64u, added);
+                if (sce_failure_.failed()) {
+                    return SCE::Forge::AlgorithmResult<
+                        std::vector<SCE::Generated::CausalEntry::CausalEntryPayload>>::failure(sce_failure_.error());
+                }
             }
         }
     }

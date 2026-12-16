@@ -11,7 +11,6 @@
 // External dependencies (from sce:payload expressions — must be in scope):
 //   computeKey(seed)
 
-#pragma once
 #ifndef SCE_FORGE_PROCEDURE_SECURITY_ACCESS_L2_H
 #define SCE_FORGE_PROCEDURE_SECURITY_ACCESS_L2_H
 

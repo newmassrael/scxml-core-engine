@@ -8,7 +8,6 @@
 // Supports <onentry>/<send>, event-driven <transition>, <assign>, <donedata>.
 // Pure decision trees (no events/sends) execute via Event::NONE transitions.
 
-#pragma once
 #ifndef SCE_FORGE_PROCEDURE_DIAMOND_L2_H
 #define SCE_FORGE_PROCEDURE_DIAMOND_L2_H
 
@@ -124,15 +123,15 @@ public:
     processTransition(State state, Event event) const {
         switch (state) {
             case State::Classify:
-                // Eventless transition (guard: v_sensor_value > 1000)
+                // Eventless transition (guard: static_cast<std::uint32_t>(v_sensor_value) > 1000U)
                 if (event == Event::NONE) {
-                    if (v_sensor_value > 1000) {
+                    if (static_cast<std::uint32_t>(v_sensor_value) > 1000U) {
                         return std::make_tuple(State::HighPath, std::size_t{ 0 }, false);
                     }
                 }
-                // Eventless transition (guard: v_sensor_value > 500)
+                // Eventless transition (guard: static_cast<std::uint32_t>(v_sensor_value) > 500U)
                 if (event == Event::NONE) {
-                    if (v_sensor_value > 500) {
+                    if (static_cast<std::uint32_t>(v_sensor_value) > 500U) {
                         return std::make_tuple(State::MidPath, std::size_t{ 1 }, false);
                     }
                 }
