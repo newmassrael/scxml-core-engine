@@ -45,6 +45,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../require_started.h"
@@ -56,20 +57,33 @@ typedef parallel_region_root_external_domain_state_t d_state_t;
 
 static int failures = 0;
 
-/* The active configuration as text, in enum order — which for this document is
-   its states in alphabetical order, so the rendering is canonical without a
-   sort. Ancestors are included exactly as the bitmap holds them: `run` and
-   `drive` being present is part of what is under test, not scaffolding. */
+/* Two names of states, by their bytes, for qsort. */
+static int by_name(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* The active configuration as text, its states' names sorted, as the Rust,
+   Go and Python siblings render it. The enumeration is no order to render by:
+   it is the document's order (docs/adr/0224), which a sibling engine need not
+   share, and until 2026-12-11 it was the names' order, so a rendering in it
+   compared equal by accident. Ancestors are included exactly as the bitmap
+   holds them: `run` and `drive` being present is part of what is under test,
+   not scaffolding. */
 static void describe(const parallel_region_root_external_domain_t *sm, char *out, size_t cap) {
+    const char *names[D_(STATE_COUNT)];
+    size_t count = 0u;
+    for (uint32_t i = 0u; i < (uint32_t)D_(STATE_COUNT); ++i) {
+        if (parallel_region_root_external_domain_in_state(sm, (d_state_t)i)) {
+            names[count++] = parallel_region_root_external_domain_state_name((d_state_t)i);
+        }
+    }
+    qsort(names, count, sizeof(names[0]), by_name);
+
     size_t used = 0u;
     out[0] = '\0';
-    for (uint32_t i = 0u; i < (uint32_t)D_(STATE_COUNT); ++i) {
-        if (!parallel_region_root_external_domain_in_state(sm, (d_state_t)i)) {
-            continue;
-        }
-        const char *name = parallel_region_root_external_domain_state_name((d_state_t)i);
+    for (size_t i = 0u; i < count; ++i) {
         const char *sep = (used == 0u) ? "" : " | ";
-        int written = snprintf(out + used, cap - used, "%s%s", sep, name);
+        int written = snprintf(out + used, cap - used, "%s%s", sep, names[i]);
         if (written < 0 || (size_t)written >= cap - used) {
             return;
         }
