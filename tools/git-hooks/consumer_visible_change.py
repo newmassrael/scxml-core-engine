@@ -28,7 +28,7 @@ predicates are a tripwire, not a parser: they look at one line at a time, and a
 commit that trips them without changing anything a consumer uses says so in its
 message (see `consumer-guide-gate.sh`).
 
-Usage: consumer_visible_change.py <base>..<head>
+Usage: consumer_visible_change.py <base>..<head> | --staged
 """
 
 import re
@@ -94,12 +94,14 @@ def git(*args: str) -> str:
 
 
 def visible_paths(rev_range: str) -> list:
+    """The paths of `rev_range`, or of the staged change where it is `--staged`."""
+    over = ["--cached"] if rev_range == "--staged" else [rev_range]
     found = []
-    for row in git("diff", "--name-status", "--no-renames", rev_range).splitlines():
+    for row in git("diff", "--name-status", "--no-renames", *over).splitlines():
         status, path = row.split("\t", 1)
         if not in_scope(path, status[:1]):
             continue
-        diff = git("diff", "-U0", rev_range, "--", path)
+        diff = git("diff", "-U0", *over, "--", path)
         removed = [l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")]
         if path == ORACLE:
             hit = any('"error"' in l for l in removed)
@@ -111,7 +113,7 @@ def visible_paths(rev_range: str) -> list:
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or ".." not in sys.argv[1]:
+    if len(sys.argv) != 2 or (".." not in sys.argv[1] and sys.argv[1] != "--staged"):
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     for path in visible_paths(sys.argv[1]):

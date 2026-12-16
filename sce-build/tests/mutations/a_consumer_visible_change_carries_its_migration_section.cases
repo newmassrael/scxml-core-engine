@@ -3,7 +3,8 @@
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_consumer_visible_change_carries_its_migration_section.cases`.
 #
-# `pre-push` refuses a push whose commits remove or rewrite a public declaration
+# `pre-push` refuses a push (and `commit-msg` a commit, over its staged change)
+# whose commits remove or rewrite a public declaration
 # of an existing golden, a codec runtime or a mesh library, or change the
 # expected error of an oracle reject, unless the push also changes the migration guide or carries a
 # written waiver (docs/adr/0078 §2). Each case takes one piece of that away; the
@@ -18,8 +19,10 @@ mutation_oracles sce-build/tests/a_consumer_visible_change_carries_its_migration
 
 mutation_case "a range with a visible change passes without its section" <<'PY'
 edit("tools/git-hooks/consumer-guide-gate.sh",
-     r'''    [[ -z "$visible" ]] && return 0''',
-     r'''    return 0''')
+     r'''    [[ -z "$visible" ]] && return 0
+    if [[ -n "$(git diff --name-only "$range" -- "$CONSUMER_GUIDE")" ]]; then''',
+     r'''    return 0
+    if [[ -n "$(git diff --name-only "$range" -- "$CONSUMER_GUIDE")" ]]; then''')
 PY
 
 mutation_case "any range passes as if it changed the guide" <<'PY'
@@ -50,4 +53,30 @@ mutation_case "a mesh library item is not counted" <<'PY'
 edit("tools/git-hooks/consumer_visible_change.py",
      r'''    if re.match(r"backends/[^/]+/(forge-runtime|mesh)/", path):''',
      r'''    if re.match(r"backends/[^/]+/forge-runtime/", path):''')
+PY
+
+mutation_case "a staged visible change passes without its section" <<'PY'
+edit("tools/git-hooks/consumer-guide-gate.sh",
+     r'''    [[ -z "$visible" ]] && return 0
+    if [[ -n "$(git diff --cached --name-only -- "$CONSUMER_GUIDE")" ]]; then''',
+     r'''    return 0
+    if [[ -n "$(git diff --cached --name-only -- "$CONSUMER_GUIDE")" ]]; then''')
+PY
+
+mutation_case "a commit's own waiver is not read" <<'PY'
+edit("tools/git-hooks/consumer-guide-gate.sh",
+     r'''    if grep -Eq "$CONSUMER_GUIDE_WAIVER" "$msg"; then''',
+     r'''    if false; then''')
+PY
+
+mutation_case "the branch's earlier section is not read" <<'PY'
+edit("tools/git-hooks/consumer-guide-gate.sh",
+     r'''        if [[ -n "$(git diff --name-only "$base..HEAD" -- "$CONSUMER_GUIDE")" ]]; then''',
+     r'''        if false; then''')
+PY
+
+mutation_case "the staged change is never read" <<'PY'
+edit("tools/git-hooks/consumer_visible_change.py",
+     r'''    over = ["--cached"] if rev_range == "--staged" else [rev_range]''',
+     r'''    over = ["HEAD..HEAD"] if rev_range == "--staged" else [rev_range]''')
 PY

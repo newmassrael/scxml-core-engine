@@ -12,6 +12,11 @@
 //! `docs/SCE_CODEC_CONSUMER_MIGRATION.md`, or carry a bullet
 //! `- No consumer-visible change: <why>` in one of its messages.
 //!
+//! `commit-msg` asks the same of the staged change (`consumer_guide_gate_commit`),
+//! so an author meets the judgement where the change is made: the staged change
+//! passes where it stages the guide, where its message carries the bullet, or
+//! where a commit of its branch since `origin/main` already did either.
+//!
 //! Each case builds the range in a sandbox repository and runs the gate there
 //! in a strict shell, as `pre-push` does. The first group holds what refuses,
 //! the second what passes, so a gate that refused everything, or nothing,
@@ -74,6 +79,33 @@ impl Sandbox {
         }
         self.git(&["commit", "-q", "--allow-empty", "-m", message]);
         self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// Stage `files` without committing them.
+    fn stage(&self, files: &[(&str, &str)]) {
+        for (rel, text) in files {
+            self.write(rel, text);
+            self.git(&["add", "--", rel]);
+        }
+    }
+
+    /// The commit-time gate over the staged change and `message`, sourced in a
+    /// strict shell as `commit-msg` does.
+    fn gate_commit(&self, message: &str) -> Output {
+        let msg = self.dir.join(".git/COMMIT_EDITMSG");
+        std::fs::write(&msg, message).expect("write the message file");
+        let gate = common::repository::root().join("tools/git-hooks/consumer-guide-gate.sh");
+        let script = format!(
+            "set -euo pipefail\nsource '{}'\nconsumer_guide_gate_commit '{}'\n",
+            gate.display(),
+            msg.display()
+        );
+        Command::new("bash")
+            .arg("-c")
+            .arg(script)
+            .current_dir(&self.dir)
+            .output()
+            .expect("bash runs the gate")
     }
 
     /// The gate over `base..head`, sourced in a strict shell as `pre-push` does.
@@ -306,6 +338,79 @@ fn a_runtime_tests_change_passes() {
     assert!(
         out.status.success(),
         "a test is no consumer API:\n{}",
+        stderr(&out)
+    );
+}
+
+const RUNTIME_REMOVED: &str = "pub enum CodecError {}\n";
+
+#[test]
+fn a_staged_runtime_item_removed_without_its_section_is_refused_at_the_commit() {
+    let (sb, _) = base("commit-removed");
+    sb.stage(&[(RUNTIME, RUNTIME_REMOVED)]);
+    let out = sb.gate_commit("feat: Drop an error\n\n- The error is gone\n");
+    assert!(
+        !out.status.success(),
+        "the removal must be refused at the commit:\n{}",
+        stderr(&out)
+    );
+    assert!(stderr(&out).contains(RUNTIME), "{}", stderr(&out));
+}
+
+#[test]
+fn a_staged_section_or_a_waiver_in_the_message_passes_at_the_commit() {
+    let (sb, _) = base("commit-section");
+    sb.stage(&[
+        (RUNTIME, RUNTIME_REMOVED),
+        (GUIDE, "# Codec API changes\n\n## An error is dropped\n"),
+    ]);
+    let out = sb.gate_commit("feat: Drop an error\n");
+    assert!(
+        out.status.success(),
+        "the section is staged:\n{}",
+        stderr(&out)
+    );
+
+    let (sb, _) = base("commit-waiver");
+    sb.stage(&[(RUNTIME, RUNTIME_REMOVED)]);
+    let out = sb.gate_commit(
+        "refactor: Drop an error\n\n- No consumer-visible change: nothing raised it\n",
+    );
+    assert!(
+        out.status.success(),
+        "the waiver is written:\n{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_section_earlier_on_the_branch_covers_a_later_commit() {
+    let (sb, start) = base("commit-branch");
+    sb.git(&["update-ref", "refs/remotes/origin/main", &start]);
+    sb.commit(
+        &[(GUIDE, "# Codec API changes\n\n## An error is dropped\n")],
+        "docs: Say how to follow a dropped error",
+    );
+    sb.stage(&[(RUNTIME, RUNTIME_REMOVED)]);
+    let out = sb.gate_commit("feat: Drop an error\n");
+    assert!(
+        out.status.success(),
+        "the branch already has its section:\n{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_staged_change_no_consumer_meets_passes_at_the_commit() {
+    let (sb, _) = base("commit-addition");
+    sb.stage(&[(
+        RUNTIME,
+        "pub enum CodecError {\n    NeedMoreBytes,\n    LengthOutOfRange,\n}\n",
+    )]);
+    let out = sb.gate_commit("feat: Add an error\n");
+    assert!(
+        out.status.success(),
+        "an addition breaks no one:\n{}",
         stderr(&out)
     );
 }

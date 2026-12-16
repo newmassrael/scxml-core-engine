@@ -91,6 +91,12 @@ already has. What counts as consumer-visible (`tools/git-hooks/consumer_visible_
   conformance kit a consumer implements and runs;
 - or a removed `"error"` line of an oracle reject.
 
+*Amended 2026-12-16.* The same judgement also runs at the commit (`consumer_guide_gate_commit`, sourced by
+`commit-msg`), over the staged change: it passes where the commit stages the guide, where its message carries the
+bullet, or where a commit of its branch since `origin/main` already did either. Met only at the push, a missing
+section cost a landing a second whole-workspace check after the amend that added it. The push gate still judges the
+range, so a commit made with `SKIP_COMMIT_MSG=1` is caught there.
+
 The predicates read one line at a time and are a tripwire, not a parser; the waiver bullet covers what they
 mistake.
 

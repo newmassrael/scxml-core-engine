@@ -89,3 +89,11 @@ if ! printf '%s' "$PAYLOAD" | "$AUDIT_HOOK"; then
     printf '\nERROR commit-msg: the message above violates COMMIT_FORMAT.md.\n  Rewrite it and commit again.\n  Bypass with SKIP_COMMIT_MSG=1 for genuine emergencies.\n' >&2
     exit 1
 fi
+
+# The consumer guide at the commit (docs/adr/0078 §2), the push gate's own
+# judgement over the staged change: an author meets it where the change is made.
+# Waived by SKIP_COMMIT_MSG=1 above, as the format is; the push gate still reads
+# the whole range.
+# shellcheck source=tools/git-hooks/consumer-guide-gate.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/consumer-guide-gate.sh"
+consumer_guide_gate_commit "$MSG_FILE" || exit 1
