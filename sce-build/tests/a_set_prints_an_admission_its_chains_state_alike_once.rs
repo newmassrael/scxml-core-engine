@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::shared_set;
-use sce_build::forge::body_reads::BodyReadSites;
+use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -319,41 +319,19 @@ fn an_admission_one_chain_states_is_printed_with_its_chain() {
     }
 }
 
-/// The set compiles, and the admission printed once judges both chains that
-/// share it as each would judge by its own: a second entry of 0x2 refuses the
-/// frame of either, and is read past by the chain that does not know 0x2; the
-/// chain that keeps entries keeps them by it.
-///
-/// Turns red where `codec.rs.jinja2` prints the shared `static` where a sibling
-/// module cannot name it, or where `SharedAdmission::context` writes a known
-/// identity, its repeat rule or a span other than the chain's own.
-#[test]
-fn the_chains_that_share_an_admission_are_judged_by_it() {
-    let present = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !present {
-        assert!(
-            std::env::var_os("SCE_REQUIRE_ALL_COMPILERS").is_none(),
-            "rustc is required (SCE_REQUIRE_ALL_COMPILERS is set) and is absent"
-        );
-        eprintln!("not run: rustc is not installed here");
-        return;
-    }
-    let dir = tempfile::tempdir().expect("a scratch folder");
-    let codes = generated(dir.path(), &documents(&CHAINS), true);
+/// The lines a program prints that is the modules `modules`, each by its name
+/// and its code, and `main`, which reads the frames of its codecs and prints
+/// a verdict of each by `verdict`: compiled with `rustc` in `build`, a
+/// folder of the caller's own, and run.
+fn probe(build: &Path, modules: &[(&str, &str)], main: &str) -> Vec<String> {
     let mut program = String::new();
-    for (name, code) in &codes {
+    for (name, code) in modules {
         writeln!(
             program,
             "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"
         )
         .expect("write a module");
     }
-    // The kind byte, an entry of 0x1 with Z set, an entry of 0x2, the trailer;
-    // and the same frame with a second entry of 0x2 in place of the first.
     program.push_str(
         r#"
 use ::sce_forge_runtime::codec::SceCursor;
@@ -364,7 +342,61 @@ fn verdict<T, E: core::fmt::Debug>(read: Result<T, E>) -> String {
         Err(e) => format!("{e:?}"),
     }
 }
+"#,
+    );
+    program.push_str(main);
+    std::fs::create_dir_all(build).expect("a build folder");
+    std::fs::write(build.join("main.rs"), program).expect("write the program");
+    let compiled = Command::new("rustc")
+        .args(["--edition", "2021", "main.rs", "-o", "probe"])
+        .args(common::rust_runtime::rustc_flags(&build.join("runtime")))
+        .current_dir(build)
+        .output()
+        .expect("run rustc");
+    assert!(
+        compiled.status.success(),
+        "the set does not compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(build.join("probe"))
+        .output()
+        .expect("run the probe");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8_lossy(&ran.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
 
+/// The set compiles, and the admission printed once judges both chains that
+/// share it as each would judge by its own: a second entry of 0x2 refuses the
+/// frame of either, and is read past by the chain that does not know 0x2; the
+/// chain that keeps entries keeps them by it.
+///
+/// Turns red where `codec.rs.jinja2` prints the shared `static` where a sibling
+/// module cannot name it, or where `SharedAdmission::context` writes a known
+/// identity, its repeat rule or a span other than the chain's own.
+#[test]
+fn the_chains_that_share_an_admission_are_judged_by_it() {
+    if !shared_set::rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(dir.path(), &documents(&CHAINS), true);
+    let modules: Vec<(&str, &str)> = codes
+        .iter()
+        .map(|(name, code)| (name.as_str(), code.as_str()))
+        .collect();
+    // The kind byte, an entry of 0x1 with Z set, an entry of 0x2, the trailer;
+    // and the same frame with a second entry of 0x2 in place of the first.
+    let printed = probe(
+        &dir.path().join("build"),
+        &modules,
+        r#"
 fn main() {
     let kept = [0x00u8, 0x81, 0xAA, 0x02, 0xBB, 0x07];
     let repeated = [0x00u8, 0x82, 0x01, 0x02, 0x02, 0x07];
@@ -386,32 +418,8 @@ fn main() {
 }
 "#,
     );
-    let build = dir.path().join("build");
-    std::fs::create_dir_all(&build).expect("a build folder");
-    std::fs::write(build.join("main.rs"), program).expect("write the program");
-    let compiled = Command::new("rustc")
-        .args(["--edition", "2021", "main.rs", "-o", "probe"])
-        .args(common::rust_runtime::rustc_flags(&build.join("runtime")))
-        .current_dir(&build)
-        .output()
-        .expect("run rustc");
-    assert!(
-        compiled.status.success(),
-        "the set does not compile:\n{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let ran = Command::new(build.join("probe"))
-        .output()
-        .expect("run the probe");
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
     assert_eq!(
-        String::from_utf8_lossy(&ran.stdout)
-            .lines()
-            .collect::<Vec<_>>(),
+        printed,
         [
             "kept true true",
             "keeping ChainEntryRefused",
@@ -426,7 +434,8 @@ fn main() {
 const BODY: &str = "codec_zenoh_ext_zint";
 
 /// The chains of a set whose two chains state one admission that reads the body
-/// of 0x1 by [`BODY`], each document importing it under an alias of its own.
+/// of 0x1 by [`BODY`], each document importing it under an alias of its own,
+/// and each view keeping the entry of 0x1.
 const READING: [(&str, &str); 2] = [
     ("codec_reads_a", "zint_body"),
     ("codec_reads_b", "ext_zint"),
@@ -442,7 +451,7 @@ fn reading_documents() -> Vec<(String, String)> {
     for (name, alias) in READING {
         let imports = format!(r#"<sce:import src="{BODY}.scxml" kind="codec" as="{alias}"/>"#);
         let known = format!(
-            r#"<sce:known id="0x1" mandatory="false" body="{alias}"/>
+            r#"<sce:known id="0x1" mandatory="false" body="{alias}" keep="kept_one"/>
       <sce:known id="0x2" mandatory="false" repeat="refuse"/>"#
         );
         set.push((
@@ -567,5 +576,121 @@ fn each_chain_that_shares_an_admission_reading_a_body_compiles_beside_it_alone()
     if let Err(refusal) = shared_set::compile_alone(&dir.path().join("none"), &set, &[ENTRY, BODY])
     {
         panic!("the module of shared bodies does not compile without its chains:\n{refusal}");
+    }
+}
+
+/// The set of [`reading_documents`] as a build that names its hot roots and
+/// makes tables of its cold codecs generates it (docs/adr/0180, D1 and D3):
+/// each chain's codec read on the hot path where `hot`, printed beside the
+/// layout of its view, which it states for a table that holds it; and a table
+/// of its value's layout, its view read by that table, where not.
+fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
+    shared_set::generated_with(dir, &reading_documents(), |sites| {
+        let roots: Vec<&str> = if hot {
+            READING.iter().map(|(name, _)| *name).collect()
+        } else {
+            Vec::new()
+        };
+        let lists = sites
+            .hot_codecs(roots)
+            .unwrap_or_else(|e| panic!("the chains are codecs of the set: {e:?}"));
+        ForgeCompileOptions {
+            views: true,
+            inline_decode: InlineDecode::Codecs(lists),
+            body_reads: sites,
+            cold_codecs: ColdCodecs::Tables,
+            ..ForgeCompileOptions::default()
+        }
+    })
+}
+
+/// The layout of a view whose chain shares an admission that reads a body is
+/// judged by that one admission, whether the view is printed beside its
+/// layout or read by it: its row names the admission in the set's module of
+/// shared bodies, and the view's table states no admission, rules or read of
+/// a body of its own, so it names no read its module does not print
+/// (docs/adr/0229, D9). The set compiles, and each chain admits, keeps and
+/// refuses by it.
+///
+/// Turns red where `lower_view` of `rust_table.rs` names the table's own
+/// `LAYOUT_<CHAIN>_ADMIT` for a chain whose set shares its admission, where
+/// `forge_rust_table.jinja2` prints that admission's rules, which name the
+/// chain's own reads, or where the generator hands the table no admission the
+/// view names.
+#[test]
+fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
+    for hot in [true, false] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = reading_by_tables(dir.path(), hot);
+        let module = shared_set::flat(&set.shared);
+        let names = shared_of(&module, "CHAIN_ADMIT_");
+        assert_eq!(
+            names.len(),
+            1,
+            "hot {hot}: the module of shared bodies prints one admission:\n{module}"
+        );
+        let shared = &names[0];
+        for (name, _) in READING {
+            let code = shared_set::flat(set.code(name));
+            for said in [
+                "::sce_forge_runtime::table::TableType for ".to_string(),
+                format!("admit: Some(&super::shared_bodies::{shared}), kept: Self::LAYOUT_EXTENSIONS_KEPT,"),
+            ] {
+                assert!(
+                    code.contains(&said),
+                    "hot {hot}: {name} does not print `{said}`:\n{code}"
+                );
+            }
+            for unsaid in [
+                "LAYOUT_EXTENSIONS_ADMIT",
+                "LAYOUT_EXTENSIONS_RULES",
+                "_extensions_body_0x1",
+            ] {
+                assert!(
+                    !code.contains(unsaid),
+                    "hot {hot}: {name} names `{unsaid}`:\n{code}"
+                );
+            }
+        }
+        if !shared_set::rustc_present() {
+            continue;
+        }
+        let modules: Vec<(&str, &str)> = set.modules();
+        // The kind byte, an entry of 0x1 with Z set whose body is one ZInt, an
+        // entry of 0x2, the trailer; and a frame with a second entry of 0x2.
+        let printed = probe(
+            &dir.path().join("build"),
+            &modules,
+            r#"
+fn main() {
+    let read = [0x00u8, 0x81, 0x2A, 0x02, 0xBB, 0x07];
+    let repeated = [0x00u8, 0x82, 0x01, 0x02, 0x02, 0x07];
+    let a = codec_reads_a::CodecReadsAView::decode(&mut SceCursor::new(&read))
+        .expect("codec_reads_a reads the frame");
+    println!("a {}", a.kept_one.is_some());
+    println!(
+        "a {}",
+        verdict(codec_reads_a::CodecReadsAView::decode(&mut SceCursor::new(&repeated)))
+    );
+    let b = codec_reads_b::CodecReadsBView::decode(&mut SceCursor::new(&read))
+        .expect("codec_reads_b reads the frame");
+    println!("b {}", b.kept_one.is_some());
+    println!(
+        "b {}",
+        verdict(codec_reads_b::CodecReadsBView::decode(&mut SceCursor::new(&repeated)))
+    );
+}
+"#,
+        );
+        assert_eq!(
+            printed,
+            [
+                "a true",
+                "a ChainEntryRefused",
+                "b true",
+                "b ChainEntryRefused",
+            ],
+            "hot {hot}"
+        );
     }
 }

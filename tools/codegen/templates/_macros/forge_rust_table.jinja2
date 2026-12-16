@@ -110,7 +110,10 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
     ];
 
 {% endif %}
-{% if chain.admit and chain.admit.rules %}
+{# docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set shares its
+   admission names that constant in its row, and the table states no
+   admission or rules of its own. #}
+{% if chain.admit and chain.admit.rules and not chain.admit.shared %}
     /// What the chain `{{ chain.field }}` adds to the identities it knows
     /// (docs/adr/0199): the value of its entries' carrier it reserves and the
     /// read of each body a codec of its own reads, which its admission is
@@ -118,7 +121,7 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
     const {{ chain.admit.rules.name }}: &'static ::sce_forge_runtime::codec::ChainRules = &{{ chain_rules_new(chain.admit.rules) | indent(4) }};
 
 {% endif %}
-{% if chain.admit %}
+{% if chain.admit and not chain.admit.shared %}
     /// What the chain `{{ chain.field }}` admits of the entries it reads
     /// (docs/adr/0173 decision 5), which the table's read judges each entry by.
     const {{ chain.admit.name }}: &'static ::sce_forge_runtime::codec::ChainAdmit = &{{ chain_admit_new(chain.admit) | indent(4) }};

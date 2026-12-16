@@ -203,6 +203,9 @@ own admission, its rules and the read of each body.
   admission it points at, in the entry codec's module.
 - A codec whose bodies are its own (`render_codec_sharing_bodies`, where an item would name something of the
   codec's module) prints such an admission itself, as it prints every other body.
+- The table of a chain's view (ADR 0180) names the shared admission in its row too, whether the view is read by it
+  or printed beside it, and states no admission, rules or read of its own (a constant names a `static` from Rust
+  1.83, below the runtime's 1.85); this replaces ADR 0225 D1's table that judges by its own constants.
 
 One body read and one rules constant per distinct admission, and one admission, are then what a set holds, however
 many chains state it.

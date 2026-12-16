@@ -80,15 +80,28 @@ pub(crate) struct Layout {
 pub(crate) enum TypeStated<'t> {
     /// The owned type, at the profile `S` of its impl.
     Owned,
-    /// The view a frame is read as: the type of each field as the view's
-    /// declaration names it, by the field's name, an `Option` where it is
-    /// gated.
-    View(&'t dyn Fn(&str) -> Option<String>),
+    /// The view a frame is read as ([`ViewStated`]).
+    View(ViewStated<'t>),
     /// The parts a sender fills (docs/adr/0180, D5), which an encode alone
     /// reads: the type of each field the parts hold, by the field's name, as
     /// it is where it is there; `None` for a field the encode derives, which
     /// the parts do not hold and whose row writes the number it derives.
     Parts(&'t dyn Fn(&str) -> Option<String>),
+}
+
+/// What the table of a view is stated from besides the codec (docs/adr/0180,
+/// D2).
+#[derive(Clone, Copy)]
+pub(crate) struct ViewStated<'t> {
+    /// The type of each field as the view's declaration names it, by the
+    /// field's name, an `Option` where it is gated.
+    pub(crate) declared: &'t dyn Fn(&str) -> Option<String>,
+    /// The path of the admission the view's set shares that a chain of the
+    /// view states, by the chain's name, where the set shares it
+    /// (docs/adr/0225, D1; docs/adr/0229, D9): the table judges the chain by
+    /// that admission, as the view's printed read does, and states none of its
+    /// own.
+    pub(crate) shared_admission: &'t dyn Fn(&str) -> Option<String>,
 }
 
 /// What a row of a field reads, before the field's gate, keep and derivations.
@@ -148,19 +161,25 @@ pub(crate) fn lower(m: &CodecModel, imports: &[ImportContext]) -> Result<Layout,
 
 /// The table of the view of the positional codec `m`, whose imports are
 /// `imports`, each field of the type `declared` names it by in the view
-/// (`None` for a field the view does not hold), or why no table states it:
-/// where [`lower`] states the owned type, the same rows state the view. A
-/// body the view holds is read by the table of its own view.
+/// (`None` for a field the view does not hold), each chain judged by the
+/// admission `shared_admission` names for it where its set shares one, or why
+/// no table states it: where [`lower`] states the owned type, the same rows
+/// state the view. A body the view holds is read by the table of its own
+/// view.
 pub(crate) fn lower_view(
     m: &CodecModel,
     imports: &[ImportContext],
     declared: &dyn Fn(&str) -> Option<String>,
+    shared_admission: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Layout, NotATable> {
     lower_with(
         m,
         imports,
         &laid_out_in(imports),
-        &TypeStated::View(declared),
+        &TypeStated::View(ViewStated {
+            declared,
+            shared_admission,
+        }),
     )
 }
 
@@ -263,8 +282,8 @@ fn lower_with(
                     .map_err(|e| NotATable(format!("the field `{}` has no owned type: {e}", f.id)))?
                     .0,
             ),
-            TypeStated::View(declared) => Some(
-                declared(&l.codec_field_id(&f.id))
+            TypeStated::View(view) => Some(
+                (view.declared)(&l.codec_field_id(&f.id))
                     .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
             ),
             TypeStated::Parts(declared) => declared(&l.codec_field_id(&f.id)),
@@ -1076,13 +1095,30 @@ fn read_of(
                 TypeStated::View(_) => scan,
             };
             let name = format!("LAYOUT_{}_SCAN", filters::to_upper_snake_case(f.id.clone()));
-            let admit = scan.admits().then(|| {
-                format!(
+            // docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set
+            // shares its admission is judged by that one constant, which its
+            // view's printed read names too, and the table states no
+            // admission, rules or read of a body of its own.
+            let shared = match stated {
+                TypeStated::View(view) if scan.admits() => (view.shared_admission)(&f.id),
+                _ => None,
+            };
+            let admit = scan.admits().then(|| match &shared {
+                Some(path) => format!("&{path}"),
+                None => format!(
                     "Self::LAYOUT_{}_ADMIT",
                     filters::to_upper_snake_case(f.id.clone())
-                )
+                ),
             });
             let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()), &m.admission_sets);
+            if let (Some(path), Some(admitted)) = (
+                &shared,
+                rule.get_mut("admit")
+                    .and_then(serde_json::Value::as_object_mut),
+            ) {
+                admitted.insert("name".into(), path.clone().into());
+                admitted.insert("shared".into(), true.into());
+            }
             // docs/adr/0199, D2 and D4: the rules the chain's admission is
             // ruled by are a constant of the value's table, as its admission
             // is, which the admission names through `Self`.
@@ -1943,7 +1979,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(&model, &[], &declared).expect("a table states the view");
+        let view =
+            lower_view(&model, &[], &declared, &|_: &str| None).expect("a table states the view");
         let owned = lower(&model, &[]).expect("a table states the codec");
         let types: Vec<&str> = view.places.iter().map(|p| p.ty.as_str()).collect();
         let maybe = format!("{RUNTIME_CODEC}::Maybe<u32>");
@@ -1970,7 +2007,7 @@ mod tests {
     #[test]
     fn a_view_that_holds_no_field_of_its_codec_is_no_table() {
         assert_eq!(
-            lower_view(&model_of("", FORMS), &[], &|_: &str| None),
+            lower_view(&model_of("", FORMS), &[], &|_: &str| None, &|_: &str| None),
             Err(NotATable("the view holds no field `header`".into()))
         );
     }
@@ -2086,7 +2123,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(&model, &imports, &declared).expect("a table states the view");
+        let view = lower_view(&model, &imports, &declared, &|_: &str| None)
+            .expect("a table states the view");
         assert_eq!(view.rows[0], owned.rows[0]);
         assert!(
             view.rows[1].contains(&format!(
@@ -2096,6 +2134,20 @@ mod tests {
             view.rows[1]
         );
         assert_eq!(view.chains[0]["admit"]["name"], "LAYOUT_EXTENSIONS_ADMIT");
+        assert!(view.chains[0]["admit"].get("shared").is_none());
+        // docs/adr/0229, D9: a chain whose set shares its admission is judged
+        // by that constant, and its table states no admission of its own.
+        let shared = "super::shared_bodies::CHAIN_ADMIT_0123456789ABCDEF";
+        let sharing = |chain: &str| (chain == "extensions").then(|| shared.to_string());
+        let view =
+            lower_view(&model, &imports, &declared, &sharing).expect("a table states the view");
+        assert!(
+            view.rows[1].contains(&format!("admit: Some(&{shared}), kept: &[], ")),
+            "{}",
+            view.rows[1]
+        );
+        assert_eq!(view.chains[0]["admit"]["name"], shared);
+        assert_eq!(view.chains[0]["admit"]["shared"], true);
     }
 
     /// A chain whose parts are placed by identity (docs/adr/0199, D7) keeps
@@ -2256,7 +2308,8 @@ mod tests {
             owned.consts[4]
         );
         let declared = |id: &str| (id == "kind").then(|| "u8".to_string());
-        let view = lower_view(&model, &imports, &declared).expect("a table states the view");
+        let view = lower_view(&model, &imports, &declared, &|_: &str| None)
+            .expect("a table states the view");
         assert_eq!(view.rows, owned.rows);
         assert_eq!(view.places[1].ty, "CodecLaidViewVariant");
         assert!(
@@ -2450,7 +2503,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(&held, &imports, &declared).expect("a table states the view");
+        let view = lower_view(&held, &imports, &declared, &|_: &str| None)
+            .expect("a table states the view");
         let entry = codec_named("entry", "", ENTRY);
         let chained = model_of(IMPORT, CHAIN);
         let chain_imports = [entry_import("entry", entry.fields)];
@@ -2462,7 +2516,7 @@ mod tests {
                 _ => return None,
             })
         };
-        let chain_view = lower_view(&chained, &chain_imports, &chain_declared)
+        let chain_view = lower_view(&chained, &chain_imports, &chain_declared, &|_: &str| None)
             .expect("a table states the chain's view");
         for (layout, expected) in [
             (
@@ -2514,8 +2568,13 @@ mod tests {
         assert!(owned.places.is_empty());
         assert!(owned.consts.is_empty());
         assert_eq!(why_not_a_table(&empty, &[]), None);
-        let view =
-            lower_view(&empty, &[], &|_: &str| -> Option<String> { None }).expect("and its view");
+        let view = lower_view(
+            &empty,
+            &[],
+            &|_: &str| -> Option<String> { None },
+            &|_: &str| None,
+        )
+        .expect("and its view");
         assert!(view.rows.is_empty(), "{:?}", view.rows);
     }
 

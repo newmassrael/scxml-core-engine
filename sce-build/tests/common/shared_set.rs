@@ -59,6 +59,25 @@ impl GeneratedSet {
 /// counted as one set where `as_a_set`, and as a document generated alone
 /// where not; and the module of the set's shared bodies.
 pub fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> GeneratedSet {
+    generated_with(dir, set, |sites| ForgeCompileOptions {
+        views: true,
+        body_reads: if as_a_set {
+            sites
+        } else {
+            BodyReadSites::default()
+        },
+        ..ForgeCompileOptions::default()
+    })
+}
+
+/// [`generated`], the set's sites counted as one set and each document
+/// generated with the options `options` makes of them: a build's lists of hot
+/// and cold codecs among them.
+pub fn generated_with(
+    dir: &Path,
+    set: &[(String, String)],
+    options: impl FnOnce(BodyReadSites) -> ForgeCompileOptions,
+) -> GeneratedSet {
     let paths: Vec<String> = set
         .iter()
         .map(|(name, text)| {
@@ -67,16 +86,7 @@ pub fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Genera
             path.display().to_string()
         })
         .collect();
-    let body_reads = if as_a_set {
-        BodyReadSites::of_documents(&paths, &[], |_| true)
-    } else {
-        BodyReadSites::default()
-    };
-    let options = ForgeCompileOptions {
-        views: true,
-        body_reads,
-        ..ForgeCompileOptions::default()
-    };
+    let options = options(BodyReadSites::of_documents(&paths, &[], |_| true));
     let mut items = Vec::new();
     let codes = set
         .iter()
