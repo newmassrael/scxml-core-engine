@@ -22,7 +22,8 @@
 
 {{ sce_map.source_marker(model.source_location, "cpp", module_level=true, symbol_artifact=sce_artifact.machine) }}
 
-#pragma once
+#ifndef {{ saved_guard }}
+#define {{ saved_guard }}
 #include "{{ machine_header }}"
 {% set _ns = namespace(tpl_params=[], tpl_args=[], sm_tpl_args=[], sm_tpl_params=[], sm_self_args=[]) %}
 {% include 'machine_template_params.jinja2' %}
@@ -311,3 +312,5 @@ inline const ::SCE::Saved::SavedShape &savedShape() {
 }  // namespace SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}
 
 {% endif %}
+
+#endif  // {{ saved_guard }}

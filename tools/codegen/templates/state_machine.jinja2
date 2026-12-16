@@ -36,7 +36,10 @@
    the session's helpers are included (`state_machine_inl.jinja2`). #}
 {% set takes_session_id = model.datamodel == "sce-static" %}
 {% set holds_session_id = model.needs_script_engine or model.invokes | scxml or model.invokes | hybrid or model.invokes | scxml_remote or static_saved_shape or model.host_invoker_types or takes_session_id %}
-#pragma once
+{# docs/adr/0236, D1: guarded by the namespace the header declares in, from its first
+   directive to its last line. #}
+#ifndef {{ header_guard }}
+#define {{ header_guard }}
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -1964,3 +1967,5 @@ private:
 {% endif %}
 
 } // namespace SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}
+
+#endif  // {{ header_guard }}

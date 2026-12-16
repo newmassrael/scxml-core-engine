@@ -64070,7 +64070,7 @@ fn render_externs_sidecar(
         Language::Cpp => (
             "externs.h.jinja2",
             format!("{parent_snake}_externs.h"),
-            String::new(),
+            header_guard(lang, parent_module, "_EXTERNS"),
         ),
         // Defensive — already filtered above.
         Language::Kotlin | Language::Go | Language::Python | Language::Swift => return Ok(None),

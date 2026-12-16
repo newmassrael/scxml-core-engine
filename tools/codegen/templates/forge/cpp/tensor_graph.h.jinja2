@@ -80,7 +80,6 @@
 {%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0{% elif o.conversion.name == "from-bool" %}sce_a ? 1 : 0{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a & {{ o.conversion.mask }}{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 {% set returned = "SCE::Forge::AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
-#pragma once
 #ifndef {{ guard }}
 #define {{ guard }}
 

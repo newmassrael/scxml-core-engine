@@ -2753,5 +2753,12 @@ name = "a_cpp_machine_saves_through_its_saved_unit"
 path = "tests/a_cpp_machine_saves_through_its_saved_unit.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l cpp --with-imports` over a corpus and reads the
+# rule set of docs/adr/0236 off the files it writes, so it carries the `cli` gate.
+[[test]]
+name = "a_generated_cpp_file_holds_the_rule_set"
+path = "tests/a_generated_cpp_file_holds_the_rule_set.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

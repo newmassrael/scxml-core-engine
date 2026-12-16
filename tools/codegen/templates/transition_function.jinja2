@@ -45,7 +45,8 @@
 // this file was generated, by the selection rule the machine itself follows,
 // so this file and the machine generated beside it agree on every pair. It
 // needs nothing beyond the C++17 standard library.
-#pragma once
+#ifndef {{ header_guard }}
+#define {{ header_guard }}
 
 #include <array>
 #include <cstddef>
@@ -225,4 +226,6 @@ inline constexpr std::array<std::string_view, {{ used.total }}> CONFIGURATION_ID
 }
 
 } // namespace {{ cpp_namespace }}
+
+#endif  // {{ header_guard }}
 {# transition-function:end #}

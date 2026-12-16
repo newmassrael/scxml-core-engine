@@ -5170,17 +5170,21 @@ impl TransitionFunctionTarget {
                         crate::rust_derive_policy::RustDeriveCategory::StatechartEvent.derives_attr(),
                 },
             },
-            Language::Cpp => Self {
-                template,
-                file: format!("{input_stem}_transition_function.h"),
-                names: minijinja::context! {
-                    cpp_namespace => format!(
-                        "SCE::Generated::{}{}::transition_function",
-                        cpp_namespace_segment(naming.cpp_namespace_prefix),
-                        model.name
-                    ),
-                },
-            },
+            Language::Cpp => {
+                let cpp_namespace = format!(
+                    "SCE::Generated::{}{}::transition_function",
+                    cpp_namespace_segment(naming.cpp_namespace_prefix),
+                    model.name
+                );
+                Self {
+                    template,
+                    file: format!("{input_stem}_transition_function.h"),
+                    names: minijinja::context! {
+                        header_guard => cpp_include_guard(&cpp_namespace, ""),
+                        cpp_namespace => cpp_namespace,
+                    },
+                }
+            }
             Language::C11 => Self {
                 template,
                 file: format!("{input_stem}_transition_function.h"),
@@ -5292,6 +5296,21 @@ fn cpp_namespace_segment(prefix: Option<&str>) -> String {
         Some(p) if !p.is_empty() => format!("{p}::"),
         _ => String::new(),
     }
+}
+
+/// The include guard of a C++ header whose declarations live in `namespace`
+/// (`SCE::Generated::<prefix>::<name>`), `part` naming the header among those
+/// of the namespace (`_SM`, `_SM_SAVED`). A header is guarded by the identity
+/// of what it declares and not by its path, so the same header written into two
+/// output directories is one definition where both are included
+/// (docs/adr/0236, D1).
+pub(crate) fn cpp_include_guard(namespace: &str, part: &str) -> String {
+    let stem: Vec<String> = namespace
+        .split("::")
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_uppercase)
+        .collect();
+    format!("{}{part}_H", stem.join("_"))
 }
 
 /// The `<prefix>_` `--c-symbol-prefix` writes before every C11 symbol of a
@@ -6259,6 +6278,16 @@ fn render_cpp(
     // rather than a conditional repeated at each template site. Empty =
     // the historical un-nested shape (byte-identical).
     let cpp_ns_prefix = cpp_namespace_segment(cpp_namespace_prefix);
+    // docs/adr/0236, D1: the machine's headers are guarded by the namespace
+    // they declare in, a partition's included.
+    let machine_namespace = format!(
+        "SCE::Generated::{cpp_ns_prefix}{}{}",
+        model.name,
+        model
+            .partition_self_name
+            .as_ref()
+            .map_or_else(String::new, |partition| format!("::P_{partition}"))
+    );
     let native = crate::forge::native_action::render_in_namespace(
         &mut model_lowered,
         &native_machine_name,
@@ -6399,6 +6428,8 @@ fn render_cpp(
         saved_forms_in_machine => reads_module_parameters(model.test_component.as_ref()),
         machine_header => format!("{input_stem}_sm.h"),
         saved_filename => &saved_filename,
+        header_guard => cpp_include_guard(&machine_namespace, "_SM"),
+        saved_guard => cpp_include_guard(&machine_namespace, "_SM_SAVED"),
         static_adapter_defs => static_lowering.adapter_defs.join("\n\n"),
         static_imports => &static_lowering.imports,
         static_format2_shape => format2_keys(&static_lowering),

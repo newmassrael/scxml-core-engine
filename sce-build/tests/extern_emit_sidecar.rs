@@ -145,9 +145,16 @@ fn cpp_emits_extern_c_per_decl() {
         sidecar.contains("extern \"C\" void sce_irq_restore(irq_state_t p0);"),
         "expected sce_irq_restore proto in cpp sidecar:\n{sidecar}",
     );
-    // `#pragma once` per cpp sidecar template; not the #ifndef guard
-    // form used by the C11 sidecar.
-    assert!(sidecar.contains("#pragma once"));
+    // An include guard named by the unit, apart from the C11 sidecar's, and
+    // no `#pragma` (docs/adr/0236, D1).
+    assert!(
+        sidecar.contains("#ifndef SCE_FORGE_") && sidecar.contains("_EXTERNS_H\n"),
+        "expected the unit's include guard in cpp sidecar:\n{sidecar}",
+    );
+    assert!(
+        !sidecar.contains("#pragma"),
+        "a #pragma in cpp sidecar:\n{sidecar}"
+    );
 }
 
 #[test]

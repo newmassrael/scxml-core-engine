@@ -53,7 +53,7 @@ check (T) or a construct query (Q, D6 item 3).
 | missing parentheses | Every operand of `&&`, `||` and of a bitwise or shift operator that is itself a binary operation is parenthesised | P, R; T `readability-math-missing-parentheses`, Q |
 | char used as number | A `char` is a character: compared with a character literal or converted to `unsigned char` before arithmetic | R; Q |
 | pragma | No `#pragma` | P, R; Q (text) |
-| no include guard | Each header is an include guard from its first line to its last, its comments inside | P, R; Q (text) |
+| no include guard | Each header is one include guard: its `#ifndef` is the first line that is not a comment and its `#endif` the last line, so only the comments that open the file (the generation banner, the licence) stand outside it | P, R; Q (text) |
 | non-fixed-width integer | An integer is one of `std::int8_t` to `std::uint64_t`, `std::size_t` or `std::ptrdiff_t`; never `int`, `unsigned`, `long` or `short` by name | P, R; T `google-runtime-int`, Q |
 | discarded return value | A non-void call's value is used or cast to `void` with the reason beside it; `std::fprintf` and kin are not called at all | P, R; T `bugprone-unused-return-value`, Q |
 | use after move | No object is read after it is moved from, a false finding included: the code is written so no move precedes a read | P, R; T `bugprone-use-after-move` |

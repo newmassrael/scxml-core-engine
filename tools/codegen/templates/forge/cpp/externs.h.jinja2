@@ -13,7 +13,8 @@
 /* sidecar header can be included from either C++ source or another */
 /* C++ header without an extra `extern "C" { ... }` wrapper. */
 
-#pragma once
+#ifndef {{ guard }}
+#define {{ guard }}
 
 #include <cstdbool>
 #include <cstddef>
@@ -22,3 +23,5 @@
 
 extern "C" {{ entry.c_ret }} {{ entry.name }}({{ entry.c_params }});
 {% endfor %}
+
+#endif  // {{ guard }}

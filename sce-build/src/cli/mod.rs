@@ -9979,16 +9979,20 @@ fn cmd_generate(
                 ),
             )],
             Language::Cpp => {
+                let namespace = format!("SCE::Generated::{input_stem}");
+                let guard = crate::generator::cpp_include_guard(&namespace, "_SM");
+                let saved_guard = crate::generator::cpp_include_guard(&namespace, "_SM_SAVED");
                 let header = format!(
                     "// W3C SCXML 5.8: Document rejected\n\
                      // {marker}\n\
-                     #pragma once\n\
+                     #ifndef {guard}\n\
+                     #define {guard}\n\
                      #define SCE_DOCUMENT_REJECTED 1\n\
-                     namespace SCE::Generated::{name} {{\n\
+                     namespace {namespace} {{\n\
                      struct {pascal} {{\n\
                      }};\n\
-                     }}  // namespace SCE::Generated::{name}\n",
-                    name = input_stem,
+                     }}  // namespace {namespace}\n\
+                     #endif  // {guard}\n",
                     pascal = pascal
                 );
                 // Every C++ machine is its header, its `.inl` and its saved unit
@@ -10004,8 +10008,10 @@ fn cmd_generate(
                         format!("{input_stem}_sm_saved.h"),
                         format!(
                             "// W3C SCXML 5.8: Document rejected\n\
-                             #pragma once\n\
-                             #include \"{input_stem}_sm.h\"\n"
+                             #ifndef {saved_guard}\n\
+                             #define {saved_guard}\n\
+                             #include \"{input_stem}_sm.h\"\n\
+                             #endif  // {saved_guard}\n"
                         ),
                     ),
                 ]

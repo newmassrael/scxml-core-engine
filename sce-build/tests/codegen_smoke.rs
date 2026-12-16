@@ -293,9 +293,8 @@ fn smoke_cpp() {
 
     // A translation unit including every generated header catches
     // brace/declaration drift across the whole corpus in one g++
-    // invocation. Wrapping the headers in a stub .cpp avoids the
-    // "pragma once in main file" warning that `-fsyntax-only` on the
-    // header directly would emit under GCC.
+    // invocation. Wrapping the headers in a stub .cpp compiles them as a
+    // consumer's translation unit includes them.
     let stub = scratch.join("stub.cpp");
     let mut src = String::new();
     for h in &headers {
