@@ -7011,6 +7011,7 @@ fn parse_cbor_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         frequency: parse_frequency(root, doc)?,
+        source: parse_source(root, doc, CodecEncoding::Cbor)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -7396,6 +7397,7 @@ fn parse_content_line_codec(
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         frequency: parse_frequency(root, doc)?,
+        source: parse_source(root, doc, CodecEncoding::ContentLine)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -7849,6 +7851,7 @@ fn parse_grammar_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, doc)?,
         frequency: parse_frequency(root, doc)?,
+        source: parse_source(root, doc, CodecEncoding::Grammar)?,
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: Some(GrammarModel {
@@ -8167,6 +8170,40 @@ fn parse_frequency(
     }
 }
 
+/// `sce:source` on a codec's root (docs/adr/0232): what the Rust writer of
+/// the codec reads a value from. Absent, it reads the codec's parts; `in-place`
+/// reads a consumer's value where it lies, which a positional codec alone
+/// states, since its writer is the one printed from the codec's plan. Any
+/// other value, and `in-place` on a codec of another encoding, is refused
+/// rather than read as the default, so a build without the schema cannot drop
+/// the statement.
+fn parse_source(
+    root: &roxmltree::Node,
+    doc: &str,
+    encoding: CodecEncoding,
+) -> Result<CodecSource, Located<ForgeError>> {
+    let refused = |value: &str, allowed: Vec<String>| {
+        Err(located(
+            root,
+            doc,
+            ValidationError::InvalidAttribute {
+                element: "Codec".into(),
+                attr: "sce:source".into(),
+                value: value.to_string(),
+                allowed,
+            },
+        ))
+    };
+    match sce_attr(root, "source").as_deref().map(str::trim) {
+        None | Some("parts") => Ok(CodecSource::Parts),
+        Some("in-place") if encoding.is_positional() => Ok(CodecSource::InPlace),
+        Some(other) if encoding.is_positional() => {
+            refused(other, vec!["parts".into(), "in-place".into()])
+        }
+        Some(other) => refused(other, vec!["parts".into()]),
+    }
+}
+
 fn parse_codec(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -8413,6 +8450,7 @@ fn parse_codec(
         content_line: None,
         encode_may_fail: parse_encode_may_fail(root, label.diagnostic_label)?,
         frequency: parse_frequency(root, label.diagnostic_label)?,
+        source: parse_source(root, label.diagnostic_label, CodecEncoding::Positional)?,
         grammar: None,
         admission_sets: parse_admission_sets(root, label.diagnostic_label)?,
         build_limits,
@@ -23228,6 +23266,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "service",
     "shape",
     "since",
+    // What the Rust writer of a codec reads a value from (docs/adr/0232;
+    // `parse_source`).
+    "source",
     "strict-variants",
     "subfunc",
     // The text a content-line codec writes and reads for an enum variant
@@ -25058,6 +25099,51 @@ mod frequency_tests {
         assert!(
             refused.contains("unknown sce:frequency value 'per-frame'"),
             "the refusal does not name the statement: {refused}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    /// `sce:source` read where no schema has validated the document: the two
+    /// values the schema enumerates on a positional codec, absent read as
+    /// `parts`, any other refused by name, and `in-place` refused on a codec
+    /// of another encoding, whose writer is not the one printed from a plan.
+    ///
+    /// Turns red where `parse_source` reads a value it does not know as
+    /// `parts`, reads `in-place` as anything else, or accepts `in-place` on a
+    /// CBOR codec.
+    #[test]
+    fn a_source_is_one_of_its_two_values_and_in_place_is_positional() {
+        let read = |attr: &str, encoding: CodecEncoding| {
+            let xml = format!("<scxml xmlns:sce=\"{SCE_NAMESPACE}\"{attr}/>");
+            let doc = roxmltree::Document::parse(&xml).expect("fixture parses");
+            parse_source(&doc.root_element(), "probe.scxml", encoding).map_err(|e| e.to_string())
+        };
+        let positional = CodecEncoding::Positional;
+        assert_eq!(read("", positional), Ok(CodecSource::Parts));
+        assert_eq!(
+            read(" sce:source=\"parts\"", positional),
+            Ok(CodecSource::Parts)
+        );
+        assert_eq!(
+            read(" sce:source=\"in-place\"", positional),
+            Ok(CodecSource::InPlace)
+        );
+        let refused =
+            read(" sce:source=\"borrowed\"", positional).expect_err("a third value is refused");
+        assert!(
+            refused.contains("unknown sce:source value 'borrowed'"),
+            "the refusal does not name the statement: {refused}"
+        );
+        assert_eq!(read("", CodecEncoding::Cbor), Ok(CodecSource::Parts));
+        let cbor = read(" sce:source=\"in-place\"", CodecEncoding::Cbor)
+            .expect_err("a CBOR codec has no in-place writer");
+        assert!(
+            cbor.contains("unknown sce:source value 'in-place' (expected: parts)"),
+            "the refusal does not name the encoding's one value: {cbor}"
         );
     }
 }

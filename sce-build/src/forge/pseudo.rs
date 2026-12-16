@@ -300,7 +300,7 @@
 //!     inbound <event> [when <expr>]
 //!     outbound <event> encode <e>
 //!
-//!   codec <name> endian <e> [input-length <n>] [per-link] [encode-may-fail]
+//!   codec <name> endian <e> [input-length <n>] [in-place] [per-link] [encode-may-fail]
 //!     admission-set <name> unknown-mandatory <refuse|read-past> reserved <refuse|read>
 //!       unread-body <refuse|read-past>
 //!       body <chain> <id> codec <alias> (one per body the set reads, nested)
@@ -5366,6 +5366,10 @@ fn render_codec(m: &CodecModel) -> Vec<Node> {
     if let Some(n) = m.input_length {
         head.push(Part::Word(Word::InputLength));
         head.push(Part::Text(n.to_string()));
+    }
+    // docs/adr/0232: a writer that reads the consumer's value where it lies.
+    if m.source.is_in_place() {
+        head.push(Part::Word(Word::InPlace));
     }
     if m.frequency == CodecFrequency::PerLink {
         head.push(Part::Word(Word::PerLink));

@@ -4310,6 +4310,11 @@ pub struct CodecModel {
     /// none serializes as before.
     #[serde(default, skip_serializing_if = "CodecFrequency::is_per_message")]
     pub frequency: CodecFrequency,
+    /// `sce:source` on the root (docs/adr/0232): what the Rust writer of the
+    /// codec reads a value from. `parts`, the default, is left out of the
+    /// serialized model, so a document that states none serializes as before.
+    #[serde(default, skip_serializing_if = "CodecSource::is_parts")]
+    pub source: CodecSource,
     /// The tokens and the rules of a `sce:encoding="grammar"` codec (docs/adr/0163, D1 to D3).
     /// `None` for every other encoding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4372,6 +4377,35 @@ impl CodecFrequency {
     /// frame of it is one function out of line, marked cold.
     pub fn is_per_link(self) -> bool {
         self == CodecFrequency::PerLink
+    }
+}
+
+/// What the Rust writer of a codec reads a value from, as its document states
+/// it (`sce:source`, docs/adr/0232): a fact of the interface a consumer writes
+/// against, which moves no byte of the wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CodecSource {
+    /// The codec's parts, which a consumer's value is read into first: every
+    /// codec that states none.
+    #[default]
+    Parts,
+    /// The consumer's own value, read where it lies: its type implements the
+    /// codec's source trait, and the writer reads each accessor once and
+    /// builds no parts.
+    InPlace,
+}
+
+impl CodecSource {
+    /// Whether this is the default, left out of the serialized model.
+    pub fn is_parts(&self) -> bool {
+        *self == CodecSource::Parts
+    }
+
+    /// Whether the codec's writer reads a consumer's value where it lies.
+    pub fn is_in_place(self) -> bool {
+        self == CodecSource::InPlace
     }
 }
 

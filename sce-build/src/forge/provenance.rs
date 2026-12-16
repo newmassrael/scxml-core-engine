@@ -623,6 +623,7 @@ mod tests {
                 content_line: None,
                 encode_may_fail: false,
                 frequency: Default::default(),
+                source: Default::default(),
                 admission_sets: Vec::new(),
                 build_limits: Vec::new(),
                 grammar: None,

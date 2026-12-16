@@ -41,14 +41,14 @@ use crate::forge::model::{
     AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam, AlgorithmSignature,
     AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize, BoundedCollectionModel,
     BufferPoolModel, BufferPoolVariant, CachePolicy, CallArg, CborEntry, CodecEncoding, CodecField,
-    CodecFrequency, CodecModel, CodecTestVector, CodecVariant, ContentLineEntry, ContentLineModel,
-    ContractClause, CountRef, DecodedField, DecodedFieldValue, DecodedValue, Endian, FlagDef,
-    FlagInput, FoldBody, GrammarCase, GrammarLiteral, GrammarModel, GrammarPart, GrammarRead,
-    GrammarRule, GrammarToken, GrammarTokenValue, PeekByteSpec, PoolSharing, PresentIfPredicate,
-    PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel,
-    ProcedureSendAction, ProcedureState, ProcedureTransition, TestVector, TestVectorArg,
-    TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat,
-    TlvTerminateStrategy, VariantArm,
+    CodecFrequency, CodecModel, CodecSource, CodecTestVector, CodecVariant, ContentLineEntry,
+    ContentLineModel, ContractClause, CountRef, DecodedField, DecodedFieldValue, DecodedValue,
+    Endian, FlagDef, FlagInput, FoldBody, GrammarCase, GrammarLiteral, GrammarModel, GrammarPart,
+    GrammarRead, GrammarRule, GrammarToken, GrammarTokenValue, PeekByteSpec, PoolSharing,
+    PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
+    ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, TestVector,
+    TestVectorArg, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown,
+    TlvRepeat, TlvTerminateStrategy, VariantArm,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -3141,6 +3141,7 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         frequency: states_frequency(&w),
+        source: Default::default(),
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -3164,6 +3165,24 @@ fn states_frequency(head: &[&str]) -> CodecFrequency {
     match words.last().copied() {
         Some("per-link") => CodecFrequency::PerLink,
         _ => CodecFrequency::PerMessage,
+    }
+}
+
+/// What a positional codec's head says its writer reads a value from
+/// (docs/adr/0232): `in-place` is the word just before `per-link` and
+/// `encode-may-fail`, each where the head states it.
+fn states_source(head: &[&str]) -> CodecSource {
+    let words = match head.split_last() {
+        Some((&"encode-may-fail", rest)) => rest,
+        _ => head,
+    };
+    let words = match words.split_last() {
+        Some((&"per-link", rest)) => rest,
+        _ => words,
+    };
+    match words.last().copied() {
+        Some("in-place") => CodecSource::InPlace,
+        _ => CodecSource::Parts,
     }
 }
 
@@ -3297,6 +3316,7 @@ fn parse_content_line_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<Codec
         content_line: Some(ContentLineModel { component, entries }),
         encode_may_fail: states_encode_may_fail(&w),
         frequency: states_frequency(&w),
+        source: Default::default(),
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,
@@ -3358,6 +3378,7 @@ fn parse_grammar_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         frequency: states_frequency(&w),
+        source: Default::default(),
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: Some(GrammarModel {
@@ -3559,7 +3580,7 @@ fn parse_grammar_parts(lines: &[&Line<'_>]) -> Result<Vec<GrammarPart>, ParseErr
     Ok(parts)
 }
 
-/// `codec <name> endian <e> [input-length <n>] [per-link] [encode-may-fail]`.
+/// `codec <name> endian <e> [input-length <n>] [in-place] [per-link] [encode-may-fail]`.
 fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseError> {
     let w: Vec<&str> = head.text.split_whitespace().collect();
     if w.get(2).copied() == Some("encoding") {
@@ -3590,6 +3611,7 @@ fn parse_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, ParseE
         content_line: None,
         encode_may_fail: states_encode_may_fail(&w),
         frequency: states_frequency(&w),
+        source: states_source(&w),
         admission_sets: Vec::new(),
         build_limits: Vec::new(),
         grammar: None,

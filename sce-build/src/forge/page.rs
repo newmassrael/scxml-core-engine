@@ -187,6 +187,9 @@ pub enum Word {
     /// A codec exchanged a bounded number of times over a link's life
     /// (`sce:frequency="per-link"`, docs/adr/0137, amendment of 2026-12-13).
     PerLink,
+    /// A codec whose writer reads a value where it lies
+    /// (`sce:source="in-place"`, docs/adr/0232).
+    InPlace,
     Encoding,
     Cbor,
     ContentLine,
@@ -555,6 +558,7 @@ impl Word {
         Word::InputLength,
         Word::EncodeMayFail,
         Word::PerLink,
+        Word::InPlace,
         Word::Encoding,
         Word::Cbor,
         Word::ContentLine,
@@ -823,6 +827,7 @@ fn en_word(w: Word) -> &'static str {
         Word::InputLength => "input-length",
         Word::EncodeMayFail => "encode-may-fail",
         Word::PerLink => "per-link",
+        Word::InPlace => "in-place",
         Word::Encoding => "encoding",
         Word::Cbor => "cbor",
         Word::ContentLine => "content-line",
@@ -1492,6 +1497,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::InputLength => "입력길이",
         Word::EncodeMayFail => "인코딩실패가능",
         Word::PerLink => "링크당",
+        Word::InPlace => "제자리",
         Word::Encoding => "인코딩",
         Word::Cbor => "cbor",
         Word::ContentLine => "content-line",

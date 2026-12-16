@@ -1944,6 +1944,25 @@
         }
       ]
     },
+    "CodecSource": {
+      "description": "What the Rust writer of a codec reads a value from, as its document states it (`sce:source`, docs/adr/0232): a fact of the interface a consumer writes against, which moves no byte of the wire.",
+      "oneOf": [
+        {
+          "description": "The codec's parts, which a consumer's value is read into first: every codec that states none.",
+          "enum": [
+            "parts"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The consumer's own value, read where it lies: its type implements the codec's source trait, and the writer reads each accessor once and builds no parts.",
+          "enum": [
+            "in-place"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "CodecTestVector": {
       "description": "One `<sce:test-vector hex=\"...\">` row on a codec. Captures the wire-byte form (`hex`) and the expected decoded field-value tree (`decoded`) so the per-backend sidecar can render a single round-trip oracle (encode → bytes parity, decode → field parity).\n\nTrunk shape (`Plain` only) covers codecs whose decoded form is a flat list of named fields. Variant / recursive-variant / TLV-chain expansions reuse the same `CodecTestVector` envelope and only add new arms to `DecodedValue` — keeps the parser + codegen surface uniform as coverage widens.",
       "properties": {
@@ -4070,6 +4089,14 @@
             },
             "name": {
               "type": "string"
+            },
+            "source": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CodecSource"
+                }
+              ],
+              "description": "`sce:source` on the root (docs/adr/0232): what the Rust writer of the codec reads a value from. `parts`, the default, is left out of the serialized model, so a document that states none serializes as before."
             },
             "source_location": {
               "anyOf": [

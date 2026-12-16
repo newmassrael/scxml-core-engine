@@ -714,6 +714,22 @@
     </xs:simpleType>
   </xs:attribute>
 
+  <!-- docs/adr/0232: what the Rust writer of a codec reads a value from, on
+       its root. `parts` (the default) reads the codec's parts, which a
+       consumer's value is read into first; `in-place` reads the consumer's
+       own value where it lies, through the codec's source trait its type
+       implements, and builds no parts. A positional codec alone states
+       `in-place`, and every codec it holds states it too. It moves no byte of
+       the wire. Backends other than Rust refuse an `in-place` codec by name. -->
+  <xs:attribute name="source">
+    <xs:simpleType>
+      <xs:restriction base="xs:string">
+        <xs:enumeration value="parts"/>
+        <xs:enumeration value="in-place"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+
   <!-- Section 4.6: Codec wire layout. `positional` (the default) places each
        field at sce:byte / sce:bit-size; `cbor` writes one CBOR map (RFC 8949)
        whose entries are the <data sce:key> elements, and refuses every
