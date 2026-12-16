@@ -3817,11 +3817,13 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // written with, so the way back is a match of each number to its variant,
     // which the compiler reads as the identity with one bound and not as a
     // read of `STATES`: a comparison of the value against a variant is a
-    // comparison of the number.
+    // comparison of the number. Each number is matched as the constant that
+    // names it (`ID_<variant>`), which is the same pattern to the compiler and
+    // the same text in every build of a product line (docs/adr/0234).
     fn state_of(id: ::sce_rust_runtime::StateId) -> Self::State {
-        match id.0 {
+        match id {
 {% for row in tables.states %}
-            {{ loop.index0 }} => {{ machine_name }}State::{{ row.id | to_state_variant }},
+            {{ machine_name }}State::ID_{{ row.id | to_state_variant }} => {{ machine_name }}State::{{ row.id | to_state_variant }},
 {% endfor %}
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
@@ -3829,9 +3831,9 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 
     fn history_of(id: ::sce_rust_runtime::HistoryId) -> Self::History {
 {% if model.history_states %}
-        match id.0 {
+        match id {
 {% for row in tables.histories %}
-            {{ loop.index0 }} => {{ machine_name }}History::{{ row.id | to_state_variant }},
+            {{ machine_name }}History::ID_{{ row.id | to_state_variant }} => {{ machine_name }}History::{{ row.id | to_state_variant }},
 {% endfor %}
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
@@ -3843,11 +3845,11 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     }
 
     fn event_of(id: ::sce_rust_runtime::EventId) -> Self::Event {
-        match id.0 {
+        match id {
 {% for event_name in tables.events %}
-            {{ loop.index0 }} => {{ machine_name }}Event::{{ event_name | to_event_variant }},
+            {{ machine_name }}Event::ID_{{ event_name | to_event_variant }} => {{ machine_name }}Event::{{ event_name | to_event_variant }},
 {% endfor %}
-            {{ tables.events | length }} => {{ machine_name }}Event::Null,
+            {{ machine_name }}Event::ID_Null => {{ machine_name }}Event::Null,
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
     }
