@@ -1288,6 +1288,51 @@ if(NOT EMSCRIPTEN)
     apply_sce_test_policies(runtime_suite_runner_test)
     add_test(NAME runtime_suite_runner COMMAND runtime_suite_runner_test)
 endif()
+
+# docs/adr/0233, D4 to D6: a C++ machine that imports a link, held to what the
+# C11 lane's test of the same document holds: link_events_keepalive to
+# backends/c/tests/integration/test_a_machine_keeps_each_instance_of_its_link_alive.c,
+# and link_events_reader to its cases of
+# test_a_machine_receives_the_rows_of_its_links.c. Each machine is generated with
+# every document it imports, the link and the codecs that frame and decode it
+# among them, in one run (`generate --with-imports`), into a directory of its
+# own. What it compiles is SCE's headers and the standard library's (D1): the
+# engine's and the C++ forge runtime's, which sce_runtime carries, and the C
+# runtime's header-only link family, whose include directories are read off the
+# C runtime's targets without linking them, since they link the compiled C
+# engine as well. Each driver is a program of its own with standard headers
+# alone, which the toolchain gates of D3 compile as it is compiled here, and it
+# defines the seam of sce/contract.h, as a deployment does. sce-build's
+# `a_cpp_machine_runs_its_links_as_the_c11_machine_does` compiles the same
+# drivers against the same generations.
+foreach(_LINK_CPP_CASE
+        "keepalive;link_events_keepalive;a_machine_keeps_each_instance_of_its_link_alive"
+        "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream")
+    list(GET _LINK_CPP_CASE 0 _LINK_CPP_NAME)
+    list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINE)
+    list(GET _LINK_CPP_CASE 2 _LINK_CPP_DRIVER)
+    add_executable(link_cpp_${_LINK_CPP_NAME}_test link_cpp/${_LINK_CPP_DRIVER}.cpp)
+    sce_add_forge(
+        TARGET link_cpp_${_LINK_CPP_NAME}_test
+        DOCUMENTS "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events/${_LINK_CPP_MACHINE}.scxml"
+        LANGUAGE cpp
+        WITH_IMPORTS
+        OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/link_cpp_generated/${_LINK_CPP_NAME}"
+    )
+    target_include_directories(link_cpp_${_LINK_CPP_NAME}_test
+        PRIVATE
+            ${CMAKE_SOURCE_DIR}/sce/include
+            $<TARGET_PROPERTY:sce_c_runtime,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:sce_forge_runtime_c,INTERFACE_INCLUDE_DIRECTORIES>
+    )
+    target_link_libraries(link_cpp_${_LINK_CPP_NAME}_test
+        PRIVATE
+            sce_runtime
+            pthread
+    )
+    apply_sce_test_policies(link_cpp_${_LINK_CPP_NAME}_test)
+    add_test(NAME link_cpp_${_LINK_CPP_NAME} COMMAND link_cpp_${_LINK_CPP_NAME}_test)
+endforeach()
 endif() # SCE_TEST_FAMILY_STATIC_DATAMODEL
 
 # The standard host features and the payload record codec (test family

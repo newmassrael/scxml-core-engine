@@ -1502,6 +1502,11 @@ path = "tests/a_payload_is_a_record_of_its_schema.rs"
 required-features = ["cli"]
 
 [[test]]
+name = "a_cpp_machine_runs_its_links_as_the_c11_machine_does"
+path = "tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs"
+required-features = ["cli"]
+
+[[test]]
 name = "a_payload_event_keeps_its_capitals_in_cpp"
 path = "tests/a_payload_event_keeps_its_capitals_in_cpp.rs"
 required-features = ["cli"]
