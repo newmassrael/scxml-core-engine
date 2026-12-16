@@ -13417,7 +13417,13 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
                 operands,
             )
         }
-        ExprKind::NumberLit(n) => CppExpr::atom(portable_number_literal(n)),
+        // docs/adr/0236, D1, "literal-without-u-suffix": an integer literal of an
+        // unsigned type carries `U`.
+        ExprKind::NumberLit(n) => match (expr.ty.strip_quantity(), unsigned_literal_spelling(expr))
+        {
+            (InferredType::Int { signed: false, .. }, Some(literal)) => CppExpr::atom(literal),
+            _ => CppExpr::atom(portable_number_literal(n)),
+        },
         // A literal while one holds the text, a `std::string` of its bytes
         // where it is too long for one or holds a U+0000 a literal would end
         // at.
@@ -21986,6 +21992,18 @@ mod tests {
     ///
     /// Turns red where `cpp_operation_type` leaves a narrow operand to the
     /// promotion to `int` C++ makes implicitly.
+    /// docs/adr/0236, D1, "literal-without-u-suffix": an integer literal that
+    /// lands in an unsigned place carries `U`, one in a signed place does not.
+    ///
+    /// Turns red where `cpp_emit_node` writes a literal of an unsigned type
+    /// without its suffix.
+    #[test]
+    fn a_cpp_literal_of_an_unsigned_type_carries_u() {
+        assert_eq!(landed("0xAA", ExprTarget::Cpp, int(false, 8)), "0xAAU");
+        assert_eq!(landed("7", ExprTarget::Cpp, int(false, 32)), "7U");
+        assert_eq!(landed("7", ExprTarget::Cpp, int(true, 32)), "7");
+    }
+
     #[test]
     fn a_cpp_integer_operation_is_written_in_the_type_it_is_done_in() {
         let cpp = ExprTarget::Cpp;
