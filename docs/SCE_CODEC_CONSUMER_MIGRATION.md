@@ -8115,3 +8115,21 @@ runtime's integer helpers are spelled again, whether or not it is evaluated at b
   instead.
 - **A release build of the runtime with `std` panics at a broken proof**, where it aborted the process; a
   `panic = "abort"` profile aborts as before. A build without `std` halts in place, as before.
+
+## A Rust codec writes a consumer's own value where it lies (ADR 0232)
+
+Landing: the commits that add this section. A codec that states nothing new prints the same Rust as before, and its
+bytes on the wire do not change.
+
+- **`sce:source="in-place"` on a codec's root** makes its writer read the codec's source where it lies: implement
+  `{Codec}Source` (and `{Codec}EnvelopeSource` for a codec with a variant) for the consumer's own type and hand it to
+  the writer, the arm entries (`encode_{arm}`, `write_{arm}`, `count_{arm}`) included. No `{Codec}Parts` value is
+  built, and the count is the same writer's. Every codec an in-place codec holds states it too, an in-place codec is
+  never read by a table, and the C11, C++, Go, Kotlin, Swift and Python backends refuse it by name until their
+  lowering lands. `sce:source="parts"`, the default, is the form every existing document has.
+- **A chain placed by identity is a source of its own**, `{Codec}{Chain}Source`: one accessor for each identity the
+  chain knows, named by its `keep`, giving the entry or none; `forwarded`; and `entries`, the walk the writer
+  writes, provided. `{Codec}{Chain}Placed` implements it, so code that builds the placed parts compiles as before.
+- **`sce_forge_runtime::PlacedEntries<'s, T, K>` is an alias** of the new `PlacedWalk<&'s T, core::slice::Iter<'s, T>,
+  K>`, and `placed_walk(known, forwarded)` walks the places of any source. Code that names `PlacedEntries` as a
+  type compiles unchanged; an `impl` a consumer wrote for `PlacedEntries` names `PlacedWalk` now.
