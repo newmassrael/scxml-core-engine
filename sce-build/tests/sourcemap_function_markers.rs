@@ -220,20 +220,23 @@ fn rust_statechart_emits_per_function_markers() {
 #[test]
 fn cpp_statechart_emits_per_function_markers() {
     let artifacts = generate("sm_probe", STATECHART_FIXTURE, "cpp");
-    // Cpp emits `.h` (state_machine.jinja2) carrying the module-level
-    // marker, and `.inl` (state_machine_inl.jinja2) carrying the
-    // per-function bodies. The 0c per-function markers live in
-    // `entry_exit_actions.jinja2` + `process_transition.jinja2`, both
-    // included from `state_machine_inl.jinja2`. Assert the per-
-    // function `#line` directives surface in the `.inl` file —
+    // Cpp emits `_sm.h` (state_machine.jinja2) carrying the module-level
+    // marker and, in the policy's class body, the per-function bodies
+    // (state_machine_inl.jinja2, docs/adr/0236, D1). The 0c per-function
+    // markers live in `entry_exit_actions.jinja2` + `process_transition.jinja2`,
+    // both included from `state_machine_inl.jinja2`. Assert the per-
+    // function `#line` directives surface in the header —
     // executeEntryActions, executeExitActions, executeHistoryDefaultContent,
     // bindCurrentEvent, firstEnabledTransition, executeTransitionActions,
     // deliverReadyParentSends.
-    let inl = pick(&artifacts, "inl");
-    let count = count_markers(inl, "sm_probe.scxml");
+    let header = artifacts
+        .iter()
+        .find(|p| p.to_string_lossy().ends_with("_sm.h"))
+        .expect("the machine's header");
+    let count = count_markers(header, "sm_probe.scxml");
     assert!(
         count >= 4,
-        "cpp inl per-function markers missing — got {count}, expected >=4",
+        "cpp per-function markers missing — got {count}, expected >=4",
     );
 }
 

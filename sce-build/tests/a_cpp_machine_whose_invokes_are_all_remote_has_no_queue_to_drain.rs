@@ -82,9 +82,10 @@ const QUEUE: &str = "std::vector<PendingInvoke> pendingInvokes_;";
 /// The remote invoke's own machinery, which no deferring invoke emits.
 const REMOTE_MACHINERY: &str = "void failScxmlRemoteInvokesForPeer(";
 
-/// The generated `_sm.h` and `_sm.inl` of `parent` staged beside its peer and
-/// the deploy and generated with the deploy, as the CMake rule generates it.
-fn generate(parent: &str) -> (String, String) {
+/// The generated `_sm.h` of `parent`, the policy's methods included, staged
+/// beside its peer and the deploy and generated with the deploy, as the CMake
+/// rule generates it.
+fn generate(parent: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = |name: &str| dir.path().join(name);
     std::fs::write(path("parent_session_f.scxml"), parent).expect("write the parent");
@@ -104,10 +105,7 @@ fn generate(parent: &str) -> (String, String) {
         "generate of the parent failed:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    (
-        read(&path("parent_session_f_sm.h")),
-        read(&path("parent_session_f_sm.inl")),
-    )
+    read(&path("parent_session_f_sm.h"))
 }
 
 fn read(path: &Path) -> String {
@@ -116,14 +114,14 @@ fn read(path: &Path) -> String {
 
 #[test]
 fn a_machine_whose_invokes_are_all_remote_declares_no_queue_and_no_drain() {
-    let (header, inl) = generate(REMOTE_ONLY);
+    let header = generate(REMOTE_ONLY);
     assert!(
-        inl.contains(REMOTE_MACHINERY),
+        header.contains(REMOTE_MACHINERY),
         "the parent emitted no remote invoke machinery, so the deploy did not mark \
          its invoke remote and the rest of this test proves nothing"
     );
     assert!(
-        !inl.contains(DRAIN),
+        !header.contains(DRAIN),
         "a machine whose only invoke is remote emitted a pending-invoke drain, \
          which nothing fills and whose body never reads `engine`"
     );
@@ -136,9 +134,9 @@ fn a_machine_whose_invokes_are_all_remote_declares_no_queue_and_no_drain() {
 
 #[test]
 fn a_machine_with_an_invoke_that_defers_declares_the_queue_and_its_drain() {
-    let (header, inl) = generate(REMOTE_AND_DEFERRED);
+    let header = generate(REMOTE_AND_DEFERRED);
     assert!(
-        inl.contains(DRAIN),
+        header.contains(DRAIN),
         "an invoke that defers was given no drain, so it would never start"
     );
     assert!(

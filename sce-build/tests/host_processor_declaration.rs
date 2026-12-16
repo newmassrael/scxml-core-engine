@@ -292,7 +292,7 @@ fn a_declared_type_emits_a_dispatch_for_cpp() {
         r.stderr
     );
 
-    let emitted = std::fs::read_to_string(out.join("statechart_host_processor_sm.inl"))
+    let emitted = std::fs::read_to_string(out.join("statechart_host_processor_sm.h"))
         .expect("the generator wrote the machine");
     assert!(
         emitted.contains("performHostSend"),
@@ -506,11 +506,7 @@ const INVOKER_EMISSION: [(&str, &str, &str); 6] = [
         "statechart_host_invoker_sm.rs",
         "perform_host_invoke(",
     ),
-    (
-        "cpp",
-        "statechart_host_invoker_sm.inl",
-        "performHostInvoke(",
-    ),
+    ("cpp", "statechart_host_invoker_sm.h", "performHostInvoke("),
     // C11's start is the machine's own `_perform_host_invoke`, emitted —
     // declaration, definition and call — only when a type is declared, and
     // named by nothing else in the translation unit.

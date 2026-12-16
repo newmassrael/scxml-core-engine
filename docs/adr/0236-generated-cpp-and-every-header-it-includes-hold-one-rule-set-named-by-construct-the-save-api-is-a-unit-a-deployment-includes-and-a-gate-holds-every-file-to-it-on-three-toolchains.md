@@ -73,7 +73,7 @@ check (T) or a construct query (Q, D6 item 3).
 | lambda without a parameter list, implicit lambda capture | A lambda writes `()` and names each capture | P, R; Q |
 | base not initialized | A constructor names each base in its initializer list | P, R; Q |
 | missing const | A member function that changes no member is `const` | P, R; T `readability-make-member-function-const` |
-| include after code | No `#include` after a declaration; a file is never included into a class body | P; Q (text) |
+| include after code | No `#include` after a declaration; a file is never included into a class body: a policy's methods are written in its class body, so a machine is its header and its saved unit | P; Q (text) |
 | linkage specification, global namespace declaration, global variable | Nothing is declared in the global namespace; no namespace-scope variable is mutable | P, R; T `cppcoreguidelines-avoid-non-const-global-variables`, Q |
 | the rest of the measured classes (array-to-pointer decay, forwarding without `std::forward`, manual memory management, union, conversion to or from `bool`, comma operator, unused function, parameter or type, commented-out code, body not compound, uninitialised variable, range-for over a temporary, floating-point equality, member binary operator, raw `new` and `delete`, initializer-list constructor, implicit conversion member, block-scope declaration, assignment result used, dead store, invariant condition, mixed member access, smart pointer from a raw pointer) | Each is written out of the file it was found in | R; T `cppcoreguidelines-pro-bounds-array-to-pointer-decay`, `cppcoreguidelines-missing-std-forward`, `cppcoreguidelines-owning-memory`, `cppcoreguidelines-pro-type-union-access`, `readability-implicit-bool-conversion`, `bugprone-assignment-in-if-condition`, `misc-unused-parameters`, `readability-braces-around-statements`, `cppcoreguidelines-init-variables`, `google-explicit-constructor`, `clang-analyzer-deadcode.DeadStores`, `bugprone-branch-clone`, Q |
 
@@ -83,9 +83,9 @@ rewrite can clear is reported back to the consumer with its file, its line and w
 
 ### D2. What the rule set holds
 
-- Every file the generator writes for a C++ statechart or a forge kind: a machine's `_sm.h`, its `_sm.inl` and its
-  saved unit (D3), each imported unit's header, and each generated test header (`*_test.h`), which a consumer's test
-  build compiles with the rest.
+- Every file the generator writes for a C++ statechart or a forge kind: a machine's `_sm.h`, which holds its
+  policy's methods, and its saved unit (D3), each imported unit's header, and each generated test header
+  (`*_test.h`), which a consumer's test build compiles with the rest.
 - Every header under `sce/include/` and `backends/cpp/forge-runtime/include/` that any of those files includes,
   directly or through another. The closure is the compiler's (`-MM` of each generated file), not a list kept by
   hand, so a new include widens it in the same commit.
@@ -93,10 +93,10 @@ rewrite can clear is reported back to the consumer with its file, its line and w
 
 ### D3. A C++ machine's save API is a unit of its own, which a deployment that persists includes
 
-Every C++ statechart writes `<stem>_sm_saved.h` beside `<stem>_sm.h` and `<stem>_sm.inl`. A machine that has a
-save API (ADR 0045: one whose tree a saved state can hold) declares its members in its own header and defines them in
-the saved unit, which includes the machine's header, the saved unit of each child it starts and `saved/SavedEngine.h`
-with the saved-state headers under it:
+Every C++ statechart writes `<stem>_sm_saved.h` beside `<stem>_sm.h`. A machine that has a save API (ADR 0045: one
+whose tree a saved state can hold) declares its members in its own header and defines them in the saved unit, which
+includes the machine's header, the saved unit of each child it starts and `saved/SavedEngine.h` with the saved-state
+headers under it:
 
 - the machine's `saveAt`, `save`, `judge`, `restoreAt` and `restore`, and its policy's `savedVariables`, its
   children's saving and resuming (`savedChildren`, `resumeChildren`, `judgeChild`, `invokeStarts`) and, under the
@@ -108,7 +108,7 @@ with the saved-state headers under it:
 The machine's own header names `SCE::Saved` only by declarations of the types its members take and return, so it
 includes no `saved/` header and no JSON model. A machine without a save API writes a saved unit that includes its
 header and declares nothing, so a host includes the saved unit of every machine it saves, by one rule, and a build
-plans the same three files for every machine.
+plans the same two files for every machine.
 
 A host that saves, restores or turns the trace port on includes `<stem>_sm_saved.h`; one that does none of these does
 not, and compiles no saved-state code. A call of the save API without the unit is refused by the link, naming the

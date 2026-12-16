@@ -52,9 +52,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The generated header and inline part of the document, as the templates write
-/// them: unformatted, so a declaration stays on the line it is written on.
-fn generated(dir: &Path) -> (String, String) {
+/// The generated header of the document, the policy's methods included, as the
+/// templates write it: unformatted, so a declaration stays on the line it is
+/// written on.
+fn generated(dir: &Path) -> String {
     let doc = dir.join(format!("{STEM}.scxml"));
     std::fs::write(&doc, DOC).expect("write the document");
     let out = dir.join("out");
@@ -77,10 +78,8 @@ fn generated(dir: &Path) -> (String, String) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let read = |name: String| {
-        std::fs::read_to_string(out.join(&name)).unwrap_or_else(|e| panic!("read {name}: {e}"))
-    };
-    (read(format!("{STEM}_sm.h")), read(format!("{STEM}_sm.inl")))
+    let name = format!("{STEM}_sm.h");
+    std::fs::read_to_string(out.join(&name)).unwrap_or_else(|e| panic!("read {name}: {e}"))
 }
 
 /// The lines of `text` that are code (not a `//` comment) and hold `needle`,
@@ -95,7 +94,7 @@ fn code_lines_with<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
 #[test]
 fn a_build_that_sets_nothing_for_the_machine_takes_the_builds_switch() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (header, _) = generated(dir.path());
+    let header = generated(dir.path());
     assert!(
         header.contains(&format!(
             "#ifndef {SWITCH}\n#define {SWITCH} SCE_TRACE_PORT\n#endif\n"
@@ -114,7 +113,7 @@ fn a_build_that_sets_nothing_for_the_machine_takes_the_builds_switch() {
 #[test]
 fn the_machine_holds_the_switch_and_nothing_else_of_the_port() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (header, inl) = generated(dir.path());
+    let header = generated(dir.path());
     let switch_lines = code_lines_with(&header, "TRACE_PORT");
     assert_eq!(
         switch_lines,
@@ -123,11 +122,8 @@ fn the_machine_holds_the_switch_and_nothing_else_of_the_port() {
             format!("#define {SWITCH} SCE_TRACE_PORT"),
             format!("static constexpr bool TRACE_PORT = ({SWITCH}) != 0;"),
         ],
-        "the switch is spelled where it is defaulted and where the policy reads it, and nowhere else"
-    );
-    assert!(
-        code_lines_with(&inl, "TRACE_PORT").is_empty(),
-        "the inline part names no switch"
+        "the switch is spelled where it is defaulted and where the policy reads it, and nowhere \
+         else, the policy's methods included"
     );
     for needle in [
         "traceRecorder_",
@@ -136,7 +132,7 @@ fn the_machine_holds_the_switch_and_nothing_else_of_the_port() {
         "setTracePort",
     ] {
         assert!(
-            code_lines_with(&header, needle).is_empty() && code_lines_with(&inl, needle).is_empty(),
+            code_lines_with(&header, needle).is_empty(),
             "the machine names `{needle}`, which is the engine's: the hooks of the port belong to \
              static/StaticExecutionEngine.h, where the switch discards them"
         );

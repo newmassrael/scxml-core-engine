@@ -1406,7 +1406,7 @@ with a byte string that may be absent, an enum of an open set of variants), so n
 declares. Every backend generates `test-template`.
 
 C++ generates `test-component` (§12.6, slice 4). The unit is the statechart machine the C++ generator writes for any
-`sce-static` document, `<file>_sm.h` and its `<file>_sm.inl`, in the namespace `SCE::Generated::<name>`, lowered
+`sce-static` document, `<file>_sm.h` and its saved unit `<file>_sm_saved.h`, in the namespace `SCE::Generated::<name>`, lowered
 through the doors of §12.3 before it is rendered (`test_component::snapshot::lower`, written once for every
 backend):
 

@@ -426,7 +426,7 @@ fn machine_sources(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
         Language::C11 => &["h", "c"],
-        Language::Cpp => &["h", "inl"],
+        Language::Cpp => &["h"],
         Language::Go => &["go"],
         Language::Python => &["py"],
         Language::Kotlin => &["kt"],

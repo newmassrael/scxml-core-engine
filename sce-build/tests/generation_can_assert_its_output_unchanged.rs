@@ -217,8 +217,8 @@ fn a_hand_edit_fails_the_run_is_named_and_survives_it() {
 #[test]
 fn a_deleted_file_fails_the_run_as_absent_and_stays_deleted() {
     let tmp = generated_door();
-    let inl = tmp.path().join("out/door_sm.inl");
-    fs::remove_file(&inl).expect("delete an output");
+    let saved = tmp.path().join("out/door_sm_saved.h");
+    fs::remove_file(&saved).expect("delete an output");
 
     let check = generate(tmp.path(), &["--assert-unchanged"]);
 
@@ -227,7 +227,7 @@ fn a_deleted_file_fails_the_run_as_absent_and_stays_deleted() {
     assert_eq!(rec["code"], "forge/generated-output-changed", "{rec}");
     assert_eq!(rec["actual"], "changed=1 missing=1 stale=0", "{rec}");
     assert!(
-        !inl.exists(),
+        !saved.exists(),
         "the asserting run recreated a file it reported absent"
     );
 }

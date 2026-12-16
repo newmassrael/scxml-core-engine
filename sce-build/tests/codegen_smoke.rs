@@ -324,10 +324,11 @@ fn smoke_cpp() {
 ///
 /// The flag nests the emitted machine namespace under
 /// `SCE::Generated::<prefix>::<machine>`. The child-machine *declaration*
-/// is rendered into the `.h` (state_machine.jinja2) while the matching
-/// *definitions* — `make_shared` (invoke_methods.jinja2) and the
-/// `using ChildEvent` send alias (actions/send.jinja2) — are rendered into
-/// the `.inl`. The two render contexts are separate; an earlier revision
+/// is rendered by state_machine.jinja2 while the matching *definitions* —
+/// `make_shared` (invoke_methods.jinja2) and the `using ChildEvent` send
+/// alias (actions/send.jinja2) — are rendered as the policy's methods
+/// (state_machine_inl.jinja2), which the header writes in the policy's class
+/// body. The two render contexts are separate; an earlier revision
 /// threaded the prefix into the `.h` context only, so a prefixed
 /// invoke-bearing machine declared `shared_ptr<...prefix::child...>` but
 /// defined `make_shared<...child...>` and failed to compile.
@@ -336,7 +337,7 @@ fn smoke_cpp() {
 /// targeted child `<send>`, once with the prefix and once without, and
 /// asserts:
 ///   - prefixed output compiles (the core guard), and the prefixed
-///     namespace reaches the `.inl` (not just the `.h`);
+///     namespace reaches the policy's methods (not just the declarations);
 ///   - unset output compiles and contains neither the prefix token nor a
 ///     stray empty `::::` segment (byte-shape preserved when unset).
 #[test]
@@ -409,12 +410,9 @@ fn smoke_cpp_namespace_prefix() {
         }
     };
 
-    // Concatenate every generated body of one extension under a dir.
-    // Kept per-extension so the `.inl` (definitions) can be asserted on
-    // independently of the `.h` (declarations) — the bug was the prefix
-    // reaching the latter but not the former.
-    let read_ext = |out_dir: &Path, ext: &str| -> String {
-        find_by_ext(out_dir, ext)
+    // Concatenate every generated header under a dir.
+    let read_headers = |out_dir: &Path| -> String {
+        find_by_ext(out_dir, "h")
             .iter()
             .map(|f| std::fs::read_to_string(f).expect("read source"))
             .collect()
@@ -426,8 +424,8 @@ fn smoke_cpp_namespace_prefix() {
     if let Err(stderr) = compile(&pref_dir) {
         panic!("prefixed g++ -fsyntax-only failed (the decl/def namespace bug):\n{stderr}");
     }
-    // The prefixed namespace must reach the `.inl` definitions, not only
-    // the `.h` declarations. The qualified name may be wrapped across
+    // The prefixed namespace must reach the policy's method definitions, not
+    // only the declarations. The qualified name may be wrapped across
     // lines by the formatter, so assert on the namespace token alone
     // rather than a contiguous `make_shared<...>` span. `make_shared` is the
     // definition site that names the child's type; the `PREFIX::` token
@@ -438,14 +436,21 @@ fn smoke_cpp_namespace_prefix() {
     // SCXML 6.4: a child need not declare every event its parent sends), so
     // it names no child type, prefixed or not — and an alias left behind
     // would be the regression, which the last assertion says.
-    let pref_inl = read_ext(&pref_dir, "inl");
+    let pref_src = read_headers(&pref_dir);
     let ns_token = format!("SCE::Generated::{PREFIX}::");
+    // The statement each `make_shared` opens, up to its `;`, however the
+    // formatter wrapped it.
     assert!(
-        pref_inl.contains("make_shared") && pref_inl.contains(&ns_token),
-        "prefixed make_shared (.inl) does not carry the namespace prefix {PREFIX:?}",
+        pref_src.match_indices("make_shared").any(|(at, _)| {
+            pref_src[at..]
+                .split(';')
+                .next()
+                .is_some_and(|statement| statement.contains(&ns_token))
+        }),
+        "prefixed make_shared does not carry the namespace prefix {PREFIX:?}",
     );
     assert!(
-        !pref_inl.contains("using ChildEvent"),
+        !pref_src.contains("using ChildEvent"),
         "a send to a child names the child's Event type again; it delivers by name",
     );
 
@@ -455,7 +460,7 @@ fn smoke_cpp_namespace_prefix() {
     if let Err(stderr) = compile(&unset_dir) {
         panic!("unset g++ -fsyntax-only failed:\n{stderr}");
     }
-    let unset_src: String = [read_ext(&unset_dir, "h"), read_ext(&unset_dir, "inl")].concat();
+    let unset_src = read_headers(&unset_dir);
     assert!(
         !unset_src.contains(PREFIX),
         "unset output unexpectedly contains the prefix token {PREFIX:?}",

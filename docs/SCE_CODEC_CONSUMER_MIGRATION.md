@@ -8185,3 +8185,18 @@ Landing: the commit that adds this section. No value a machine holds, saves or a
 - **A child's `InvokeParams` is `<Machine>InvokeParams`,** a struct of the machine's namespace that the policy names
   as `InvokeParams`, so `Policy::InvokeParams` still names it.
 - **A policy's `bindSessionId` is no `const` member,** and its `getDocumentOrder` returns `std::int32_t`.
+
+## A C++ machine is its header and its saved unit (ADR 0236, D1)
+
+Landing: the commit that adds this section. A machine's behaviour and what it saves do not change; the file that held
+its policy's methods does.
+
+- **No C++ statechart writes `<stem>_sm.inl` any more.** The policy's methods, which the header included from it
+  inside the policy's class body, are written in that class body in `<stem>_sm.h`, since no file is included into a
+  class body. A machine is `<stem>_sm.h` and `<stem>_sm_saved.h`.
+- **A build that lists the generated files by hand drops `<stem>_sm.inl`,** from its outputs, its byproducts and any
+  install or copy rule. A CMake build that generates through `sce_add_state_machine` or the other functions of
+  `SCECodegen.cmake` takes the files the generator plans and changes nothing.
+- **A tool that read a machine's code from the `.inl`** reads `<stem>_sm.h`, which now holds it all.
+- **A diagnostic in the header after the policy's methods** is reported at the document's line the last of them names
+  (`#line`), as one in the `.inl` after a method's marker was.

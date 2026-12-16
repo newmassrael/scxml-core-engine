@@ -82,7 +82,7 @@ fn at_after(haystack: &str, from: usize, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("the generated code holds `{needle}` after byte {from}"))
 }
 
-/// §12.3: each component is its machine's header and body, with the saved unit
+/// §12.3: each component is its machine's header, with the saved unit
 /// every C++ machine has (docs/adr/0236, D3), and beside the machine, in the
 /// header, the component the runtime drives: it binds the runtime context,
 /// registers the two doors and delivers the snapshot event.
@@ -92,11 +92,7 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
         let names: Vec<String> = files(name).into_iter().map(|(file, _)| file).collect();
         assert_eq!(
             names,
-            [
-                format!("{name}_sm.h"),
-                format!("{name}_sm.inl"),
-                format!("{name}_sm_saved.h")
-            ]
+            [format!("{name}_sm.h"), format!("{name}_sm_saved.h")]
         );
         let code = text(name);
         for needle in [
@@ -199,13 +195,15 @@ fn a_branch_with_a_cond_is_guarded_by_the_cond_and_then_its_match() {
 /// content, after the exits, needs no check of its own.
 #[test]
 fn taking_a_branch_runs_before_the_exits_and_its_content_after() {
-    // The transitions' bodies are in the body file; the header's payload lift
-    // for an external event sets the same tag, so the order is read there.
-    let asker = files("asker")
+    // The transitions' bodies are the policy's methods; the payload lift the
+    // header writes before them for an external event sets the same tag, so the
+    // order is read in the methods.
+    let header = files("asker")
         .into_iter()
-        .find(|(path, _)| path.ends_with(".inl"))
+        .find(|(path, _)| path.ends_with("_sm.h"))
         .map(|(_, code)| code)
-        .expect("asker has a body file");
+        .expect("asker has a header");
+    let asker = header[at(&header, "Policy method implementations")..].to_string();
     let take = at(&asker, "void takeTransition(");
     let content_fn = at(&asker, "void executeTransitionActions(");
     let receive = at(

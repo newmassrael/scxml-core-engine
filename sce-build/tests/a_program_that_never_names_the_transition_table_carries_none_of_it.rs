@@ -311,7 +311,7 @@ fn a_cpp_unit_that_never_names_the_table_compiles_none_of_it() {
         return;
     };
     let work = scratch("cpp");
-    let (out, hash) = generate("cpp", &work, &["_sm.h", "_sm.inl"]);
+    let (out, hash) = generate("cpp", &work, &["_sm.h"]);
     let event = filters::to_cpp_event_variant("go".into());
 
     let measured = compile_cpp(

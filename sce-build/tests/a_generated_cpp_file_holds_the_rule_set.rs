@@ -120,10 +120,7 @@ fn cpp_files(dir: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "h" || extension == "inl")
-            {
+            } else if path.extension().is_some_and(|extension| extension == "h") {
                 found.push(path);
             }
         }
@@ -189,10 +186,6 @@ fn every_header_is_one_include_guard_and_holds_no_pragma() {
                 .any(|line| line.trim_start().starts_with("#pragma")),
             "{shown} holds a #pragma"
         );
-        // A `.inl` is not a header of its own: its text is the policy's body.
-        if path.extension().is_some_and(|extension| extension == "inl") {
-            continue;
-        }
         let guard = guard_of(&text).unwrap_or_else(|| {
             panic!("{shown} is not one include guard from its first directive to its last line")
         });
@@ -220,6 +213,44 @@ fn every_header_is_one_include_guard_and_holds_no_pragma() {
         guards.get("static_record_sm_saved.h").map(String::as_str),
         Some("SCE_GENERATED_STATIC_RECORD_SM_SAVED_H")
     );
+}
+
+/// docs/adr/0236, D1, "include-after-code": no `#include` stands after a line of
+/// code, and no file is included into a class body: a machine is its header and
+/// its saved unit, and the policy's methods are written in its class body.
+///
+/// Turns red where `state_machine.jinja2` includes the policy's methods from a
+/// file of their own again, or `render_cpp` writes that file.
+#[test]
+fn no_include_stands_after_code_and_a_machine_is_its_header_and_its_saved_unit() {
+    let dir = scratch("include");
+    for (path, text) in corpus(&dir) {
+        let mut lines = text.lines().map(str::trim);
+        let code = lines
+            .by_ref()
+            .find(|line| !is_comment_or_blank(line) && !line.starts_with('#'));
+        assert!(code.is_some(), "{} declares nothing", path.display());
+        let late: Vec<&str> = lines.filter(|line| line.starts_with("#include")).collect();
+        assert!(
+            late.is_empty(),
+            "{} includes after its first line of code: {late:?}",
+            path.display()
+        );
+    }
+    for stem in CORPUS {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join(stem))
+            .unwrap_or_else(|e| panic!("read the files of {stem}: {e}"))
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{stem}_sm")))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [format!("{stem}_sm.h"), format!("{stem}_sm_saved.h")],
+            "the files of the machine {stem}"
+        );
+    }
 }
 
 /// docs/adr/0236, D1, "if-chain-without-else": the condition of an `if` in an
@@ -382,12 +413,11 @@ fn a_machines_own_files_hold_the_rule_set() {
     ] {
         assert!(saved.contains(present), "the saved unit lacks `{present}`");
     }
-    let inl = packed(named(&files, "static_history_sm.inl"));
+    let machine = packed(named(&files, "static_history_sm.h"));
     assert!(
-        inl.contains("staticconstexprstd::int32_tgetDocumentOrder("),
+        machine.contains("staticconstexprstd::int32_tgetDocumentOrder("),
         "the document order is a fixed-width number"
     );
-    let machine = packed(named(&files, "static_history_sm.h"));
     assert!(
         machine.contains("voidbindSessionId(std::stringid){")
             && !machine.contains("bindSessionId(std::stringid)const"),

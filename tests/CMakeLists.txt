@@ -3149,7 +3149,7 @@ if(SCE_TEST_FAMILY_INTEGRATION)
 set(STATIC_INTEGRATION_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_static_generated")
 
 # Parallel CMake function for integration fixtures
-# (`integration_resources/<stem>/<stem>.scxml` → `<output>/<stem>_sm.{h,inl}`).
+# (`integration_resources/<stem>/<stem>.scxml` → `<output>/<stem>_sm.h` and its saved unit).
 include(${CMAKE_SOURCE_DIR}/cmake/SCEStaticIntegrationFixture.cmake)
 
 # Initialize integration-fixture header accumulator. sce_generate_static_integration_test

@@ -960,8 +960,8 @@ fn a_payload_enum_field_is_held_in_the_machines_own_enum_on_every_backend_that_l
             .expect("the output directory")
             .map(|entry| entry.expect("an entry").path())
             .filter(|path| path.extension().is_some_and(|e| e == extension))
-            // A C11 machine's saved state is a unit of its own beside it
-            // (docs/adr/0110, D2), not a second machine.
+            // A C11 or C++ machine's saved state is a unit of its own beside
+            // it (docs/adr/0110, D2; docs/adr/0236, D3), not a second machine.
             .filter(|path| {
                 !path
                     .file_stem()
@@ -4413,8 +4413,8 @@ fn a_donedata_param_is_lowered_to_native_code_and_not_handed_to_an_engine() {
             .expect("the output directory")
             .map(|entry| entry.expect("an entry").path())
             .filter(|path| path.extension().is_some_and(|e| e == extension))
-            // A C11 machine's saved state is a unit of its own beside it
-            // (docs/adr/0110, D2), not a second machine.
+            // A C11 or C++ machine's saved state is a unit of its own beside
+            // it (docs/adr/0110, D2; docs/adr/0236, D3), not a second machine.
             .filter(|path| {
                 !path
                     .file_stem()
@@ -4560,9 +4560,9 @@ fn a_cpp_send_param_is_lowered_to_native_code_and_not_handed_to_an_engine() {
     let generated: Vec<_> = std::fs::read_dir(out_dir.path())
         .expect("the output directory")
         .map(|entry| entry.expect("an entry").path())
-        // The C++ generator writes a machine's code to the `.inl` its header
-        // includes, so that is the file a send's code is in.
-        .filter(|path| path.extension().is_some_and(|e| e == "inl"))
+        // The C++ generator writes a machine's code to its header, the policy's
+        // methods included, so that is the file a send's code is in.
+        .filter(|path| path.to_string_lossy().ends_with("_sm.h"))
         .collect();
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
@@ -4613,7 +4613,7 @@ fn a_cpp_basic_http_send_carries_its_params_as_the_text_a_form_does() {
     let generated: Vec<_> = std::fs::read_dir(out_dir.path())
         .expect("the output directory")
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "inl"))
+        .filter(|path| path.to_string_lossy().ends_with("_sm.h"))
         .collect();
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
@@ -4667,7 +4667,7 @@ fn a_cpp_mesh_request_reads_its_params_from_the_fields_and_asks_no_engine() {
     let generated: Vec<_> = std::fs::read_dir(out_dir.path())
         .expect("the output directory")
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "inl"))
+        .filter(|path| path.to_string_lossy().ends_with("_sm.h"))
         .collect();
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
@@ -4819,7 +4819,7 @@ fn a_cpp_mesh_request_reads_its_peer_from_the_fields_and_asks_no_engine() {
     let generated: Vec<_> = std::fs::read_dir(out_dir.path())
         .expect("the output directory")
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "inl"))
+        .filter(|path| path.to_string_lossy().ends_with("_sm.h"))
         .collect();
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
@@ -5006,7 +5006,7 @@ fn a_send_content_is_the_text_it_spells_and_no_engine_reads_it() {
         // data model, which quotes it as the others do here.
         (
             "cpp",
-            "inl",
+            "h",
             "emitContentLiteral(\"two words\"",
             "DoneDataHelper::evaluateContent(",
         ),
@@ -5034,8 +5034,8 @@ fn a_send_content_is_the_text_it_spells_and_no_engine_reads_it() {
             .expect("the output directory")
             .map(|entry| entry.expect("an entry").path())
             .filter(|path| path.extension().is_some_and(|e| e == extension))
-            // A C11 machine's saved state is a unit of its own beside it
-            // (docs/adr/0110, D2), not a second machine.
+            // A C11 or C++ machine's saved state is a unit of its own beside
+            // it (docs/adr/0110, D2; docs/adr/0236, D3), not a second machine.
             .filter(|path| {
                 !path
                     .file_stem()
@@ -5100,7 +5100,7 @@ fn a_donedata_content_is_the_text_it_spells_and_no_engine_reads_it() {
         ),
         (
             "cpp",
-            "inl",
+            "h",
             r##"eventData = "\"two words\"";"##,
             "DoneDataHelper::evaluateContent(",
         ),
@@ -5131,8 +5131,8 @@ fn a_donedata_content_is_the_text_it_spells_and_no_engine_reads_it() {
             .expect("the output directory")
             .map(|entry| entry.expect("an entry").path())
             .filter(|path| path.extension().is_some_and(|e| e == extension))
-            // A C11 machine's saved state is a unit of its own beside it
-            // (docs/adr/0110, D2), not a second machine.
+            // A C11 or C++ machine's saved state is a unit of its own beside
+            // it (docs/adr/0110, D2; docs/adr/0236, D3), not a second machine.
             .filter(|path| {
                 !path
                     .file_stem()

@@ -770,7 +770,7 @@ impl std::str::FromStr for Language {
     }
 }
 
-/// Generated output — may contain multiple files (e.g., C++ .h + .inl)
+/// Generated output — may contain multiple files (e.g., a C++ header and its saved unit)
 /// plus the canonical paths of every external file the compile consumed
 /// (`<xi:include>` targets, `<sce:use>` template fragments,
 /// `<sce:import>` forge documents).
@@ -6246,7 +6246,6 @@ fn render_cpp(
     reject_native_conditions_in_unsupported_lang(model, "C++")?;
     reject_native_scripts_in_unsupported_lang(model, "C++")?;
     reject_silently_folded_conds(model)?;
-    let inl_filename = format!("{input_stem}_sm.inl");
     // docs/adr/0236, D3: the machine's saved unit, which a host that saves or
     // restores the machine, or turns its trace port on, includes.
     let saved_filename = format!("{input_stem}_sm_saved.h");
@@ -6278,7 +6277,7 @@ fn render_cpp(
     // under `SCE::Generated::<prefix>::<name>` so identically-named
     // machines from different catalogs coexist in one binary. Computed
     // once here and prepended at every `::SCE::Generated::` site (the `.h`
-    // declarations and the `.inl` invoke/child-send refs, and the interface of
+    // declarations and the methods' invoke/child-send refs, and the interface of
     // a child's host that a parent's host names) — the same
     // Rust-computed-prepend shape as the C11 backend's `csym_prefix`,
     // rather than a conditional repeated at each template site. Empty =
@@ -6379,7 +6378,7 @@ fn render_cpp(
     let header_tmpl = env
         .get_template("state_machine.jinja2")
         .map_err(|e| GenerateError::TemplateLoad(format!("Template load error: {e}")))?;
-    let inl_tmpl = env
+    let methods_tmpl = env
         .get_template("state_machine_inl.jinja2")
         .map_err(|e| GenerateError::TemplateLoad(format!("Template load error: {e}")))?;
     let saved_tmpl = env
@@ -6390,11 +6389,38 @@ fn render_cpp(
     let model_val = minijinja::Value::from_serialize(&model_lowered);
     let license_val = minijinja::Value::from_serialize(license_config());
 
+    // docs/adr/0236, D1: the policy's methods, rendered on a context of their
+    // own and written in the policy's class body in the machine's header, since a
+    // file is never included into a class body.
+    let methods_ctx = minijinja::context! {
+        model => &model_val,
+        base_path => &base_path,
+        license_config => &license_val,
+        host_invoke_request_checks => &host_invoke_request_checks,
+        // docs/adr/0170: the calls of a seam the machine makes, by the id of the
+        // invocation each is made as.
+        seam_call_sites => &seam_call_sites,
+        has_native_actions => native.any,
+        has_native_duties => native.has_duty,
+        native_actions_interface => &native.interface_name,
+        static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
+        static_saved_shape => &static_lowering.saved_shape,
+        // The enum naming which event's typed payload the channel holds
+        // (`build_cpp_event_payload`), for content that reads one.
+        cpp_payload_tag => format!("{native_machine_name}PayloadTag"),
+        // Mirrored from the header's context: the methods' invoke/child-send
+        // bodies reference sibling machines via `::SCE::Generated::<child>` and
+        // must carry the same prefix as the header's child-member declarations.
+        cpp_ns_prefix => &cpp_ns_prefix,
+    };
+    let policy_methods =
+        postprocess_cpp_policy_methods(&methods_tmpl.render(methods_ctx).map_err(render_error)?);
+
     let header_ctx = minijinja::context! {
         model => &model_val,
         base_path => &base_path,
         license_config => &license_val,
-        inl_filename => &inl_filename,
+        policy_methods => &policy_methods,
         event_payload_defs => &payload.defs,
         event_payload_active => payload.active,
         event_payload_policy_members => &payload.policy_members,
@@ -6456,33 +6482,8 @@ fn render_cpp(
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
     };
-    let inl_ctx = minijinja::context! {
-        model => &model_val,
-        base_path => &base_path,
-        license_config => &license_val,
-        host_invoke_request_checks => &host_invoke_request_checks,
-        // docs/adr/0170: the calls of a seam the machine makes, by the id of the
-        // invocation each is made as.
-        seam_call_sites => &seam_call_sites,
-        has_native_actions => native.any,
-        has_native_duties => native.has_duty,
-        native_actions_interface => &native.interface_name,
-        static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
-        static_saved_shape => &static_lowering.saved_shape,
-        // The enum naming which event's typed payload the channel holds
-        // (`build_cpp_event_payload`), for content that reads one.
-        cpp_payload_tag => format!("{native_machine_name}PayloadTag"),
-        // Mirrored from the .h context: the `.inl` carries no namespace of
-        // its own, but its invoke/child-send bodies reference sibling
-        // machines via `::SCE::Generated::<child>` and must carry the same
-        // prefix as the `.h`'s child-member declarations.
-        cpp_ns_prefix => &cpp_ns_prefix,
-    };
-
     let header_code = header_tmpl.render(&header_ctx).map_err(render_error)?;
     let header_code = postprocess_cpp_header(&header_code);
-    let inl_code = inl_tmpl.render(inl_ctx).map_err(render_error)?;
-    let inl_code = postprocess_cpp_inl(&inl_code);
     let saved_code = saved_tmpl.render(&header_ctx).map_err(render_error)?;
     let saved_code = postprocess_cpp_header(&saved_code);
 
@@ -6492,7 +6493,6 @@ fn render_cpp(
     Ok(GeneratedOutput {
         files: vec![
             (format!("{input_stem}_sm.h"), header_code),
-            (inl_filename, inl_code),
             (saved_filename, saved_code),
         ],
         ..Default::default()
@@ -6502,9 +6502,9 @@ fn render_cpp(
 // ── C11 generator ────────────────────────────────────────────────
 //
 // RFC §synth-5-J-1 — downstream consumer (MCU AOT backend). Mirrors the
-// C++ pair-render shape (`generate_cpp` above) but emits a `.h` + `.c`
-// translation unit instead of `.h` + `.inl` because C11 has no in-class
-// definitions to hide behind a textual include.
+// C++ render shape (`generate_cpp` above) but emits a `.h` + `.c`
+// translation unit, the machine's code defined in a unit of its own, because
+// C11 has no in-class definitions to write in the header.
 //
 // Mesh patterns are out-of-scope for C11 per the RFC — we still call
 // the mesh-shape rejectors so an SCXML carrying mesh markings fails
@@ -9610,19 +9610,23 @@ fn collapse_blank_lines(lines: &[String]) -> String {
     format!("{trimmed}\n")
 }
 
-/// Post-process generated C++ .inl file to match the project clang-format style.
+/// Post-process the policy's methods (`state_machine_inl.jinja2`) for the class
+/// body of the machine's header, where they are written (docs/adr/0236, D1: a
+/// file is never included into a class body).
 ///
-/// The .inl file is `#include`d inside a struct body, so templates produce code
-/// with a 4-space base indent. Additionally, action templates (raise, script, etc.)
-/// emit code at column 0 regardless of their nesting context (Jinja2 limitation).
+/// The template writes them at the class body's 4-space indent. Additionally,
+/// action templates (raise, script, etc.) emit code at column 0 regardless of
+/// their nesting context (Jinja2 limitation).
 ///
 /// This function:
-/// 1. Strips the 4-space base indent from all lines (the template's struct-level indent).
+/// 1. Strips the 4-space base indent from all lines (the template's class-level indent).
 /// 2. Re-indents orphaned lines (lines at 0 indent inside a nested block) by
 ///    tracking brace depth — a lightweight structural re-indenter.
-/// 3. Collapses consecutive blank lines to one.
-fn postprocess_cpp_inl(code: &str) -> String {
-    // The .inl template uses 4-space indent for all top-level code.
+/// 3. Gives every line the class body's indent back, but a preprocessor
+///    directive at the class body's own level, which stays at column 0.
+/// 4. Collapses consecutive blank lines to one.
+fn postprocess_cpp_policy_methods(code: &str) -> String {
+    // The template uses 4-space indent for all class-level code.
     const BASE_INDENT_STR: &str = "    ";
 
     let mut lines: Vec<String> = Vec::new();
@@ -9681,7 +9685,11 @@ fn postprocess_cpp_inl(code: &str) -> String {
             line
         };
 
-        lines.push(output_line);
+        lines.push(if output_line.starts_with('#') {
+            output_line
+        } else {
+            format!("{BASE_INDENT_STR}{output_line}")
+        });
 
         // Update brace depth for the NEXT line.
         if trimmed.starts_with('}') {
@@ -11420,7 +11428,7 @@ mod tests {
         );
     }
 
-    /// `postprocess_cpp_inl` must not index a line by byte offset.
+    /// `postprocess_cpp_policy_methods` must not index a line by byte offset.
     ///
     /// The base-indent strip used `raw_line[..4]` while `4` counted BYTES, so a
     /// line whose 4th byte fell inside a multi-byte character panicked with
@@ -11429,19 +11437,34 @@ mod tests {
     /// codegen rather than a synthetic input. Each case below has a multi-byte
     /// character straddling the byte-4 boundary at a different indent depth.
     #[test]
-    fn postprocess_cpp_inl_handles_multibyte_at_indent_boundary() {
+    fn postprocess_cpp_policy_methods_handles_multibyte_at_indent_boundary() {
         for line in [
             "// §scxml-6.4.1 autoforward",    // § at bytes 3..5, no base indent
             "    // §scxml-3.13 transitions", // base indent present, § later
             "/* §scxml-5.10 */",              // § at bytes 3..5, block comment
             "   §scxml-4.6",                  // 3 spaces then multi-byte
         ] {
-            let out = postprocess_cpp_inl(line);
+            let out = postprocess_cpp_policy_methods(line);
             assert!(
                 out.contains("scxml-"),
                 "citation text must survive postprocessing: {line:?} -> {out:?}"
             );
         }
+    }
+
+    /// docs/adr/0236, D1: the policy's methods are written in its class body, at
+    /// the class body's indent, a line an action template wrote at column 0
+    /// re-indented to its braces, and a directive between two methods kept at
+    /// column 0.
+    #[test]
+    fn the_policy_methods_are_written_at_the_class_bodys_indent() {
+        let out = postprocess_cpp_policy_methods(
+            "    void f() {\nx();\n    }\n#line 3 \"a.scxml\"\n    void g() {}\n",
+        );
+        assert_eq!(
+            out,
+            "    void f() {\n        x();\n    }\n#line 3 \"a.scxml\"\n    void g() {}\n"
+        );
     }
 
     // ── Language enum / FromStr drift guards ────────────────────

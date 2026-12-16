@@ -61,7 +61,7 @@ endfunction()
 #   STEM        Fixture stem (`donedata_local_invoke` etc.). The
 #               canonical source must live at
 #               `${CMAKE_SOURCE_DIR}/integration_resources/${STEM}/${STEM}.scxml`.
-#   OUTPUT_DIR  Destination dir for generated `_sm.{h,inl}` files
+#   OUTPUT_DIR  Destination dir for generated `_sm.h` files
 #               (typically `${STATIC_INTEGRATION_OUTPUT_DIR}`).
 #   SCXML_FILE  (optional) The document, when it is NOT under
 #               `integration_resources/`. Such a document sits beside its drivers
@@ -77,7 +77,7 @@ endfunction()
 #               fixture whose document sends to a host or has a host run an
 #               invocation is built with the types its driver registers.
 #
-# What the fixture produces besides its own `_sm.{h,inl}` — a machine per inline
+# What the fixture produces besides its own `_sm.h` — a machine per inline
 # `<invoke>` (`<stem>__sce_synth_invoke__<id>`, SCE Mesh §9.6.6 rule 1) and one
 # per stub or candidate of an `<invoke>` that names its target through an
 # expression (docs/SCE_ACCEPTED_SUBSET.md §2.13) — is not named by the caller.
@@ -241,9 +241,9 @@ function(_sce_static_integration_fixture MODE STEM)
         return()
     endif()
 
-    # Step 2: parent generate. Emits `<stem>_sm.{h,inl}`, the synth-invoke
+    # Step 2: parent generate. Emits `<stem>_sm.h`, the synth-invoke
     # `<stem>__sce_synth_invoke__<id>.scxml` siblings with each one's
-    # `_sm.{h,inl}` — `generate` emits an inline child's machine with its
+    # `_sm.h` — `generate` emits an inline child's machine with its
     # parent, under the parent's stem, so no `--as-child` pass per child is
     # needed — and any stub or candidate document of an `<invoke srcexpr>`.
     # `--input-root` pins the §6.2.6 source-hash to the canonical fixture dir
@@ -339,7 +339,7 @@ endfunction()
 
 # sce_generate_static_integration_c_test:
 #   C11 sibling of `sce_generate_static_integration_test`. Emits
-#   `<stem>_sm.{h,c}` (rather than `.h/.inl` for cpp) plus the
+#   `<stem>_sm.{h,c}` (rather than the header alone for cpp) plus the
 #   synth-invoke `_sm.c` children that the parent's translation unit
 #   #includes. Caller wires the resulting source list into an
 #   `add_executable` target via the conventional integration runner

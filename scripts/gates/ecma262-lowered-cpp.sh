@@ -111,9 +111,9 @@ sce_gate_build "$BUILD_DIR" --target lowered_ecma262_test \
 # whole point is that its expressions crossed the seam. A count of zero would
 # mean the target compiled a machine that hands ECMAScript, and the suite would
 # then be running its control twice.
-lowered_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_lowered_sm.inl"
-source_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_source_sm.inl"
-default_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_default_sm.inl"
+lowered_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_lowered_sm.h"
+source_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_source_sm.h"
+default_sm="$BUILD_DIR/tests/lowered_ecma262/generated/ecma262_default_sm.h"
 lowered_pairs="$(grep -c 'ScriptSource::lua(' "$lowered_sm" 2>/dev/null || true)"
 source_pairs="$(grep -c 'ScriptSource::lua(' "$source_sm" 2>/dev/null || true)"
 default_pairs="$(grep -c 'ScriptSource::lua(' "$default_sm" 2>/dev/null || true)"

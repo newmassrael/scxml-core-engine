@@ -70,7 +70,7 @@ const FIXTURE_EXPRESSION: &str = "target.path";
 /// Every backend and the file its machine lands in.
 const EMITTED_FILE: [(&str, &str); 6] = [
     ("rust", "invoke_expression_failure_is_reported_sm.rs"),
-    ("cpp", "invoke_expression_failure_is_reported_sm.inl"),
+    ("cpp", "invoke_expression_failure_is_reported_sm.h"),
     ("go", "invoke_expression_failure_is_reported_sm.go"),
     ("c11", "invoke_expression_failure_is_reported_sm.c"),
     ("python", "invoke_expression_failure_is_reported_sm.py"),

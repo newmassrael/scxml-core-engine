@@ -21,8 +21,8 @@
                 // closure via `setParallelRegionLocalCompleteCallback`,
                 // which is the `engine.tracker_<pid>_.onLocalRegionComplete`
                 // call site. Decoupling the policy from the derived SM
-                // type keeps the policy/SM include order valid: the
-                // `_sm.inl` is included while the SM forward
+                // type keeps the policy/SM order valid: the policy's
+                // methods are written while the SM forward
                 // declaration is still incomplete.
                 engine.triggerParallelRegionLocalComplete("{{ _parallel_id }}", "{{ state.parent }}");
 {% elif _role == 'NonRoot' %}

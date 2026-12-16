@@ -350,7 +350,7 @@ Adding a new utility or template group means editing `sce_codegen_assets.cmake` 
 - **Generator**: `sce-build/src/generator.rs` — Multi-language code generation engine
 - **Filters**: `sce-build/src/filters.rs` — minijinja filters for all languages
 - **Templates**: `tools/codegen/templates/`
-  - `state_machine.jinja2` / `state_machine_inl.jinja2` — Main structure (header + inline implementation)
+  - `state_machine.jinja2` / `state_machine_inl.jinja2` — Main structure (the header, and the policy's methods it writes in the policy's class body)
   - `actions/*.jinja2` — Individual action handlers (send, assign, if, foreach, cancel, etc.)
   - `entry_exit_actions.jinja2` — State entry/exit action generation
   - `invoke_methods.jinja2` — W3C SCXML 6.4 invoke lifecycle (execute pending, tick children, autoforward, finalize)

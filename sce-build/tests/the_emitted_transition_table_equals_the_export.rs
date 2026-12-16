@@ -330,7 +330,7 @@ fn c11_strings(source: &str) -> BTreeMap<String, String> {
 /// The source of every file of `lang` a generate run wrote, concatenated.
 fn generated_source(lang: &str, out: &Path) -> String {
     let exts: &[&str] = match lang {
-        "cpp" => &["h", "inl"],
+        "cpp" => &["h"],
         "c11" => &["h", "c"],
         "rust" => &["rs"],
         "go" => &["go"],
@@ -761,7 +761,7 @@ fn route(via: &str, lang: &str, out: &Path, doc: &Path) {
 fn machine_files(lang: &str, stem: &str) -> Vec<String> {
     match lang {
         "rust" => vec![format!("{stem}_sm.rs")],
-        "cpp" => vec![format!("{stem}_sm.h"), format!("{stem}_sm.inl")],
+        "cpp" => vec![format!("{stem}_sm.h")],
         "c11" => vec![format!("{stem}_sm.h"), format!("{stem}_sm.c")],
         "go" => vec![format!("{stem}_sm.go")],
         "kotlin" => vec![format!("{stem}Sm.kt")],

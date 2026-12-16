@@ -288,7 +288,7 @@ fn fixture_path(dir: &str, stem: &str) -> PathBuf {
 }
 
 /// Every generated file for `lang`, concatenated. Backends split output
-/// across several files (cpp emits `_sm.h` + `_sm.inl`); the paste site
+/// across several files (cpp emits `_sm.h` + `_sm_saved.h`); the paste site
 /// may live in any of them.
 ///
 /// Deploy-scoped fixtures go through `compile_scxml_lang_with_deploy`,

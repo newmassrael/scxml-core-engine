@@ -227,7 +227,7 @@ pub fn expand(
     // Every `<sce:use template="...">` fragment we successfully open
     // feeds this collector; the parse-boundary call site
     // (`expand_preprocessors`) surfaces it to the depfile sink so
-    // CMake/Ninja invalidate generated `_sm.{h,inl}` artifacts when a
+    // CMake/Ninja invalidate the generated `_sm.h` artifacts when a
     // fragment changes. Without this list the depfile only carries
     // the SCE jinja2 templates and the host SCXML, leaving fragment
     // edits as silent no-ops — see tc8-harness feedback report.

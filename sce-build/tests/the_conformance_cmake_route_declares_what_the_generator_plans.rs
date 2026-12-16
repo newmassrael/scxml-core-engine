@@ -1121,7 +1121,7 @@ fn a_childs_machine_spelled_from_its_name_is_refused() {
          --write-deps \"${{O}}/${{C}}_sm.h.d\"\n\
              DEPENDS \"${{SCE_CODEGEN}}\"\n\
              DEPFILE \"${{O}}/${{C}}_sm.h.d\"\n\
-             BYPRODUCTS \"${{O}}/${{C}}_sm.inl\"\n\
+             BYPRODUCTS \"${{O}}/${{C}}_sm_saved.h\"\n\
              VERBATIM\n\
          )\nendforeach()\n"
     );

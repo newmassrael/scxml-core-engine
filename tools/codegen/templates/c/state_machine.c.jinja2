@@ -2,9 +2,9 @@
 {# SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael #}
 
 {# RFC §synth-5-J-1 — C11 statechart implementation (paired with state_machine.h.jinja2).
-   The C++ codegen splits its output across `_sm.h` (Policy struct + SM
-   class shell) and `_sm.inl` (Policy method bodies, textually included
-   from inside the struct). C11 has no in-class definitions, so the
+   The C++ codegen writes the Policy struct, its method bodies in its class
+   body, and the SM class shell in `_sm.h`. C11 has no in-class
+   definitions, so the
    policy methods, the RTC core, and the queue helpers all land in this
    single translation unit alongside the per-fixture data layout
    (jinja2-inline-only contract, no shared runtime .c).                            #}

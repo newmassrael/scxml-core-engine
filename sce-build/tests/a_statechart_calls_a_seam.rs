@@ -330,7 +330,7 @@ fn generated_cpp_beside(siblings: &[(&str, &str)], doc: &str) -> Result<String, 
     }
     let read =
         |name: &str| std::fs::read_to_string(out_dir.join(name)).expect("a file of the machine");
-    Ok(read("caller_sm.h") + &read("caller_sm.inl"))
+    Ok(read("caller_sm.h"))
 }
 
 /// The header the C11 lane generates of the seam `text`, a document named

@@ -1906,10 +1906,18 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
     let out_dir = scratch.join("statechart_minimal");
     run_generate("cpp", &out_dir, "statechart_minimal");
 
-    let h_files = find_by_ext(&out_dir, "h");
-    assert_eq!(h_files.len(), 1, "expected exactly one generated header");
+    // The machine's header, the policy's methods included, beside its saved
+    // unit (docs/adr/0236, D3).
+    let h_files: Vec<PathBuf> = find_by_ext(&out_dir, "h")
+        .into_iter()
+        .filter(|path| path.to_string_lossy().ends_with("_sm.h"))
+        .collect();
+    assert_eq!(
+        h_files.len(),
+        1,
+        "expected exactly one generated machine header"
+    );
     let header = std::fs::read_to_string(&h_files[0]).expect("read h");
-    let inl = std::fs::read_to_string(&find_by_ext(&out_dir, "inl")[0]).expect("read inl");
 
     assert!(
         header.contains("enum class StatechartMinimalPayloadTag"),
@@ -1950,14 +1958,14 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
         "expected the per-event typed inject seam; got:\n{header}"
     );
     assert!(
-        inl.contains(
+        header.contains(
             "pendingPayloadTag_ == StatechartMinimalPayloadTag::JobCompleted && \
-             (pendingJobCompletedPayload_.elapsed_ms == 0)"
+             (pendingJobCompletedPayload_.elapsed_ms == 0U)"
         ),
-        "expected the native typed-payload guard; got:\n{inl}"
+        "expected the native typed-payload guard; got:\n{header}"
     );
     assert!(
-        !inl.contains("safeEvaluateGuard"),
+        !header.contains("safeEvaluateGuard"),
         "native lowering must not fall back to the script-engine guard"
     );
     // The `// "…" lowered to …` comment echoes the raw cond, so use precise
@@ -1965,8 +1973,8 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
     // bare on a transition (`if (_event.data.elapsed_ms === 0)`) or wrapped in
     // the branch hint on an `<if>` (`if (SCE_EXPECT_TRUE(_event.data...`).
     assert!(
-        !inl.contains("if (_event.data.elapsed_ms === 0)")
-            && !inl.contains("SCE_EXPECT_TRUE(_event.data.elapsed_ms === 0)"),
+        !header.contains("if (_event.data.elapsed_ms === 0)")
+            && !header.contains("SCE_EXPECT_TRUE(_event.data.elapsed_ms === 0)"),
         "the raw ECMAScript guard must be fully lowered away"
     );
 

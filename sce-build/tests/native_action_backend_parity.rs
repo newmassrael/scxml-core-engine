@@ -193,10 +193,7 @@ fn expectations() -> Vec<Expectation> {
         },
         Expectation {
             lang: "cpp",
-            files: &[
-                "statechart_native_action_sm.h",
-                "statechart_native_action_sm.inl",
-            ],
+            files: &["statechart_native_action_sm.h"],
             interface: "struct StatechartNativeActionActions {",
             host_seam: "explicit statechart_native_action(StatechartNativeActionActions& actions)",
             receiver: "actions_->",

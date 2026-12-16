@@ -1315,10 +1315,12 @@ struct {{ model.name }}Policy {
 {% endif %}
     }
 
-    // Method implementations in separate .inl file for readability
-    // All large method bodies (entry/exit actions, transitions, script engine, utilities)
-    // are generated into the .inl file and textually included here.
-#include "{{ inl_filename }}"
+{# docs/adr/0236, D1: the policy's methods (entry and exit actions, transitions, the
+   script engine, utilities) are written in its class body, rendered from
+   `state_machine_inl.jinja2`, since a file is never included into a class body.
+   A `#line` a method opens with (`_macros/sce_map_marker.jinja2`) numbers the
+   header's lines after it from the document, up to the next one. #}
+{{ policy_methods }}
 };
 
 

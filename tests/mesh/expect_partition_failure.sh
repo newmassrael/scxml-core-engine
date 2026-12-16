@@ -19,7 +19,7 @@
 #      The transport header is the artefact that deploy.yaml validation
 #      gates; its appearance would mean the validator fired but codegen
 #      still flushed its output. Rules 1/2/11 fire AFTER the state-
-#      machine header (sm.h/sm.inl) is emitted — the sm.h is allowed
+#      machine header (sm.h, sm_saved.h) is emitted — the sm.h is allowed
 #      because it depends on the positional SCXML, not on deploy.yaml.
 #      Only the transport file is gated by mesh validation, so only the
 #      transport file is a red flag.
@@ -72,7 +72,7 @@ fi
 
 # A mesh validator that fires after the transport header is flushed
 # would show up as `<stem>_transport.<ext>` on disk. Glob-match so the
-# wrapper stays parametric across SCXML stems; sm.h / sm.inl emitted
+# wrapper stays parametric across SCXML stems; sm.h / sm_saved.h emitted
 # before the mesh pipeline runs are allowed by design.
 TRANSPORT_HITS=$(find "$OUT_DIR" -type f -name '*_transport.*' 2>/dev/null)
 if [[ -n "$TRANSPORT_HITS" ]]; then

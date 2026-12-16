@@ -751,8 +751,8 @@ fn closure_of_directory(root: &Path, options: drift::ClosureOptions<'_>) -> drif
 
 /// File extension predicate matching `cmd_verify`'s
 /// `collect_generated_files` set. Header injection is skipped for
-/// every other extension so `.scxml` stubs, CMake `.d` depfiles, and
-/// `.inl` C++ partials stay byte-stable.
+/// every other extension so `.scxml` stubs and CMake `.d` depfiles stay
+/// byte-stable.
 fn is_drift_eligible_path(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
@@ -9995,15 +9995,11 @@ fn cmd_generate(
                      #endif  // {guard}\n",
                     pascal = pascal
                 );
-                // Every C++ machine is its header, its `.inl` and its saved unit
-                // (docs/adr/0236, D3), so a host that includes the saved unit of a
-                // machine it saves compiles against a rejected one too.
+                // Every C++ machine is its header and its saved unit (docs/adr/0236,
+                // D3), so a host that includes the saved unit of a machine it saves
+                // compiles against a rejected one too.
                 vec![
                     (format!("{input_stem}_sm.h"), header),
-                    (
-                        format!("{input_stem}_sm.inl"),
-                        "// W3C SCXML 5.8: Document rejected\n".to_string(),
-                    ),
                     (
                         format!("{input_stem}_sm_saved.h"),
                         format!(
@@ -10753,7 +10749,7 @@ fn cmd_generate(
     // (xi:include targets, sce:use template fragments) come from the
     // parser instance — they are the actual external files
     // `parse_file` consumed during this invocation, so editing one
-    // correctly invalidates `<case>_sm.{h,inl}` artifacts on the next
+    // correctly invalidates the `<case>_sm.h` artifacts on the next
     // ninja/make run. tc8-harness's CMake glob workaround can be
     // retired once consumers pick up this flag. A plan asked for what it read
     // (`--reads`) records the same entry: the list it writes is these
@@ -11312,7 +11308,7 @@ fn depfile_entry(inputs: DepfileInputs<'_>) -> DepfileEntry {
 
     // Add user-side preprocessor inputs (xi:include targets, sce:use
     // template fragments) collected by the parser. Without this slice
-    // a fragment edit silently ships stale `_sm.{h,inl}` because
+    // a fragment edit silently ships a stale `_sm.h` because
     // CMake/Ninja have no prerequisite to invalidate. See tc8-harness
     // feedback report.
     deps.extend(preprocessor_deps.iter().cloned());
@@ -11350,7 +11346,7 @@ fn write_depfile_entry(depfile_path: &str, entry: &DepfileEntry) {
     let deps = depfile_prerequisites(entry);
 
     // One target: the primary artefact, which every route writes first (the
-    // header, for the backends that also write a `.inl` or a `.c`).
+    // header, for the backends that also write a saved unit or a `.c`).
     //
     // Naming every artefact here is what this used to do, and it made each
     // one an obligation on the build edge rather than a fact about it. Ninja
@@ -11920,7 +11916,6 @@ trait W3cBackend {
     fn test_output_dir(&self) -> &Path;
 
     /// Generate SM code. Returns Vec of (filename, code) pairs.
-    /// C++ returns .h + .inl, others return one file.
     /// Produce (filename, code) pairs for the state machine. Errors are
     /// returned as `ForgeError` so the W3C batch loop can drive them
     /// through `ToDiagnostics::to_diagnostics()` — preserving the

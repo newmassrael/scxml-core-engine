@@ -5,14 +5,14 @@
   one binary: the cpp-namespace-prefix (C++) and c-symbol-prefix (C11)
   flags of `sce-codegen generate`.
 
-  Both backends split the parent's child-machine reference across two
-  translation units, so the prefix must reach BOTH or the references
-  diverge and the unit fails to compile — the exact bug this fixture
-  guards:
-    - C++: the child `shared_ptr` *declaration* is in the `.h`
-      (state_machine.jinja2) while its *definitions* are in the `.inl`
+  Both backends render the parent's child-machine reference in two places,
+  so the prefix must reach BOTH or the references diverge and the unit
+  fails to compile — the exact bug this fixture guards:
+    - C++: the child `shared_ptr` *declaration* is rendered by
+      state_machine.jinja2 while its *definitions* are the policy's methods
       (invoke_methods.jinja2 `make_shared`, actions/send.jinja2
-      `ChildEvent`). The `.h` and `.inl` use separate render contexts.
+      `ChildEvent`), rendered on a context of their own and written in the
+      policy's class body.
     - C11: every symbol is `<name>_…` (no namespace); the child symbol
       refs span the `.h` and `.c`, and the suite prefix must nest them
       while leaving the `#include` filename and SCE-MAP markers alone.
