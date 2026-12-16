@@ -4017,8 +4017,18 @@ cache = true
 # run for the landing push's own line, before the landing push moves main.
 # Two sessions that land at once no longer lose a whole gate run to the race
 # for the ref. The defaults hold: rebase, a window of 3 to 20, the hook as the
-# judge. `derive = ["regen"]` waits for regen to be split into actions bx
-# caches; until then each candidate would pay a full regeneration.
+# judge.
+#
+# THE QUEUE DERIVES THE COMMITTED TREES (2026-12-16, docs/adr/0097 on the way to
+# committing none): `derive` names every action, and the integrator runs on each
+# candidate the ones whose inputs or outputs the candidate changes (bx RFC 0024
+# sections 4.5 and 4.5d), then commits what they changed with `derive_message`.
+# A branch is submitted with its authored change alone; nobody regenerates
+# before landing, and a generated file is never a conflict between two items,
+# since the integrator writes it again on the candidate. A generator change still
+# reaches nearly every action, since each reads sce-build/**; `cache = true` per
+# action, once `bx-fleet action learn` agrees with its inputs, is what makes an
+# untouched action free.
 #
 # `order = "conflicts"` (bx RFC 0083, ADR 0120 Landing step 6): an item waits
 # only for the items whose paths or reusable check units it shares, so a short
@@ -4028,6 +4038,40 @@ cache = true
 [land]
 order = "conflicts"
 reach = ["prepush"]
+derive = [
+    "regen-runtime-rust",
+    "regen-runtime-kotlin",
+    "regen-runtime-go",
+    "regen-runtime-python",
+    "regen-runtime-swift",
+    "regen-runtime-c",
+    "regen-link-runtime",
+    "regen-seam-conformance",
+    "regen-kotlin-tests",
+    "regen-kotlin-method-size",
+    "regen-go-w3c",
+    "regen-go-integration",
+    "regen-python-w3c",
+    "regen-python-integration",
+    "regen-swift-tests",
+    "regen-go-round-trip",
+    "regen-mesh-rust",
+    "regen-mesh-cpp",
+    "regen-mesh-kotlin",
+    "regen-mesh-swift",
+    "regen-mesh-swift-wss",
+    "regen-specs",
+    "regen-forge-goldens",
+    "regen-embed-manifest",
+    "regen-formal-models",
+    "capture-cbor-pin",
+    "conformance-cases",
+    "regen-mesh-https-corpora",
+]
+derived = "commit"
+derive_message = """chore: Regenerate the committed trees from their inputs
+
+- The landing queue derives them on the candidate it judges"""
 
 # The https client core's two trace corpora are what the Rust core does, written by its own tests
 # (UPDATE_GOLDEN=1), and the C++ core is held to them by its replay tests (ADR 0181). The tests

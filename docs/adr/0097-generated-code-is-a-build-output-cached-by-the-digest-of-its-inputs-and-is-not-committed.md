@@ -984,6 +984,18 @@ before this amendment; an edit to a schema there reaches no key until the genera
 `action::identity`, `action::generation` and `run_time_files`, and
 `generator_witness::tests::the_run_time_digest_names_the_templates_and_schemas_a_run_reads`.
 
+## Amendment (2026-12-16): the landing queue derives what is still committed
+
+Until every tree is a build output, the trees still committed are derived by the landing queue, not by the author.
+`bx.toml` `[land] derive` names every action, and the integrator runs on each candidate the actions whose inputs
+or outputs it changes (bx RFC 0024, sections 4.5 and 4.5d), then commits what they changed. A branch is submitted with
+its authored change alone. Measured the same day: one regeneration before landing took 1 h 46 min on a stack, and a
+one-header fix waited 66 minutes for all 28 actions. A generated file stops being a conflict between two items, since
+the integrator writes it again on the candidate, which was the cost section "What was measured" names first. What
+this amendment does not change: a generator change still reaches nearly every action, since each reads
+`sce-build/**`; `cache = true` per action, once `bx-fleet action learn` agrees with its inputs, makes an untouched
+action free, and committing no tree at all remains this ADR's decision.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
