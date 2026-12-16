@@ -1311,6 +1311,18 @@ name = "a_c11_codec_holds_a_gated_field_in_the_optional_type"
 path = "tests/a_c11_codec_holds_a_gated_field_in_the_optional_type.rs"
 required-features = ["cli"]
 
+[[test]]
+# Spawns `sce-codegen` for each C11 integration fixture and reads the units it writes.
+name = "a_c11_integration_fixture_generates_each_unit_its_machine_includes"
+path = "tests/a_c11_integration_fixture_generates_each_unit_its_machine_includes.rs"
+required-features = ["cli"]
+
+[[test]]
+# Spawns `sce-codegen` for each C11 integration machine and compiles it at -O2 -Werror.
+name = "a_c11_integration_machine_compiles_optimized_with_every_warning_an_error"
+path = "tests/a_c11_integration_machine_compiles_optimized_with_every_warning_an_error.rs"
+required-features = ["cli"]
+
 # The standard refusal has no variant for no refusal, and the parent keeps its last
 # refusal as an optional record (docs/adr/0055, step 11). It runs `sce-codegen`, so
 # it carries the `cli` gate.
