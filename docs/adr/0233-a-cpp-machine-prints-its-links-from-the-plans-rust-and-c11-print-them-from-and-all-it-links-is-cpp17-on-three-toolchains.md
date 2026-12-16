@@ -233,3 +233,19 @@ drive, posted and framed from one stream handed on in pieces; the duty `segment`
 segment, and the duty `request` the bulk row's body of 262140 bytes whole; the keepalive and the other frame reach
 no transition; and a row of an instance the host closed reaches no duty. The stack bound the C11 case measures
 is not measured on the C++ lane.
+
+## Amendment, 2026-12-17: a deployment of several C++ machines joined by `<send>` (D9 step 4)
+
+A deployment is several machines a program runs, each a node of its own: its machine, the table of instances its
+host opens, the sender its host registers and the receive pool its instances receive into. Nothing joins two nodes
+but the wire between them: a frame one machine sends with `<send type="sce:link">` is handed by that node's sender
+to the link's own send and onto the wire, and the other node's pump reads it there as a row of the link it imports.
+The C++ lane prints nothing new for it; each machine is the one D4 to D8 print, and two of them in one program
+share the classes their generation writes once (the link, its codecs, the pool's lending type) and nothing else.
+
+`tests/link_cpp/the_machines_of_a_deployment_talk_over_their_links.cpp` holds it with two machines of
+`link_events_talker`, each with a mouth on the wire to the other and an ear on the wire from it. The first begins
+with a turn of three left; the turns alternate between the nodes, each answered with one fewer, until the turn with
+none left quiets the first. Off the drive each pump posts and the node answers at its next step; under the drive
+the answer is on the wire to the other node before the pump returns. Each way, each wire carries its node's two
+turns in order, each machine counts its half of the conversation, each pool is whole, and no event is discarded.
