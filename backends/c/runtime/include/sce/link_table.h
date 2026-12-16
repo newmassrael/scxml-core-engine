@@ -202,15 +202,19 @@ static inline const char *sce_link_close_reason_name(sce_link_close_reason_t rea
 // Whether the machine asked the instance of an entry closed, and how
 // (`<sce:link-close>`, docs/adr/0111, D3, as amended 2026-12-14): the `asked`
 // of docs/formal/LinkChannel.tla. The machine's alone: a saved state holds no
-// ask, and a restore closes every instance one could name.
+// ask, and a restore closes every instance one could name. Named apart from
+// what a stream's reader asks its stream for (`sce_link_ask_t`,
+// sce/c/forge/link_stream.h), which a machine of a stream link includes beside
+// this header, as the Rust runtimes name `contract::CloseAsk` apart from
+// `stream::Ask`.
 typedef enum {
     SCE_LINK_UNASKED = 0,   // the machine has not asked it closed
     SCE_LINK_ASKED = 1,     // closed once what it armed is taken: the reason `asked`
     SCE_LINK_DISCARDED = 2  // closed at once, what it armed returned unsent: the reason `discarded`
-} sce_link_ask_t;
+} sce_link_close_ask_t;
 
 // The reason the close of an instance the machine asked closed `ask` carries.
-static inline sce_link_close_reason_t sce_link_ask_reason(sce_link_ask_t ask) {
+static inline sce_link_close_reason_t sce_link_close_ask_reason(sce_link_close_ask_t ask) {
     return ask == SCE_LINK_DISCARDED ? SCE_LINK_CLOSE_DISCARDED : SCE_LINK_CLOSE_ASKED;
 }
 

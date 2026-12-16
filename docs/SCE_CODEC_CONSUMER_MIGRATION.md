@@ -8133,3 +8133,14 @@ bytes on the wire do not change.
 - **`sce_forge_runtime::PlacedEntries<'s, T, K>` is an alias** of the new `PlacedWalk<&'s T, core::slice::Iter<'s, T>,
   K>`, and `placed_walk(known, forwarded)` walks the places of any source. Code that names `PlacedEntries` as a
   type compiles unchanged; an `impl` a consumer wrote for `PlacedEntries` names `PlacedWalk` now.
+
+## A machine's ask to close an instance is `sce_link_close_ask_t` in C (ADR 0233)
+
+Landing: the commit that adds this section. Nothing changes on the wire or in what a machine does.
+
+- **`sce/link_table.h` names the ask `sce_link_close_ask_t`**, and the reason it carries
+  `sce_link_close_ask_reason`: the type of a C11 machine's `<alias>_asked` member. Its constants
+  (`SCE_LINK_UNASKED`, `SCE_LINK_ASKED`, `SCE_LINK_DISCARDED`) keep their names. `sce_link_ask_t` is again only
+  what a stream's reader asks its stream for (`sce/forge/link_stream.h`); the two had one name, so a translation
+  unit that included both headers, as a C++ machine of a stream link does, did not compile. Code that named the
+  machine's ask renames it.

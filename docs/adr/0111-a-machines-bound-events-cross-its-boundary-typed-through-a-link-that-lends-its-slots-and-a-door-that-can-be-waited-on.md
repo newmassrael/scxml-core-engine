@@ -3059,7 +3059,7 @@ and C11, and every other lane refuses the import of the link by name, as before.
   end its block with `error.execution` (`internal_queue_bound`), which is the state bound of D2.4 of that record. A
   macrostep's cost counts a close as a host action over nothing, and a close of `every` as one over each entry of
   the link's table, its declared capacity (`macrostep_cost`). The table grows by one mark an entry: Rust an
-  `Option<CloseAsk>` per entry beside the entry, C11 an `sce_link_ask_t <alias>_asked[capacity]` in the machine's
+  `Option<CloseAsk>` per entry beside the entry, C11 an `sce_link_close_ask_t <alias>_asked[capacity]` in the machine's
   struct, declared only where the document closes the link.
 - **The formal model.** `LinkChannel.tla` had `MachineClose`, `Usable` and `AskedEnds` (a close the machine
   asked ends the instance, under `LiveSpec`'s fairness of the host) since the amendment of 2026-11-28; no model

@@ -1365,7 +1365,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_links {
        instance of `{{ k.alias }}` closed (`<sce:link-close>`), by its entry's
        slot; SCE_LINK_UNASKED for one it has not, as the close of the entry
        leaves it. No saved state holds it. */
-    sce_link_ask_t {{ k.name }}_asked[{{ k.capacity }}];
+    sce_link_close_ask_t {{ k.name }}_asked[{{ k.capacity }}];
 {% endif %}
 {% endfor %}
 {% if links.dialers %}

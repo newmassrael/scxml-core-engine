@@ -414,7 +414,7 @@ fn the_rust_lane_asks_the_engine_s_table_to_close() {
 fn the_c11_lane_asks_the_machine_s_table_to_close() {
     let c11 = flat(c11_of(keepalive()).unwrap_or_else(|e| panic!("the C11 lane writes it: {e}")));
     assert!(
-        c11.contains("sce_link_ask_t kept_asked[4];"),
+        c11.contains("sce_link_close_ask_t kept_asked[4];"),
         "how each entry was asked"
     );
     assert!(
@@ -434,7 +434,7 @@ fn the_c11_lane_asks_the_machine_s_table_to_close() {
         "a send over an asked instance is refused"
     );
     assert!(
-        c11.contains("post_link_closed(sm, 0u, sce_link_ask_reason(asked));"),
+        c11.contains("post_link_closed(sm, 0u, sce_link_close_ask_reason(asked));"),
         "the host's close carries the machine's reason"
     );
     assert!(
