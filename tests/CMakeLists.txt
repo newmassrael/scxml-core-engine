@@ -1292,7 +1292,7 @@ endif()
 # docs/adr/0233, D4 to D6: a C++ machine that imports a link, held to what the
 # C11 lane's test of the same document holds: link_events_keepalive to
 # backends/c/tests/integration/test_a_machine_keeps_each_instance_of_its_link_alive.c,
-# and link_events_reader to its cases of
+# and link_events_reader and link_events_sessions to their cases of
 # test_a_machine_receives_the_rows_of_its_links.c. Each machine is generated with
 # every document it imports, the link and the codecs that frame and decode it
 # among them, in one run (`generate --with-imports`), into a directory of its
@@ -1307,7 +1307,8 @@ endif()
 # drivers against the same generations.
 foreach(_LINK_CPP_CASE
         "keepalive;link_events_keepalive;a_machine_keeps_each_instance_of_its_link_alive"
-        "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream")
+        "stream;link_events_reader;a_machine_receives_the_rows_of_a_framed_stream"
+        "sessions;link_events_sessions;a_machine_receives_the_rows_of_its_links")
     list(GET _LINK_CPP_CASE 0 _LINK_CPP_NAME)
     list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINE)
     list(GET _LINK_CPP_CASE 2 _LINK_CPP_DRIVER)

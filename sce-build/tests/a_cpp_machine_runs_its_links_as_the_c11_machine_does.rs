@@ -221,6 +221,10 @@ const DRIVEN: &[(&str, &str)] = &[
         "link_events_reader.scxml",
         "a_machine_receives_the_rows_of_a_framed_stream.cpp",
     ),
+    (
+        "link_events_sessions.scxml",
+        "a_machine_receives_the_rows_of_its_links.cpp",
+    ),
 ];
 
 /// D1 and D2: every header the closure of a generated link machine reaches is
