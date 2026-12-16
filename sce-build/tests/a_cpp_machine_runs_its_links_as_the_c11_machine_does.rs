@@ -242,6 +242,12 @@ const DRIVEN: &[(&[&str], &str)] = &[
         ],
         "a_slot_lent_on_reaches_a_second_machine.cpp",
     ),
+    // docs/adr/0233, D9 step 3: the fields of a row's record handed to a
+    // host's duties, a byte string of 262140 bytes among them.
+    (
+        &["stream_peer_server.scxml"],
+        "a_machine_hands_its_host_the_fields_of_each_row.cpp",
+    ),
 ];
 
 /// D1 and D2: every header the closure of a generated link machine reaches is
