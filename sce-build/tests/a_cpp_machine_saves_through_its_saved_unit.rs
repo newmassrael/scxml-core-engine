@@ -356,6 +356,96 @@ fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
     );
 }
 
+/// A machine that holds records of a schema at every depth a state can hold one:
+/// one a variable holds itself, with no step to it, and ones held below a value,
+/// with the steps to each.
+const HELD_AT_EVERY_DEPTH: &str = "static_grow_1";
+
+/// The indent of `line`, in columns.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Whether `line` names `name` as a whole word and reaches into it.
+fn reaches_into(line: &str, name: &str) -> bool {
+    let needle = format!("{name}.");
+    line.match_indices(&needle).any(|(at, _)| {
+        !line[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_')
+    })
+}
+
+/// Each name a line of `text` binds with `auto &` and no use of it in the rest of
+/// the block it is bound in: a name a warning-as-error host refuses
+/// (`-Wunused-variable`).
+fn names_bound_and_never_used(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut unused = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(after) = line.trim_start().strip_prefix("auto &") else {
+            continue;
+        };
+        let Some((name, _)) = after.split_once(" =") else {
+            continue;
+        };
+        let used = lines[index + 1..]
+            .iter()
+            .take_while(|later| {
+                !(later.trim_start().starts_with('}') && indent(later) < indent(line))
+            })
+            .any(|later| reaches_into(later, name));
+        if !used {
+            unused.push(format!("{}: {}", index + 1, line.trim()));
+        }
+    }
+    unused
+}
+
+#[test]
+fn a_saved_unit_binds_no_name_it_does_not_use() {
+    let dir = scratch("bound");
+    for stem in SAVING.iter().copied().chain([HELD_AT_EVERY_DEPTH]) {
+        let out = generate(&dir, stem);
+        let saved = read(&out, &format!("{stem}_sm_saved.h"));
+        // The control: the machine that holds records binds each record's part of
+        // the shape, so the walk below has bindings to read.
+        assert!(
+            stem != HELD_AT_EVERY_DEPTH || saved.contains("auto &record"),
+            "{stem}: the saved unit binds no record of its shape, so this reads nothing"
+        );
+        let unused = names_bound_and_never_used(&saved);
+        assert!(
+            unused.is_empty(),
+            "{stem}: the saved unit binds names it never uses:\n{}",
+            unused.join("\n")
+        );
+    }
+}
+
+#[test]
+fn a_saved_unit_compiles_with_every_warning_an_error() {
+    let Some(gpp) = toolchain::locate("g++") else {
+        toolchain::skipped("a_saved_unit_compiles_with_every_warning_an_error: g++ not on PATH");
+        return;
+    };
+    let dir = scratch("strict");
+    // Each machine in its own unit, against its own run's directories only.
+    for stem in SAVING.iter().copied().chain([HELD_AT_EVERY_DEPTH]) {
+        let include = directories_under(&generate(&dir, stem));
+        compiles(
+            &gpp,
+            &dir,
+            &format!("{stem}_strict.cpp"),
+            &unit(&[format!("{stem}_sm_saved.h")], &save_api_calls(&[stem])),
+            &include,
+            &STRICT,
+            &[],
+        );
+    }
+}
+
 /// `sce-codegen generate -l cpp` of `document` into `out`, asserted to succeed.
 fn generates(out: &Path, document: &Path) {
     let output = Command::new(sce_codegen_bin())

@@ -134,22 +134,11 @@ inline ::SCE::Saved::SavedShape savedShape() {
         record.widened.push_back(::SCE::Saved::WidenedField{"{{ field.id | escape_cpp }}", {{ field.since }}, {{ field.optional_since }}});
 {% endfor %}
         record.trackedBefore = {{ "true" if record.tracked_before else "false" }};
+{# docs/adr/0112, D5: each holder with the steps from the variable's value to a record held
+   below it, none for the value itself, written in the holder's own initializer, so no holder
+   is a name that a holder with no step leaves unused (docs/adr/0236, D1). #}
 {% for holder in record.holders %}
-        {
-            auto &holder = record.holders.emplace_back(::SCE::Saved::RecordHolder{"{{ holder.variable | escape_cpp }}", {{ "true" if holder.list else "false" }}, {% if holder.part is not none %}std::optional<std::size_t>({{ holder.part }}){% else %}std::nullopt{% endif %}, {}});
-{# docs/adr/0112, D5: the steps from the variable's value to a record held below it. #}
-{% for step in holder.path %}
-{% if step.kind == "field" %}
-            holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Field, "{{ step.id | escape_cpp }}", 0, {}, {}});
-{% elif step.kind == "items" %}
-            holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Items, {}, 0, {}, {}});
-{% elif step.kind == "part" %}
-            holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Part, {}, {{ step.index }}, {}, {}});
-{% else %}
-            holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Case, {}, 0, "{{ step.tag | escape_cpp }}", "{{ step.variant | escape_cpp }}"});
-{% endif %}
-{% endfor %}
-        }
+        record.holders.push_back(::SCE::Saved::RecordHolder{"{{ holder.variable | escape_cpp }}", {{ "true" if holder.list else "false" }}, {% if holder.part is not none %}std::optional<std::size_t>({{ holder.part }}){% else %}std::nullopt{% endif %}, { {% for step in holder.path %}{% if step.kind == "field" %}::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Field, "{{ step.id | escape_cpp }}", 0, {}, {}}{% elif step.kind == "items" %}::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Items, {}, 0, {}, {}}{% elif step.kind == "part" %}::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Part, {}, {{ step.index }}, {}, {}}{% else %}::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Case, {}, 0, "{{ step.tag | escape_cpp }}", "{{ step.variant | escape_cpp }}"}{% endif %}{{ ", " if not loop.last }}{% endfor %} }});
 {% endfor %}
     }
 {% endfor %}
