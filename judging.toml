@@ -1,7 +1,7 @@
-value = "400493f60d4e2abf86b6172f321a5f381b2c9d4b"
-at = 1797446848
+value = "5b806e6bb0143afa3986ae0b982c61c3f9a5be90"
+at = 1797463784
 
 [[prefixes]]
-items = [910]
+items = [914, 915]
 verdict = "derive-failed"
-said = "the actions regen-runtime-rust regen-runtime-kotlin regen-runtime-go regen-runtime-python regen-runtime-swift regen-runtime-c regen-link-runtime regen-seam-conformance regen-kotlin-tests regen-kotlin-method-size regen-go-w3c regen-go-integr..."
+said = "an action of regen-runtime-rust regen-runtime-kotlin regen-runtime-go regen-runtime-python regen-runtime-swift regen-runtime-c regen-link-runtime regen-seam-conformance regen-kotlin-tests regen-kotlin-method-size regen-go-w3c regen-go-integ..."
