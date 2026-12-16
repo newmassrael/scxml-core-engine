@@ -21,13 +21,11 @@
 mutation_swift backends/swift/tests --filter AChildTakesAHandedValueInPlaceOfItsData
 mutation_oracles backends/swift/tests/Tests/EcmaScriptMachinesTests/AChildTakesAHandedValueInPlaceOfItsDataTests.swift
 
-# The templates reach the tests only through the committed tree the
-# regeneration below writes, so both halves are declared: the generated files
-# are compiled into the tests, and the command is what carries a mutated
-# template into them.
+# The templates reach the tests through the package's build: its build tool
+# plugin writes the machines from them at the start of every build
+# (docs/adr/0097, the amendment of 2026-12-16), so a mutated template is
+# compiled into the tests with no regeneration declared.
 mutation_targets tools/codegen/templates/swift/script_engine.swift.jinja2 tools/codegen/templates/swift/entry_exit_actions.swift.jinja2
-mutation_targets_glob 'backends/swift/tests/Sources/EcmaScriptMachines/*_sm.swift'
-mutation_regen scripts/materialize.sh swift-ecmascript
 
 # ── The <data>'s own value is evaluated, then the handed one replaces it ──
 #

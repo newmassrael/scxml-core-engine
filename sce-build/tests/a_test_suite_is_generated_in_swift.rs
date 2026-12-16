@@ -14,8 +14,8 @@
 //!
 //! What the generated tables do when they run is held by
 //! `backends/swift/tests/Tests/StaticDatamodelTests/ATestSuiteRunsThroughItsRunnerTests.swift`,
-//! which compiles them from the same fixtures (regen:
-//! `scripts/materialize.sh swift-static-datamodel`) and runs the suite through
+//! which compiles them from the same fixtures (the tree
+//! `swift-static-datamodel`, which the package's build writes) and runs the suite through
 //! `SceTestProfile.runSuite`.
 
 use std::path::{Path, PathBuf};

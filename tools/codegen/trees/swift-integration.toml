@@ -15,11 +15,18 @@
 # each other. Any other refusal fails the tree. The tests that drive the
 # machines are written by hand.
 #
-# Regenerate with `scripts/materialize.sh swift-integration`.
+# Not committed: a build output of the Swift test package. Its build plugin
+# (backends/swift/tests/Plugins/MaterializeTree) writes the tree into the
+# plugin's work directory on every build, and the target IntegrationMachines
+# compiles the files of its root from there (docs/adr/0097, the amendment of
+# 2026-12-16). No target's directory holds a root, so `scripts/materialize.sh
+# swift-integration` writes a copy into the checkout to be read, ignored there
+# and compiled by nothing.
 
 [tree]
 name = "swift-integration"
-roots = ["backends/swift/tests/Sources/IntegrationMachines"]
+roots = ["backends/swift/tests/Generated/Sources/IntegrationMachines"]
+committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
 # its name. A document that declares `sce:transition-function="emit"` writes
@@ -30,7 +37,7 @@ each = { directories = "integration_resources/*", as = "stem", except = [
     "an_event_no_processor_delivered_has_no_origin",
 ] }
 arguments = ["generate", "integration_resources/{stem}/{stem}.scxml", "-l", "swift", "-o", "{out}", "--children"]
-place = "backends/swift/tests/Sources/IntegrationMachines"
+place = "backends/swift/tests/Generated/Sources/IntegrationMachines"
 keep = ["*_sm.swift", "*_transition_function.swift"]
 skip_unsupported = true
 
@@ -42,7 +49,7 @@ arguments = [
     "generate", "integration_resources/a_host_names_its_origin_in_its_own_terms/a_host_names_its_origin_in_its_own_terms.scxml",
     "-l", "swift", "-o", "{out}", "--children", "--host-invoker", "x-sce-host",
 ]
-place = "backends/swift/tests/Sources/IntegrationMachines"
+place = "backends/swift/tests/Generated/Sources/IntegrationMachines"
 keep = ["*_sm.swift", "*_transition_function.swift"]
 skip_unsupported = true
 
@@ -51,6 +58,6 @@ arguments = [
     "generate", "integration_resources/an_event_no_processor_delivered_has_no_origin/an_event_no_processor_delivered_has_no_origin.scxml",
     "-l", "swift", "-o", "{out}", "--children", "--host-processor", "x-sce-host",
 ]
-place = "backends/swift/tests/Sources/IntegrationMachines"
+place = "backends/swift/tests/Generated/Sources/IntegrationMachines"
 keep = ["*_sm.swift", "*_transition_function.swift"]
 skip_unsupported = true

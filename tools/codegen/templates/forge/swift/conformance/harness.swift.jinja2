@@ -36,14 +36,20 @@ private struct OracleError: Error, CustomStringConvertible {
     let description: String
 }
 
-/// The oracle, read once from the repository this file lies under.
+/// The oracle, read once from the repository this file lies under: the nearest directory above
+/// this file that holds it. The file is written where the build that compiles it puts it (a copy
+/// in the checkout, or a build tool plugin's work directory under the package), so its depth below
+/// the repository is not a constant.
 private let oracle: JSONValue = {
-    // <root>/backends/swift/tests/Tests/StaticDatamodelTests/NumericalConformanceTests.swift
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<6 {
+    let reference = "tests/forge/conformance/numerical_reference.json"
+    var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    while !FileManager.default.fileExists(atPath: url.appendingPathComponent(reference).path) {
+        guard url.pathComponents.count > 1 else {
+            Swift.fatalError("no directory above \(#filePath) holds \(reference)")
+        }
         url.deleteLastPathComponent()
     }
-    let path = url.appendingPathComponent("tests/forge/conformance/numerical_reference.json").path
+    let path = url.appendingPathComponent(reference).path
     do {
         return try parseJSON(String(contentsOfFile: path, encoding: .utf8))
     } catch {

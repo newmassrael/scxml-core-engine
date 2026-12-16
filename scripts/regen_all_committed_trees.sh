@@ -271,22 +271,10 @@ step_python_integration() {
     "$CODEGEN" materialize python-static-datamodel --into "$REPO_ROOT" --replace
 }
 
-# ── swift-tests: the committed machines of backends/swift/tests ─────────
-step_swift_tests() {
-    require_codegen
-
-    # Every tree of the step is declared (ADR 0097), a target each of the Swift
-    # test package: the integration machines, the statecharts of
-    # `sce-build/tests/fixtures/swift_statecharts`, the machines and units of the
-    # static datamodel, and the `datamodel="ecmascript"` machines lowered to Lua,
-    # the target that links the `SceLua` engine. `materialize` writes each as its
-    # actions produce it, removing a generated file no action produces any more.
-    stage "Integration, statechart, static datamodel and ECMAScript Swift trees"
-    "$CODEGEN" materialize swift-integration --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize swift-statecharts --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize swift-static-datamodel --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize swift-ecmascript --into "$REPO_ROOT" --replace
-}
+# The Swift test trees (tools/codegen/trees/swift-statecharts.toml,
+# swift-static-datamodel.toml, swift-ecmascript.toml, swift-integration.toml)
+# have no step: the build tool plugin of backends/swift/tests writes them at the
+# start of every build of the package (ADR 0097, the amendment of 2026-12-16).
 
 # ── go-round-trip: the forge round-trip Go codec tree ──────────────────
 step_go_round_trip() {
