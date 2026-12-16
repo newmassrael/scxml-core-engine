@@ -8,6 +8,9 @@
 - Keeps: ADR 0057 §6's square, `select_c(gen_B(D)) ≅ gen_B(π_c(D))` for every configuration `c`, and the dense tables
   of a Rust machine (ADR 0064). One generated file still serves every configuration: emitting one world per build is
   rejected.
+- Moves: the text of every generated Rust machine. Each row and entry of its tables, each arm that turns a number back
+  into a state, an event or a history, each function of a compiled machine and the digests of its saved shape are
+  written by what no build of a product line changes (D7).
 - Related: ADR 0057 §9 (the merge is checked build by build, not argued), ADR 0201 (a codec's build with and without a
   feature, merged as §9 merges).
 - Requested by: a downstream consumer, 2026-12-16, from its session statechart, which gates elements by six features.
@@ -87,11 +90,23 @@ The alignment of §9 is kept for a member that holds no marked number: members a
 subsequence of their tokens. A member that holds one is an element of the machine, a row of a dense table say, and
 two builds can write the same tokens for rows of two different elements (the row of `audit` in one build and of
 `idle` in another are both `StateRow::new(None, StateKind::Atomic, StateId(0), None)`). So such a member is aligned
-with one of the same skeleton whose leading text, the comment the generator writes over each row naming its element,
-is alike but for its digits; and two members that are the same tokens but whose comments, digits aside, differ are
-two versions of their slot, so that the merge inside them aligns each row by the comment over it in its own build.
+with one of the same skeleton whose leading text, the comment the generator writes over each row naming its element
+by what no build changes (D7), is the same; and two members that are the same tokens but whose comments differ are
+two versions of their slot, so that the merge inside them aligns each row by the comment over it in its own build. A
+member alike but for numbers that holds a list whose members the comments name otherwise in two builds (a table
+whose rows are of other transitions in two builds, the same tokens but for numbers) is not folded by the place of
+each token: it is taken apart down to that list, which is merged with its members aligned by their comments.
 Between two aligned members, a member of the next version is put beside one it differs from only inside a list they
 share, as before, or only in numbers under the same comment, or in both.
+
+Where numbers fold, the versions of a list are aligned in the order of a star alignment (Gusfield, "Efficient methods
+for multiple sequence alignment with guaranteed error bounds", Bulletin of Mathematical Biology 55(1), 1993): the
+version whose members align with the most members of all the others is laid out first, and each other version is
+aligned with what is laid out, the most alike to the centre first. Aligned in the builds' own order, two smaller
+builds that each leave out another row place those rows in an order of their own, and a build that holds both in the
+other order writes one of them twice. The centre, in a product line the build that holds the most elements in the
+document's order, gives every row its place before a smaller build is aligned. The merge without the fold keeps the
+builds' own order.
 
 A slot whose members share a skeleton is written once, as the member of the version that stands for the most variants
 with each number in which they differ replaced by the expression of D3, where that text is no longer than the
@@ -166,6 +181,33 @@ move. A later decision may fold there too by handing the merge the order of its 
 - **Go, Kotlin, Python and the Interpreter** derive one variant with `--features` (ADR 0057 §6) and write no
   alternative; they owe nothing.
 
+### D7. Every row, entry and function a Rust machine prints is named by what no build changes
+
+The alignment of D2 is only as good as the names it reads. The comment over a row named it by its index in the build
+(`// 3: idle`), which every gated element before it moves, and the index arrays a machine prints on one line named
+nothing. The generator now names each by what the document gives it in every build:
+
+- **A row or an entry of the tables** is named in the comment over it, or in a comment before it in a list printed on
+  one line: a state and a `<history>` by its id; a written transition by its source and the line and column its
+  element starts at (`idle, transition at 29:5`), which every variant keeps, since a variant blanks what it leaves out
+  in place (`ProductLine::derive`); a compound state's initial transition and a `<history>`'s default by the element
+  they belong to; an event by its name; a cell by its state and its event; a pooled list by what it holds and each
+  entry of it by its own; the entry one past the last state `end`. A written transition the parser read no position
+  of is named by its index in its source.
+- **The arms that turn a number back** into a state, an event or a history (`state_of`, `event_of`, `history_of`)
+  match each number as the constant that names it, `LedgerState::ID_Idle => LedgerState::Idle`: the same pattern to
+  the compiler, and the same text in every build. A pattern takes no expression, so the fold of D3 could not write
+  them.
+- **The functions of a compiled machine** (an effect, a chain of exits, a path of entries) are named by the first 64
+  bits of the SHA-256 of what they do, spelled by the ids of the states they exit and enter, the transition whose
+  content they run and the state the machine is in after, or by the whole digest where two names of one machine
+  would begin alike. Each is printed with that description over it, in the order of the names. A name is a function
+  of what it names (content addressing, as a store keyed by the hash of what it holds), so every build that prints a
+  function prints it alike, and the merge writes it once under the selector of the builds that call it.
+- **The digests of a saved shape**, a string each build computes for itself, are one constant,
+  `<MACHINE>_SAVED_PRINTS: [&str; 4]`, which the fields of `SavedShape` index. A string is no number a fold writes;
+  one line for each build is the least text that selects it, where four fields were four.
+
 ## Consequences
 
 - A row of a table whose numbers differ across builds is one row in the output, its numbers each one expression with
@@ -174,22 +216,21 @@ move. A later decision may fold there too by handing the merge the order of its 
 - A number a reader looks up is read as its expression: the base it has where no feature is on, and what each
   feature adds.
 - No committed generated tree is a Rust machine for every build; `backends/rust/feature-conformance` generates its
-  machines at build time. The Swift feature-conformance sources do not move (D6).
+  machines at build time. Every committed generated Rust machine moves by D7 and is generated again. The Swift
+  feature-conformance sources do not move (D6).
+- The tests that read the first digest of a Rust machine's saved shape, and its format-2 pair, read the line of D7.
 - `sce-build/tests/feature_selection.rs` held the number of a gated state written once for each value it has; it now
   holds it written once.
-- A row written once carries the comment of the build that lends its text: in a build whose row stands elsewhere, the
-  index that comment gives is the lender's. The comment is read by no build.
-- What the fold cannot reach stays alternatives, and the measurement below says how much of the output it is:
-  - rows that one comment names alike, the transitions of one state (`idle, transition N`), and the index arrays a
-    Rust machine writes on one line (`entry_rows`, `entry_paths`, `first_cell`, `cells`, `candidates`) are
-    aligned by their place; their numbers fold into sums over many variants, or stay alternatives where those are
-    shorter. The generator owes them a name for each row that no build changes (the element's place in the document
-    before selection, not in the build), which moves the text of every generated Rust machine and is a decision of
-    its own;
-  - the fingerprints of each build's saved form (`SavedShape`'s `first`, `revised` and their `format2_` pair) are
-    strings, one for each build;
-  - the arms of `from_index`, whose numbers are patterns, and the calls of effect methods, whose numbers are part of
-    a name.
+- A row written once carries the comment every build writes over it (D7).
+- A name of D7 that holds a line and a column moves when the document is edited above the element it names; it moves
+  in every build alike, which is what the merge asks of it.
+- What still differs is written once for each version: the variants and constants of gated states and events, the
+  default state of a build whose initial state is gated, and the digests of each build's saved shape, one line each.
+- The hooks of the policy a compiled machine calls (`sce_enter_N`, `sce_exit_N`, `sce_initial_N`, `sce_guard_T`,
+  `sce_content_T`, `sce_history_N`) are still numbered by the state or the transition: a document whose gated
+  elements have executable content writes a call of one under each number. They owe the names of D7, a state by its
+  variant and a transition by its source and place; `tests/product_line/ledger.scxml` has no executable content and
+  does not reach them.
 
 ## Acceptance
 
@@ -205,11 +246,10 @@ Fixed before measurement:
 2. **The output is linear in the gated elements.** The machine for every build of the same document is at most as
    many lines as the machine of the build with every feature on, which holds every element, and four lines for each
    condition the document writes
-   (`the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition`). **Not met**: see the
-   measurement. The test that held it is replaced by
-   `a_state_every_build_holds_is_written_once_its_number_over_the_features`, which holds what is met (a state every
-   build holds is declared once, its number over the features, and the table of states has one row for each state)
-   and prints the measure; the criterion as fixed stands here for the owner's judgement.
+   (`the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition`). **Met** with the names of
+   D7: see the measurement. Beside it, `a_state_every_build_holds_is_written_once_its_number_over_the_features` holds
+   that a state every build holds is declared once, its number over the features, and that the table of states has
+   one row for each state, and prints the measure.
 3. **The other dialects do not move.** Every existing test of the merge in the C, C++ and Swift dialects, and the
    committed Swift feature-conformance sources, are unchanged.
 
@@ -221,21 +261,26 @@ Fixed before measurement:
 | | lines | bytes |
 |---|---:|---:|
 | machine for every build, before (alternatives) | 1,730 | 194,312 |
-| machine for every build, after | 1,582 | 165,995 |
-| largest variant (every feature on) | 1,411 | 69,236 |
-| criterion 2's bound (1,411 + 4 × 9) | 1,447 | |
-| `LEDGER_TABLES` after | 99 | 54,834 |
-| `LEDGER_TABLES` of the largest variant | 73 | 5,311 |
+| machine for every build, the fold alone (D1 to D6) | 1,582 | 165,995 |
+| machine for every build, the fold and the names (D7) | 1,447 | 106,761 |
+| largest variant (every feature on), before D7 | 1,411 | 69,236 |
+| largest variant (every feature on), with D7 | 1,426 | 72,832 |
+| criterion 2's bound (1,426 + 4 × 9) | 1,462 | |
+| `LEDGER_TABLES`, the fold alone | 99 | 54,834 |
+| `LEDGER_TABLES`, the fold and the names | 74 | 23,202 |
+| `LEDGER_TABLES` of the largest variant, with D7 | 73 | 7,296 |
 
 - Criterion 1 holds: all sixteen builds compile the tables they generate alone.
-- Criterion 2 is not met: the output is 1,582 lines against 1,447, 171 over the largest variant. The fingerprints of
-  the saved form alone are 64 lines (sixteen builds, four fields), 60 over the largest variant's four, which is more
-  than the 36 the bound allows; the arms of `from_index` are 44 lines and the calls of effect methods 45. None of
-  these is a number the fold may write (Consequences).
-- In the tables, the states and the enums of states and events are one line for each element, each number a base
-  and a term for each condition before it. The transitions of one state and the one-line index arrays are aligned by
-  their place (Consequences), and `LEDGER_TABLES` is about ten times the largest variant's in bytes. The tables were
-  not measured alone before the change.
+- Criterion 2 holds: the output is 1,447 lines against the bound of 1,462, 21 over the largest variant. It is also
+  within 1,447, the bound the largest variant gave before the names of D7 added its comments.
+- Of those 21 lines, 15 are the digests of the saved shape, one line for each build where the largest variant has
+  one. The other six are lines two builds write otherwise where no number differs, such as the default state, which
+  a gated initial state moves (in the tables, in the run's constructor and in the call of the initial effect).
+- In the tables every row is one line, aligned by its name, each number a base and a term for each condition before
+  it; `LEDGER_TABLES` is one line over the largest variant's (the default state) and about three times its bytes, the
+  terms of the expressions. The effects of the compiled machine are seven functions, as in the
+  largest variant, each under the selector of the builds that call it.
+- `LEDGER_TABLES` was measured from the text the test prints; the line counts of the machine are the test's.
 
 ## Alternatives considered
 
