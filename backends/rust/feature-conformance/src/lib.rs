@@ -4,6 +4,10 @@
 //! The machines `build.rs` generates from `tests/product_line/session.scxml`
 //! (docs/adr/0057): [`lifted`], one machine for every build, and the machine of
 //! each feature set generated alone. The tests hold the first to the second.
+//!
+//! And those of `tests/product_line/ledger.scxml` (docs/adr/0234): its machine
+//! for every build compiled once for each of its sixteen builds, beside the
+//! machine each build generates alone ([`ledger_worlds`]).
 
 #![allow(clippy::all)]
 
