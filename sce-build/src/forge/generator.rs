@@ -3495,6 +3495,18 @@ pub fn generate_cpp_with_imports_and_externs(
     options: &crate::ForgeCompileOptions,
 ) -> Result<GeneratedOutput, ForgeError> {
     crate::forge::codegen_matrix::check(doc.kind(), crate::generator::Language::Cpp)?;
+    // docs/adr/0233, D5: the pool a C++ link receives into is the C11 pool,
+    // its header and its lending form, which the C++ link and machine call as
+    // C, so a C++ generation of a buffer pool writes what the C11 one writes.
+    if let ForgeDocument::BufferPool(_) = doc {
+        return generate_c11_with_imports_and_externs(
+            doc,
+            template_dir,
+            imports,
+            extern_decls,
+            options,
+        );
+    }
     // docs/adr/0081 step 4: a document that imports a codec the C++ backend
     // refuses is refused for it, since the unit its member names is not
     // written. A codec names such a codec in its own refusal, at the field or
@@ -3577,10 +3589,10 @@ pub fn generate_cpp_with_imports_and_externs(
         // RFC §synth-5-C: a link is printed in C++ from the plan the Rust and
         // the C11 links print (docs/adr/0233, D4).
         ForgeDocument::Link(m) => render_link_cpp(&env, m, imports, options)?,
-        // RFC §synth-5-E / §synth-5-J-4: BufferPool is MCU-class — same matrix
-        // rejection precedes this match on cpp.
+        // docs/adr/0233, D5: a buffer pool is written by the C11 writer, to
+        // which the C++ generation hands it before this match.
         ForgeDocument::BufferPool(_) => {
-            unreachable!("ForgeDocument::BufferPool rejected by codegen_matrix::check on cpp")
+            unreachable!("ForgeDocument::BufferPool is written by the C11 writer on cpp")
         }
         // RFC §synth-5-D / §synth-5-J-4: Worker is MCU-class — same matrix
         // rejection precedes this match on cpp.

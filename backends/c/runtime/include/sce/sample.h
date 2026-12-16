@@ -260,6 +260,17 @@ typedef struct {
     size_t idx;
 } sce_slot_handle_t;
 
+// The handle that names no slot, which an acquire or an arm of a pool returns
+// when it lends none (each pool's `<POOL>_INVALID_HANDLE`). Made member by
+// member rather than as a compound literal, which C++ has no spelling of, so a
+// C++ unit that includes a pool's header reads it as a C one does.
+static inline sce_slot_handle_t sce_slot_handle_invalid(void) {
+    sce_slot_handle_t none;
+    none.state = SCE_SLOT_INVALID;
+    none.idx = SIZE_MAX;
+    return none;
+}
+
 // ── Result type for take operations ──────────────────────────────
 //
 // `sce_sample_take` reports outcome through this enum. The 0 = OK

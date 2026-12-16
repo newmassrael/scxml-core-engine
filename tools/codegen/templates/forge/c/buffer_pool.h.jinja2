@@ -232,9 +232,10 @@ SCE_STATIC_ASSERT(sizeof({{ snake_name }}_peer_id_t) == 16,
 
 /* Sentinel returned by acquire / arm functions when no slot is lent.
  * The caller checks `handle.state == SCE_SLOT_INVALID`
- * (or equivalently `handle.idx == SIZE_MAX`). */
-#define {{ upper_name }}_INVALID_HANDLE \
-    ((sce_slot_handle_t){ .state = SCE_SLOT_INVALID, .idx = SIZE_MAX })
+ * (or equivalently `handle.idx == SIZE_MAX`). The runtime makes it
+ * (`sce_slot_handle_invalid`, <sce/sample.h>), so a C++ unit that
+ * includes this header reads it as a C one does. */
+#define {{ upper_name }}_INVALID_HANDLE (sce_slot_handle_invalid())
 
 /* Pool storage. Placed in the section declared by `<sce:section>` via
  * `__attribute__((section, aligned))`; the sidecar linker fragment

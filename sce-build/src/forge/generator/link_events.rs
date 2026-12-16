@@ -341,8 +341,6 @@ impl LinkEvents {
             Some("the backpressure policy `block`")
         } else if self.tx_pool.is_some() {
             Some("a transmit pool (`<sce:tx-pool>`)")
-        } else if self.rx_pool.is_some() {
-            Some("a receive pool (`<sce:rx-pool>`)")
         } else if self.batching.is_some() {
             Some("a batching transmit side (`<sce:stages>`)")
         } else {

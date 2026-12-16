@@ -41,7 +41,8 @@ pub enum KindClass {
     Generic,
     /// Protocol-synthesis primitive whose emitter shape is meaningful on the
     /// languages [`serves_mcu_class`] names: Rust and C11 for every one, and C++
-    /// for a link (docs/adr/0233, D4). Authoring against any other language is
+    /// for a link and the buffer pool it receives into (docs/adr/0233, D4 and
+    /// D5). Authoring against any other language is
     /// `codegen/mcu-class-kind-on-non-mcu-language`.
     McuClass,
     /// A document read by the documents that import it, with nothing of its
@@ -142,9 +143,9 @@ pub const fn kind_class(kind: ForgeKind) -> KindClass {
         // link wraps the C11 driver (docs/adr/0233, D5).
         ForgeKind::Link => KindClass::McuClass,
         // RFC §synth-5-E / §synth-5-J-4: BufferPool is the second MCU-class kind.
-        // Same matrix as Link: `(rust, *)` + `(c11, bare_metal)` only;
-        // cpp/kotlin/go/python rejected via the same diagnostic; rust
-        // and c11 templates both ship.
+        // Same matrix as Link: `(rust, *)` + `(c11, bare_metal)`, and C++,
+        // which writes the C11 pool a C++ link receives into (docs/adr/0233,
+        // D5); kotlin/go/python rejected via the same diagnostic.
         ForgeKind::BufferPool => KindClass::McuClass,
         // RFC §synth-5-D / §synth-5-J-4: Worker is the third MCU-class kind.
         // Same matrix as Link + BufferPool: `(rust, *)` + `(c11, bare_metal)`
@@ -246,17 +247,14 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
         },
         // RFC §synth-5-E BufferPool: rust and c11 templates ship (c11:
         // `__attribute__((section, aligned))` storage table +
-        // sidecar linker fragment + section attribute round-trip).
-        // cpp/kotlin/go/python are MCU-class-rejected by `kind_class`
+        // sidecar linker fragment + section attribute round-trip). C++ writes
+        // the c11 template's pool, which a C++ link calls as C (docs/adr/0233,
+        // D5). kotlin/go/python are MCU-class-rejected by `kind_class`
         // ahead of this lookup — `false` documents "no shipped
         // template" without falsely claiming emission.
         ForgeKind::BufferPool => match lang {
-            Language::Rust | Language::C11 => true,
-            Language::Cpp
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::Swift => false,
+            Language::Rust | Language::C11 | Language::Cpp => true,
+            Language::Kotlin | Language::Go | Language::Python | Language::Swift => false,
         },
         // RFC §synth-5-D Worker: dual-emit codegen on Rust + C11. The worker's
         // inbox is the queue it imports (`<sce:inbox ref>`, RFC §synth-5-P
@@ -1089,12 +1087,13 @@ pub fn emitting_in_part(kind: ForgeKind) -> impl Iterator<Item = Language> {
 
 /// Whether `lang` is a language the MCU-class `kind` is printed in: Rust and
 /// C11 print every one, and C++ prints a link, whose C++ machine wraps the C11
-/// driver and reads the plans the other two read (docs/adr/0233, D4 and D5).
-/// A buffer pool and a worker stay the two MCU lanes'.
+/// driver and reads the plans the other two read (docs/adr/0233, D4 and D5),
+/// and the buffer pool a link receives into, which is the C11 pool, called as
+/// C (D5). A worker stays the two MCU lanes'.
 pub const fn serves_mcu_class(kind: ForgeKind, lang: Language) -> bool {
     match lang {
         Language::Rust | Language::C11 => true,
-        Language::Cpp => matches!(kind, ForgeKind::Link),
+        Language::Cpp => matches!(kind, ForgeKind::Link | ForgeKind::BufferPool),
         Language::Kotlin | Language::Go | Language::Python | Language::Swift => false,
     }
 }

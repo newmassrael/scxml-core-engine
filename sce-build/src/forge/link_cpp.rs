@@ -23,8 +23,11 @@
 //!
 //! What the C++ lane does not print yet is refused by name (docs/adr/0233,
 //! D7): a dial, a link's refusal event, its backpressure signal, the
-//! backpressure policy `block` and a receive pool; a slot lent on is refused
-//! where every lane that holds none refuses it.
+//! backpressure policy `block`, and a row of a link pumped over its receive
+//! pool whose record would view a byte string in the slot its frame is in; a
+//! slot lent on is refused where every lane that holds none refuses it. A link
+//! pumped over its receive pool whose rows' records view nothing of the slot
+//! is printed (docs/adr/0233, D9 step 2).
 
 use std::collections::BTreeMap;
 
@@ -331,11 +334,22 @@ fn refuse_unprinted(model: &SCXMLModel, table: &LinkTableContext) -> Result<(), 
         if kind.blocks && !kind.rows.is_empty() {
             return Err(refused(&kind.alias, "the backpressure policy `block`"));
         }
+        // docs/adr/0233, D9: a link pumped over its receive pool is printed,
+        // and a row whose record would view a byte string in the slot its
+        // frame is in, which the post of a C11 machine holds, is not yet.
         if let Some(pool) = &kind.frames_pool {
-            return Err(refused(
-                &kind.alias,
-                &format!("the receive pool {pool} its frames are gathered in"),
-            ));
+            if let Some(event) = kind
+                .lent_rows
+                .iter()
+                .find(|event| !crate::forge::link_coupling::c11_lent_bytes(model, event).is_empty())
+            {
+                return Err(refused(
+                    &kind.alias,
+                    &format!(
+                        "the byte string of {event}, lent in the slot of its receive pool {pool}"
+                    ),
+                ));
+            }
         }
     }
     Ok(())

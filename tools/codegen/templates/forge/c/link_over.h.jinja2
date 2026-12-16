@@ -210,69 +210,15 @@ static inline void {{ prefix }}_close_over({{ self_type }} *self, {{ rp }}_over_
  * is the reader's way to it. A slot is armed at the pool's slot length and
  * filled by the world's calls, and the two edges of the context that writes a
  * receive slot, `dma_start_rx` and `rx_complete`, are run once its frame is
- * whole. */
-
-static inline bool {{ snake_name }}_rx_arm(void *pool, sce_slot_handle_t *slot) {
-    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
-    *slot = {{ rp }}_over_link_arm_rx(over, {{ rp }}_over_slot_len(over));
-    return slot->state != SCE_SLOT_INVALID;
-}
-
-static inline uint8_t *{{ snake_name }}_rx_room(void *pool, sce_slot_handle_t *slot, size_t *len) {
-    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
-    uint8_t *room = {{ rp }}_over_dma_armed_rx_ptr(over, slot);
-    if (room != NULL) {
-        *len = {{ rp }}_over_slot_len(over);
-    }
-    return room;
-}
-
-/* The transfer into the slot is the fills that wrote its frame, which are
- * over: start and complete it, and lend the slot with the delivery's hold. */
-static inline const uint8_t *{{ snake_name }}_rx_lend(void *pool, sce_slot_handle_t *slot, sce_slot_index_t *index) {
-    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
-    size_t idx = slot->idx;
-    sce_slot_handle_t whole;
-    if (!{{ rp }}_over_dma_start_rx(over, slot)) {
-        return NULL;
-    }
-    whole = {{ rp }}_over_rx_complete(over, idx);
-    if (whole.state == SCE_SLOT_INVALID) {
-        return NULL;
-    }
-    *index = {{ rp }}_over_lend(over, &whole, 1u);
-    if (whole.state != SCE_SLOT_INVALID) {
-        (void){{ rp }}_over_pool_return(over, &whole);
-        return NULL;
-    }
-    return {{ rp }}_over_lent(over, *index).ptr;
-}
-
-/* No transfer into the slot is under way, since nothing but this instance's
- * fills writes it: start and complete it, and return it. */
-static inline void {{ snake_name }}_rx_give_back(void *pool, sce_slot_handle_t *slot) {
-    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
-    size_t idx = slot->idx;
-    sce_slot_handle_t whole;
-    if (!{{ rp }}_over_dma_start_rx(over, slot)) {
-        return;
-    }
-    whole = {{ rp }}_over_rx_complete(over, idx);
-    if (whole.state != SCE_SLOT_INVALID) {
-        (void){{ rp }}_over_pool_return(over, &whole);
-    }
-}
-
-static inline bool {{ snake_name }}_rx_release(void *pool, sce_slot_index_t index) {
-    return {{ rp }}_over_release(({{ rp }}_over_t *)pool, index);
-}
+ * whole, by the operations the pool's lending header gives every link that
+ * receives into it (`{{ rp }}_over_rx_*`). */
 
 /* The receive pool `{{ rp }}` as the instances of this link gather their
  * frames in it (docs/adr/0111, D4), by the pool's own lending operations. */
 static inline const sce_link_rx_pool_ops_t *{{ snake_name }}_rx_pool_ops(void) {
     static const sce_link_rx_pool_ops_t ops = {
-        {{ snake_name }}_rx_arm, {{ snake_name }}_rx_room, {{ snake_name }}_rx_lend,
-        {{ snake_name }}_rx_give_back, {{ snake_name }}_rx_release};
+        {{ rp }}_over_rx_arm, {{ rp }}_over_rx_room, {{ rp }}_over_rx_lend,
+        {{ rp }}_over_rx_give_back, {{ rp }}_over_rx_release};
     return &ops;
 }
 

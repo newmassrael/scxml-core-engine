@@ -111,11 +111,13 @@ fn backends() -> impl Iterator<Item = &'static str> {
 }
 
 /// Backends that lower the MCU-class forge kinds (`buffer-pool`,
-/// `link`) the fixture set is built from. The others refuse with
+/// `link`) the fixture set is built from: Rust and C11, and C++, which
+/// prints a link and writes the C11 pool it receives into (docs/adr/0233,
+/// D5). The others refuse with
 /// `codegen/mcu-class-kind-on-non-mcu-language` on the backend axis
 /// before any deploy topology is consulted, which is why the parity
 /// matrix expects a refusal from them under every deploy variant.
-const MCU_CLASS_BACKENDS: &[&str] = &["rust", "c11"];
+const MCU_CLASS_BACKENDS: &[&str] = &["rust", "c11", "cpp"];
 
 fn lowers_mcu_class_kinds(backend: &str) -> bool {
     MCU_CLASS_BACKENDS.contains(&backend)

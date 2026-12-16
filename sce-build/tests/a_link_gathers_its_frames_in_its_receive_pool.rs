@@ -92,6 +92,16 @@ fn rust_link(files: &[(String, String)]) -> &str {
     code
 }
 
+/// The lending header of a C11 pool, `<pool>_over.h`, among the files of its
+/// generation.
+fn c11_pool_over(files: &[(String, String)]) -> &str {
+    files
+        .iter()
+        .find(|(name, _)| name.ends_with("_over.h"))
+        .map(|(_, code)| code.as_str())
+        .unwrap_or_else(|| panic!("a C11 pool writes its lending header `_over.h`"))
+}
+
 /// The header of a C11 link and the header of what it does over a pool that
 /// lends.
 fn c11_link(files: &[(String, String)]) -> (&str, &str) {
@@ -284,10 +294,22 @@ fn the_c11_stream_link_is_pumped_over_its_receive_pool() {
     assert_has(over, "#include \"link_events_rx_pool_over.h\"");
     assert_lacks(over, "link_events_tx_pool");
     assert_lacks(over, "_link_send");
+    // The link gathers by the operations the pool's lending header gives
+    // every link that receives into it, in C and in C++ (docs/adr/0233, D9
+    // step 2), and writes none of its own.
+    assert_has(
+        over,
+        "        link_events_rx_pool_over_rx_arm, link_events_rx_pool_over_rx_room, \
+         link_events_rx_pool_over_rx_lend,\n        link_events_rx_pool_over_rx_give_back, \
+         link_events_rx_pool_over_rx_release};",
+    );
+    assert_lacks(over, "link_events_gathered_rx_lend(");
+    let pool_files = generated(POOL, Language::C11);
+    let pool = c11_pool_over(&pool_files);
     in_order(
         function(
-            over,
-            "static inline const uint8_t *link_events_gathered_rx_lend(",
+            pool,
+            "static inline const uint8_t *link_events_rx_pool_over_rx_lend(",
         ),
         &[
             "size_t idx = slot->idx;",
@@ -299,7 +321,7 @@ fn the_c11_stream_link_is_pumped_over_its_receive_pool() {
         ],
     );
     assert_has(
-        over,
+        pool,
         "    *slot = link_events_rx_pool_over_link_arm_rx(over, link_events_rx_pool_over_slot_len(over));",
     );
     assert_has(

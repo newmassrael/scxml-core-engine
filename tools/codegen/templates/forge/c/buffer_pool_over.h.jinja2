@@ -1096,6 +1096,79 @@ static inline size_t {{ snake_name }}_over_free_count({{ snake_name }}_over_t *p
     return n;
 }
 
+/* ── A slot a link's receive path gathers a frame in (docs/adr/0111, D2 and
+ *    D4, amendment of 2026-12-08) ───────────────────────────────────────
+ *
+ * The operations a link that receives into this pool gathers its frames
+ * through (`sce_link_rx_pool_ops_t`, sce/c/forge/link_gather.h), each of the
+ * pool `pool` points to: a slot armed at the pool's slot length, its room, the
+ * slot lent with the delivery's hold once its frame is whole, an armed slot
+ * that holds no frame returned, and a hold released. Every link that receives
+ * into a pool of this type, in C and in C++, names these five, so the edges of
+ * the context that writes a receive slot are run in one place. */
+
+/* Arm a free slot for a frame into `*slot`; false when every slot the pool
+ * counts is out. */
+static inline bool {{ snake_name }}_over_rx_arm(void *pool, sce_slot_handle_t *slot) {
+    {{ snake_name }}_over_t *over = ({{ snake_name }}_over_t *)pool;
+    *slot = {{ snake_name }}_over_link_arm_rx(over, {{ snake_name }}_over_slot_len(over));
+    return slot->state != SCE_SLOT_INVALID;
+}
+
+/* The room of an armed slot, its length in `*len`; NULL for a slot the pool
+ * does not hold armed. */
+static inline uint8_t *{{ snake_name }}_over_rx_room(void *pool, sce_slot_handle_t *slot, size_t *len) {
+    {{ snake_name }}_over_t *over = ({{ snake_name }}_over_t *)pool;
+    uint8_t *room = {{ snake_name }}_over_dma_armed_rx_ptr(over, slot);
+    if (room != NULL) {
+        *len = {{ snake_name }}_over_slot_len(over);
+    }
+    return room;
+}
+
+/* The transfer into the slot is the fills that wrote its frame, which are
+ * over: start and complete it, and lend the slot with the delivery's hold.
+ * The slot's bytes, and its index in `*index`; NULL for a slot the pool does
+ * not hold armed. */
+static inline const uint8_t *{{ snake_name }}_over_rx_lend(void *pool, sce_slot_handle_t *slot, sce_slot_index_t *index) {
+    {{ snake_name }}_over_t *over = ({{ snake_name }}_over_t *)pool;
+    size_t idx = slot->idx;
+    sce_slot_handle_t whole;
+    if (!{{ snake_name }}_over_dma_start_rx(over, slot)) {
+        return NULL;
+    }
+    whole = {{ snake_name }}_over_rx_complete(over, idx);
+    if (whole.state == SCE_SLOT_INVALID) {
+        return NULL;
+    }
+    *index = {{ snake_name }}_over_lend(over, &whole, 1u);
+    if (whole.state != SCE_SLOT_INVALID) {
+        (void){{ snake_name }}_over_pool_return(over, &whole);
+        return NULL;
+    }
+    return {{ snake_name }}_over_lent(over, *index).ptr;
+}
+
+/* No transfer into the slot is under way, since nothing but the fills of the
+ * instance that armed it writes it: start and complete it, and return it. */
+static inline void {{ snake_name }}_over_rx_give_back(void *pool, sce_slot_handle_t *slot) {
+    {{ snake_name }}_over_t *over = ({{ snake_name }}_over_t *)pool;
+    size_t idx = slot->idx;
+    sce_slot_handle_t whole;
+    if (!{{ snake_name }}_over_dma_start_rx(over, slot)) {
+        return;
+    }
+    whole = {{ snake_name }}_over_rx_complete(over, idx);
+    if (whole.state != SCE_SLOT_INVALID) {
+        (void){{ snake_name }}_over_pool_return(over, &whole);
+    }
+}
+
+/* One fewer holder of a lent slot, the delivery's: the last returns it. */
+static inline bool {{ snake_name }}_over_rx_release(void *pool, sce_slot_index_t index) {
+    return {{ snake_name }}_over_release(({{ snake_name }}_over_t *)pool, index);
+}
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

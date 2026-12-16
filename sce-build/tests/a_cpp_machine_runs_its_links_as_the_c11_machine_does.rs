@@ -298,17 +298,25 @@ const OPTIMIZED: &[&str] = &["-O2", "-c", "-o", "/dev/null"];
 /// The link documents the C11 lane prints a link header of, which
 /// [`each_link_header_compiles_optimized_with_every_warning_an_error`] judges:
 /// two whose framer is its header alone over a stream (`stream_peer_link`,
-/// `link_events_copied`), and one that gathers into a receive pool
-/// (`link_events_carried`).
+/// `link_events_copied`), a stream that gathers into a receive pool
+/// (`link_events_carried`), and datagrams that do (`link_events_talked`).
 const C11_LINKS: &[&str] = &[
     "stream_peer_link.scxml",
     "link_events_copied.scxml",
     "link_events_carried.scxml",
+    "link_events_talked.scxml",
 ];
 
-/// The link documents of [`C11_LINKS`] the C++ lane prints: it refuses a
-/// receive pool by name (docs/adr/0233, D7).
-const CPP_LINKS: &[&str] = &["stream_peer_link.scxml", "link_events_copied.scxml"];
+/// The link documents of [`C11_LINKS`] the C++ lane prints, each with the
+/// stem of the receive pool it gathers its frames in, whose pump over the pool
+/// the unit calls (docs/adr/0233, D9 step 2), and none for a link that
+/// receives into no pool.
+const CPP_LINKS: &[(&str, Option<&str>)] = &[
+    ("stream_peer_link.scxml", None),
+    ("link_events_copied.scxml", None),
+    ("link_events_carried.scxml", Some("link_events_rx_pool")),
+    ("link_events_talked.scxml", Some("link_events_rx_pool")),
+];
 
 /// The name of the C++ class and namespace of the link `document` names: its
 /// name in Pascal case, as the generation writes `SCE::Generated::<Pascal>`.
@@ -327,12 +335,28 @@ fn pascal(document: &str) -> String {
 
 /// A C++ unit that makes the link class of `document` print every path a
 /// host reaches: its `deliver` and its `pump`, whichever of their forms the
-/// link declares, instantiated with callables of any event and refusal, and
-/// each called from a function of external linkage, so the optimizer compiles
-/// and judges them.
-fn cpp_link_unit(document: &str) -> String {
+/// link declares, and its `pumpOver` a pool of the lending type of `pool`,
+/// where it gathers into one, instantiated with callables of any event and
+/// refusal, and each called from a function of external linkage, so the
+/// optimizer compiles and judges them.
+fn cpp_link_unit(document: &str, pool: Option<&str>) -> String {
     let stem = document.trim_end_matches(".scxml");
     let class = pascal(document);
+    let over = pool.map_or_else(String::new, |pool| {
+        format!(
+            r#"
+struct InjectOver {{
+    template <typename Received, typename Framed>
+    void operator()(sce_slot_index_t, const Received &, const Framed &) const noexcept {{}}
+}};
+
+std::size_t scePumpOverEvery(sce_forge_link_t driver, {pool}_over_t *pool, sce_forge_link_fill_fn fill) {{
+    Link link(driver);
+    return link.pumpOver(*pool, fill, 0u, InjectOver{{}}, Refused{{}});
+}}
+"#
+        )
+    });
     format!(
         r#"#include <cstddef>
 #include <cstdint>
@@ -385,19 +409,20 @@ std::size_t scePumpEvery(sce_forge_link_t driver, std::uint8_t *slot, std::size_
     Link link(driver);
     return pumpEvery(link, slot, len, 0);
 }}
-"#
+{over}"#
     )
 }
 
 /// Each link header the C11 lane and the C++ lane print compiles optimized
 /// with every warning an error, every inline function of it printed
-/// (`-fkeep-inline-functions`) and, in C++, its `deliver` and its `pump`
-/// instantiated: a C11 header as a unit of its own, a C++ one through
-/// [`cpp_link_unit`]. A link's `deliver` is a host's to call with any bytes,
-/// so the framer's value it reads is written on every path, a frame shorter
-/// than its header's among them. Red if a template reads the framer's value
-/// on a path where its decode wrote none, which only the optimizer's analysis
-/// sees (`-Wmaybe-uninitialized`).
+/// (`-fkeep-inline-functions`) and, in C++, its `deliver`, its `pump` and its
+/// `pumpOver` instantiated: a C11 header as a unit of its own, a C++ one
+/// through [`cpp_link_unit`]. A link's `deliver` is a host's to call with any
+/// bytes, so the framer's value it reads is written on every path, a frame
+/// shorter than its header's among them. Red if a template reads the framer's
+/// value on a path where its decode wrote none, which only the optimizer's
+/// analysis sees (`-Wmaybe-uninitialized`), or the C++ pump over a receive
+/// pool names an operation of the pool its lending header does not give.
 #[test]
 fn each_link_header_compiles_optimized_with_every_warning_an_error() {
     let Some(cc) = toolchain::locate("gcc") else {
@@ -446,10 +471,10 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
             ));
         }
     }
-    for document in CPP_LINKS {
+    for (document, pool) in CPP_LINKS {
         let out = generate(document, "cpp");
         let unit = out.path().join("link_unit.cpp");
-        std::fs::write(&unit, cpp_link_unit(document)).expect("write the unit");
+        std::fs::write(&unit, cpp_link_unit(document, *pool)).expect("write the unit");
         let output = compile(&cxx, out.path(), &unit)
             .arg("-fkeep-inline-functions")
             .args(OPTIMIZED)
