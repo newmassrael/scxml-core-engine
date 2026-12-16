@@ -1170,8 +1170,9 @@ fn a_component_whose_template_reaches_a_union_is_generated_on_c11() {
 /// numbers, a text that may be absent, numbers that may be absent) copies it
 /// into the machine's payload channel member by member, read through the
 /// pointer the statement binds: a number, an optional one and an optional text
-/// assigned, the list made into the machine's list of its bound from the
-/// unit's `items`.
+/// assigned, the list written where it stands in the machine's list of its
+/// bound, its count read first and each element taken from the unit's `items`
+/// up to that bound (docs/adr/0175, D11).
 #[test]
 fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_c11() {
     let code = text_at(&profile_dir().join("job_tester.scxml"));
@@ -1187,7 +1188,11 @@ fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_c11() 
     );
     for copy in [
         " sm->pending_payload.as.job_status.note = ((*sce_test_received_).note);",
-        "_of(((*sce_test_received_).codes).items, ((*sce_test_received_).codes).len);",
+        "{ const size_t sce_len_ = ((*sce_test_received_).codes).len; \
+         memset(&(sm->pending_payload.as.job_status.codes), 0, \
+         sizeof(sm->pending_payload.as.job_status.codes));",
+        "(sm->pending_payload.as.job_status.codes).data[sce_at_] = \
+         (((*sce_test_received_).codes).items)[sce_at_];",
         " sm->pending_payload.as.job_status.count = ((*sce_test_received_).count);",
     ] {
         assert!(code.contains(copy), "{copy}:\n{code}");
