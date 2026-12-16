@@ -24,13 +24,15 @@
 //! # What is held
 //!
 //! * The committed documents `link_events_relay.scxml` and
-//!   `link_events_teller.scxml` are written by the Rust and the C11 lane.
+//!   `link_events_teller.scxml` are written by the Rust, the C++ and the C11
+//!   lane.
 //! * Each kind of argument: a number of the row's value, a field of the
 //!   framer's view, a text, a byte string, and the two values of the handle.
 //! * A text and a byte string are lent for the call: the Rust method takes
-//!   `&str` and `&[u8]` and is handed a borrow of the record's own, the C11
-//!   member a pointer into the record the machine was lent; neither machine
-//!   holds a variable, and neither copies.
+//!   `&str` and `&[u8]` and is handed a borrow of the record's own, the C++
+//!   method a `const` reference to the record's own, the C11 member a pointer
+//!   into the record the machine was lent; no machine holds a variable, and
+//!   none copies.
 //! * What stays refused, each by what it is: the record whole, a record it
 //!   holds, the handle whole (by its two fields), and an argument on a
 //!   transition whose event carries no schema.
@@ -111,6 +113,22 @@ fn c11_of(mut m: SCXMLModel) -> String {
     let stem = m.name.clone();
     let output = sce_build::generator::generate_c11(&m, &templates(), &stem, None)
         .unwrap_or_else(|refused| panic!("the C11 machine is written: {refused:?}"));
+    output
+        .files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The statechart `m`, as the C++ lane writes it from the tree of every lane's
+/// templates: each file it writes, one after the other.
+fn cpp_of(mut m: SCXMLModel) -> String {
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let stem = m.name.clone();
+    let output = sce_build::generator::generate_cpp(&m, &templates(), &stem, None)
+        .unwrap_or_else(|refused| panic!("the C++ machine is written: {refused:?}"));
     output
         .files
         .iter()
@@ -342,6 +360,51 @@ fn c11_hands_a_row_s_text_and_byte_string_as_pointers_into_the_lent_record() {
     }
 }
 
+/// The C++ lane hands the host what the other two lanes do (docs/adr/0233, D9
+/// step 2): the call reads each field off the record the typed channel binds
+/// for the event, a number of the row's value, a field of the framer's view,
+/// the row's text and byte string, and the two values of its handle.
+#[test]
+fn cpp_hands_a_row_s_fields_off_the_record_the_channel_binds() {
+    let relay = cpp_of(relay());
+    for written in [
+        "virtual void heard(uint16_t seq, uint8_t msgId) = 0;",
+        "if (pendingPayloadTag_ == LinkEventsRelayPayloadTag::SessionItem) { \
+         actions_->heard(pendingSessionItemPayload_.seq, \
+         pendingSessionItemPayload_.header.msg_id); return false; }",
+    ] {
+        assert!(
+            relay.contains(written),
+            "the C++ machine writes {written}:\n{relay}"
+        );
+    }
+    let teller = cpp_of(teller());
+    // The text and the byte string are lent to the host as the lists the
+    // record holds (`LendsItsList`, `sce/forge/bounded.h`): a `const`
+    // reference to the record's own, so the call copies neither.
+    assert!(
+        teller.contains(
+            "virtual void told(const std::string& name, const std::vector<uint8_t>& tag, \
+             uint32_t slot, uint64_t generation) = 0;"
+        ),
+        "the C++ host takes the text and the byte string by reference:\n{teller}"
+    );
+    let call = line_holding(&teller, "actions_->told(");
+    assert!(
+        call.contains(
+            "actions_->told(pendingNotedNotePayload_.name, pendingNotedNotePayload_.tag, \
+             pendingNotedNotePayload_.link.slot, pendingNotedNotePayload_.link.generation);"
+        ),
+        "the call reads each field off the record the channel binds: {call}"
+    );
+    for copy in ["std::string(", "std::vector<", ".str()", "sceArg"] {
+        assert!(
+            !call.contains(copy),
+            "the call copies nothing ({copy}): {call}"
+        );
+    }
+}
+
 /// docs/adr/0111, D4: a handle is a generational index, the record
 /// `slot_index`, and a host method takes no record (docs/adr/0167, D3), so the
 /// instance a row came in on crosses as the index's two values, of which the
@@ -527,7 +590,7 @@ fn a_backend_takes_the_argument_where_its_row_says_and_refuses_it_by_name_elsewh
     let taking = lowering(|row| row.host_arguments);
     assert_eq!(
         taking,
-        ["rust", "c11"],
+        ["rust", "cpp", "c11"],
         "the lanes that keep a link's table"
     );
     for language in taking {

@@ -485,9 +485,15 @@ impl ComposedLowering {
                 ..walks
             },
 
+            // A host action's argument reads a composed payload, a link's row
+            // among them, through the struct the typed channel binds for the
+            // call, each field as the type a C++ machine holds it in, and a byte
+            // string lent on as the view the struct holds (docs/adr/0233, D9
+            // step 2).
             Language::Cpp => Self {
                 unions: true,
                 records: true,
+                host_arguments: true,
                 ..walks
             },
 
@@ -3698,8 +3704,8 @@ mod tests {
     /// docs/adr/0124, amendment of 2026-12-08, "a host action's argument
     /// reads the record its event carries": such an argument, of a payload
     /// that holds a composition, is lowered by the lowerings whose row says
-    /// so, Rust's and C11's, which render the call by the record their typed
-    /// channel binds, and the Interpreter's, whose walk lowers the argument
+    /// so, Rust's, C++'s and C11's, which render the call by the record their
+    /// typed channel binds, and the Interpreter's, whose walk lowers the argument
     /// as an expression; the gate every route asks lets it through, as some
     /// backend lowers one.
     #[test]
@@ -3712,7 +3718,7 @@ mod tests {
             .filter(|lowering| lowering.host_arguments)
             .map(|lowering| lowering.name)
             .collect();
-        assert_eq!(lowering, ["rust", "c11", "ecmascript", "backend"]);
+        assert_eq!(lowering, ["rust", "cpp", "c11", "ecmascript", "backend"]);
     }
 
     /// Each backend's row says what its machine spells, no more and no less:

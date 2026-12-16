@@ -10920,7 +10920,10 @@ coupling copies a text into a buffer of its bound and holds a byte string the
 row carries as a field of its own as a view of the bytes it was decoded in
 (docs/adr/0111, amendments of 2026-12-08, "the receive coupling, in C11" and
 "a C11 machine is lent a row's byte string"). What a host keeps, it copies
-before it returns. Rust, C11 and the Interpreter lower an argument that
+before it returns. On C++ the method takes `const std::string &` and
+`const std::vector<uint8_t> &`, the lists the record the machine binds for the
+event holds, lent read only for the call (docs/adr/0233, amendment of
+2026-12-17). Rust, C++, C11 and the Interpreter lower an argument that
 reads a payload holding a composition; every other backend refuses it by name
 (`generate/unsupported-feature`, "a host action's argument that reads
 `_event.data` has no <backend> lowering of its <constructor> yet").
