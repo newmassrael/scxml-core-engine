@@ -12,13 +12,20 @@
 //! where the standard library is (D2). The C++ driver of the machine, which the
 //! ctest of `tests/CMakeLists.txt` links and runs and which holds the machine to
 //! what the C11 lane's test of the same document holds, is compiled against the
-//! generation, so a name the driver reaches that the generation does not
-//! declare is found here.
+//! generation, linked with the standard library, the engine's compiled base
+//! built with the same compiler and flags, and the hosted atomics alone, and
+//! run, so a name the driver reaches that the generation does not declare,
+//! a function the machine calls that no header defines, and a machine that does
+//! not do what the C11 machine does are found here.
 //!
 //! The compiler is `g++` as the toolchain module finds it (its override,
-//! `SCE_TOOL_GXX`, names another), and its flags are `SCE_CXXFLAGS` where it is
-//! set, the flags the toolchain gates of D3 run it with, and C++17 with every
-//! warning otherwise.
+//! `SCE_TOOL_GXX`, names another), and the C compiler of the hosted atomics and
+//! of the C11 link headers is `gcc` (`SCE_TOOL_GCC`). The C++ flags are
+//! `SCE_CXXFLAGS` where it is set and C++17 with every warning an error
+//! otherwise. The gate `cpp-link-toolchains` runs this test once on each
+//! toolchain of D3, each named by those three variables.
+
+mod common;
 
 use sce_build::toolchain;
 use std::path::{Path, PathBuf};
@@ -213,7 +220,8 @@ fn reached_beyond(compiler: &Path, documents: &[&str]) -> Vec<PathBuf> {
 /// The machines of the link fixtures the C++ lane prints, generated in one
 /// run, each set with its driver under `tests/link_cpp`, which holds them to
 /// the C11 lane's test of the same documents and which the ctest of
-/// `tests/CMakeLists.txt` links and runs.
+/// `tests/CMakeLists.txt` links and runs, as
+/// [`each_cpp_link_driver_runs_its_generated_machine`] does.
 const DRIVEN: &[(&[&str], &str)] = &[
     (
         &["link_events_keepalive.scxml"],
@@ -280,55 +288,240 @@ fn a_generated_link_machine_reaches_sce_s_headers_and_the_standard_library_s_alo
 }
 
 /// Each C++ driver compiles against the generation of its machine, optimized as
-/// a ctest's build is: each member of the machine, of its link and of the C
-/// link family it calls is the one the generation declares, and the generation
-/// compiles under the flags with the warnings only an optimizer's analysis
-/// gives (`-Wmaybe-uninitialized`). Red if the template spells a member a
-/// driver reaches (`openLinkKept`, `receiveStream`, `postKept`, the sender's
-/// signature, the link's `pump`) another way, or a line of the generation
-/// warns.
+/// a ctest's build is, links with nothing beside the standard library, the
+/// engine's compiled base ([`compiled_base`]) and the hosted atomics
+/// ([`hosted_atomics`]), as a deployment links it (docs/adr/0233, D1), and runs to the end the C11 lane's test of the same
+/// documents holds the machine to (Acceptance 5). The optimizer's analysis
+/// gives the warnings only it can (`-Wmaybe-uninitialized`). Red if the
+/// template spells a member a driver reaches (`openLinkKept`, `receiveStream`,
+/// `postKept`, the sender's signature, the link's `pump`) another way, a line
+/// of the generation or of the compiled base warns, the machine calls a function
+/// neither the headers nor the compiled base define, or a check of the driver
+/// fails.
 #[test]
-fn each_cpp_link_driver_compiles_against_its_generated_machine() {
+fn each_cpp_link_driver_runs_its_generated_machine() {
     let Some(compiler) = toolchain::locate("g++") else {
-        toolchain::skipped(
-            "each_cpp_link_driver_compiles_against_its_generated_machine: g++ not on PATH",
-        );
+        toolchain::skipped("each_cpp_link_driver_runs_its_generated_machine: g++ not on PATH");
         return;
     };
+    let Some(cc) = toolchain::locate("gcc") else {
+        toolchain::skipped("each_cpp_link_driver_runs_its_generated_machine: gcc not on PATH");
+        return;
+    };
+    let Some(ar) = toolchain::locate("ar") else {
+        toolchain::skipped("each_cpp_link_driver_runs_its_generated_machine: ar not on PATH");
+        return;
+    };
+    let built = tempfile::tempdir().expect("a directory to build into");
+    let atomics = hosted_atomics(&cc, built.path());
+    let base = compiled_base(&compiler, &ar, built.path());
     let mut refused = Vec::new();
     for (documents, driver) in DRIVEN {
         let out = generate(documents, "cpp");
-        let driver = repository().join("tests/link_cpp").join(driver);
-        let output = compile(&compiler, out.path(), &driver)
+        let source = repository().join("tests/link_cpp").join(driver);
+        let program = out.path().join(driver.trim_end_matches(".cpp"));
+        let output = compile(&compiler, out.path(), &source)
             // The directory of the runs a driver holds its machine's to, as
             // the ctest's build defines it.
             .arg(format!(
                 "-DSCE_LINK_EVENTS_DIR=\"{}\"",
                 fixtures().display()
             ))
-            .args(OPTIMIZED)
+            .arg(OPTIMIZATION)
+            .arg(&atomics)
+            .arg(&base)
+            // The threads library the ctest links its drivers with.
+            .arg("-pthread")
+            .arg("-o")
+            .arg(&program)
             .output()
             .expect("run the compiler");
         if !output.status.success() {
             refused.push(format!(
+                "{} does not compile and link against its generation:\n{}",
+                source.display(),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+            continue;
+        }
+        let ran = Command::new(&program).output().expect("run the driver");
+        if !ran.status.success() {
+            refused.push(format!(
+                "{driver} ends {}:\n{}{}",
+                ran.status,
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "a C++ link driver does not run its generated machine to its end:\n{}",
+        refused.join("\n")
+    );
+}
+
+/// The optimization a ctest's build (`RelWithDebInfo`) compiles at, whose
+/// analysis alone finds a value read before it is written
+/// (`-Wmaybe-uninitialized`).
+const OPTIMIZATION: &str = "-O2";
+
+/// What a compile that judges a unit and keeps nothing of it adds: an object
+/// written nowhere.
+const WRITTEN_NOWHERE: &[&str] = &["-c", "-o", "/dev/null"];
+
+/// The C every C compile here is: C11 with every warning an error.
+const C11: &[&str] = &[
+    "-x",
+    "c",
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-Werror",
+];
+
+/// The hosted reference of the `sce_atomic_*` symbols the book of a shared
+/// receive pool reads its words through (sce/c/forge/atomics.h), as the ctest
+/// links it, compiled by `cc` into `into`: the object's path.
+fn hosted_atomics(cc: &Path, into: &Path) -> PathBuf {
+    let object = into.join("sce_atomic_host.o");
+    let mut command = Command::new(cc);
+    command.args(C11);
+    for include in sce_include_dirs() {
+        command.arg("-I").arg(include);
+    }
+    let output = command
+        .arg(repository().join("backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"))
+        .arg(OPTIMIZATION)
+        .args(["-c", "-o"])
+        .arg(&object)
+        .output()
+        .expect("run the C compiler");
+    assert!(
+        output.status.success(),
+        "the hosted atomics do not compile:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    object
+}
+
+/// The headers `sce_base` includes in every unit it compiles
+/// (`sce/CMakeLists.txt`), each under `sce/include`.
+const BASE_FORCED: &[&str] = &["common/ExternTemplates.h", "common/DisableStdOut.h"];
+
+/// The sources of the engine's compiled base: `SCE_BASE_SOURCES` of
+/// `sce/sce_base_sources.cmake`, the one list every build of it reads, each a
+/// path under `sce/`.
+fn base_sources() -> Vec<PathBuf> {
+    let list = std::fs::read_to_string(repository().join("sce/sce_base_sources.cmake"))
+        .expect("read the list of the compiled base");
+    let code = common::cmake_text::cmake_code(&list);
+    let (_, set) = code
+        .split_once("set(SCE_BASE_SOURCES")
+        .expect("sce/sce_base_sources.cmake sets SCE_BASE_SOURCES");
+    let (entries, _) = set
+        .split_once(')')
+        .expect("the set of SCE_BASE_SOURCES ends");
+    let sources: Vec<PathBuf> = entries
+        .split_whitespace()
+        .map(|entry| repository().join("sce").join(entry))
+        .collect();
+    assert!(
+        !sources.is_empty(),
+        "sce/sce_base_sources.cmake lists no source in SCE_BASE_SOURCES"
+    );
+    sources
+}
+
+/// The engine's compiled base as a deployment links it (docs/adr/0233, D1):
+/// every source of [`base_sources`] and the XML reader `sce_base` compiles
+/// in, each compiled by `compiler` with the flags every compile here is given,
+/// the include directories of `sce_base` and the headers it includes in every
+/// unit ([`BASE_FORCED`]), and archived by `ar` into `into`, so a link takes
+/// the members its machine calls, as it takes them from `sce_base`: the
+/// archive's path. Panics, naming each, when a source does not compile.
+fn compiled_base(compiler: &Path, ar: &Path, into: &Path) -> PathBuf {
+    let root = repository();
+    let mut sources = base_sources();
+    sources.push(common::third_party::third_party_dir("pugixml").join("src/pugixml.cpp"));
+    let includes: Vec<PathBuf> = common::cpp_engine::engine_include_dirs()
+        .into_iter()
+        .chain([
+            root.join("sce/include/common"),
+            root.join("sce/include/scripting"),
+        ])
+        .collect();
+    let mut objects = Vec::new();
+    let mut refused = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let object = into.join(format!("base_{at}.o"));
+        let mut command = Command::new(compiler);
+        command.args(flags());
+        for include in &includes {
+            command.arg("-I").arg(include);
+        }
+        for forced in BASE_FORCED {
+            command
+                .arg("-include")
+                .arg(root.join("sce/include").join(forced));
+        }
+        let output = command
+            .arg(source)
+            .arg(OPTIMIZATION)
+            .args(["-c", "-o"])
+            .arg(&object)
+            .output()
+            .expect("run the compiler");
+        if output.status.success() {
+            objects.push(object);
+        } else {
+            refused.push(format!(
                 "{}:\n{}",
-                driver.display(),
+                source.display(),
                 String::from_utf8_lossy(&output.stderr)
             ));
         }
     }
     assert!(
         refused.is_empty(),
-        "a C++ link driver does not compile against its generation:\n{}",
+        "a source of the engine's compiled base does not compile:\n{}",
         refused.join("\n")
     );
+    let archive = into.join("libsce_base.a");
+    let output = Command::new(ar)
+        .arg("rcs")
+        .arg(&archive)
+        .args(&objects)
+        .output()
+        .expect("run ar");
+    assert!(
+        output.status.success(),
+        "ar does not archive the compiled base:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    archive
 }
 
-/// What every compile that judges optimized code adds to its flags: the
-/// optimization a ctest's build (`RelWithDebInfo`) compiles at, whose analysis
-/// alone finds a value read before it is written (`-Wmaybe-uninitialized`),
-/// and an object written nowhere.
-const OPTIMIZED: &[&str] = &["-O2", "-c", "-o", "/dev/null"];
+/// What makes `compiler` print every inline function of a unit, so the
+/// optimizer's analysis judges each: GCC's `-fkeep-inline-functions`, and
+/// nothing for clang, which has no such flag (it warns that it ignores it, an
+/// error under `-Werror`) and judges a value read before it is written in its
+/// front end, over every function it parses (`-Wsometimes-uninitialized`).
+fn keep_inline_functions(compiler: &Path) -> &'static [&'static str] {
+    let output = Command::new(compiler)
+        .args(["-x", "c", "-dM", "-E", "/dev/null"])
+        .output()
+        .expect("run the compiler");
+    let clang = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.starts_with("#define __clang__ "));
+    if clang {
+        &[]
+    } else {
+        &["-fkeep-inline-functions"]
+    }
+}
 
 /// The link documents the C11 lane prints a link header of, which
 /// [`each_link_header_compiles_optimized_with_every_warning_an_error`] judges:
@@ -449,8 +642,8 @@ std::size_t scePumpEvery(sce_forge_link_t driver, std::uint8_t *slot, std::size_
 }
 
 /// Each link header the C11 lane and the C++ lane print compiles optimized
-/// with every warning an error, every inline function of it printed
-/// (`-fkeep-inline-functions`) and, in C++, its `deliver`, its `pump` and its
+/// with every warning an error, every inline function of it printed where the
+/// compiler has a flag for it ([`keep_inline_functions`]) and, in C++, its `deliver`, its `pump` and its
 /// `pumpOver` instantiated: a C11 header as a unit of its own, a C++ one
 /// through [`cpp_link_unit`]. A link's `deliver` is a host's to call with any
 /// bytes, so the framer's value it reads is written on every path, a frame
@@ -479,16 +672,7 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
             .path()
             .join(format!("{}.h", document.trim_end_matches(".scxml")));
         let mut command = Command::new(&cc);
-        command.args([
-            "-x",
-            "c",
-            "-std=c11",
-            "-Wall",
-            "-Wextra",
-            "-Wpedantic",
-            "-Werror",
-            "-fkeep-inline-functions",
-        ]);
+        command.args(C11).args(keep_inline_functions(&cc));
         for include in sce_include_dirs() {
             command.arg("-I").arg(include);
         }
@@ -496,7 +680,8 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
             .arg("-I")
             .arg(out.path())
             .arg(&header)
-            .args(OPTIMIZED)
+            .arg(OPTIMIZATION)
+            .args(WRITTEN_NOWHERE)
             .output()
             .expect("run the C compiler");
         if !output.status.success() {
@@ -511,8 +696,9 @@ fn each_link_header_compiles_optimized_with_every_warning_an_error() {
         let unit = out.path().join("link_unit.cpp");
         std::fs::write(&unit, cpp_link_unit(document, *pool)).expect("write the unit");
         let output = compile(&cxx, out.path(), &unit)
-            .arg("-fkeep-inline-functions")
-            .args(OPTIMIZED)
+            .args(keep_inline_functions(&cxx))
+            .arg(OPTIMIZATION)
+            .args(WRITTEN_NOWHERE)
             .output()
             .expect("run the C++ compiler");
         if !output.status.success() {
