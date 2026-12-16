@@ -22,6 +22,45 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// A `may-fail` algorithm over a `uint8`, whose `if` has an `else` that holds
+/// another `if`: the conditions are computed before the branches they decide,
+/// and its arithmetic and masks are on a type narrower than `int`.
+const BRANCHING_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_branches" version="1.0">
+  <sce:signature>
+    <sce:param name="m" type="uint8"/>
+    <sce:return type="uint8" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="r" type="uint8" init="0"/>
+    <sce:if cond="m &gt; 3">
+      <sce:assign target="r" expr="m - 1"/>
+      <sce:else>
+        <sce:if cond="(m &amp; 1) === 1">
+          <sce:assign target="r" expr="m &amp; 0x0F"/>
+        </sce:if>
+      </sce:else>
+    </sce:if>
+    <sce:return expr="r"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// [`BRANCHING_ALGORITHM`] generated in C++: the text of its one file.
+fn branching_algorithm() -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("probe_branches.scxml");
+    std::fs::write(&path, BRANCHING_ALGORITHM).expect("write the document");
+    let out = sce_build::compile_forge_file(
+        &path,
+        sce_build::generator::Language::Cpp,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("the algorithm generates in C++: {e}"));
+    out.files[0].1.clone()
+}
+
 /// The `sce-static` fixtures the corpus is generated from, each with its
 /// imports: records, enums, a union, algorithms over numbers, texts and byte
 /// strings, the stateless kinds a machine calls, and a machine that saves.
@@ -182,3 +221,52 @@ fn every_header_is_one_include_guard_and_holds_no_pragma() {
         Some("SCE_GENERATED_STATIC_RECORD_SM_SAVED_H")
     );
 }
+
+/// docs/adr/0236, D1, "if-chain-without-else": the condition of an `if` in an
+/// algorithm that can fail is computed in a block of its own and its failure
+/// returned there, so the branch it decides is a plain `if`, and no chain of
+/// `if` and `else if` without an `else` is written to hold the two.
+///
+/// Turns red where `braced_if_header` writes the C++ condition in the `if`'s
+/// initializer again, before an `else if` on its value.
+#[test]
+fn an_algorithm_condition_is_computed_in_a_block_of_its_own() {
+    let text = branching_algorithm();
+    assert!(
+        !text.contains("else if"),
+        "an if-chain with no else:\n{text}"
+    );
+    // Each condition's name, as its declaration writes it.
+    let names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("const bool "))
+        .filter_map(|rest| rest.split(' ').next())
+        .filter(|name| name.starts_with("sce_cond"))
+        .collect();
+    assert_eq!(names.len(), 2, "one condition for each if:\n{text}");
+    for name in names {
+        assert!(
+            text.contains(&format!("if ({name}) {{")),
+            "the branch on {name} is a plain if:\n{text}"
+        );
+    }
+}
+
+/// docs/adr/0236, D1 ("signedness or category change", "implicit narrowing",
+/// "signed bitwise operand", "missing parentheses"): an operation on a `uint8`
+/// is written in `std::uint32_t`, its operand cast to it, a literal there
+/// written with `U`, and every binary operand of a bitwise operator grouped.
+///
+/// Turns red where `cpp_operation_type` leaves the `uint8` to the promotion
+/// to `int` C++ makes implicitly.
+#[test]
+fn an_algorithms_narrow_operation_is_written_in_the_type_it_is_done_in() {
+    let text = branching_algorithm();
+    for needle in [
+        "static_cast<std::uint32_t>(m) & 0x0FU",
+        "(static_cast<std::uint32_t>(m) & 1U) == 1U",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}`:\n{text}");
+    }
+}
+

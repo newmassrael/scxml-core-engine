@@ -60518,8 +60518,7 @@ impl ReturnChannel<'_> {
     }
 
     /// The Go `if` header for `cond`, computed before the branch for the
-    /// reason [`Self::cpp_if_header`] gives — Go's `if` takes an initializer
-    /// as C++17's does.
+    /// reason [`Self::c_family_if_header`] gives; Go's `if` takes an initializer.
     fn go_if_header(&self, pad: &str, cond: &str, depth: usize) -> String {
         format!(
             "{pad}if sceCond{depth} := {cond}; sceFailure.Failed() {{\n\
@@ -60542,10 +60541,17 @@ impl ReturnChannel<'_> {
         )
     }
 
-    /// The C11 `if` head for `cond` and the brace it leaves open: C has no
-    /// `if` initializer, so the condition is computed in a block of its own
-    /// for the reason [`Self::cpp_if_header`] gives.
-    fn c11_if_header(&self, pad: &str, cond: &str, depth: usize) -> (String, String) {
+    /// The C++ and C11 `if` head for `cond` and the brace it leaves open: the
+    /// condition is computed before the branch, in a block of its own, so a
+    /// failure in it is returned and only a value decides which branch runs. The
+    /// name carries the nesting depth, so an inner `if` does not shadow it.
+    ///
+    /// C has no `if` initializer; C++ has one, and wrote the condition there
+    /// before an `else if` on its value, a chain of `if` and `else if` with no
+    /// `else` to end it, which the rule set generated C++ holds refuses
+    /// (docs/adr/0236, D1, "if-chain-without-else"). The block writes the same
+    /// order of reads in both.
+    fn c_family_if_header(&self, pad: &str, cond: &str, depth: usize) -> (String, String) {
         (
             format!(
                 "{pad}{{\n\
@@ -60558,20 +60564,8 @@ impl ReturnChannel<'_> {
         )
     }
 
-    /// The C++ `if` header for `cond`, computed before the branch: a failure
-    /// in it is returned, and only a value decides which branch runs. The
-    /// name carries the nesting depth, so an inner `if` does not shadow it.
-    fn cpp_if_header(&self, pad: &str, cond: &str, depth: usize) -> String {
-        format!(
-            "{pad}if (const bool sce_cond{depth}_ = {cond}; sce_failure_.failed()) {{\n\
-             {pad}    return {result}::failure(sce_failure_.error());\n\
-             {pad}}} else if (sce_cond{depth}_) {{\n",
-            result = self.cpp_result(),
-        )
-    }
-
     /// The C++ and C11 loop head for `cond`, computed at the top of every pass
-    /// for the reason [`Self::cpp_if_header`] gives; the caller closes the
+    /// for the reason [`Self::c_family_if_header`] gives; the caller closes the
     /// `while`. `true` is C11's `<stdbool.h>` spelling as well as C++'s.
     fn checked_while_header(&self, pad: &str, cond: &str, depth: usize) -> String {
         format!(
@@ -60595,19 +60589,16 @@ impl ReturnChannel<'_> {
     ///
     /// Rust forbids the `if (cond)` paren wrap under `unused_parens`; the
     /// other curly-brace targets keep the parens. Where a failure is recorded
-    /// rather than thrown, the condition is computed before the branch
-    /// ([`Self::cpp_if_header`]); C11 does that in a block of its own
-    /// ([`Self::c11_if_header`]), so its `if` sits one level in and the
-    /// returned close text closes that block after it.
+    /// rather than thrown, the condition is computed before the branch; C++ and
+    /// C11 do that in a block of their own ([`Self::c_family_if_header`]), so
+    /// their `if` sits one level in and the returned close text closes that
+    /// block after it.
     fn braced_if_header(&self, pad: &str, cond: &str, indent: usize) -> (String, String, usize) {
         use crate::generator::Language;
         match self.lang {
             Language::Rust => (format!("{pad}if {cond} {{\n"), String::new(), indent),
-            Language::Cpp if self.checks_conditions() => {
-                (self.cpp_if_header(pad, cond, indent), String::new(), indent)
-            }
-            Language::C11 if self.checks_conditions() => {
-                let (open, close) = self.c11_if_header(pad, cond, indent);
+            Language::Cpp | Language::C11 if self.checks_conditions() => {
+                let (open, close) = self.c_family_if_header(pad, cond, indent);
                 (open, close, indent + 1)
             }
             Language::Go if self.checks_conditions() => {

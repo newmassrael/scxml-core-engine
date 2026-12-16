@@ -33,7 +33,10 @@
 //! The generated C++ is built with `-Wall -Wextra -Werror`, so the operands GCC and
 //! Clang flag under `-Wparentheses` and `-Wlogical-not-parentheses` are grouped
 //! where precedence alone would leave them bare (`CppBinOp::flags`), as the C
-//! printer groups them ([`super::c_tree`]).
+//! printer groups them ([`super::c_tree`]). And every operand of `&&`, `||` and
+//! of a bitwise or shift operator that is itself a binary operation is grouped
+//! (`CppBinOp::groups_binary_operands`), the rule set generated C++ holds
+//! (docs/adr/0236, D1).
 //!
 //! Everything else stands bare. The tests hold the printer to the grammar by
 //! reading what it prints back with a reader written from the productions of
@@ -209,6 +212,23 @@ impl CppBinOp {
         }
     }
 
+    /// Whether every operand of this operator that is itself a binary operation
+    /// is grouped, whatever precedence says: `&&`, `||` and the bitwise and
+    /// shift operators (docs/adr/0236, D1, "missing parentheses"), so a reader
+    /// of the generated C++ never leans on the precedence of the two.
+    fn groups_binary_operands(self) -> bool {
+        matches!(
+            self,
+            Self::And
+                | Self::Or
+                | Self::BitAnd
+                | Self::BitXor
+                | Self::BitOr
+                | Self::Shl
+                | Self::Shr
+        )
+    }
+
     /// Whether a `!` that is the left operand of this operator is flagged
     /// under `-Wlogical-not-parentheses`: GCC flags it before a comparison,
     /// Clang before a comparison and before `&`.
@@ -373,10 +393,15 @@ impl CppExpr {
         }
     }
 
-    /// Whether this expression is a binary operation `parent` flags as its
-    /// operand ([`CppBinOp::flags`]).
+    /// Whether this expression is a binary operation `parent` groups as its
+    /// operand: one the build flags ([`CppBinOp::flags`]), or any binary
+    /// operation under an operator that groups every one
+    /// ([`CppBinOp::groups_binary_operands`]).
     fn is_flagged_under(&self, parent: CppBinOp) -> bool {
-        matches!(self, Self::Binary { op, .. } if parent.flags(*op))
+        matches!(
+            self,
+            Self::Binary { op, .. } if parent.flags(*op) || parent.groups_binary_operands()
+        )
     }
 
     /// The first character this expression is printed with, bare.
@@ -599,6 +624,9 @@ mod tests {
             let inner = op(child, a.clone(), b.clone());
             assert_eq!(op(parent, inner, c.clone()).to_string(), want);
         }
+        // Every binary operand of `&&`, `||` and of a bitwise or shift operator is
+        // grouped, one precedence and the build leave bare included; an operand
+        // of an arithmetic operator is grouped only where precedence asks.
         assert_eq!(
             op(
                 CppBinOp::BitOr,
@@ -606,7 +634,33 @@ mod tests {
                 c.clone()
             )
             .to_string(),
-            "a << b | c"
+            "(a << b) | c"
+        );
+        for parent in [
+            CppBinOp::And,
+            CppBinOp::Or,
+            CppBinOp::BitAnd,
+            CppBinOp::BitXor,
+            CppBinOp::BitOr,
+            CppBinOp::Shl,
+            CppBinOp::Shr,
+        ] {
+            let inner = op(CppBinOp::Mul, a.clone(), b.clone());
+            let left = op(parent, inner.clone(), c.clone()).to_string();
+            let right = op(parent, c.clone(), inner).to_string();
+            assert!(
+                left.starts_with("(a * b) ") && right.ends_with(" (a * b)"),
+                "{parent:?} left a binary operand bare: `{left}`, `{right}`"
+            );
+        }
+        assert_eq!(
+            op(
+                CppBinOp::Add,
+                op(CppBinOp::Mul, a.clone(), b.clone()),
+                c.clone()
+            )
+            .to_string(),
+            "a * b + c"
         );
         let negated = a.prefixed(CppUnOp::Not);
         assert_eq!(

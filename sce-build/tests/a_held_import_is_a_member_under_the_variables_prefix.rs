@@ -286,7 +286,12 @@ fn a_validator_holds_the_unit_of_an_import_under_the_prefix_on_every_backend() {
             Language::Cpp,
             &[
                 "::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame v_frame{};",
-                "if (!(this->v_frame.msgId() == msgId && this->v_frame.payload() == payload))",
+                // docs/adr/0236, D1: a comparison of two narrow integers is made in
+                // the type it is done in, and each operand of `&&` is grouped.
+                "if (!((static_cast<std::uint32_t>(this->v_frame.msgId()) == \
+                 static_cast<std::uint32_t>(msgId)) && \
+                 (static_cast<std::uint32_t>(this->v_frame.payload()) == \
+                 static_cast<std::uint32_t>(payload))))",
             ],
             &["if (!(this->v_smoother.update(rawSample) < threshold))"],
         ),
@@ -376,7 +381,11 @@ fn an_input_spelled_as_the_member_of_a_held_unit_is_read_as_the_input() {
     let text = document(fixture);
     for (language, read) in [
         (Language::Rust, "self.v_frame.msg_id == v_frame"),
-        (Language::Cpp, "this->v_frame.msgId() == v_frame"),
+        (
+            Language::Cpp,
+            "static_cast<std::uint32_t>(this->v_frame.msgId()) == \
+             static_cast<std::uint32_t>(v_frame)",
+        ),
         (Language::Python, "self.v_frame.msg_id == v_frame"),
         (Language::C11, "_st->v_frame.msg_id == v_frame"),
         (Language::Kotlin, "this.vFrame.msgId == vFrame"),
