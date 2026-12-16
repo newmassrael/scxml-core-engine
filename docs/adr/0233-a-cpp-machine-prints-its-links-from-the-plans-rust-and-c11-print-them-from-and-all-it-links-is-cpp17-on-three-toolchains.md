@@ -174,3 +174,39 @@ Fixed before measurement:
 - **Bind the listener where the owner takes a posted row, and publish no listening word.** The record a post queues,
   and the JSON beside it, would be written without the listener the record names, and a post of an instance closed
   since would be taken and discarded later instead of answered stale as the C11 lane answers it (D5).
+
+## Amendment, 2026-12-17: a slot lent on in C++ (D9 step 2)
+
+A C++ machine is lent a slot and lends it on as the Rust and the C11 machines are (ADR 0111, D7), by the same view
+of the slot, `sce/lent_bytes.h`, whose C header now declares the C++ class `SCE::LentBytes` beside it: a view
+that holds its slot by a hold of its own for as long as it lives. A copy takes one more hold, a move hands the hold
+on, and each end releases one, so the C++ value semantics of an event's data are the holds the C11 lane takes and
+releases by hand.
+
+- **The codec lends its byte string.** A C++ codec laid out by position whose last field is a byte string (the
+  codecs `CodecModel::c11_lent_bytes` names, the same rule the C11 decode that borrows follows) declares beside
+  its value `<Codec>Borrowed`: the same elements and accessors, but the byte string is held as the view of the
+  frame where the cursor read it. Its decode is the codec's own but for the statement that reads the byte string
+  and the type of the value made, so the two refuse the same frames with the same error.
+- **The link hands on the value that borrows.** A link pumped over its receive pool decodes such a row by the
+  value that borrows, so the record it hands on views the slot its frame lies in, with the index of that slot.
+- **The machine holds the slot.** A row's byte string an argument lends on is held in the record as
+  `SCE::LentBytes`, made of the slot's index by the pool's lender, which the host registers with the pool
+  (`registerLinkFrames<Link>`); `receive<Link>` and `post<Link>` take the index the pump hands on. An event
+  schema's field `sce:lent="true"` is held the same way, and its raise seam holds the view to the field's bound,
+  then takes the event's own hold, and answers the refusal where either fails, raising nothing. The engine lets
+  go of the byte strings the bound data holds where the event ends (`settleLinkEvent`), as the C11 machine does.
+- **A host's duty is lent the view.** A duty's argument lent on is `const sce_lent_bytes_t &`, the view the
+  event's data holds, lent for the call; a host that keeps it takes a hold of its own.
+- **A host action reads the record a row carries.** The duty that forwards a body reads it off the record of the
+  link's row, so the C++ row of `ComposedLowering` now holds `host_arguments` as the Rust and the C11 rows do
+  (ADR 0124, amendment of 2026-12-08): the call reads each field off the record the typed channel binds for the
+  event, a number as itself, a text and a byte string as a `const` reference to the list the record holds, and
+  the handle as its slot and its generation. Kotlin, Go, Python and Swift still refuse such an argument by name.
+
+Acceptance 4 is held by `tests/link_cpp/a_slot_lent_on_reaches_a_second_machine.cpp`, which holds
+`link_events_lender` and `link_events_gate` to the C11 lane's test of them and drives
+`link_events_wide_lender`, whose link `link_events_wide_carried` gathers into
+`link_events_wide_rx_pool`, slots of a frame of 262140 bytes of user data: the body reaches the duty that
+forwards it at the address the slot holds it at, and the gate, whose request is bounded at 4096 bytes, refuses a
+request of it by that bound and takes no hold.
