@@ -28,6 +28,14 @@
 //! member, so every comment a generated file carries, its `SCE-MAP` markers
 //! among them, stays where the variant wrote it.
 //!
+//! Where the versions of a member are one term but for numbers the dialect's
+//! reader marks, the choice is pushed down to the numbers (docs/adr/0234): the
+//! member is written once, and each number that differs as one expression over
+//! the builds, the Möbius expansion of its values over the order of the
+//! variants by what they hold (Rota, "On the Foundations of Combinatorial
+//! Theory I: Theory of Möbius Functions", 1964), each term under the selector
+//! of the variants at or above its own ([`merge_folding`]).
+//!
 //! The merge is not argued correct here; the generation checks it build by
 //! build against each variant ([`crate::variant_lift::Variants::first_mismatch`]).
 
@@ -44,6 +52,12 @@ pub type VariantSet = BTreeSet<usize>;
 /// asks it.
 pub type Spell<'s> = dyn Fn(&VariantSet, &VariantSet) -> String + 's;
 
+/// Whether every condition that holds in the builds of the first variant holds
+/// in those of the second: the order of the variants by what they hold, over
+/// which [`merge_folding`] expands a number that differs across them. It is a
+/// partial order: reflexive, and two variants each below the other are one.
+pub type Below<'b> = dyn Fn(usize, usize) -> bool + 'b;
+
 /// Why sources could not be merged: a generator defect, or a difference that
 /// stands where no selector may.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +70,37 @@ pub fn merge<D: Dialect + ?Sized>(
     sources: &[(VariantSet, &str)],
     dialect: &D,
     spell: &Spell<'_>,
+) -> Result<String, Unmerged> {
+    merge_with(sources, dialect, spell, None)
+}
+
+/// [`merge`], and members the versions write alike but for the numbers the
+/// dialect's reader marks are written once (docs/adr/0234): each number in
+/// which they differ is written by the dialect ([`Dialect::number`]) as one
+/// expression whose value in each build is the number that build's variant
+/// writes. `below` orders the variants by what they hold.
+///
+/// The value is the Möbius expansion of the numbers over that order: `d(w)`,
+/// the number of `w` less the terms of every variant below it, is added in the
+/// builds of the variants at or above `w`. The order's zeta matrix is
+/// unitriangular, so the expansion exists, is integral and is unique whatever
+/// the numbers are. For a dense number, a base and the slots each gated
+/// element before it occupies, the terms are that base and, for each condition
+/// before it, the slots its elements occupy.
+pub fn merge_folding<D: Dialect + ?Sized>(
+    sources: &[(VariantSet, &str)],
+    dialect: &D,
+    spell: &Spell<'_>,
+    below: &Below<'_>,
+) -> Result<String, Unmerged> {
+    merge_with(sources, dialect, spell, Some(below))
+}
+
+fn merge_with<D: Dialect + ?Sized>(
+    sources: &[(VariantSet, &str)],
+    dialect: &D,
+    spell: &Spell<'_>,
+    below: Option<&Below<'_>>,
 ) -> Result<String, Unmerged> {
     // Variants that wrote the same text are one version.
     let mut versions: Vec<(VariantSet, &str)> = Vec::new();
@@ -82,7 +127,12 @@ pub fn merge<D: Dialect + ?Sized>(
             list: &source.lists[&source.top],
         })
         .collect();
-    Merge { dialect, spell }.list(&top)
+    Merge {
+        dialect,
+        spell,
+        below,
+    }
+    .list(&top)
 }
 
 /// The identity of a token tree among all the sources one merge reads: two
@@ -101,6 +151,9 @@ enum Shape {
     Token(String),
     Group(char, Vec<TreeId>),
     Run(Vec<TreeId>),
+    /// Any number a fold may write, by the suffix it is written with: the
+    /// hole of a skeleton.
+    Number(String),
 }
 
 impl Interner {
@@ -112,9 +165,39 @@ impl Interner {
     /// A token, by a spelling the dialect gives each token that two tokens
     /// share exactly when they are the same token.
     pub fn token(&mut self, spelling: String) -> Tree {
+        let id = self.intern(Shape::Token(spelling));
         Tree {
-            id: self.intern(Shape::Token(spelling)),
+            id,
+            skeleton: id,
             group: None,
+            number: None,
+        }
+    }
+
+    /// A number a fold may write as one expression over the builds
+    /// (docs/adr/0234): an integer `value` spelled `spelling`, its decimal
+    /// digits and then `suffix`, at `range` of its source, standing where the
+    /// dialect's language takes any expression of its type with no
+    /// parentheses. It is the token `spelling` as any other is, and its
+    /// skeleton is the hole of its suffix.
+    pub fn number(
+        &mut self,
+        spelling: String,
+        value: u128,
+        suffix: String,
+        range: Range<usize>,
+    ) -> Tree {
+        let id = self.intern(Shape::Token(spelling));
+        let skeleton = self.intern(Shape::Number(suffix.clone()));
+        Tree {
+            id,
+            skeleton,
+            group: None,
+            number: Some(Number {
+                value,
+                suffix,
+                range,
+            }),
         }
     }
 
@@ -125,8 +208,14 @@ impl Interner {
             delimiter,
             trees.iter().map(|tree| tree.id).collect(),
         ));
+        let skeleton = self.intern(Shape::Group(
+            delimiter,
+            trees.iter().map(|tree| tree.skeleton).collect(),
+        ));
         Tree {
             id,
+            skeleton,
+            number: None,
             group: Some(Group {
                 delimiter,
                 content,
@@ -139,10 +228,12 @@ impl Interner {
     /// `trees`; `selectable` says whether a selector may stand at it.
     pub fn member(&mut self, range: Range<usize>, trees: Vec<Tree>, selectable: bool) -> Member {
         let key = self.intern(Shape::Run(trees.iter().map(|tree| tree.id).collect()));
+        let skeleton = self.intern(Shape::Run(trees.iter().map(|tree| tree.skeleton).collect()));
         Member {
             range,
             trees,
             key,
+            skeleton,
             selectable,
         }
     }
@@ -152,7 +243,21 @@ impl Interner {
 #[derive(Debug, Clone)]
 pub struct Tree {
     id: TreeId,
+    /// The id of the tree with every number a fold may write made the hole of
+    /// its suffix: two trees have one skeleton exactly when they are the same
+    /// tokens but for such numbers. The tree's id where it holds none.
+    skeleton: TreeId,
     group: Option<Group>,
+    number: Option<Number>,
+}
+
+/// A number a fold may write ([`Interner::number`]).
+#[derive(Debug, Clone)]
+struct Number {
+    value: u128,
+    suffix: String,
+    /// Its text in its source.
+    range: Range<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +278,9 @@ pub struct Member {
     trees: Vec<Tree>,
     /// The id of its tokens, which says whether two members are alike.
     key: TreeId,
+    /// The id of its tokens with every number a fold may write made a hole
+    /// ([`Tree`]'s skeleton): its key where it holds none.
+    skeleton: TreeId,
     selectable: bool,
 }
 
@@ -249,6 +357,8 @@ impl Slot {
 struct Merge<'m, D: ?Sized> {
     dialect: &'m D,
     spell: &'m Spell<'m>,
+    /// The order of the variants, when numbers are folded ([`merge_folding`]).
+    below: Option<&'m Below<'m>>,
 }
 
 impl<D: Dialect + ?Sized> Merge<'_, D> {
@@ -267,7 +377,7 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
             .iter()
             .flat_map(|version| version.set.iter().copied())
             .collect();
-        let slots = align(versions);
+        let slots = align(versions, self.below.is_some());
         // The version that stands for the most variants lends the text between
         // members: the layout and comments the most builds read.
         let lender = (0..versions.len())
@@ -386,11 +496,13 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
         )))
     }
 
-    /// The slot's members merged inside the deepest list outside which they
-    /// are alike, written as the member that holds the most variants writes it
-    /// with that list's content replaced. The error is `None` when they differ
-    /// outside every list, and otherwise the refusal of the deepest list they
-    /// differ in.
+    /// The slot's members written as one: alike but for numbers, each number
+    /// they differ in folded ([`merge_folding`]); or merged inside the deepest
+    /// list outside which they are alike but for numbers, written as the member
+    /// that holds the most variants writes it with that list's content and
+    /// those numbers replaced. The error is `None` when they differ outside
+    /// every list, and otherwise the refusal of the deepest list they differ
+    /// in.
     fn inside(&self, versions: &[Version<'_>], slot: &Slot) -> Result<String, Option<Unmerged>> {
         let members: Vec<(usize, &Member)> = slot
             .groups
@@ -400,11 +512,37 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
                 (version, &versions[version].list.members[member])
             })
             .collect();
+        let lender = (0..members.len())
+            .max_by_key(|&i| slot.groups[i].set.len())
+            .expect("a slot has a group");
+        let folding = self.below.is_some();
         // Each list the members share, outermost first, as the offset its
-        // content starts at in each member's source.
-        let mut shared: Vec<Vec<usize>> = Vec::new();
+        // content starts at in each member's source, with how many of the
+        // numbers they differ in stand outside it.
+        let mut shared: Vec<(Vec<usize>, usize)> = Vec::new();
+        // Each number the members differ in outside the deepest list so far, as
+        // the tree that holds it in each member.
+        let mut numbers: Vec<Vec<&Tree>> = Vec::new();
         let mut trees: Vec<&[Tree]> = members.iter().map(|(_, m)| m.trees.as_slice()).collect();
-        while let Some(position) = only_difference(&trees) {
+        while let Some(found) = differences(&trees, folding) {
+            let here = found
+                .numbers
+                .iter()
+                .map(|&at| trees.iter().map(|run| &run[at]).collect::<Vec<&Tree>>());
+            let position = match found.others.as_slice() {
+                [] if shared.is_empty() => {
+                    // Alike but for numbers: the member is written once, where
+                    // that is no longer than its versions under their
+                    // selectors.
+                    numbers.extend(here);
+                    return self
+                        .replaced(versions, slot, &members, lender, &numbers, None)
+                        .filter(|folded| self.no_longer(versions, slot, &members, folded))
+                        .ok_or(None);
+                }
+                [position] => *position,
+                _ => break,
+            };
             let Some(groups) = trees
                 .iter()
                 .map(|t| t[position].group.as_ref())
@@ -415,11 +553,15 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
             if groups.iter().any(|g| g.delimiter != groups[0].delimiter) {
                 break;
             }
-            shared.push(groups.iter().map(|group| group.content).collect());
+            numbers.extend(here);
+            shared.push((
+                groups.iter().map(|group| group.content).collect(),
+                numbers.len(),
+            ));
             trees = groups.iter().map(|group| group.trees.as_slice()).collect();
         }
         let mut deepest = None;
-        for offsets in shared.iter().rev() {
+        for (offsets, outside) in shared.iter().rev() {
             let lists: Option<Vec<&List>> = offsets
                 .iter()
                 .zip(&members)
@@ -446,32 +588,222 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
                     continue;
                 }
             };
-            let lender = (0..members.len())
-                .max_by_key(|&i| slot.groups[i].set.len())
-                .expect("a slot has a group");
-            let (version, member) = members[lender];
-            let text = versions[version].source.text;
-            let list = lists[lender];
-            return Ok(format!(
-                "{}{content}{}",
-                &text[member.range.start..list.content.start],
-                &text[list.content.end..member.range.end]
-            ));
+            let list = (lists[lender].content.clone(), content);
+            if let Some(written) = self.replaced(
+                versions,
+                slot,
+                &members,
+                lender,
+                &numbers[..*outside],
+                Some(list),
+            ) {
+                return Ok(written);
+            }
         }
         Err(deepest)
     }
+
+    /// Whether `folded`, the slot's members written once, is no longer than
+    /// the alternatives it stands for: each version of the member under the
+    /// selector of the variants that write it, as [`Merge::list`] writes them.
+    /// A number folded over variants that do not add to it one element each
+    /// (rows a comment does not tell apart, aligned by their place) is a sum
+    /// of many terms, which the alternatives are shorter than.
+    fn no_longer(
+        &self,
+        versions: &[Version<'_>],
+        slot: &Slot,
+        members: &[(usize, &Member)],
+        folded: &str,
+    ) -> bool {
+        let within: VariantSet = versions
+            .iter()
+            .flat_map(|version| version.set.iter().copied())
+            .collect();
+        let written = |set: &VariantSet, text: &str| {
+            if set.is_superset(&within) {
+                text.len()
+            } else {
+                self.dialect.select(&(self.spell)(set, &within), text).len()
+            }
+        };
+        let held: VariantSet = slot
+            .groups
+            .iter()
+            .flat_map(|group| group.set.iter().copied())
+            .collect();
+        let alternatives: usize = slot
+            .groups
+            .iter()
+            .zip(members)
+            .map(|(group, (version, member))| {
+                written(
+                    &group.set,
+                    &versions[*version].source.text[member.range.clone()],
+                )
+            })
+            .sum();
+        written(&held, folded) <= alternatives
+    }
+
+    /// The member `members[lender]`, its text with the content of a list
+    /// replaced by what `list` writes there and each number of `numbers` (the
+    /// tree that holds it in each member) by one expression over the builds.
+    /// `None` when a number cannot be written so.
+    fn replaced(
+        &self,
+        versions: &[Version<'_>],
+        slot: &Slot,
+        members: &[(usize, &Member)],
+        lender: usize,
+        numbers: &[Vec<&Tree>],
+        list: Option<(Range<usize>, String)>,
+    ) -> Option<String> {
+        let sets: Vec<&VariantSet> = slot.groups.iter().map(|group| &group.set).collect();
+        let (version, member) = members[lender];
+        let mut replacements: Vec<(Range<usize>, String)> = list.into_iter().collect();
+        for number in numbers {
+            self.fold(
+                number,
+                &sets,
+                (lender, member.range.start),
+                &mut replacements,
+            )?;
+        }
+        replacements.sort_by_key(|(range, _)| range.start);
+        let text = versions[version].source.text;
+        let mut out = String::new();
+        let mut at = member.range.start;
+        for (range, written) in replacements {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&written);
+            at = range.end;
+        }
+        out.push_str(&text[at..member.range.end]);
+        Some(out)
+    }
+
+    /// Each number in which `trees`, one tree of each member written by the
+    /// variants of `sets` and alike but for numbers, differ, written into
+    /// `out` at its place in the tree of the member `lender.0`, whose text
+    /// starts at `lender.1`, as one expression whose value in each build is
+    /// the number that build's variant writes.
+    fn fold(
+        &self,
+        trees: &[&Tree],
+        sets: &[&VariantSet],
+        lender: (usize, usize),
+        out: &mut Vec<(Range<usize>, String)>,
+    ) -> Option<()> {
+        if trees.iter().all(|tree| tree.id == trees[0].id) {
+            return Some(());
+        }
+        let (index, start) = lender;
+        if let Some(number) = &trees[index].number {
+            let mut values: BTreeMap<usize, u128> = BTreeMap::new();
+            for (tree, set) in trees.iter().zip(sets) {
+                let value = tree.number.as_ref()?.value;
+                values.extend(set.iter().map(|&variant| (variant, value)));
+            }
+            let leads = number.range.start == start;
+            out.push((
+                number.range.clone(),
+                self.expression(&values, &number.suffix, leads)?,
+            ));
+            return Some(());
+        }
+        let groups: Vec<&Group> = trees
+            .iter()
+            .map(|tree| tree.group.as_ref())
+            .collect::<Option<_>>()?;
+        for at in 0..groups[0].trees.len() {
+            let inner: Vec<&Tree> = groups
+                .iter()
+                .map(|group| group.trees.get(at))
+                .collect::<Option<_>>()?;
+            self.fold(&inner, sets, lender, out)?;
+        }
+        Some(())
+    }
+
+    /// The number each variant of `values` writes, as one expression of the
+    /// dialect over the builds of those variants: the Möbius expansion of the
+    /// numbers over the order `below` gives them ([`merge_folding`]), the
+    /// term of a variant every one of them is above in the constant, and each
+    /// other term under the selector of the variants at or above its own.
+    /// `leads` says the number begins its member ([`Dialect::number`]).
+    fn expression(
+        &self,
+        values: &BTreeMap<usize, u128>,
+        suffix: &str,
+        leads: bool,
+    ) -> Option<String> {
+        let below = self.below?;
+        let within: VariantSet = values.keys().copied().collect();
+        // A variant after every variant below it: one strictly below another
+        // has fewer variants below it.
+        let mut order: Vec<usize> = within.iter().copied().collect();
+        order.sort_by_key(|&w| within.iter().filter(|&&v| below(v, w)).count());
+        let mut terms: BTreeMap<usize, i128> = BTreeMap::new();
+        for &w in &order {
+            let lower: i128 = terms
+                .iter()
+                .filter(|(v, _)| below(**v, w))
+                .map(|(_, term)| *term)
+                .sum();
+            terms.insert(w, i128::try_from(values[&w]).ok()? - lower);
+        }
+        let mut constant: i128 = 0;
+        let mut written: Vec<(String, i128)> = Vec::new();
+        for &v in &order {
+            let term = terms[&v];
+            if term == 0 {
+                continue;
+            }
+            let above: VariantSet = within.iter().copied().filter(|&w| below(v, w)).collect();
+            if above == within {
+                constant += term;
+            } else {
+                written.push(((self.spell)(&above, &within), term));
+            }
+        }
+        self.dialect
+            .number(u128::try_from(constant).ok()?, suffix, &written, leads)
+    }
 }
 
-/// The one position at which runs of trees of one length differ, or `None`
-/// when they differ in length, at no position, or at more than one.
-fn only_difference(runs: &[&[Tree]]) -> Option<usize> {
+/// Where runs of trees differ: the positions at which they differ only in
+/// numbers a fold may write, which are found only when `folding`, and the
+/// rest.
+#[derive(Default)]
+struct Differences {
+    numbers: Vec<usize>,
+    others: Vec<usize>,
+}
+
+/// The positions at which runs of trees of one length differ, or `None` when
+/// they differ in length.
+fn differences(runs: &[&[Tree]], folding: bool) -> Option<Differences> {
     let length = runs[0].len();
     if runs.iter().any(|run| run.len() != length) {
         return None;
     }
-    let mut differing = (0..length).filter(|&i| runs.iter().any(|run| run[i].id != runs[0][i].id));
-    let position = differing.next()?;
-    differing.next().is_none().then_some(position)
+    let mut found = Differences::default();
+    for at in 0..length {
+        if runs.iter().all(|run| run[at].id == runs[0][at].id) {
+            continue;
+        }
+        if folding
+            && runs
+                .iter()
+                .all(|run| run[at].skeleton == runs[0][at].skeleton)
+        {
+            found.numbers.push(at);
+        } else {
+            found.others.push(at);
+        }
+    }
+    Some(found)
 }
 
 /// The member whose leading text a slot is written after: that of the group
@@ -536,11 +868,20 @@ fn member_text<'v>(versions: &[Version<'v>], (version, member): (usize, usize)) 
 /// version in turn against those before it. Members alike are aligned by the
 /// longest common subsequence of their keys; between two aligned members, a
 /// member of the new version is put beside one it differs from only inside a
-/// list they share, which the write merges inside it, and the rest are
-/// positions of their own. The order of every version is kept: two members of
-/// one version are in its order, and two that no version writes together are
-/// in no build together, so either order is the order of every build.
-fn align(versions: &[Version<'_>]) -> Vec<Slot> {
+/// list they share, which the write merges inside it, or, when `folding`, only
+/// in numbers, or in both, and the rest are positions of their own. The order
+/// of every version is kept: two members of one version are in its order, and
+/// two that no version writes together are in no build together, so either
+/// order is the order of every build.
+///
+/// When `folding`, members alike but for numbers are aligned as members alike
+/// are, where the text that leads them is alike but for numbers too
+/// ([`labels`]): a member that holds numbers is one element of the machine,
+/// the row of a dense table, say, which the comment over it names, and two
+/// rows with the same tokens that the comments say are of two elements are
+/// not aligned. A member that holds no number is aligned by its tokens alone.
+fn align(versions: &[Version<'_>], folding: bool) -> Vec<Slot> {
+    let labels: Option<Vec<Vec<Label>>> = folding.then(|| versions.iter().map(labels).collect());
     let mut slots: Vec<Slot> = (0..versions[0].list.members.len())
         .map(|member| Slot {
             groups: vec![Alike {
@@ -552,7 +893,7 @@ fn align(versions: &[Version<'_>]) -> Vec<Slot> {
     for version in 1..versions.len() {
         let members = &versions[version].list.members;
         let pairs = longest_common(slots.len(), members.len(), |s, m| {
-            slots[s].has_key(versions, members[m].key).is_some()
+            takes(versions, labels.as_deref(), &slots[s], (version, m))
         });
         let mut next: Vec<Slot> = Vec::new();
         let (mut s, mut m) = (0, 0);
@@ -563,16 +904,28 @@ fn align(versions: &[Version<'_>]) -> Vec<Slot> {
         {
             // The gap before this pair: unmatched slots s..ps, members m..pm.
             let gap_slots: Vec<Slot> = (s..ps).map(|i| taken[i].take().expect("a slot")).collect();
-            next.extend(place_gap(versions, version, gap_slots, m..pm));
+            next.extend(place_gap(
+                versions,
+                version,
+                gap_slots,
+                m..pm,
+                labels.as_deref(),
+            ));
             if ps < taken.len() {
                 let mut slot = taken[ps].take().expect("a slot");
-                let group = slot
-                    .has_key(versions, members[pm].key)
-                    .expect("an aligned slot has the key");
-                slot.groups[group]
-                    .set
-                    .extend(versions[version].set.iter().copied());
-                slot.groups[group].at.push((version, pm));
+                match same_group(versions, labels.as_deref(), &slot, (version, pm)) {
+                    Some(group) => {
+                        slot.groups[group]
+                            .set
+                            .extend(versions[version].set.iter().copied());
+                        slot.groups[group].at.push((version, pm));
+                    }
+                    // Alike but for numbers: a version of its own there.
+                    None => slot.groups.push(Alike {
+                        set: versions[version].set.clone(),
+                        at: vec![(version, pm)],
+                    }),
+                }
                 next.push(slot);
             }
             s = ps + 1;
@@ -583,6 +936,104 @@ fn align(versions: &[Version<'_>]) -> Vec<Slot> {
     slots
 }
 
+/// Whether the member `member` of a version is aligned with a slot: it is
+/// the same tokens as one of the slot's members or, with `labels` (each
+/// member's [`Label`], by version), the same tokens but for numbers and, if
+/// it holds a number, led by text alike but for numbers.
+fn takes(
+    versions: &[Version<'_>],
+    labels: Option<&[Vec<Label>]>,
+    slot: &Slot,
+    (version, member): (usize, usize),
+) -> bool {
+    let theirs = &versions[version].list.members[member];
+    let Some(labels) = labels else {
+        return slot.has_key(versions, theirs.key).is_some();
+    };
+    slot.groups.iter().any(|group| {
+        let (at, index) = group.at[0];
+        let ours = &versions[at].list.members[index];
+        ours.skeleton == theirs.skeleton
+            && (ours.key == ours.skeleton || labels[at][index].lead == labels[version][member].lead)
+    })
+}
+
+/// The group of a slot the member `member` of a version is written by: one
+/// whose member is the same tokens and, with `labels`, where they hold a
+/// number, the same comments but for numbers too. Members that are the same
+/// tokens but whose comments name other elements (a table whose rows are of
+/// other states in two builds, say) are two groups, so that the merge inside
+/// them aligns each by its own comments.
+fn same_group(
+    versions: &[Version<'_>],
+    labels: Option<&[Vec<Label>]>,
+    slot: &Slot,
+    (version, member): (usize, usize),
+) -> Option<usize> {
+    let theirs = &versions[version].list.members[member];
+    (0..slot.groups.len()).find(|&group| {
+        let (at, index) = slot.groups[group].at[0];
+        let ours = &versions[at].list.members[index];
+        ours.key == theirs.key
+            && labels.is_none_or(|labels| {
+                ours.key == ours.skeleton
+                    || labels[at][index].whole == labels[version][member].whole
+            })
+    })
+}
+
+/// What a member's comments say, but for numbers: its text with its
+/// whitespace made one space and each run of digits one `#`.
+struct Label {
+    /// The text that leads it, from the end of the member before it (or the
+    /// start of the list) to its first token.
+    lead: String,
+    /// That text and its own.
+    whole: String,
+}
+
+/// The [`Label`] of each member of a version's list.
+fn labels(version: &Version<'_>) -> Vec<Label> {
+    let text = version.source.text;
+    let mut start = version.list.content.start;
+    version
+        .list
+        .members
+        .iter()
+        .map(|member| {
+            let label = Label {
+                lead: masked(&text[start..member.range.start]),
+                whole: masked(&text[start..member.range.end]),
+            };
+            start = member.range.end;
+            label
+        })
+        .collect()
+}
+
+/// `text` with its whitespace made one space and each run of digits one `#`.
+fn masked(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let mut digits = false;
+        for c in word.chars() {
+            if c.is_ascii_digit() {
+                if !digits {
+                    out.push('#');
+                }
+                digits = true;
+            } else {
+                out.push(c);
+                digits = false;
+            }
+        }
+    }
+    out
+}
+
 /// The slots of a gap between two aligned positions: `gap` of the slots so
 /// far, and members `members` of `version`, which none of them writes alike.
 fn place_gap(
@@ -590,10 +1041,11 @@ fn place_gap(
     version: usize,
     gap: Vec<Slot>,
     members: Range<usize>,
+    labels: Option<&[Vec<Label>]>,
 ) -> Vec<Slot> {
     let new: Vec<usize> = members.collect();
     let pairs = longest_common(gap.len(), new.len(), |s, m| {
-        differs_inside_a_list(versions, &gap[s], (version, new[m]))
+        differs_inside_a_list(versions, &gap[s], (version, new[m]), labels)
     });
     let mut out = Vec::new();
     let mut gap: Vec<Option<Slot>> = gap.into_iter().map(Some).collect();
@@ -625,17 +1077,37 @@ fn place_gap(
 }
 
 /// Whether a member differs from a slot's first member only inside a group of
-/// tokens they share at the same place.
-fn differs_inside_a_list(versions: &[Version<'_>], slot: &Slot, member: (usize, usize)) -> bool {
+/// tokens they share at the same place and, with `labels` (when numbers are
+/// folded), in numbers a fold may write; or, with `labels`, in such numbers
+/// alone. Where they differ in numbers, the text that leads them must be alike
+/// but for numbers too, as [`takes`] asks of members it aligns.
+fn differs_inside_a_list(
+    versions: &[Version<'_>],
+    slot: &Slot,
+    member: (usize, usize),
+    labels: Option<&[Vec<Label>]>,
+) -> bool {
     let (version, index) = slot.groups[0].at[0];
     let ours = &versions[version].list.members[index].trees;
     let theirs = &versions[member.0].list.members[member.1].trees;
-    only_difference(&[ours, theirs]).is_some_and(|position| {
-        matches!(
-            (&ours[position].group, &theirs[position].group),
+    let Some(found) = differences(&[ours, theirs], labels.is_some()) else {
+        return false;
+    };
+    if let Some(labels) = labels {
+        if !found.numbers.is_empty()
+            && labels[version][index].lead != labels[member.0][member.1].lead
+        {
+            return false;
+        }
+    }
+    match found.others.as_slice() {
+        [] => !found.numbers.is_empty(),
+        [position] => matches!(
+            (&ours[*position].group, &theirs[*position].group),
             (Some(a), Some(b)) if a.delimiter == b.delimiter
-        )
-    })
+        ),
+        _ => false,
+    }
 }
 
 /// The pairs `(i, j)`, increasing in both, of a longest common subsequence of

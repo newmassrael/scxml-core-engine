@@ -22,6 +22,11 @@
 //! features is resolved; any other `#[cfg]` (the runtime's profiles, `test`) is
 //! left as written on both sides. The comparison is of token streams, so
 //! layout and ordinary comments, which no build reads, are not compared.
+//!
+//! A number the merge wrote as one expression over the builds (docs/adr/0234),
+//! `c + if cfg!(P) { k } else { 0 } …`, is resolved to the integer it has in
+//! the build, as rustc evaluates the constant, so it is compared with the
+//! number the variant writes.
 
 use std::collections::BTreeMap;
 
@@ -125,6 +130,101 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    /// The integer a number the merge wrote as one expression over the builds
+    /// (docs/adr/0234) has in this build, written with the suffix it carries:
+    /// a sum or a difference of integer literals and `if cfg!(P) { k } else
+    /// { 0 }`, at least one of the latter, every `P` over the product line's
+    /// features, or such an expression in parentheses, which the merge writes
+    /// for a number that is an element of an array. `None` for any other
+    /// expression, which is left as written.
+    fn number(&self, expr: &Expr) -> Option<Expr> {
+        if let Expr::Paren(paren) = expr {
+            return if paren.attrs.is_empty() {
+                self.number(&paren.expr)
+            } else {
+                None
+            };
+        }
+        let mut total: i128 = 0;
+        let mut suffix = String::new();
+        let mut selected = false;
+        let mut rest = expr;
+        loop {
+            let (operand, sign, left) = match rest {
+                Expr::Binary(binary) => {
+                    let sign = match binary.op {
+                        syn::BinOp::Add(_) => 1,
+                        syn::BinOp::Sub(_) => -1,
+                        _ => return None,
+                    };
+                    (&*binary.right, sign, Some(&*binary.left))
+                }
+                other => (other, 1, None),
+            };
+            let (value, written, by_feature) = self.operand(operand)?;
+            selected |= by_feature;
+            if !written.is_empty() {
+                suffix = written;
+            }
+            total = total.checked_add(sign * value)?;
+            match left {
+                Some(left) => rest = left,
+                None => break,
+            }
+        }
+        if !selected {
+            return None;
+        }
+        let value = u128::try_from(total).ok()?;
+        Some(Expr::Lit(syn::ExprLit {
+            attrs: Vec::new(),
+            lit: syn::Lit::Int(syn::LitInt::new(
+                &format!("{value}{suffix}"),
+                proc_macro2::Span::call_site(),
+            )),
+        }))
+    }
+
+    /// An operand of a number [`Resolver::number`] reads: its value in this
+    /// build, the suffix it is written with, and whether it is selected by the
+    /// product line's features.
+    fn operand(&self, expr: &Expr) -> Option<(i128, String, bool)> {
+        match expr {
+            Expr::Lit(syn::ExprLit {
+                attrs,
+                lit: syn::Lit::Int(int),
+            }) if attrs.is_empty() => Some((
+                int.base10_parse::<i128>().ok()?,
+                int.suffix().to_string(),
+                false,
+            )),
+            Expr::If(choice) => {
+                let Expr::Macro(condition) = &*choice.cond else {
+                    return None;
+                };
+                if !condition.mac.path.is_ident("cfg") {
+                    return None;
+                }
+                let on = condition
+                    .mac
+                    .parse_body_with(Predicate::read)
+                    .ok()?
+                    .value(self.features)?;
+                let (_, otherwise) = choice.else_branch.as_ref()?;
+                let Expr::Block(otherwise) = &**otherwise else {
+                    return None;
+                };
+                let (coefficient, suffix) = only_integer(&choice.then_branch)?;
+                let (zero, _) = only_integer(&otherwise.block)?;
+                if zero != 0 {
+                    return None;
+                }
+                Some((if on { coefficient } else { 0 }, suffix, true))
+            }
+            _ => None,
+        }
+    }
+
     /// Strip each resolved `cfg` from `attrs`, and answer whether the node they
     /// sit on stays.
     ///
@@ -161,6 +261,24 @@ impl Resolver<'_> {
         *attrs = resolved;
         keep
     }
+}
+
+/// The integer a block holds and nothing else, with its suffix.
+fn only_integer(block: &syn::Block) -> Option<(i128, String)> {
+    let [Stmt::Expr(
+        Expr::Lit(syn::ExprLit {
+            attrs,
+            lit: syn::Lit::Int(int),
+        }),
+        None,
+    )] = block.stmts.as_slice()
+    else {
+        return None;
+    };
+    if !attrs.is_empty() {
+        return None;
+    }
+    Some((int.base10_parse::<i128>().ok()?, int.suffix().to_string()))
 }
 
 /// The arguments of a `cfg_attr`: its predicate and the attributes it carries.
@@ -299,6 +417,14 @@ fn retain_in<T, P>(
 }
 
 impl VisitMut for Resolver<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut Expr) {
+        if let Some(number) = self.number(expr) {
+            *expr = number;
+            return;
+        }
+        visit_mut::visit_expr_mut(self, expr);
+    }
+
     fn visit_file_mut(&mut self, file: &mut syn::File) {
         file.items
             .retain_mut(|item| item_attrs(item).is_none_or(|a| self.keeps(a)));
@@ -377,7 +503,8 @@ impl VisitMut for Resolver<'_> {
     }
 }
 
-/// Gathers the distinct product-line predicates a source's `#[cfg]` write.
+/// Gathers the distinct product-line predicates a source's `#[cfg]` and
+/// `cfg!` write.
 struct Predicates<'a> {
     features: &'a dyn Fn(&str) -> Option<bool>,
     found: BTreeMap<String, Predicate>,
@@ -398,6 +525,22 @@ impl<'ast> Visit<'ast> for Predicates<'_> {
             self.found.entry(predicate.spelling()).or_insert(predicate);
         }
         visit::visit_attribute(self, attr);
+    }
+
+    /// A `cfg!` decides a number the merge wrote as one expression over the
+    /// builds (docs/adr/0234), so its predicate tells builds apart as a
+    /// `#[cfg]`'s does.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("cfg") {
+            if let Some(predicate) = mac
+                .parse_body_with(Predicate::read)
+                .ok()
+                .filter(|p| p.value(self.features).is_some())
+            {
+                self.found.entry(predicate.spelling()).or_insert(predicate);
+            }
+        }
+        visit::visit_macro(self, mac);
     }
 }
 
@@ -743,6 +886,59 @@ mod tests {
             #[cfg(feature = "unicast")] fn c() {}
             #[cfg(feature = "std")] fn d() {}
             #[cfg(all(feature = "std", feature = "accept"))] fn e() {}
+            "#,
+            &|name| product_line(name).is_some(),
+        )
+        .expect("reads");
+        assert_eq!(lifted.valuation(&product_line), vec![false, true]);
+    }
+
+    /// A number the merge wrote as one expression over the builds is the
+    /// integer it has in the build, with its suffix; an expression of any
+    /// other shape, and a `cfg!` over anything but the product line, are
+    /// left as written (docs/adr/0234).
+    #[test]
+    fn a_number_written_over_the_features_resolves_to_the_builds_own() {
+        let lifted = r#"
+            const N: u16 = 10 + if cfg!(feature = "unicast") { 3 } else { 0 }
+                - if cfg!(feature = "unicast") { 1 } else { 0 }
+                + if cfg!(feature = "accept") { 5 } else { 0 };
+            const S: u8 = if cfg!(any(feature = "accept", feature = "unicast")) { 2u8 } else { 0 };
+            const ROW: Row = Row::new(StateId(4 + if cfg!(feature = "accept") { 1 } else { 0 }));
+            const CELLS: &[u16] = &[
+                0,
+                #[cfg(feature = "unicast")] (1 + if cfg!(feature = "accept") { 2 } else { 0 }),
+                #[cfg(feature = "accept")] (7 + if cfg!(feature = "unicast") { 1 } else { 0 }),
+            ];
+            const SUM: u8 = 1 + 2;
+            const STD: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
+        "#;
+        let variant = r#"
+            const N: u16 = 12;
+            const S: u8 = 2u8;
+            const ROW: Row = Row::new(StateId(4));
+            const CELLS: &[u16] = &[0, 1];
+            const SUM: u8 = 1 + 2;
+            const STD: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
+        "#;
+        assert_eq!(
+            first_difference(&resolved(lifted), &reference(variant)),
+            None
+        );
+        // A number that is not the build's own is a difference.
+        let other = variant.replace("= 12;", "= 13;");
+        assert!(first_difference(&resolved(lifted), &reference(&other)).is_some());
+    }
+
+    /// The predicate of a `cfg!` tells builds apart as a `#[cfg]`'s does, so
+    /// the check resolves the source for each value it takes.
+    #[test]
+    fn a_valuation_holds_the_predicates_of_cfg_too() {
+        let lifted = Lifted::parse(
+            r#"
+            #[cfg(feature = "unicast")] fn a() {}
+            const N: u8 = 1 + if cfg!(feature = "accept") { 1 } else { 0 };
+            const M: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
             "#,
             &|name| product_line(name).is_some(),
         )

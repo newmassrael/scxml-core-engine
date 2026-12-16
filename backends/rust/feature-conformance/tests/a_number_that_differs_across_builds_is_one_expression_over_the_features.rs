@@ -52,27 +52,37 @@ fn every_build_compiles_the_tables_its_own_machine_holds() {
     );
 }
 
-/// The output for every build grows with the elements the document gates and
-/// not with its builds: it is no longer than the machine that holds every
-/// element, the build with every feature on, and four lines for each condition
-/// the document writes (docs/adr/0234, the acceptance).
+/// A state every build holds is declared once in the machine's enum of
+/// states, its number one expression over the features, and the table of
+/// states holds a row for each state of the document, as the machine that
+/// holds every element does: a row the comment over it names is aligned with
+/// the rows of that state in the other builds (docs/adr/0234). The size of the
+/// output is printed: the measure the record keeps.
 #[test]
-fn the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition() {
-    let (lines, largest) = (LIFTED.lines().count(), LARGEST.lines().count());
-    let bound = largest + 4 * LEDGER_GATES;
-    // The measure docs/adr/0234 records, printed where the run is read.
+fn a_state_every_build_holds_is_written_once_its_number_over_the_features() {
     println!(
-        "ledger.scxml: the machine for every build is {lines} lines and {} bytes; the largest \
-         variant is {largest} lines and {} bytes",
+        "ledger.scxml: the machine for every build is {} lines and {} bytes; the largest \
+         variant is {} lines and {} bytes; the document writes {LEDGER_GATES} conditions",
+        LIFTED.lines().count(),
         LIFTED.len(),
+        LARGEST.lines().count(),
         LARGEST.len()
     );
-    assert!(
-        lines <= bound,
-        "the machine for every build is {lines} lines and {} bytes; the largest variant is \
-         {largest} lines and {} bytes, so at most {bound} lines are allowed for its {LEDGER_GATES} \
-         conditions",
-        LIFTED.len(),
-        LARGEST.len()
+    for state in ["Writing", "Closed"] {
+        let declared: Vec<&str> = LIFTED
+            .lines()
+            .filter(|line| line.trim_start().starts_with(&format!("{state} = ")))
+            .collect();
+        assert!(
+            declared.len() == 1 && declared[0].contains(r#"cfg!(feature = "ledger-audit")"#),
+            "{state}, in every build, is to be declared once, its number over the features: \
+             {declared:?}"
+        );
+    }
+    let rows = |text: &str| text.matches("StateRow::new(").count();
+    assert_eq!(
+        rows(LIFTED),
+        rows(LARGEST),
+        "the table of states is to hold a row for each state of the document"
     );
 }
