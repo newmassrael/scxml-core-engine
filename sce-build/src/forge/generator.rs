@@ -54419,6 +54419,19 @@ fn c11_written_call(
     }))
 }
 
+/// The C11 local `local` of the type `ty`, declared zeroed, and `call`, the
+/// statement that writes the value a generated algorithm returns whole through
+/// the local's address ([`c11_written_call`], docs/adr/0175, D11). A callee
+/// that fails answers `false` and leaves the place as its caller handed it
+/// (SCE_FORGE.md §3.4.1), and the check that follows the call reads the
+/// failure from the record the call wrote it in, which no compiler ties to the
+/// write: a local declared with no value is one an optimizer finds read where
+/// it may be unwritten (`-Wmaybe-uninitialized`). Zeroed, it holds a value on
+/// every path, as a codec's value does before its decode writes it.
+fn c11_local_a_call_writes(pad: &str, ty: &str, local: &str, call: &str) -> String {
+    format!("{pad}{ty} {local} = {{0}};\n{call}")
+}
+
 /// The C11 return of `rhs`, whole a call of a generated algorithm that returns
 /// a record or an optional record (docs/adr/0175, D11,
 /// [`expr::transpile_c11_returned_call`]): the call, handed this body's own
@@ -55650,9 +55663,10 @@ fn lower_algorithm_stmt(
             };
             let site = ExpressionSite::new(init, init_spelling.as_ref());
             // docs/adr/0175, D11: an optional record a call returns whole is
-            // written by the call into the local, declared first, or where
-            // the caller's place stands for a local built there
-            // ([`c11_returned_in_place`]), which is declared nowhere.
+            // written by the call into the local, declared first and zeroed
+            // ([`c11_local_a_call_writes`]), or where the caller's place stands
+            // for a local built there ([`c11_returned_in_place`]), which is
+            // declared nowhere.
             let local = l.local_id(name);
             let in_place = l.builds_in_place(name);
             if let Some(call) = c11_written_call(
@@ -55666,7 +55680,7 @@ fn lower_algorithm_stmt(
                 if in_place {
                     out.push_str(&call);
                 } else {
-                    out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                    out.push_str(&c11_local_a_call_writes(pad, &ty, &local, &call));
                 }
                 return Ok(());
             }
@@ -55906,9 +55920,10 @@ fn lower_algorithm_stmt(
             let local = l.local_id(name);
             let ty = &record.qualified_type;
             // docs/adr/0175, D11: the record a generated algorithm returns is
-            // written by the call into the local, declared first, or where the
-            // caller's place stands for a local built there
-            // ([`c11_returned_in_place`]), which is declared nowhere.
+            // written by the call into the local, declared first and zeroed
+            // ([`c11_local_a_call_writes`]), or where the caller's place stands
+            // for a local built there ([`c11_returned_in_place`]), which is
+            // declared nowhere.
             let in_place = l.builds_in_place(name);
             if let Some(call) = c11_written_call(
                 ctx,
@@ -55921,7 +55936,7 @@ fn lower_algorithm_stmt(
                 if in_place {
                     out.push_str(&call);
                 } else {
-                    out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                    out.push_str(&c11_local_a_call_writes(pad, ty, &local, &call));
                 }
                 return Ok(());
             }

@@ -610,7 +610,7 @@ fn a_c11_algorithm_is_refused_a_wide_return_whose_expression_can_fail() {
 #[test]
 fn a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in() {
     let text = c11("page_touched");
-    holds(&text, "WidePagePayload_t copy;\n");
+    holds(&text, "WidePagePayload_t copy = {0};\n");
     holds(&text, "page_kept(page, &copy);\n");
     holds(
         &text,
@@ -658,7 +658,10 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
         "no optional record in the frame:\n{picked}"
     );
     let text = c11("page_first_count");
-    holds(&text, "sce_optional_record_WidePagePayload_t first;\n");
+    holds(
+        &text,
+        "sce_optional_record_WidePagePayload_t first = {0};\n",
+    );
     holds(&text, "page_picked(page, &first);\n");
     // Every other lane takes the value the call answers into the local.
     let rust = generated("page_first_count", Language::Rust)

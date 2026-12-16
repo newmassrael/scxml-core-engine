@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The machines of the C11 integration programs compile as those programs
+//! compile them (`backends/c/tests/CMakeLists.txt`): C11 at `-O2`, every
+//! warning on and each an error. A generated line a compiler refuses, or one
+//! only an optimizer's analysis finds read before it is written
+//! (`-Wmaybe-uninitialized`), stops the build of every program of the lane,
+//! and `sce-codegen` reports success all the same, so the generation is held
+//! to the compiler here, where it is generated.
+//!
+//! Each machine is generated as its registration generates it, into a
+//! directory of its own, with the units its machine includes where it includes
+//! any, and its translation unit is compiled alone into an object.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// The flags a C11 integration program's build compiles its sources with:
+/// the standard, the optimization a ctest's build (`RelWithDebInfo`)
+/// compiles at, whose analysis alone finds a value read before it is
+/// written, and every warning an error.
+const FLAGS: &[&str] = &[
+    "-std=c11",
+    "-O2",
+    "-g",
+    "-DNDEBUG",
+    "-Wall",
+    "-Wextra",
+    "-pedantic",
+    "-Werror",
+];
+
+/// `document` generated for C11 into a directory of its own, its imports
+/// resolved against `input_root`, and with every document it imports where
+/// `with_imports`, as the build generates the units a machine includes beside
+/// it: the directory.
+fn generate(document: &Path, input_root: &Path, with_imports: bool) -> tempfile::TempDir {
+    let out = tempfile::tempdir().expect("an output directory");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sce-codegen"));
+    command
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("generate")
+        .arg(document)
+        .args(["-l", "c11", "-o"])
+        .arg(out.path())
+        .arg("--input-root")
+        .arg(input_root);
+    if with_imports {
+        command.arg("--with-imports");
+    }
+    let output = command.output().expect("run sce-codegen");
+    assert!(
+        output.status.success(),
+        "{} generates for C11:\n{}{}",
+        document.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    out
+}
+
+/// Compile `unit` of the generation in `out` into an object under [`FLAGS`]
+/// and `defines`, the definitions its program's build adds: what the
+/// compiler said where it refused it, or `None` where it compiled.
+fn refused(cc: &Path, out: &Path, unit: &str, defines: &[&str]) -> Option<String> {
+    let output = Command::new(cc)
+        .args(FLAGS)
+        .args(defines.iter().map(|define| format!("-D{define}")))
+        .arg("-I")
+        .arg(out)
+        .arg("-I")
+        .arg(repo_root().join("backends/c/forge-runtime/include"))
+        .arg("-I")
+        .arg(repo_root().join("backends/c/runtime/include"))
+        .arg("-c")
+        .arg(out.join(unit))
+        .arg("-o")
+        .arg(out.join(format!("{unit}.o")))
+        .output()
+        .expect("run the C compiler");
+    (!output.status.success()).then(|| String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The C compiler, or `None` once the skip is recorded.
+fn compiler(test: &str) -> Option<PathBuf> {
+    let cc = sce_build::toolchain::locate_any(&["gcc", "cc"]);
+    if cc.is_none() {
+        sce_build::toolchain::skipped(&format!("{test}: no C compiler on PATH"));
+    }
+    cc
+}
+
+/// `sheet_peer` (`sce-build/tests/fixtures/static_datamodel`), the copy of a
+/// shared sheet of `sce_c_integration_static_scalars`, compiles with the
+/// standard merge rules it calls inlined into it. `sheet_settle` keeps the
+/// record `sheet_apply` returns in a local the call writes through its
+/// address, and the call may fail and write nothing: the local is zeroed where
+/// it is declared, so it holds a value on every path the optimizer follows.
+/// Red if the local a call writes is declared with no value
+/// (`c11_local_a_call_writes`, `sce-build/src/forge/generator.rs`):
+/// `applied.fault` and the number read from it, `v`, may be used
+/// uninitialized.
+#[test]
+fn the_sheet_peer_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = compiler("the_sheet_peer_compiles_optimized_with_every_warning_an_error") else {
+        return;
+    };
+    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
+    let out = generate(&fixtures.join("sheet_peer.scxml"), &fixtures, true);
+    if let Some(said) = refused(&cc, out.path(), "sheet_peer_sm.c", &["SCE_MAX_INVOKES=8"]) {
+        panic!("sheet_peer_sm.c compiles as sce_c_integration_static_scalars does:\n{said}");
+    }
+}
