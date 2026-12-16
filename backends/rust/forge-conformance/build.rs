@@ -463,6 +463,27 @@ fn main() {
         },
     );
 
+    // Step 7b'''': a writer that reads its source where it lies (docs/adr/0232).
+    // Each document is the catalog's (Step 2) stating `sce:source="in-place"`
+    // on its root and nothing else, so the twin is the same codec read from a
+    // consumer's value where it lies: a variant with an arm entry and a
+    // catch-all (`codec_zenoh_push_body` over its two arms), and a chain
+    // placed by identity (`codec_chain_placed` over its entry).
+    // `forge_in_place_writer.rs` holds each twin's bytes and counts to the
+    // catalog's.
+    generate_in_place_twins(
+        &[
+            "codec_zenoh_put",
+            "codec_zenoh_del",
+            "codec_zenoh_push_body",
+            "codec_chain_admit_entry",
+            "codec_chain_placed",
+        ],
+        &resource_dir,
+        &out_dir,
+        &options,
+    );
+
     // Step 7b'': a gated arm compiled under a build feature (docs/adr/0201):
     // the sliced arm of a ZBuf body, whose slices are the catalog's
     // `codec_zenoh_value_slice` (Step 2). The same `gated-arm` feature decides
@@ -1629,6 +1650,71 @@ fn generate_stripped_fixtures(
         .unwrap_or_else(|e| panic!("sce-build codegen failed for {name}: {e}"));
         for (filename, code) in &output.files {
             let target = Path::new(out_dir).join(filename);
+            std::fs::write(&target, strip_inner_attributes(code))
+                .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+        }
+    }
+}
+
+/// The statement that makes a codec's twin of [`generate_in_place_twins`]
+/// read its source where it lies (docs/adr/0232), written on the root beside
+/// the kind.
+const IN_PLACE_ROOT: (&str, &str) = (
+    "sce:kind=\"codec\"",
+    "sce:kind=\"codec\" sce:source=\"in-place\"",
+);
+
+/// Generate the twin of each named catalog document whose writer reads its
+/// source where it lies (docs/adr/0232) to Rust into `OUT_DIR/in_place`, apart
+/// from the catalog's own modules, which carry the same names. The twin is
+/// the document with [`IN_PLACE_ROOT`] stated on its root and nothing else,
+/// written to `OUT_DIR/in_place_documents` so the twins import one another
+/// by the names the documents give: a codec read where it lies holds only
+/// codecs read where they lie.
+fn generate_in_place_twins(
+    names: &[&str],
+    resource_dir: &Path,
+    out_dir: &str,
+    options: &ForgeCompileOptions,
+) {
+    let documents = Path::new(out_dir).join("in_place_documents");
+    let modules = Path::new(out_dir).join("in_place");
+    for dir in [&documents, &modules] {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+    }
+    let (kind, stated) = IN_PLACE_ROOT;
+    // Every twin is written before any is compiled: a twin imports the twins
+    // of the codecs its document imports.
+    for name in names {
+        let scxml_path = resource_dir.join(format!("{name}.scxml"));
+        let loaded = load_forge_source(&scxml_path, &[])
+            .unwrap_or_else(|e| panic!("expand {}: {e}", scxml_path.display()));
+        for dep in &loaded.deps {
+            println!("cargo:rerun-if-changed={}", dep.display());
+        }
+        assert_eq!(
+            loaded.text().matches(kind).count(),
+            1,
+            "{name} states its kind once, on its root"
+        );
+        let target = documents.join(format!("{name}.scxml"));
+        std::fs::write(&target, loaded.text().replacen(kind, stated, 1))
+            .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+    }
+    for name in names {
+        let twin = documents.join(format!("{name}.scxml"));
+        let text = std::fs::read_to_string(&twin)
+            .unwrap_or_else(|e| panic!("read {}: {e}", twin.display()));
+        let output = compile_forge_with_imports(
+            &text,
+            DocumentLabel::symmetric(name),
+            Language::Rust,
+            &documents,
+            options,
+        )
+        .unwrap_or_else(|e| panic!("sce-build codegen failed for the in-place {name}: {e}"));
+        for (filename, code) in &output.files {
+            let target = modules.join(filename);
             std::fs::write(&target, strip_inner_attributes(code))
                 .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
         }

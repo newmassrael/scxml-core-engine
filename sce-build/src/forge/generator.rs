@@ -35002,14 +35002,40 @@ pub(crate) fn prints_placed_chain(lang: crate::generator::Language) -> bool {
     matches!(lang, crate::generator::Language::Rust)
 }
 
+/// Whether the backend of `lang` prints a codec whose writer reads a
+/// consumer's value where it lies (`sce:source="in-place"`, docs/adr/0232):
+/// the Rust printer, whose source trait a consumer's type implements and whose
+/// writer reads each accessor of it once. Every other backend writes a value
+/// its own types hold and refuses such a codec by name
+/// ([`own_in_place_refusal`]) until it prints a source a consumer's type
+/// implements.
+pub(crate) fn prints_in_place_source(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// [`codec_construct_refusal`] of a codec `m` whose writer reads a
+/// consumer's value where it lies (docs/adr/0232), on a backend that does not
+/// print one ([`prints_in_place_source`]): named by the statement on its root.
+fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.source.is_in_place().then(|| {
+        format!(
+            "codec '{}': sce:source=\"in-place\", a writer that reads a consumer's value \
+             where it lies, has no {lang:?} lowering yet",
+            m.name
+        )
+    })
+}
+
 /// Whether the backend of `lang` prints every construct of a codec that not
-/// every backend prints: identity dispatch ([`prints_identity_dispatch`]), a
+/// every backend prints: a writer that reads a consumer's value where it lies
+/// ([`prints_in_place_source`]), identity dispatch ([`prints_identity_dispatch`]), a
 /// chain's admission ([`prints_chain_admission`]), a gated arm under a build
 /// feature ([`prints_feature_group_arm`]) and a fixed value
 /// ([`prints_fixed_value`]). A backend that does not is asked of each codec
 /// whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
-    prints_identity_dispatch(lang)
+    prints_in_place_source(lang)
+        && prints_identity_dispatch(lang)
         && prints_chain_admission(lang)
         && prints_placed_chain(lang)
         && prints_feature_group_arm(lang)
@@ -35167,7 +35193,9 @@ fn own_feature_group_arm_refusal(
 
 /// The sentence `generate` refuses the codec `m` with on `lang` for a
 /// construct its backend does not print, or `None` where `m` holds none or
-/// the backend prints them: a construct of identity dispatch (docs/adr/0100
+/// the backend prints them: a writer that reads a consumer's value where it
+/// lies (docs/adr/0232, [`prints_in_place_source`]), named first; a construct
+/// of identity dispatch (docs/adr/0100
 /// §1.1, §1.2, [`prints_identity_dispatch`]), a `<sce:variant tag-except>`,
 /// or an arm or the `<sce:default>` arm whose import carries a
 /// `<sce:variant-dispatch>` or whose body is a variant whose tag its caller
@@ -35196,9 +35224,16 @@ pub(crate) fn codec_construct_refusal(
     if prints_every_codec_construct(lang) {
         return None;
     }
-    (!prints_identity_dispatch(lang))
-        .then(|| own_identity_dispatch_refusal(lang, m, imports))
+    // docs/adr/0232: the statement on the codec's root, which changes the
+    // interface of the whole codec, is named before any construct inside it.
+    (!prints_in_place_source(lang))
+        .then(|| own_in_place_refusal(lang, m))
         .flatten()
+        .or_else(|| {
+            (!prints_identity_dispatch(lang))
+                .then(|| own_identity_dispatch_refusal(lang, m, imports))
+                .flatten()
+        })
         .or_else(|| identity_dispatch_unprinted(lang, m, imports))
         .or_else(|| {
             if prints_chain_admission(lang) {

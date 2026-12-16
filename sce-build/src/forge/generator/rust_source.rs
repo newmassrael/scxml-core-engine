@@ -2717,6 +2717,21 @@ pub(crate) fn placed_type(codec: &str, chain: &str) -> String {
     )
 }
 
+/// The trait a consumer's type implements to present the chain `chain` of the
+/// codec whose types are named `codec` by identity, where the codec's writer
+/// reads its value where it lies (`{Codec}{Chain}Source`, docs/adr/0232).
+pub(crate) fn placed_source_type(codec: &str, chain: &str) -> String {
+    format!(
+        "{codec}{}Source",
+        filters::to_pascal_case(chain.to_string())
+    )
+}
+
+/// The method of a placed chain's source (`{Codec}{Chain}Source`) that walks
+/// its entries in the order the encode writes them (docs/adr/0232), which no
+/// identity is kept in.
+const PLACED_WALK: &str = "entries";
+
 /// The admission of `field` where it is a chain whose parts are placed by
 /// identity (docs/adr/0199, D7), and `None` for every other field.
 pub(crate) fn placed_admission(field: &CodecField) -> Option<&TlvAdmission> {
@@ -2824,8 +2839,11 @@ fn form_marker(generics: &str, ty: &str) -> String {
 /// wire from that one form (docs/adr/0058, amendment of 2026-11-25). Read by the
 /// codec's own generation and by the enrichment of a parent that imports it
 /// (`ImportContext::codec_parts_of`), so the two agree on which codecs have it.
+/// A codec whose writer reads a consumer's value where it lies
+/// (docs/adr/0232) reads no form into its parts.
 pub(crate) fn parts_of_source(m: &CodecModel) -> bool {
     m.encoding == CodecEncoding::Positional
+        && !m.source.is_in_place()
         && m.variant.is_none()
         && m.flag_inputs.is_empty()
         && m.fields.iter().all(flat_field)
@@ -2877,6 +2895,48 @@ impl<'a> Plan<'a> {
                 .any(|i| i.alias == alias && i.kind == "codec" && i.codec_has_source)
         };
         check(input.m, &has_source)?;
+        // docs/adr/0232: a writer that reads a consumer's value where it lies
+        // reads each codec the value holds where it lies too, so every codec
+        // it holds states it: one whose writer reads its parts would have the
+        // consumer build a parts value after all.
+        if input.m.source.is_in_place() {
+            for alias in child_aliases(input.m) {
+                let read_in_place = input.imports.iter().any(|i| {
+                    i.alias == alias
+                        && i.codec_model
+                            .as_ref()
+                            .is_some_and(|held| held.source.is_in_place())
+                });
+                if !read_in_place {
+                    return no(format!(
+                        "it reads a consumer's value where it lies (sce:source=\"in-place\"), \
+                         and the codec `{alias}` it holds reads its parts; every codec a codec \
+                         read where it lies holds is read where it lies"
+                    ));
+                }
+            }
+        }
+        // docs/adr/0232: the source of a chain placed by identity walks its
+        // entries by `entries`, beside an accessor for each identity it
+        // knows, so no identity is kept under that name.
+        if input.m.source.is_in_place() {
+            for field in &input.m.fields {
+                let Some(admission) = placed_admission(field) else {
+                    continue;
+                };
+                if admission
+                    .known
+                    .iter()
+                    .any(|known| placed_member(known).as_deref() == Some(PLACED_WALK))
+                {
+                    return no(format!(
+                        "the chain `{}` keeps an identity in `{PLACED_WALK}`, the walk of the \
+                         entries of a chain read where it lies",
+                        field.id
+                    ));
+                }
+            }
+        }
         let encode = EncodePlan::of(input.m, input.imports);
         // docs/adr/0199, D7: a chain placed by identity is a member of the
         // parts of its own, so no group of fields holds it and no law its
@@ -4001,6 +4061,25 @@ impl<'a> Plan<'a> {
 
     fn m(&self) -> &CodecModel {
         self.input.m
+    }
+
+    /// Whether the codec's writer reads a consumer's value where it lies
+    /// (`sce:source="in-place"`, docs/adr/0232): its form trait is then the
+    /// source trait a consumer's type implements, unsealed, and no form is
+    /// read into the parts before it is written.
+    fn in_place(&self) -> bool {
+        self.m().source.is_in_place()
+    }
+
+    /// [`form_marker`] of `ty` under `generics`, where the codec's form
+    /// trait is sealed; nothing where a consumer's type implements it
+    /// (docs/adr/0232), whose forms need no mark.
+    fn marked(&self, generics: &str, ty: &str) -> String {
+        if self.in_place() {
+            String::new()
+        } else {
+            form_marker(generics, ty)
+        }
     }
 
     fn l(&self) -> &LangCtx {
@@ -5488,12 +5567,21 @@ impl<'a> Plan<'a> {
             ));
             out.push_str(&self.parts_body_definition());
         }
+        // docs/adr/0232: where a consumer's value is read where it lies, the
+        // parts are one form of it among others, and nothing is read into them.
+        let way_in = if self.in_place() {
+            "/// each byte string a run of slices. It is one form of the value, written\n\
+             /// by the codec's source trait as a consumer's own value is\n\
+             /// (docs/adr/0232).\n"
+        } else {
+            "/// each byte string a run of slices. A consumer's value is read into it\n\
+             /// by [`Self::of`], the one way it reaches the encode.\n"
+        };
         out.push_str(&format!(
             "/// A value of `{name}` held in the types a caller already has, which the\n\
              /// encode alone reads (docs/adr/0180, D5): each list a slice of its\n\
              /// entries' parts within its bound, each body its own parts in place and\n\
-             /// each byte string a run of slices. A consumer's value is read into it\n\
-             /// by [`Self::of`], the one way it reaches the encode.\n\
+             {way_in}\
              #[allow(dead_code)]\n\
              #[repr(C)]\n\
              #[derive(Debug, Clone)]\n\
@@ -5563,6 +5651,25 @@ impl<'a> Plan<'a> {
                 walked.push(format!("self.{member}.as_option()"));
             }
             let forwarded_member = crate::forge::parser::PLACED_FORWARDED;
+            // docs/adr/0232: where a consumer's value is read where it lies,
+            // the chain is a source of its own, which the placed parts are one
+            // implementation of, and their walk is the trait's.
+            let walk = if self.in_place() {
+                self.placed_source(field, &name, &child, &forwarded, &most)
+            } else {
+                format!(
+                    "#[allow(dead_code)]
+                 impl<'a> {name}<'a> {{
+                     /// The entries in the order the encode writes them, with their count.
+                     pub fn entries(&self) -> {RUNTIME_CODEC}::BoundedIter<{RUNTIME_CODEC}::PlacedEntries<'_, {entry}, {places}>, {most}> {{
+                         {RUNTIME_CODEC}::placed_entries([{walked}], &self.{forwarded_member})
+                     }}
+                 }}
+
+",
+                    walked = walked.join(", "),
+                )
+            };
             out.push_str(&format!(
                 "/// The entries of the chain `{chain}` of `{codec}` as its parts place them
                  /// (docs/adr/0199, D7): the entry of each identity the chain knows in a
@@ -5587,21 +5694,110 @@ impl<'a> Plan<'a> {
                      }}
                  }}
 
-                 #[allow(dead_code)]
-                 impl<'a> {name}<'a> {{
-                     /// The entries in the order the encode writes them, with their count.
-                     pub fn entries(&self) -> {RUNTIME_CODEC}::BoundedIter<{RUNTIME_CODEC}::PlacedEntries<'_, {entry}, {places}>, {most}> {{
-                         {RUNTIME_CODEC}::placed_entries([{walked}], &self.{forwarded_member})
-                     }}
-                 }}
-
-",
+                 {walk}",
                 chain = field.id,
                 codec = self.name(),
-                walked = walked.join(", "),
             ));
         }
         out
+    }
+
+    /// `{Codec}{Chain}Source` of the chain `field` of a codec read where it lies,
+    /// whose parts are placed by identity (docs/adr/0232), and its impl for the
+    /// placed parts `name` (`{Codec}{Chain}Placed`), whose entries are of the
+    /// codec `child`. The trait has an accessor for each identity the chain
+    /// knows, named by its `keep` and in the order the document states them,
+    /// that returns the entry of that identity or none, and `forwarded`, at
+    /// most `forwarded` entries the sender forwards unread, each entry as the
+    /// source presents it (`Entry`, one form of the entry's codec for every
+    /// place, since the chain is one walk of the one codec its entries are);
+    /// and it provides `entries`, the walk of at most `most` entries the
+    /// codec's source presents the chain as, the places that hold an entry and
+    /// then the forwarded ones, the one walk the runtime makes of any source of
+    /// a placed chain (`placed_walk`). A consumer's type that holds the
+    /// entries by their identities implements it and builds no list; the
+    /// placed parts are one implementation of it among others.
+    fn placed_source(
+        &self,
+        field: &CodecField,
+        name: &str,
+        child: &Child,
+        forwarded: &str,
+        most: &str,
+    ) -> String {
+        let Some(admission) = placed_admission(field) else {
+            return String::new();
+        };
+        let source = placed_source_type(self.name(), &field.id);
+        let entry_trait = &child.trait_path;
+        let entry = &child.parts_type;
+        let mut accessors = String::new();
+        let mut placed = String::new();
+        let mut known = Vec::new();
+        for place in &admission.known {
+            let Some(member) = placed_member(place) else {
+                continue;
+            };
+            let id = crate::source_literal::as_written(&place.id_text, format!("{:#x}", place.id));
+            accessors.push_str(&format!(
+                "    /// The entry of the identity `{id}`, whole, its identity included, or\n\
+                 \x20   /// none.\n\
+                 \x20   fn {member}(&self) -> Option<Self::Entry<'_>>;\n\n"
+            ));
+            placed.push_str(&format!(
+                "    fn {member}(&self) -> Option<Self::Entry<'_>> {{\n\
+                 \x20       self.{member}.as_option()\n\
+                 \x20   }}\n\n"
+            ));
+            known.push(format!("self.{member}()"));
+        }
+        let forwarded_member = crate::forge::parser::PLACED_FORWARDED;
+        let walk_type = |bound: &str| {
+            format!(
+                "{RUNTIME_CODEC}::BoundedIter<impl ExactSizeIterator<Item = Self::Entry<'_>> + Clone, {bound}>"
+            )
+        };
+        format!(
+            "/// The entries of the chain `{chain}` of `{codec}` by identity\n\
+             /// (docs/adr/0232): the entry of each identity the chain knows, or none,\n\
+             /// in the order the encode writes them, and the entries the sender\n\
+             /// forwards unread. A consumer's type that holds the entries by their\n\
+             /// identities implements it and presents the chain by [`Self::{PLACED_WALK}`];\n\
+             /// [`{name}`] is one implementation of it. The encode writes the placed\n\
+             /// entries, then the forwarded ones, and sets the flag that ends the\n\
+             /// chain by each entry's place.\n\
+             pub trait {source} {{\n\
+             \x20   /// An entry of the chain as this source presents it: one form of the\n\
+             \x20   /// entry's codec for every identity, the chain being one walk of it.\n\
+             \x20   type Entry<'s>: {entry_trait} + Clone\n\
+             \x20   where\n\
+             \x20       Self: 's;\n\n\
+             {accessors}\
+             \x20   /// The entries the sender forwards unread, written after the placed\n\
+             \x20   /// ones.\n\
+             \x20   fn {forwarded_member}(&self) -> {forwarded_walk};\n\n\
+             \x20   /// The entries in the order the encode writes them, with their count:\n\
+             \x20   /// the walk a source of `{codec}` presents the chain as.\n\
+             \x20   fn {PLACED_WALK}(&self) -> {walk} {{\n\
+             \x20       {RUNTIME_CODEC}::placed_walk([{known}], self.{forwarded_member}())\n\
+             \x20   }}\n\
+             }}\n\n\
+             impl<'a> {source} for {name}<'a> {{\n\
+             \x20   type Entry<'s>\n\
+             \x20       = &'s {entry}\n\
+             \x20   where\n\
+             \x20       Self: 's;\n\n\
+             {placed}\
+             \x20   fn {forwarded_member}(&self) -> {forwarded_walk} {{\n\
+             \x20       self.{forwarded_member}.iter()\n\
+             \x20   }}\n\
+             }}\n\n",
+            chain = field.id,
+            codec = self.name(),
+            forwarded_walk = walk_type(forwarded),
+            walk = walk_type(most),
+            known = known.join(", "),
+        )
     }
 
     /// `{Codec}PartsBody`: the arm of the variant the parts hold, its body in
@@ -5668,11 +5864,21 @@ impl<'a> Plan<'a> {
         // docs/adr/0199, D7: the placed entries in the order the encode writes
         // them, there where they are one at least.
         if placed_admission(field).is_some() {
-            return if optional {
-                let least = encode_plan::list_bound(field, &self.m().fields).least;
-                format!("self.{accessor}.entries().present::<{least}>()")
+            // docs/adr/0232: the walk of the chain's source, which the placed
+            // parts implement, where the codec is read where it lies.
+            let walk = if self.in_place() {
+                format!(
+                    "{}::{PLACED_WALK}(&self.{accessor})",
+                    placed_source_type(self.name(), &field.id)
+                )
             } else {
                 format!("self.{accessor}.entries()")
+            };
+            return if optional {
+                let least = encode_plan::list_bound(field, &self.m().fields).least;
+                format!("{walk}.present::<{least}>()")
+            } else {
+                walk
             };
         }
         if field.is_embed() {
@@ -5723,7 +5929,7 @@ impl<'a> Plan<'a> {
         let lt = self.parts_lt();
         let parts = self.parts_name();
         let writes = self.form_writes(None);
-        let marker = form_marker(lt, &format!("{parts}{lt}"));
+        let marker = self.marked(lt, &format!("{parts}{lt}"));
         if self.m().variant.is_none() {
             return format!(
                 "{marker}impl{lt} {trait_name} for {parts}{lt} {{\n{items}{writes}}}\n\n",
@@ -5766,7 +5972,7 @@ impl<'a> Plan<'a> {
              impl{lt} {envelope} for {parts}{lt} {{\n{items}}}\n\n\
              impl{lt} {trait_name} for {parts}{lt} {{\n{body}{writes}}}\n\n\
              impl{elt} {envelope} for {envelope_parts}{elt} {{\n{items}}}\n\n",
-            envelope_marker = form_marker(elt, &format!("{envelope_parts}{elt}")),
+            envelope_marker = self.marked(elt, &format!("{envelope_parts}{elt}")),
             envelope = self.envelope_trait(),
             trait_name = self.trait_name,
         )
@@ -5815,10 +6021,17 @@ impl<'a> Plan<'a> {
             )
         };
         let lt = self.parts_lt();
+        // docs/adr/0232: a consumer's value reaches the writer where it lies,
+        // so the parts are one form of the value and nothing is read into them.
+        let parts_of = if self.in_place() {
+            String::new()
+        } else {
+            format!("{}\n", of(&self.source_name(), lt, &members))
+        };
         let mut out = format!(
             "#[allow(dead_code)]\n\
              impl{lt} {parts}{lt} {{\n\
-             {of}\n\
+             {parts_of}\
              \x20   /// Encode the parts into the caller-owned sink: the bytes the codec's\n\
              \x20   /// `encode` writes for the value they hold, by the form the build gives\n\
              \x20   /// the codec.\n\
@@ -5826,14 +6039,13 @@ impl<'a> Plan<'a> {
              \x20       {wire}::encode_form(self, w{args})\n\
              \x20   }}\n\
              }}\n\n",
-            of = of(&self.source_name(), lt, &members),
             parts = self.parts_name(),
             params = self.input_params(),
             result = self.write_result("K"),
             wire = wire_name(self.name()),
             args = self.input_args(),
         );
-        if variant {
+        if variant && !self.in_place() {
             let elt = self.envelope_parts_lt();
             out.push_str(&format!(
                 "#[allow(dead_code)]\n\
@@ -5954,6 +6166,9 @@ impl<'a> Plan<'a> {
         let args = self.input_args();
         let result = self.write_result("K");
         let mut out = String::new();
+        if self.in_place() {
+            return self.provided_write_items();
+        }
         let doc =
             "\x20   /// Write the value into `w` by the form the build gives the codec: its\n\
                    \x20   /// printed body, or its table. A parent writes a value it holds\n\
@@ -5988,6 +6203,49 @@ impl<'a> Plan<'a> {
         out
     }
 
+    /// The write methods the source trait of a codec read where it lies
+    /// provides (docs/adr/0232): its printed body, `{Codec}Wire::write_printed`
+    /// (`write_printed_in` with the flags a parent sets), which reads the
+    /// value's accessors where it lies. Every type that implements the trait,
+    /// a consumer's and the codec's own forms alike, is written by it, so no
+    /// impl prints a write. Hidden: a consumer's type implements the accessors
+    /// alone.
+    fn provided_write_items(&self) -> String {
+        let params = self.input_params();
+        let args = self.input_args();
+        let result = self.write_result("K");
+        let wire = wire_name(self.name());
+        let doc = "\x20   /// Write the value into `w` by the codec's printed body, which reads\n\
+                   \x20   /// each accessor where the value lies. A parent writes a value it\n\
+                   \x20   /// holds through this, whatever type holds it.\n";
+        if self.overridable().is_empty() {
+            return format!(
+                "{doc}\
+                 \x20   #[doc(hidden)]\n\
+                 \x20   #[inline]\n\
+                 \x20   fn write_form<K: SceSink>(&self, w: &mut K{params}) -> {result} {{\n\
+                 \x20       {wire}::write_printed(self, w{args})\n\
+                 \x20   }}\n"
+            );
+        }
+        let overrides = self.overrides_name();
+        format!(
+            "\x20   /// [`Self::write_form`] with the flags a parent sets in place of the\n\
+             \x20   /// ones the value holds.\n\
+             \x20   #[doc(hidden)]\n\
+             \x20   #[inline]\n\
+             \x20   fn write_form_in<K: SceSink>(&self, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
+             \x20       {wire}::write_printed_in(self, w{args}, over)\n\
+             \x20   }}\n\n\
+             {doc}\
+             \x20   #[doc(hidden)]\n\
+             \x20   #[inline]\n\
+             \x20   fn write_form<K: SceSink>(&self, w: &mut K{params}) -> {result} {{\n\
+             \x20       self.write_form_in(w{args}, &{overrides}::default())\n\
+             \x20   }}\n"
+        )
+    }
+
     /// The write methods of the impl of the form trait for `form` (`None` for
     /// the parts), by the form the build gives the codec: by the codec's table
     /// where the build reads it by one (docs/adr/0180, D5), the owned value's
@@ -5995,6 +6253,10 @@ impl<'a> Plan<'a> {
     /// table; and by its printed body where it prints it, which asks nothing
     /// of a table, so a printed codec's write names no table's.
     fn form_writes(&self, form: Option<Form>) -> String {
+        // docs/adr/0232: the source trait provides the one write.
+        if self.in_place() {
+            return String::new();
+        }
         let params = self.input_params();
         let args = self.input_args();
         let result = self.write_result("K");
@@ -6172,6 +6434,9 @@ impl<'a> Plan<'a> {
             ));
         }
         let writes = self.form_write_items();
+        if self.in_place() {
+            return self.source_trait_definition(&items, &writes);
+        }
         let head = "// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────\n";
         let sealed = format!(
             "/// Sealed: the codec's own unit alone implements it, for its value, its view\n\
@@ -6269,12 +6534,72 @@ impl<'a> Plan<'a> {
         )
     }
 
+    /// `{Codec}Source` (and `{Codec}EnvelopeSource`) of a codec whose writer
+    /// reads a consumer's value where it lies (docs/adr/0232): the trait every
+    /// form of the codec's value is written through, unsealed, which a
+    /// consumer's type implements as the codec's own value, view and parts do.
+    /// Its accessors are `items`, as [`Self::form_definition`] prints them,
+    /// and its writes `writes` ([`Self::form_write_items`]), each provided.
+    /// `{Codec}Form` (and `{Codec}EnvelopeForm`) is its other name, hidden,
+    /// which every write of the codec and of a codec that holds it names, so
+    /// the one writer is printed whichever the codec's source is.
+    fn source_trait_definition(&self, items: &str, writes: &str) -> String {
+        let head = "// ── Source (docs/adr/0232) ───────────────────────────────────────────\n";
+        let source = self.source_name();
+        let trait_name = &self.trait_name;
+        let read = "/// The codec's writer reads each accessor once where the value lies and\n\
+                    /// builds no parts (docs/adr/0232). A consumer's type implements it, as\n\
+                    /// the codec's own value, view and parts do. A length, a count or the\n\
+                    /// flag a gated field is announced by is not among them; the encode\n\
+                    /// computes those from what is.\n";
+        if self.m().variant.is_none() {
+            return format!(
+                "{head}\
+                 /// What a value of `{name}` says: its presented fields.\n\
+                 {read}\
+                 pub trait {source} {{\n{items}\n{writes}}}\n\n\
+                 #[doc(hidden)]\n\
+                 pub use self::{source} as {trait_name};\n\n",
+                name = self.name(),
+            );
+        }
+        let body = self.per_world("    ", |ty| {
+            format!(
+                "    /// The arm of the variant this value holds.\n    fn body(&self) -> {ty};\n"
+            )
+        });
+        format!(
+            "{head}\
+             /// What a value of `{name}` says beside the arm of its variant: its\n\
+             /// presented fields, which the entry of an arm (`{name}Wire::encode_{{arm}}`)\n\
+             /// reads apart from the arm's body (docs/adr/0171).\n\
+             {read}\
+             pub trait {envelope_source} {{\n{items}}}\n\n\
+             /// What a value of `{name}` says: its presented fields\n\
+             /// ([`{envelope_source}`]) and the arm of its variant it holds, each\n\
+             /// arm's body a source of the arm's codec.\n\
+             pub trait {source}: {envelope_source} {{\n{body}\n{writes}}}\n\n\
+             #[doc(hidden)]\n\
+             pub use self::{envelope_source} as {envelope};\n\n\
+             #[doc(hidden)]\n\
+             pub use self::{source} as {trait_name};\n\n",
+            name = self.name(),
+            envelope_source = self.envelope_source_name(),
+            envelope = self.envelope_trait(),
+        )
+    }
+
     /// `{Codec}Source` (and `{Codec}EnvelopeSource` for a codec with a variant):
     /// what a consumer's type implements to say a value, each field in the
     /// type its parts hold it in, so a value is read into the parts by one
     /// call of each accessor (`{Codec}Parts::of`) and is written by no other
     /// way (docs/adr/0180, D5).
     fn source_definition(&self) -> String {
+        // docs/adr/0232: the form trait is the source trait a consumer's type
+        // implements ([`Self::source_trait_definition`]).
+        if self.in_place() {
+            return String::new();
+        }
         let mut items = String::new();
         for field in &self.m().fields {
             if !self.has_accessor(field) {
@@ -6479,7 +6804,7 @@ impl<'a> Plan<'a> {
             }
             Form::Owned => (format!("<S: {name}Write>"), format!("{name}Owned<S>")),
         };
-        let marker = form_marker(&generics, &ty);
+        let marker = self.marked(&generics, &ty);
         if self.m().variant.is_none() {
             return format!(
                 "{marker}impl{generics} {trait_name} for {ty} {{\n{items}{writes}}}\n\n",
@@ -6881,6 +7206,7 @@ impl<'a> Plan<'a> {
     /// lowers a body finds it and no unit prints it uncalled.
     fn lowers_to_parts(&self) -> bool {
         !self.input.table_route
+            && !self.in_place()
             && (parts_of_source(self.m())
                 || (!self.overridable().is_empty()
                     && self.m().flag_inputs.is_empty()
@@ -7440,7 +7766,10 @@ impl<'a> Plan<'a> {
     /// of the arm's body, the forms a consumer's value reaches the encode in
     /// (docs/adr/0180, D5): no entry is generic over a consumer's type. Where
     /// the build reads the codec by its table, the entry is the table's write
-    /// of the parts it makes of the two.
+    /// of the parts it makes of the two. Where the codec reads a consumer's
+    /// value where it lies (docs/adr/0232), the entry is handed a source of
+    /// the envelope and a source of the arm's codec, of any type, and reads
+    /// each where it lies.
     fn arm_entry(&self, index: usize, arm: &Arm, head: Option<&str>) -> String {
         let (name, which, tag_param, tag_arg) = match arm.value {
             Some(_) => (
@@ -7460,12 +7789,34 @@ impl<'a> Plan<'a> {
                 ", tag",
             ),
         };
-        let envelope = format!(
-            "{}{}",
-            self.envelope_parts_name(),
-            anon(self.envelope_parts_lt())
-        );
-        let child = elided(&arm.child.parts_type);
+        // docs/adr/0232: where the codec reads a consumer's value where it
+        // lies, the entry reads the fields beside the arm and the arm's body
+        // where they lie too, each a source of its codec: a function for each
+        // pair of types it is handed, as the codec's write is for each type.
+        let (envelope, child, generics, counted) = if self.in_place() {
+            let generics = format!(
+                "S: {} + ?Sized, B: {} + ?Sized",
+                self.envelope_trait(),
+                arm.child.trait_path
+            );
+            (
+                "S".to_string(),
+                "B".to_string(),
+                format!("{generics}, "),
+                format!("<{generics}>"),
+            )
+        } else {
+            (
+                format!(
+                    "{}{}",
+                    self.envelope_parts_name(),
+                    anon(self.envelope_parts_lt())
+                ),
+                elided(&arm.child.parts_type),
+                String::new(),
+                String::new(),
+            )
+        };
         let params = self.input_params();
         let args = self.input_args();
         let result = self.write_result("K");
@@ -7582,7 +7933,7 @@ impl<'a> Plan<'a> {
                  {inline}\
                  {allow_write}\
                  {cfg}\
-                 \x20   pub fn write_{name}<K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
+                 \x20   pub fn write_{name}<{generics}K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
                  \x20       Self::write_{name}_in({passed}, w{args}, &{overrides}::default())\n\
                  \x20   }}\n\n\
                  \x20   /// [`Self::write_{name}`] with the flags a parent sets in place of the\n\
@@ -7591,7 +7942,7 @@ impl<'a> Plan<'a> {
                  {inline}\
                  {allow_in}\
                  {cfg}\
-                 \x20   pub fn write_{name}_in<K: SceSink>({taken}, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
+                 \x20   pub fn write_{name}_in<{generics}K: SceSink>({taken}, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
                  {statements}\
                  \x20   }}\n",
                 allow_write = allow(3 + inputs),
@@ -7605,7 +7956,7 @@ impl<'a> Plan<'a> {
                  {inline}\
                  {allow_write}\
                  {cfg}\
-                 \x20   pub fn write_{name}<K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
+                 \x20   pub fn write_{name}<{generics}K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
                  {statements}\
                  \x20   }}\n",
                 allow_write = allow(3 + inputs),
@@ -7622,7 +7973,7 @@ impl<'a> Plan<'a> {
              {doc}\
              {allow_encode}\
              {cfg}\
-             \x20   pub fn encode_{name}<K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
+             \x20   pub fn encode_{name}<{generics}K: SceSink>({taken}, w: &mut K{params}) -> {result} {{\n\
              {guard}\
              \x20       Self::write_{name}({passed}, w{args})\n\
              \x20   }}\n\n\
@@ -7634,7 +7985,7 @@ impl<'a> Plan<'a> {
              \x20   #[doc(hidden)]\n\
              {allow_count}\
              {cfg}\
-             \x20   pub fn count_{name}({taken}{params}) -> {ret} {{\n\
+             \x20   pub fn count_{name}{counted}({taken}{params}) -> {ret} {{\n\
              {sized}\
              \x20   }}\n",
             allow_encode = allow(3 + inputs),

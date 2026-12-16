@@ -233,6 +233,16 @@ fn lower_with(
     if m.encoding != CodecEncoding::Positional {
         return no("its encoding is not positional, and a table states a positional codec".into());
     }
+    // docs/adr/0232: a table writes a value whose layout it states, and a
+    // consumer's own type states none, so a codec whose writer reads that
+    // value where it lies is printed.
+    if m.source.is_in_place() {
+        return no(
+            "it reads a consumer's value where it lies (sce:source=\"in-place\"), whose \
+             layout no table states"
+                .into(),
+        );
+    }
     if !m.flag_inputs.is_empty() {
         return no("its caller hands it flag inputs, which no table reads".into());
     }
@@ -2183,6 +2193,29 @@ mod tests {
             why_not_a_table(&model_of(IMPORT, placed), &imports),
             Some(why)
         );
+    }
+
+    /// A codec whose writer reads a consumer's value where it lies
+    /// (docs/adr/0232) keeps its codec printed: a consumer's own type states
+    /// no layout a table could write it by.
+    ///
+    /// Turns red where `lower_with` lays out a codec that states
+    /// `sce:source="in-place"`.
+    #[test]
+    fn a_codec_read_where_it_lies_keeps_the_codec_printed() {
+        let mut model = model_of(
+            "",
+            r#"<sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#,
+        );
+        assert!(lower(&model, &[]).is_ok(), "the plain codec is a table");
+        model.source = CodecSource::InPlace;
+        let why = NotATable(
+            "it reads a consumer's value where it lies (sce:source=\"in-place\"), whose layout \
+             no table states"
+                .into(),
+        );
+        assert_eq!(lower(&model, &[]).err(), Some(why.clone()));
+        assert_eq!(why_not_a_table(&model, &[]), Some(why));
     }
 
     /// A chain whose rule reads a field of its entry that is no number every
