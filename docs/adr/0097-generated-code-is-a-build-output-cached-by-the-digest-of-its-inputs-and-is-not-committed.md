@@ -1007,10 +1007,60 @@ who adds a case runs `bx --action capture-cbor-pin` and commits the pin it write
 holds the pairing: the action stays out of `derive`, the gate's script runs it, and the lane starts on every input it
 declares.
 
+## Amendment (2026-12-16): the Swift test trees are written by a SwiftPM build tool plugin
+
+Landing 4 is taken whole, and not by the pre-step first. The four trees the Swift test package compiles
+(`swift-statecharts`, `swift-static-datamodel`, `swift-ecmascript`, `swift-integration`) are no longer committed: the
+package's build tool plugin `MaterializeTree` (`backends/swift/tests/Plugins/MaterializeTree`) writes each at the
+start of every build, as `build.rs` writes the Rust trees (landing 1). Measured the same day: `regen-swift-tests` took
+18 and 27 minutes of a 68 to 78 minute landing derive, for 1148 committed files.
+
+- **Why a plugin and not the lane's pre-step.** A pre-step is a command each caller has to remember: a person running
+  `swift test` in the package, a mutation round, a gate. SwiftPM runs a build tool plugin's commands on every build of
+  every target that applies it, so no build compiles a tree its generator did not write for this checkout, which is
+  the property section 4 asks of each language's mechanism. The pre-step was the fallback for a missing
+  `sce-codegen` binary target; the plugin does not need one, since a prebuild command may run any executable that
+  exists before the build starts, and the generator is built by Cargo before any lane reaches SwiftPM.
+- **Why a prebuild command and not a build command.** A build command declares its outputs before it runs, and a
+  tree's files are known only by expanding it: its sweeps over the fixtures, the standard library and the conformance
+  catalog, less each document the generator refuses by name. A prebuild command declares a directory, and SwiftPM
+  compiles the Swift files the command leaves in it. It runs on every build; an action whose inputs did not move is
+  answered by the action cache without running the generator, so an unchanged tree costs one key computation per
+  action.
+- **The generator.** The plugin runs the `sce-codegen` that `SCE_CODEGEN` names, which `scripts/test_swift_backend.sh`
+  and the Swift mutation runner set to what `scripts/lib/sce_codegen.sh` resolves for the checkout, else
+  `target/debug/sce-codegen` of the checkout, and fails naming the Cargo command to build it otherwise.
+  `materialize` refuses a generator built from other sources than the checkout's, so a stale one stops the build
+  instead of writing another commit's tree. The templates are read from the checkout at run time and are inputs of the
+  actions that render them, so a template change reaches the next build with no regeneration declared: the Swift
+  mutation casefiles no longer name the generated files as targets or carry a `mutation_regen`, and
+  `mutation_check_template_bridge` no longer asks one of a Swift round.
+- **The cache.** On Linux the command reads the machine's action cache (`SCE_ACTION_CACHE`, `XDG_CACHE_HOME`, `HOME`,
+  forwarded by the plugin). On macOS SwiftPM runs the command in a sandbox that writes only the plugin's work
+  directory, so the cache is a directory of it there.
+- **Where the roots are.** Each manifest's roots moved to `backends/swift/tests/Generated/<the target's directory>`
+  and say `committed = false`. A target compiles every Swift file under its own directory, so a root left there would
+  make the copy `scripts/materialize.sh <tree>` writes into the checkout a second definition of every type beside the
+  plugin's. Under `Generated/` the copy is compiled by nothing, and git ignores it. Each target that held only
+  generated files keeps one hand-written file that says so, since SwiftPM refuses a target with no sources of its own.
+- **What else moved.** The numerical conformance harness finds the oracle by walking up from its own file to the
+  directory that holds `tests/forge/conformance/numerical_reference.json`, since its depth below the checkout is the
+  build's and no longer a constant. `forge-swift` reads the count of the suite it holds the run to out of a scratch
+  materialization of `swift-static-datamodel`, which the cache answers. The `swift-tests` step, the action
+  `regen-swift-tests` and its place in `[land] derive` are gone, and
+  `a_regeneration_removes_what_it_no_longer_writes` holds that no regeneration writes into the package, that the
+  package commits no generated file, and that the plugin's table of targets and trees and the four manifests agree.
+- **How it is verified.** `scripts/gate swift-backend` (its `tests` part) and `scripts/gate forge-swift` build and run
+  the package in the swift image (ADR 0145) on a Linux machine with a rootless Docker; nothing else compiles the
+  plugin.
+
+*Rollback*: revert, which restores the committed trees, the step and the action.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
   `[land]`.
+- `backends/swift/tests/Plugins/MaterializeTree/MaterializeTree.swift`, `backends/swift/tests/Package.swift`.
 - `scripts/gates/regen-reproduces.sh`, `.github/workflows/regen-reproduces.yml`, `tools/git-hooks/gate_registry.py`
   (`regen-reproduces`), `sce-build/tests/b9_drift_detection.rs`.
 - `sce-build/src/forge/drift.rs`, `docs/SCE_CODEGEN_DETERMINISM.md`, SCE Protocol-Synthesis RFC §synth-6.2.6.
