@@ -331,13 +331,17 @@ static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
     bool held = false;
 {% endif %}
     sce_forge_cursor_t cursor = sce_forge_cursor_init(data, len);
-    {{ events.framer_type }} decoded;
 {% if events.stream and events.stream.framer_is_header %}
     /* The framer is its header alone, and the stream's reader hands on only
      * a frame whose header {% if events.stream.framer_judges %}the framer's decode judged{% else %}the framer's decode cannot refuse{% endif %},
-     * so its decode of the frame refuses nothing. */
+     * so its decode of the frame refuses nothing. A host's own call can hand
+     * this path fewer bytes than a header, whose decode writes no field: the
+     * value starts zeroed, as a codec's value is before its decode, so the
+     * rows read a value written on every path. */
+    {{ events.framer_type }} decoded = {0};
     (void){{ events.framer_prefix }}_decode(&cursor, &decoded);
 {% else %}
+    {{ events.framer_type }} decoded;
     sce_forge_codec_status_t status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
     if (status != SCE_FORGE_CODEC_OK) {
 {% if events.blocks %}
@@ -479,7 +483,9 @@ typedef struct {
 static inline void {{ snake_name }}_refuse_header({{ snake_name }}_refused_fn refused, void *ctx,
     const uint8_t *bytes, size_t len{% if stream.loses %}, bool lost{% endif %}{% if stream.framer_judges %}, int judged{% endif %}) {
 {% if stream.framer_is_header %}
-    {{ events.framer_type }} decoded;
+    /* Zeroed, as a codec's value is before its decode: the refusal reads it
+     * whatever the decode of the header wrote. */
+    {{ events.framer_type }} decoded = {0};
     sce_forge_cursor_t cursor;
 {% endif %}
 {% if stream.loses %}

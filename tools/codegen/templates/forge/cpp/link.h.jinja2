@@ -223,9 +223,13 @@ public:
 {% if events.stream and events.stream.framer_is_header %}
         // The framer is its header alone, and the stream's reader hands on
         // only a frame whose header {% if events.stream.framer_judges %}the framer's decode judged{% else %}the framer's decode cannot refuse{% endif %},
-        // so its decode of the frame refuses nothing.
+        // so its decode of the frame refuses nothing. A host's own call can
+        // hand this path fewer bytes than a header, whose decode answers no
+        // value: the rows then read the framer's value as it is made, each
+        // field at its start, so they read a value on every path.
         const auto framed = {{ events.framer_type }}::decode(cursor);
-        const {{ events.framer_type }} &decoded = *framed;
+        const {{ events.framer_type }} unread{};
+        const {{ events.framer_type }} &decoded = framed.has_value() ? *framed : unread;
 {% else %}
         const auto framed = {{ events.framer_type }}::decode(cursor);
         if (!framed.has_value()) {
@@ -496,8 +500,9 @@ private:
             // decode of a header refuses none.
             ::SCE::Forge::SceCursor cursor(bytes, len);
             const auto header = {{ events.framer_type }}::decode(cursor);
+            const {{ events.framer_type }} unread{};
             refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
-                   ::SCE::Forge::CodecError::LengthOutOfRange, len, &*header, true);
+                   ::SCE::Forge::CodecError::LengthOutOfRange, len, header.has_value() ? &*header : &unread, true);
 {% else %}
             // The header states a frame shorter than itself.
             refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
@@ -510,8 +515,9 @@ private:
         // A header that states a frame reads as a value of the framer.
         ::SCE::Forge::SceCursor cursor(bytes, len);
         const auto header = {{ events.framer_type }}::decode(cursor);
+        const {{ events.framer_type }} unread{};
         refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Oversize, std::nullopt, len,
-               header.has_value() ? &*header : nullptr{% if stream.loses %}, false{% endif %});
+               header.has_value() ? &*header : &unread{% if stream.loses %}, false{% endif %});
 {% else %}
         (void)bytes;
         refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Oversize, std::nullopt, len,

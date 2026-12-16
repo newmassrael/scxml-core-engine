@@ -68,16 +68,22 @@ fn sce_include_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// `document` of the link fixtures generated in C++ with every document it
-/// imports, into a fresh directory, which is answered.
-fn generate(document: &str) -> tempfile::TempDir {
+/// `document` of the link fixtures generated in `language` (`cpp`, `c11`)
+/// with every document it imports, into a fresh directory, which is answered.
+fn generate(document: &str, language: &str) -> tempfile::TempDir {
     let out = tempfile::tempdir().expect("a directory to generate into");
     let output = Command::new(sce_codegen_bin())
         .current_dir(repository())
         .arg("--workspace-root")
         .arg(repository())
         .arg("generate")
-        .args(["-l", "cpp", "--with-imports", "--no-format", "--input-root"])
+        .args([
+            "-l",
+            language,
+            "--with-imports",
+            "--no-format",
+            "--input-root",
+        ])
         .arg(fixtures())
         .arg("--output-dir")
         .arg(out.path())
@@ -86,7 +92,7 @@ fn generate(document: &str) -> tempfile::TempDir {
         .expect("run sce-codegen");
     assert!(
         output.status.success(),
-        "{document} generates for C++:\n{}{}",
+        "{document} generates for {language}:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -183,7 +189,7 @@ fn include_closure(compiler: &Path, out: &Path, unit: &Path) -> Vec<PathBuf> {
 /// and the compiler's search directories: none, where all the machine
 /// compiles is SCE's and the standard library's.
 fn reached_beyond(compiler: &Path, document: &str) -> Vec<PathBuf> {
-    let out = generate(document);
+    let out = generate(document, "cpp");
     let unit = out.path().join("closure.cpp");
     let includes: String = headers(out.path())
         .iter()
@@ -240,12 +246,14 @@ fn a_generated_link_machine_reaches_sce_s_headers_and_the_standard_library_s_alo
     }
 }
 
-/// Each C++ driver compiles against the generation of its machine: each member
-/// of the machine, of its link and of the C link family it calls is the one
-/// the generation declares, and the generation compiles under the flags. Red
-/// if the template spells a member a driver reaches (`openLinkKept`,
-/// `receiveStream`, `postKept`, the sender's signature, the link's `pump`)
-/// another way, or a line of the generation warns.
+/// Each C++ driver compiles against the generation of its machine, optimized as
+/// a ctest's build is: each member of the machine, of its link and of the C
+/// link family it calls is the one the generation declares, and the generation
+/// compiles under the flags with the warnings only an optimizer's analysis
+/// gives (`-Wmaybe-uninitialized`). Red if the template spells a member a
+/// driver reaches (`openLinkKept`, `receiveStream`, `postKept`, the sender's
+/// signature, the link's `pump`) another way, or a line of the generation
+/// warns.
 #[test]
 fn each_cpp_link_driver_compiles_against_its_generated_machine() {
     let Some(compiler) = toolchain::locate("g++") else {
@@ -256,10 +264,10 @@ fn each_cpp_link_driver_compiles_against_its_generated_machine() {
     };
     let mut refused = Vec::new();
     for (document, driver) in DRIVEN {
-        let out = generate(document);
+        let out = generate(document, "cpp");
         let driver = repository().join("tests/link_cpp").join(driver);
         let output = compile(&compiler, out.path(), &driver)
-            .arg("-fsyntax-only")
+            .args(OPTIMIZED)
             .output()
             .expect("run the compiler");
         if !output.status.success() {
@@ -273,6 +281,186 @@ fn each_cpp_link_driver_compiles_against_its_generated_machine() {
     assert!(
         refused.is_empty(),
         "a C++ link driver does not compile against its generation:\n{}",
+        refused.join("\n")
+    );
+}
+
+/// What every compile that judges optimized code adds to its flags: the
+/// optimization a ctest's build (`RelWithDebInfo`) compiles at, whose analysis
+/// alone finds a value read before it is written (`-Wmaybe-uninitialized`),
+/// and an object written nowhere.
+const OPTIMIZED: &[&str] = &["-O2", "-c", "-o", "/dev/null"];
+
+/// The link documents the C11 lane prints a link header of, which
+/// [`each_link_header_compiles_optimized_with_every_warning_an_error`] judges:
+/// two whose framer is its header alone over a stream (`stream_peer_link`,
+/// `link_events_copied`), and one that gathers into a receive pool
+/// (`link_events_carried`).
+const C11_LINKS: &[&str] = &[
+    "stream_peer_link.scxml",
+    "link_events_copied.scxml",
+    "link_events_carried.scxml",
+];
+
+/// The link documents of [`C11_LINKS`] the C++ lane prints: it refuses a
+/// receive pool by name (docs/adr/0233, D7).
+const CPP_LINKS: &[&str] = &["stream_peer_link.scxml", "link_events_copied.scxml"];
+
+/// The name of the C++ class and namespace of the link `document` names: its
+/// name in Pascal case, as the generation writes `SCE::Generated::<Pascal>`.
+fn pascal(document: &str) -> String {
+    document
+        .trim_end_matches(".scxml")
+        .split('_')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        })
+        .collect()
+}
+
+/// A C++ unit that makes the link class of `document` print every path a
+/// host reaches: its `deliver` and its `pump`, whichever of their forms the
+/// link declares, instantiated with callables of any event and refusal, and
+/// each called from a function of external linkage, so the optimizer compiles
+/// and judges them.
+fn cpp_link_unit(document: &str) -> String {
+    let stem = document.trim_end_matches(".scxml");
+    let class = pascal(document);
+    format!(
+        r#"#include <cstddef>
+#include <cstdint>
+
+#include "{stem}.h"
+
+namespace {{
+
+using Link = ::SCE::Generated::{class}::{class};
+
+struct Inject {{
+    template <typename Received, typename Framed>
+    void operator()(const Received &, const Framed &) const noexcept {{}}
+}};
+
+struct Refused {{
+    template <typename Refusal>
+    void operator()(const Refusal &) const noexcept {{}}
+}};
+
+template <typename L>
+auto deliverEvery(const std::uint8_t *data, std::size_t len, int)
+    -> decltype(L::deliver(data, len, Inject{{}}, Refused{{}})) {{
+    return L::deliver(data, len, Inject{{}}, Refused{{}});
+}}
+
+template <typename L>
+auto deliverEvery(const std::uint8_t *data, std::size_t len, long) -> decltype(L::deliver(data, len, Inject{{}})) {{
+    return L::deliver(data, len, Inject{{}});
+}}
+
+template <typename L>
+auto pumpEvery(L &link, std::uint8_t *slot, std::size_t len, int)
+    -> decltype(link.pump(slot, len, 0u, Inject{{}}, Refused{{}})) {{
+    return link.pump(slot, len, 0u, Inject{{}}, Refused{{}});
+}}
+
+template <typename L>
+auto pumpEvery(L &link, std::uint8_t *, std::size_t, long) -> decltype(link.pump(0u, Inject{{}}, Refused{{}})) {{
+    return link.pump(0u, Inject{{}}, Refused{{}});
+}}
+
+}}  // namespace
+
+std::size_t sceDeliverEvery(const std::uint8_t *data, std::size_t len) {{
+    return deliverEvery<Link>(data, len, 0);
+}}
+
+std::size_t scePumpEvery(sce_forge_link_t driver, std::uint8_t *slot, std::size_t len) {{
+    Link link(driver);
+    return pumpEvery(link, slot, len, 0);
+}}
+"#
+    )
+}
+
+/// Each link header the C11 lane and the C++ lane print compiles optimized
+/// with every warning an error, every inline function of it printed
+/// (`-fkeep-inline-functions`) and, in C++, its `deliver` and its `pump`
+/// instantiated: a C11 header as a unit of its own, a C++ one through
+/// [`cpp_link_unit`]. A link's `deliver` is a host's to call with any bytes,
+/// so the framer's value it reads is written on every path, a frame shorter
+/// than its header's among them. Red if a template reads the framer's value
+/// on a path where its decode wrote none, which only the optimizer's analysis
+/// sees (`-Wmaybe-uninitialized`).
+#[test]
+fn each_link_header_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = toolchain::locate("gcc") else {
+        toolchain::skipped(
+            "each_link_header_compiles_optimized_with_every_warning_an_error: gcc not on PATH",
+        );
+        return;
+    };
+    let Some(cxx) = toolchain::locate("g++") else {
+        toolchain::skipped(
+            "each_link_header_compiles_optimized_with_every_warning_an_error: g++ not on PATH",
+        );
+        return;
+    };
+    let mut refused = Vec::new();
+    for document in C11_LINKS {
+        let out = generate(document, "c11");
+        let header = out
+            .path()
+            .join(format!("{}.h", document.trim_end_matches(".scxml")));
+        let mut command = Command::new(&cc);
+        command.args([
+            "-x",
+            "c",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Werror",
+            "-fkeep-inline-functions",
+        ]);
+        for include in sce_include_dirs() {
+            command.arg("-I").arg(include);
+        }
+        let output = command
+            .arg("-I")
+            .arg(out.path())
+            .arg(&header)
+            .args(OPTIMIZED)
+            .output()
+            .expect("run the C compiler");
+        if !output.status.success() {
+            refused.push(format!(
+                "C11 {document}:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    for document in CPP_LINKS {
+        let out = generate(document, "cpp");
+        let unit = out.path().join("link_unit.cpp");
+        std::fs::write(&unit, cpp_link_unit(document)).expect("write the unit");
+        let output = compile(&cxx, out.path(), &unit)
+            .arg("-fkeep-inline-functions")
+            .args(OPTIMIZED)
+            .output()
+            .expect("run the C++ compiler");
+        if !output.status.success() {
+            refused.push(format!(
+                "C++ {document}:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "a link header does not compile optimized with every warning an error:\n{}",
         refused.join("\n")
     );
 }
