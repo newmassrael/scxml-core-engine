@@ -6,3 +6,9 @@ commit = "0373c6a1db25182b8c3ea43061943a0f31fb5369"
 base = "279d58467a546663dd679fab7d865eb95a36e9ed"
 machine = "mf977c53d872e"
 at = 1797414847
+
+[return]
+reason = "conflict"
+detail = "tools/codegen/templates/rust/compiled_machine.rs.jinja2"
+report = "mb2af4e1c456c:0000000903-d349c6efb3d7/attempt-1.log"
+at = 1797414945
